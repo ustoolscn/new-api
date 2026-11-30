@@ -242,6 +242,66 @@ export interface CopyChannelResponse {
   }
 }
 
+export type ChannelUsageScope = 'channel' | 'tag'
+export type ChannelUsageGranularity = 'day' | 'hour'
+export type ChannelUsageMetric = 'quota' | 'request_count' | 'token_used'
+
+export interface ChannelUsageBucket {
+  timestamp: number
+  quota: number
+  request_count: number
+  token_used: number
+}
+
+export interface ChannelModelUsage {
+  model_name: string
+  quota: number
+  request_count: number
+  token_used: number
+}
+
+export interface ChannelUsageChannelSummary {
+  channel_id: number
+  channel_name: string
+  quota: number
+  request_count: number
+  token_used: number
+}
+
+export interface ChannelUsageReport {
+  scope: ChannelUsageScope
+  channel_id?: number
+  channel_name?: string
+  tag?: string
+  channel_count: number
+  lifetime_used_quota: number
+  start_timestamp: number
+  end_timestamp: number
+  data_export_enabled: boolean
+  data_export_interval_minutes: number
+  total_quota: number
+  total_requests: number
+  total_tokens: number
+  hourly_buckets: ChannelUsageBucket[]
+  models: ChannelModelUsage[]
+  channels?: ChannelUsageChannelSummary[]
+}
+
+export interface ChannelUsageResponse {
+  success: boolean
+  message?: string
+  data?: ChannelUsageReport
+}
+
+export interface ChannelUsageTarget {
+  scope: ChannelUsageScope
+  channelId?: number
+  channelName?: string
+  tag?: string
+  channelCount?: number
+  lifetimeUsedQuota?: number
+}
+
 // ============================================================================
 // Multi-Key Management Types
 // ============================================================================

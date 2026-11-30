@@ -18,6 +18,11 @@ func TestChannelStatusRoutesUseOperatePermission(t *testing.T) {
 	assertChannelRoutePermission(t, http.MethodPut, "/", authz.ChannelWrite, controller.UpdateChannel)
 }
 
+func TestChannelUsageRoutesUseReadPermission(t *testing.T) {
+	assertChannelRoutePermission(t, http.MethodGet, "/:id/usage", authz.ChannelRead, controller.GetChannelUsage)
+	assertChannelRoutePermission(t, http.MethodGet, "/tag/usage", authz.ChannelRead, controller.GetTagChannelUsage)
+}
+
 func TestChannelDeleteRoutesUseSensitiveWritePermission(t *testing.T) {
 	assertChannelRoutePermission(t, http.MethodDelete, "/:id", authz.ChannelSensitiveWrite, controller.DeleteChannel)
 	assertChannelRoutePermission(t, http.MethodPost, "/batch", authz.ChannelSensitiveWrite, controller.DeleteChannelBatch)

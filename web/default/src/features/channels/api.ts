@@ -27,6 +27,7 @@ import type {
   ChannelBalanceResponse,
   ChannelOpsResponse,
   ChannelTestResponse,
+  ChannelUsageResponse,
   CopyChannelParams,
   CopyChannelResponse,
   FetchModelsResponse,
@@ -102,6 +103,34 @@ export async function searchChannels(
  */
 export async function getChannel(id: number): Promise<GetChannelResponse> {
   const res = await api.get(`/api/channel/${id}`)
+  return res.data
+}
+
+/**
+ * Get time-ranged usage report for a single channel
+ */
+export async function getChannelUsage(
+  channelId: number,
+  params: { start_timestamp: number; end_timestamp: number }
+): Promise<ChannelUsageResponse> {
+  const res = await api.get(
+    `/api/channel/${channelId}/usage`,
+    channelActionConfig({ params })
+  )
+  return res.data
+}
+
+/**
+ * Get time-ranged aggregated usage report for all channels under a tag
+ */
+export async function getTagChannelUsage(
+  tag: string,
+  params: { start_timestamp: number; end_timestamp: number }
+): Promise<ChannelUsageResponse> {
+  const res = await api.get(
+    '/api/channel/tag/usage',
+    channelActionConfig({ params: { tag, ...params } })
+  )
   return res.data
 }
 

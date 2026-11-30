@@ -28,7 +28,7 @@ import React, {
 
 import { useChannelUpstreamUpdates } from '../hooks/use-channel-upstream-updates'
 import { channelsQueryKeys } from '../lib'
-import type { Channel } from '../types'
+import type { Channel, ChannelUsageTarget } from '../types'
 
 // ============================================================================
 // Types
@@ -39,6 +39,7 @@ type DialogType =
   | 'update-channel'
   | 'test-channel'
   | 'balance-query'
+  | 'channel-usage'
   | 'fetch-models'
   | 'ollama-models'
   | 'multi-key-manage'
@@ -56,6 +57,9 @@ type ChannelsContextType = {
   setCurrentRow: (row: Channel | null) => void
   currentTag: string | null
   setCurrentTag: (tag: string | null) => void
+  usageTarget: ChannelUsageTarget | null
+  setUsageTarget: (target: ChannelUsageTarget | null) => void
+  openUsageDrawer: (target: ChannelUsageTarget) => void
   enableTagMode: boolean
   setEnableTagMode: (enabled: boolean) => void
   idSort: boolean
@@ -83,6 +87,13 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState<DialogType>(null)
   const [currentRow, setCurrentRow] = useState<Channel | null>(null)
   const [currentTag, setCurrentTag] = useState<string | null>(null)
+  const [usageTarget, setUsageTarget] = useState<ChannelUsageTarget | null>(
+    null
+  )
+  const openUsageDrawer = useCallback((target: ChannelUsageTarget) => {
+    setUsageTarget(target)
+    setOpen('channel-usage')
+  }, [])
   const [enableTagMode, setEnableTagMode] = useState(() => {
     return localStorage.getItem('enable-tag-mode') === 'true'
   })
@@ -109,6 +120,9 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
       setCurrentRow,
       currentTag,
       setCurrentTag,
+      usageTarget,
+      setUsageTarget,
+      openUsageDrawer,
       enableTagMode,
       setEnableTagMode,
       idSort,
@@ -123,6 +137,8 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
       open,
       currentRow,
       currentTag,
+      usageTarget,
+      openUsageDrawer,
       enableTagMode,
       idSort,
       batchMode,

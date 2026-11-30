@@ -298,7 +298,7 @@ function BalanceCell({ channel }: { channel: Channel }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const layout = useContext(ChannelRowActionsLayoutContext)
-  const { sensitiveVisible } = useChannels()
+  const { sensitiveVisible, openUsageDrawer } = useChannels()
   const isTagRow = isTagAggregateRow(channel)
   const balance = channel.balance || 0
   const usedQuota = channel.used_quota || 0
@@ -355,8 +355,10 @@ function BalanceCell({ channel }: { channel: Channel }) {
   const maskedUsedLabel = `${t('Used:')} ${SENSITIVE_MASK}`
   const maskedRemainingLabel = `${t('Remaining:')} ${SENSITIVE_MASK}`
 
-  // Tag row: only show cumulative used quota
+  // Tag row: show cumulative used quota with click to inspect tag usage stats
   if (isTagRow) {
+    const tag = channel.tag || ''
+    const channelCount = channel.children?.length || 0
     return (
       <TooltipProvider>
         <Tooltip>
@@ -372,12 +374,23 @@ function BalanceCell({ channel }: { channel: Channel }) {
                 size='sm'
                 copyable={false}
                 showDot={false}
-                className='-ml-1.5 cursor-help'
+                className='-ml-1.5 cursor-pointer'
+                onClick={(e: React.MouseEvent) => {
+                  e.stopPropagation()
+                  if (!tag) return
+                  openUsageDrawer({
+                    scope: 'tag',
+                    tag,
+                    channelCount,
+                    lifetimeUsedQuota: usedQuota,
+                  })
+                }}
               />
             }
           />
           <TooltipContent>
             <p>{sensitiveVisible ? usedLabel : maskedUsedLabel}</p>
+            {tag && <p>{t('Click to view usage details')}</p>}
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
@@ -445,12 +458,22 @@ function BalanceCell({ channel }: { channel: Channel }) {
                 size='sm'
                 copyable={false}
                 showDot={false}
-                className='cursor-help'
+                className='cursor-pointer'
+                onClick={(e: React.MouseEvent) => {
+                  e.stopPropagation()
+                  openUsageDrawer({
+                    scope: 'channel',
+                    channelId: channel.id,
+                    channelName: channel.name,
+                    lifetimeUsedQuota: usedQuota,
+                  })
+                }}
               />
             }
           />
           <TooltipContent>
             <p>{sensitiveVisible ? usedLabel : maskedUsedLabel}</p>
+            <p>{t('Click to view usage details')}</p>
           </TooltipContent>
         </Tooltip>
         <Tooltip>

@@ -20,6 +20,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { Row } from '@tanstack/react-table'
 import {
   MoreHorizontal,
+  BarChart3,
   Boxes,
   Pencil,
   PlugZap,
@@ -81,7 +82,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
   const layout = useContext(ChannelRowActionsLayoutContext)
   const channel = row.original
-  const { setOpen, setCurrentRow, upstream } = useChannels()
+  const { setOpen, setCurrentRow, openUsageDrawer, upstream } = useChannels()
   const queryClient = useQueryClient()
   const currentUser = useAuthStore((s) => s.auth.user)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
@@ -121,6 +122,15 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const handleQueryBalance = () => {
     setCurrentRow(channel)
     setOpen('balance-query')
+  }
+
+  const handleViewUsage = () => {
+    openUsageDrawer({
+      scope: 'channel',
+      channelId: channel.id,
+      channelName: channel.name,
+      lifetimeUsedQuota: channel.used_quota,
+    })
   }
 
   const handleFetchModels = () => {
@@ -286,6 +296,14 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             {t('Query Balance')}
             <DropdownMenuShortcut>
               <DollarSign size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+
+          {/* Usage Statistics */}
+          <DropdownMenuItem onClick={handleViewUsage}>
+            {t('Usage Statistics')}
+            <DropdownMenuShortcut>
+              <BarChart3 size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
 

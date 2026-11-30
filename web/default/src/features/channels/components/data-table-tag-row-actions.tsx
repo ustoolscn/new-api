@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import type { Row } from '@tanstack/react-table'
-import { Power, PowerOff, Pencil, Edit } from 'lucide-react'
+import { BarChart3, Power, PowerOff, Pencil, Edit } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
@@ -34,7 +34,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
-import { handleEnableTagChannels, handleDisableTagChannels } from '../lib'
+import {
+  handleEnableTagChannels,
+  handleDisableTagChannels,
+  isTagAggregateRow,
+} from '../lib'
 import type { Channel } from '../types'
 import { useChannels } from './channels-provider'
 
@@ -45,10 +49,22 @@ interface DataTableTagRowActionsProps {
 export function DataTableTagRowActions({ row }: DataTableTagRowActionsProps) {
   const { t } = useTranslation()
   const tag = row.original.tag
-  const { setOpen, setCurrentTag } = useChannels()
+  const { setOpen, setCurrentTag, openUsageDrawer } = useChannels()
   const queryClient = useQueryClient()
 
   if (!tag) return null
+
+  const handleViewUsage = () => {
+    const channelCount = isTagAggregateRow(row.original)
+      ? row.original.children.length
+      : undefined
+    openUsageDrawer({
+      scope: 'tag',
+      tag,
+      channelCount,
+      lifetimeUsedQuota: row.original.used_quota,
+    })
+  }
 
   const handleEnableAll = () => {
     handleEnableTagChannels(tag, queryClient)
@@ -87,6 +103,14 @@ export function DataTableTagRowActions({ row }: DataTableTagRowActionsProps) {
       </Tooltip>
 
       <DataTableRowActionMenu ariaLabel={t('Open menu')}>
+        {/* Usage Statistics */}
+        <DropdownMenuItem onClick={handleViewUsage}>
+          {t('Usage Statistics')}
+          <DropdownMenuShortcut>
+            <BarChart3 size={16} />
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
+
         {/* Batch Edit */}
         <DropdownMenuItem onClick={handleBatchEdit}>
           {t('Batch Edit')}
