@@ -15,6 +15,8 @@ var (
 		"gpt-image-1",
 		"grok-imagine-image",
 		"grok-2-image-",
+		"doubao-seedream-",
+		"seedream-",
 		"prefix:imagen-",
 		"flux-",
 		"flux.1-",

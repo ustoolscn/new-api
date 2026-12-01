@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -127,4 +128,19 @@ func TestTestAllChannelsRejectsExistingActiveTask(t *testing.T) {
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "已有通道测试任务正在运行或等待中")
+}
+
+func TestBuildTestRequestVolcengineSeedream(t *testing.T) {
+	ch := &model.Channel{Type: constant.ChannelTypeVolcEngine}
+
+	autoReq := buildTestRequest("doubao-seedream-5-5-261028", "", ch, false)
+	imgReq, ok := autoReq.(*dto.ImageRequest)
+	require.True(t, ok)
+	require.Equal(t, "doubao-seedream-5-5-261028", imgReq.Model)
+	require.Equal(t, "2K", imgReq.Size)
+
+	explicitReq := buildTestRequest("doubao-seedream-4-5-251128", string(constant.EndpointTypeImageGeneration), ch, false)
+	explicitImgReq, ok := explicitReq.(*dto.ImageRequest)
+	require.True(t, ok)
+	require.Equal(t, "2K", explicitImgReq.Size)
 }
