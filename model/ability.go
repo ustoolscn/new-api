@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 
@@ -132,29 +131,33 @@ func GetChannelExcluding(group string, model string, retry int, requestPath stri
 	abilities = filterAbilitiesByRequestPathAndModel(abilities, requestPath, model)
 	if len(excludeChannelIds) > 0 {
 		availableAbilities := make([]Ability, 0, len(abilities))
-		uniquePriorities := make(map[int]bool)
+		allUniquePriorities := make(map[int]bool)
+		availableUniquePriorities := make(map[int]bool)
 		for _, ability_ := range abilities {
+			priority := 0
+			if ability_.Priority != nil {
+				priority = int(*ability_.Priority)
+			}
+			allUniquePriorities[priority] = true
 			if excludeChannelIds[ability_.ChannelId] {
 				continue
 			}
 			availableAbilities = append(availableAbilities, ability_)
-			uniquePriorities[int(*ability_.Priority)] = true
+			availableUniquePriorities[priority] = true
 		}
 		if len(availableAbilities) == 0 {
 			return nil, nil
 		}
-		priorities := make([]int, 0, len(uniquePriorities))
-		for priority := range uniquePriorities {
-			priorities = append(priorities, priority)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(priorities)))
-		if retry >= len(priorities) {
-			retry = len(priorities) - 1
-		}
-		targetPriority := priorities[retry]
+		allPriorities := sortedDescendingPriorities(allUniquePriorities)
+		availablePriorities := sortedDescendingPriorities(availableUniquePriorities)
+		targetPriority := selectTargetPriority(allPriorities, availablePriorities, retry)
 		abilities = abilities[:0]
 		for _, ability_ := range availableAbilities {
-			if int(*ability_.Priority) == targetPriority {
+			priority := 0
+			if ability_.Priority != nil {
+				priority = int(*ability_.Priority)
+			}
+			if priority == targetPriority {
 				abilities = append(abilities, ability_)
 			}
 		}

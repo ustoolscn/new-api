@@ -156,24 +156,22 @@ func GetRandomSatisfiedChannelExcluding(group string, model string, retry int, r
 		return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", availableChannels[0])
 	}
 
-	uniquePriorities := make(map[int]bool)
-	for _, channelId := range availableChannels {
+	allUniquePriorities := make(map[int]bool)
+	availableUniquePriorities := make(map[int]bool)
+	for _, channelId := range channels {
 		if channel, ok := channelsIDM[channelId]; ok {
-			uniquePriorities[int(channel.GetPriority())] = true
+			priority := int(channel.GetPriority())
+			allUniquePriorities[priority] = true
+			if excludeChannelIds == nil || !excludeChannelIds[channelId] {
+				availableUniquePriorities[priority] = true
+			}
 		} else {
 			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
 		}
 	}
-	var sortedUniquePriorities []int
-	for priority := range uniquePriorities {
-		sortedUniquePriorities = append(sortedUniquePriorities, priority)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(sortedUniquePriorities)))
-
-	if retry >= len(uniquePriorities) {
-		retry = len(uniquePriorities) - 1
-	}
-	targetPriority := int64(sortedUniquePriorities[retry])
+	sortedAllPriorities := sortedDescendingPriorities(allUniquePriorities)
+	sortedAvailablePriorities := sortedDescendingPriorities(availableUniquePriorities)
+	targetPriority := int64(selectTargetPriority(sortedAllPriorities, sortedAvailablePriorities, retry))
 
 	// get the priority for the given retry number
 	var sumWeight = 0
@@ -222,6 +220,43 @@ func GetRandomSatisfiedChannelExcluding(group string, model string, retry int, r
 	}
 	// return null if no channel is not found
 	return nil, errors.New("channel not found")
+}
+
+func sortedDescendingPriorities(uniquePriorities map[int]bool) []int {
+	priorities := make([]int, 0, len(uniquePriorities))
+	for priority := range uniquePriorities {
+		priorities = append(priorities, priority)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(priorities)))
+	return priorities
+}
+
+// selectTargetPriority selects the target priority from availablePriorities (descending)
+// based on the retry index against allPriorities (descending, before channel exclusions).
+// If the desired priority has no remaining available channels, it falls through to the
+// next lower available priority; if all lower priorities are exhausted, it wraps back to
+// the highest remaining available priority.
+func selectTargetPriority(allPriorities []int, availablePriorities []int, retry int) int {
+	if len(availablePriorities) == 0 {
+		return 0
+	}
+	if len(allPriorities) == 0 {
+		return availablePriorities[0]
+	}
+	idx := retry
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(allPriorities) {
+		idx = len(allPriorities) - 1
+	}
+	desiredPriority := allPriorities[idx]
+	for _, priority := range availablePriorities {
+		if priority <= desiredPriority {
+			return priority
+		}
+	}
+	return availablePriorities[0]
 }
 
 // filterChannelsByRequestPathAndModel restricts candidates by request path and
