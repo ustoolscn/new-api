@@ -112,7 +112,6 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/orders", controller.GetUserOrders)
 				selfRoute.GET("/orders/:id/refund", controller.PreviewEpayRefund)
 				selfRoute.POST("/orders/:id/refund", middleware.CriticalRateLimit(), controller.SubmitEpayRefund)
-				selfRoute.POST("/orders/:id/refund/query", middleware.CriticalRateLimit(), controller.CheckEpayRefund)
 				selfRoute.GET("/invoices", controller.GetUserInvoiceRequests)
 				selfRoute.POST("/invoices", middleware.CriticalRateLimit(), controller.CreateInvoiceRequest)
 				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)

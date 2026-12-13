@@ -33,7 +33,7 @@ import {
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 
-import { checkRefund, previewRefund, submitRefund } from '../api'
+import { previewRefund, submitRefund } from '../api'
 import type { RefundQuote, UserOrder } from '../types'
 
 type RefundProps = {
@@ -47,6 +47,7 @@ function yuan(cents: number): string {
 
 export function RefundAction(props: RefundProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const order = props.order
 
@@ -61,7 +62,23 @@ export function RefundAction(props: RefundProps) {
     order.refund_status === 'review' ||
     order.refund_status === 'processing'
   ) {
-    return <PendingRefund order={order} />
+    return (
+      <div className='flex items-center justify-end gap-2 text-xs'>
+        {order.refund_status === 'processing'
+          ? t('Processing...')
+          : t('Awaiting refund verification')}
+        <Button
+          type='button'
+          size='xs'
+          variant='outline'
+          onClick={() =>
+            void queryClient.invalidateQueries({ queryKey: ['orders'] })
+          }
+        >
+          {t('Refresh')}
+        </Button>
+      </div>
+    )
   }
   if (order.refund_exhausted) {
     return (
@@ -85,39 +102,6 @@ export function RefundAction(props: RefundProps) {
       </Button>
       {open && <RefundDialog {...props} onClose={() => setOpen(false)} />}
     </>
-  )
-}
-
-function PendingRefund(props: { order: UserOrder }) {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const check = useMutation({
-    mutationFn: () => checkRefund(props.order.id),
-    retry: false,
-    onSuccess: (response) => {
-      if (response.data?.status === 'failed') {
-        toast.error(t('Refund declined. Your balance has been restored.'))
-      } else if (response.data?.status === 'review') {
-        toast.info(t('Awaiting refund verification'))
-      }
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['orders'] }),
-  })
-  return (
-    <div className='flex items-center justify-end gap-2 text-xs'>
-      {props.order.refund_status === 'processing'
-        ? t('Processing...')
-        : t('Awaiting refund verification')}
-      <Button
-        size='xs'
-        variant='outline'
-        disabled={check.isPending}
-        onClick={() => check.mutate()}
-      >
-        {check.isPending && <Spinner data-icon='inline-start' />}
-        {t('Refresh')}
-      </Button>
-    </div>
   )
 }
 

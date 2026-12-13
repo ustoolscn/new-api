@@ -21,9 +21,9 @@ func TestEpayRefundKeyIsWriteOnly(t *testing.T) {
 	previous := common.OptionMap
 	t.Cleanup(func() { common.OptionMap = previous })
 	common.OptionMap = map[string]string{
-		"payment_setting.epay_refund_private_key":  "test-merchant-secret",
-		"payment_setting.epay_platform_public_key": "test-platform-key",
-		"payment_setting.epay_refund_enabled":      "true",
+		"payment_setting.epay_refund_private_key": "test-merchant-secret",
+		"EpayKey":                             "test-v1-merchant-key",
+		"payment_setting.epay_refund_enabled": "true",
 	}
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -31,7 +31,7 @@ func TestEpayRefundKeyIsWriteOnly(t *testing.T) {
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.NotContains(t, recorder.Body.String(), "test-merchant-secret")
 	assert.NotContains(t, recorder.Body.String(), "epay_refund_private_key")
-	assert.Contains(t, recorder.Body.String(), "test-platform-key")
+	assert.NotContains(t, recorder.Body.String(), "test-v1-merchant-key")
 	assert.Contains(t, recorder.Body.String(), "epay_refund_enabled")
 }
 

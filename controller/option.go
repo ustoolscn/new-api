@@ -55,6 +55,7 @@ func isVisiblePublicKeyOption(key string) bool {
 }
 
 func isHiddenOptionKey(key string) bool {
+	// Keep private keys stored by earlier refund versions write-only after upgrades.
 	return key == "AITranslationSnapshot" || key == "payment_setting.epay_refund_private_key"
 }
 

@@ -66,7 +66,7 @@ func EpayRefundsEnabled() bool {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
 	settings := operation_setting.GetPaymentSetting()
-	return settings.EpayRefundEnabled && settings.EpayRefundPrivateKey != "" && settings.EpayPlatformPublicKey != "" && !common.BatchUpdateEnabled &&
+	return settings.EpayRefundEnabled && operation_setting.EpayKey != "" && !common.BatchUpdateEnabled &&
 		operation_setting.IsPaymentComplianceConfirmed() && strings.HasPrefix(operation_setting.PayAddress, "https://") &&
 		operation_setting.EpayId != ""
 }
@@ -190,30 +190,6 @@ func setOrderRefundAvailability(userID int, orders []UserOrder) error {
 	return nil
 }
 
-func EpayRefundOrder(userID, orderID int, merchant string) (*TopUp, error) {
-	var order TopUp
-	if userID <= 0 || orderID <= 0 || merchant == "" {
-		return nil, ErrTopUpNotFound
-	}
-	err := DB.Where("id = ? AND user_id = ? AND status = ? AND payment_provider = ?", orderID, userID, common.TopUpStatusSuccess, PaymentProviderEpay).
-		Where("amount > 0 AND paid_cents > 0 AND credited_quota > 0").First(&order).Error
-	if err != nil || order.EpayMerchant != merchant || order.EpayTradeNo == "" {
-		return nil, ErrTopUpNotFound
-	}
-	return &order, nil
-}
-
-func UnresolvedEpayRefund(userID, orderID int) (*TopUpRefund, error) {
-	var refund TopUpRefund
-	err := DB.Where("user_id = ? AND top_up_id = ?", userID, orderID).
-		Where("status = ? OR (status = ? AND created_at < ?)", RefundReview, RefundProcessing, common.GetTimestamp()-300).
-		First(&refund).Error
-	if err != nil {
-		return nil, errors.New("退款仍在处理或已完成，请刷新订单")
-	}
-	return &refund, nil
-}
-
 // A nil confirmation previews the same calculation without reserving funds.
 // On confirmation compare BOTH cash and quota: a small debit can change the
 // quota removed without changing the rounded amount shown to the user.
@@ -313,7 +289,7 @@ func PrepareEpayRefund(userID, orderID int, merchant string, confirmation *Refun
 
 // ResolveEpayRefund never contacts the gateway. Only a confirmed rejection
 // releases the hold. A crashed worker's attempt can be reconciled by root.
-func ResolveEpayRefund(id int, status, refundNo string, reviewer int) error {
+func ResolveEpayRefund(id int, status string, reviewer int) error {
 	if id <= 0 || (status != RefundSuccess && status != RefundFailed && status != RefundReview) {
 		return errors.New("无效的退款状态")
 	}
@@ -327,7 +303,7 @@ func ResolveEpayRefund(id int, status, refundNo string, reviewer int) error {
 				!(refund.Status == RefundProcessing && common.GetTimestamp()-refund.CreatedAt > 300)) {
 				return errors.New("退款尚在处理或已完成核对")
 			}
-		} else if refund.Status != RefundProcessing && !(refund.Status == RefundReview && status != RefundReview) {
+		} else if refund.Status != RefundProcessing {
 			return errors.New("该退款已处理")
 		}
 		var order TopUp
@@ -375,7 +351,7 @@ func ResolveEpayRefund(id int, status, refundNo string, reviewer int) error {
 		if err := tx.Model(&order).Updates(updates).Error; err != nil {
 			return err
 		}
-		return tx.Model(&refund).Updates(map[string]any{"status": status, "reviewed_by": reviewer, "refund_no": refundNo}).Error
+		return tx.Model(&refund).Updates(map[string]any{"status": status, "reviewed_by": reviewer}).Error
 	})
 	if err == nil {
 		_ = invalidateUserCache(refund.UserId)

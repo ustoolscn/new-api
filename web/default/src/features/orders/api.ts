@@ -71,13 +71,6 @@ export async function submitRefund(
   return response.data
 }
 
-export async function checkRefund(
-  orderId: number
-): Promise<ApiResponse<{ status: RefundStatus }>> {
-  const response = await api.post(`/api/user/orders/${orderId}/refund/query`)
-  return response.data
-}
-
 export async function createInvoiceRequest(
   input: CreateInvoiceRequestInput
 ): Promise<ApiResponse<InvoiceRequest>> {

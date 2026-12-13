@@ -36,16 +36,6 @@ func SubmitEpayRefund(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"status": status})
 }
 
-func CheckEpayRefund(c *gin.Context) {
-	orderID, _ := strconv.Atoi(c.Param("id"))
-	status, err := service.CheckEpayRefund(c.Request.Context(), c.GetInt("id"), orderID)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	common.ApiSuccess(c, gin.H{"status": status})
-}
-
 func PendingEpayRefunds(c *gin.Context) {
 	page := common.GetPageQuery(c)
 	var rows []model.TopUpRefund
@@ -73,7 +63,7 @@ func ReconcileEpayRefund(c *gin.Context) {
 		common.ApiErrorMsg(c, "请确认网关最终退款结果")
 		return
 	}
-	if err := model.ResolveEpayRefund(id, input.Status, "", c.GetInt("id")); err != nil {
+	if err := model.ResolveEpayRefund(id, input.Status, c.GetInt("id")); err != nil {
 		common.ApiError(c, err)
 		return
 	}
