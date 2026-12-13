@@ -120,6 +120,15 @@ func notifySystemTaskRunner() {
 	}
 }
 
+// EnqueuePelicanJob deduplicates by target instead of the global task type.
+func EnqueuePelicanJob(job model.PelicanJob) error {
+	if err := model.EnqueuePelicanJob(job); err != nil {
+		return err
+	}
+	notifySystemTaskRunner()
+	return nil
+}
+
 func StartSystemTaskRunner() {
 	systemTaskRunnerOnce.Do(func() {
 		if !common.IsMasterNode {
@@ -252,6 +261,9 @@ func runSystemTaskClaimPass(runnerID string) {
 			runWithLeaseHeartbeat(dispatchTask, runnerID, func(ctx context.Context) {
 				dispatchHandler.Run(ctx, dispatchTask, runnerID)
 			})
+			if dispatchTask.Type == model.SystemTaskTypePelican {
+				notifySystemTaskRunner()
+			}
 		})
 	}
 }
@@ -266,6 +278,12 @@ func runSystemTaskScheduler() {
 	scheduledHandlers := make([]ScheduledSystemTaskHandler, 0, len(handlers))
 	taskTypes := make([]string, 0, len(handlers))
 	for _, handler := range handlers {
+		if multi, ok := handler.(interface{ ScheduleDue(int64) error }); ok {
+			if err := multi.ScheduleDue(now); err != nil {
+				logger.LogWarn(context.Background(), fmt.Sprintf("schedule %s: %v", handler.Type(), err))
+			}
+			continue
+		}
 		scheduled, ok := handler.(ScheduledSystemTaskHandler)
 		if !ok || !scheduled.Enabled() {
 			continue

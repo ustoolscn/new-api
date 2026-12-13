@@ -27,7 +27,7 @@ import dayjs from '@/lib/dayjs'
 
 import type { PelicanResult } from './api'
 
-function Illustration({ result }: { result: PelicanResult }) {
+export function Illustration({ result }: { result: PelicanResult }) {
   const { t } = useTranslation()
   const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
   const html = reduced
@@ -49,14 +49,21 @@ function Illustration({ result }: { result: PelicanResult }) {
   )
 }
 
-function Caption({ result }: { result: PelicanResult }) {
+export function Caption({ result }: { result: PelicanResult }) {
   const { t } = useTranslation()
   const time = dayjs.unix(result.tested_at)
+  const effort =
+    result.reasoning_effort === 'default'
+      ? t('Default')
+      : result.reasoning_effort || t('Not recorded')
   return (
-    <div className='flex min-w-0 items-center justify-between gap-2 px-4 py-3.5'>
-      <div className='min-w-0 space-y-1'>
+    <div className='flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-3'>
+      <div className='min-w-0 flex-1 basis-32 space-y-1'>
         <div className='truncate text-sm font-semibold' title={result.model}>
           {result.model}
+        </div>
+        <div className='text-xs font-medium text-teal-700 dark:text-teal-300'>
+          {t('Reasoning level')} · {effort}
         </div>
         <time
           className='text-muted-foreground block text-xs tabular-nums'
@@ -88,10 +95,9 @@ export function GalleryRow({
   const { t } = useTranslation()
   const track = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ start: true, end: true })
-  const [viewer, setViewer] = useState<{
-    list: PelicanResult[]
-    index: number
-  } | null>(null)
+  const [selectedId, setSelectedId] = useState<string>()
+  const index = items.findIndex((item) => item.id === selectedId)
+  const selected = items[index]
   useEffect(() => {
     const el = track.current
     if (!el) return
@@ -113,14 +119,10 @@ export function GalleryRow({
     if (el) el.scrollBy({ left: direction * el.clientWidth, behavior: 'auto' })
   }
   function step(delta: number) {
-    if (viewer) {
-      setViewer({
-        ...viewer,
-        index: (viewer.index + delta + viewer.list.length) % viewer.list.length,
-      })
+    if (selected) {
+      setSelectedId(items[(index + delta + items.length) % items.length].id)
     }
   }
-  const selected = viewer?.list[viewer.index]
   return (
     <section className='min-w-0 space-y-4'>
       <div className='flex items-center justify-between gap-3'>
@@ -162,12 +164,12 @@ export function GalleryRow({
         ref={track}
         className='flex snap-x snap-mandatory [scrollbar-width:none] gap-3 overflow-x-auto overscroll-x-contain px-px pb-3 motion-safe:scroll-smooth'
       >
-        {items.map((result, index) => (
+        {items.map((result) => (
           <button
             key={result.id ?? result.tested_at}
             type='button'
             className='group bg-card w-[80%] min-w-0 shrink-0 snap-start overflow-hidden rounded-2xl border text-left shadow-sm transition hover:border-teal-500/60 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset sm:w-[calc((100%-0.75rem)/2)] md:w-[calc((100%-1.5rem)/3)] lg:w-[calc((100%-2.25rem)/4)]'
-            onClick={() => setViewer({ list: items, index })}
+            onClick={() => setSelectedId(result.id)}
           >
             <div className='relative aspect-[4/3] overflow-hidden border-b'>
               <Illustration result={result} />
@@ -180,9 +182,9 @@ export function GalleryRow({
         ))}
       </div>
       <Dialog
-        open={!!viewer}
+        open={!!selected}
         onOpenChange={(open) => {
-          if (!open) setViewer(null)
+          if (!open) setSelectedId(undefined)
         }}
       >
         <DialogContent
@@ -193,14 +195,14 @@ export function GalleryRow({
           }}
         >
           <DialogTitle className='truncate pr-9'>{name}</DialogTitle>
-          {selected && viewer && (
+          {selected && (
             <>
               <div className='h-[min(65dvh,68vw)] overflow-hidden rounded-xl border'>
                 <Illustration result={selected} />
               </div>
               <div className='flex items-center justify-between gap-1 max-sm:flex-col max-sm:[&>div:first-child]:w-full'>
                 <Caption result={selected} />
-                {viewer.list.length > 1 && (
+                {items.length > 1 && (
                   <div className='flex shrink-0 items-center gap-1.5 text-xs tabular-nums'>
                     <Button
                       size='icon-sm'
@@ -210,7 +212,7 @@ export function GalleryRow({
                     >
                       <ChevronLeft />
                     </Button>
-                    {viewer.index + 1} / {viewer.list.length}
+                    {index + 1} / {items.length}
                     <Button
                       size='icon-sm'
                       variant='outline'

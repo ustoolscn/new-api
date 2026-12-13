@@ -236,6 +236,9 @@ func main() {
 	shutdownTimeout := time.Duration(common.GetEnvOrDefault("SHUTDOWN_TIMEOUT_SECONDS", 120)) * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
+	// Kubernetes may end the grace period before long SSE requests finish.
+	// Flush while draining HTTP, then persist any final samples before exit.
+	go perfmetrics.Flush()
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
 	}
@@ -246,6 +249,7 @@ func main() {
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()
 	}
+	perfmetrics.Flush()
 	common.SysLog("server exited")
 }
 

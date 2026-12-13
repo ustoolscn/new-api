@@ -11,7 +11,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-const PelicanPrompt = "Create a detailed, animated illustration of a pelican riding a bicycle along a scenic coast. Return only a complete HTML document containing one self-contained inline SVG with a 4:3 viewBox. Use SVG shapes, paths and presentation attributes. Animate the wheels and pedalling with nested animateTransform elements using rotate or translate, numeric from/to, dur in seconds and repeatCount='indefinite'. No JavaScript, external resources, CSS, or explanatory text."
+const PelicanPrompt = "Draw a pelican riding a bicycle. Return a single self-contained inline SVG in HTML."
 
 // Read only visible assistant output, never reasoning, tool arguments or upstream errors.
 func PelicanHTML(response []byte) (string, error) {

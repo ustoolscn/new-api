@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -37,15 +36,20 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Model    string `json:"model"`
-			Messages []struct {
+			Model           string `json:"model"`
+			ReasoningEffort string `json:"reasoning_effort"`
+			Messages        []struct {
 				Content string `json:"content"`
 			} `json:"messages"`
 		}
 		assert.NoError(t, common.DecodeJson(r.Body, &request))
 		assert.Equal(t, "gpt-4o", request.Model)
 		if assert.Len(t, request.Messages, 1) {
-			assert.Equal(t, service.PelicanPrompt, request.Messages[0].Content)
+			if request.ReasoningEffort == "high" {
+				assert.Equal(t, "custom test", request.Messages[0].Content)
+			} else {
+				assert.Equal(t, service.PelicanPrompt, request.Messages[0].Content)
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"test","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"<html><svg viewBox='0 0 60 60'><circle cx='30' cy='30' r='20'/></svg></html>"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":50,"total_tokens":60}}`))
@@ -57,7 +61,7 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"gpt-4o"}, targets["drawing"])
 	handler := pelicanTestHandler{}
-	require.False(t, handler.Enabled())
+	require.NoError(t, handler.ScheduleDue(common.GetTimestamp()))
 	for _, tc := range []struct {
 		body  string
 		valid bool
@@ -68,12 +72,14 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodPut, "/api/channel/iq-test", strings.NewReader(tc.body))
+		c.Request = httptest.NewRequest(http.MethodPut, "/api/channel/iq-test", strings.NewReader(`{"schedules":[`+tc.body+`]}`))
 		UpdatePelicanSchedule(c)
 		assert.Equal(t, tc.valid, gjson.Get(w.Body.String(), "success").Bool(), w.Body.String())
 	}
-	require.True(t, handler.Enabled())
-	require.Equal(t, 30*time.Minute, handler.Interval())
+	schedules, err := model.LoadPelicanSchedules()
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	require.Equal(t, 30, schedules[0].Minutes)
 	pending, err := model.GetActiveSystemTask(handler.Type())
 	require.NoError(t, err)
 	require.NotNil(t, pending)
@@ -96,7 +102,7 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "private")
 	assert.NotContains(t, w.Body.String(), "test-only")
 	// A busy group should not crowd out other groups in the gallery.
-	for i := 0; i < 21; i++ {
+	for i := 0; i < 90; i++ {
 		row := model.SystemTask{Type: handler.Type(), TaskID: fmt.Sprintf("sample-%d", i), Status: model.SystemTaskStatusSucceeded, Result: `{"group":"other","html":"<svg/>"}`}
 		require.NoError(t, db.Create(&row).Error)
 	}
@@ -105,4 +111,70 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	require.Len(t, works, 21)
 	assert.Equal(t, "drawing", works[20].Group)
 	assert.NotEqual(t, works[0].ID, works[1].ID)
+
+	require.Equal(t, "default", result[0].Get("reasoning_effort").Str)
+	require.NoError(t, model.ModeratePelicanResult(latest.ID, "hide"))
+	works, err = model.RecentPelicanResults()
+	require.NoError(t, err)
+	require.Len(t, works, 20)
+	require.NoError(t, model.ModeratePelicanResult(latest.ID, "show"))
+	require.NoError(t, model.ModeratePelicanResult(latest.ID, "delete"))
+	require.Error(t, model.ModeratePelicanResult(latest.ID, "show"))
+	require.NoError(t, handler.ScheduleDue(latest.UpdatedAt+60))
+	active, err := model.GetActiveSystemTask(handler.Type())
+	require.NoError(t, err)
+	require.Nil(t, active)
+
+	require.NoError(t, db.Create(&model.Ability{Group: "second", Model: "gpt-4o", Enabled: true, ChannelId: 18}).Error)
+	w = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"schedules":[{"group":"drawing","model":"gpt-4o","minutes":30,"enabled":false,"prompt":"custom test","reasoning_effort":"high"},{"group":"second","model":"gpt-4o","minutes":5,"enabled":true}]}`))
+	UpdatePelicanSchedule(c)
+	require.True(t, gjson.Get(w.Body.String(), "success").Bool(), w.Body.String())
+	for i := 0; i < 2; i++ {
+		w = httptest.NewRecorder()
+		c, _ = gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"group":"drawing","model":"gpt-4o"}`))
+		RunPelicanNow(c)
+		require.True(t, gjson.Get(w.Body.String(), "success").Bool(), w.Body.String())
+	}
+	require.NoError(t, handler.ScheduleDue(common.GetTimestamp()))
+	queue, err := model.FindPendingSystemTasks(handler.Type(), 10)
+	require.NoError(t, err)
+	require.Len(t, queue, 2)
+	task, claimed, err = model.ClaimSystemTask(queue[1].ID, handler.Type(), "worker", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	handler.Run(t.Context(), task, "worker")
+	works, err = model.RecentPelicanResults()
+	require.NoError(t, err)
+	require.Equal(t, "high", works[0].ReasoningEffort)
+	assert.Equal(t, "drawing", works[0].Group)
+	admin, err := model.AdminPelicanResults(0)
+	require.NoError(t, err)
+	require.Len(t, admin, 21)
+	assert.Equal(t, "high", admin[0].ReasoningEffort)
+
+	require.NoError(t, model.ModeratePelicanResult(task.ID, "hide"))
+	admin, err = model.AdminPelicanResults(0)
+	require.NoError(t, err)
+	require.True(t, admin[0].Hidden)
+	works, err = model.RecentPelicanResults()
+	require.NoError(t, err)
+	require.Len(t, works, 20)
+	require.NoError(t, model.ModeratePelicanResult(task.ID, "show"))
+	works, err = model.RecentPelicanResults()
+	require.NoError(t, err)
+	require.Len(t, works, 21)
+	require.Equal(t, "high", works[0].ReasoningEffort)
+	require.Equal(t, admin[0].TestedAt, works[0].TestedAt)
+	require.NoError(t, model.UpdateOption(model.PelicanScheduleKey, `{"group":"drawing","model":"gpt-4o","enabled":true,"minutes":30}`))
+	oldSchedule, err := model.LoadPelicanSchedules()
+	require.NoError(t, err)
+	require.Len(t, oldSchedule, 1)
+	require.Equal(t, "default", oldSchedule[0].ReasoningEffort)
+	require.NoError(t, handler.ScheduleDue(latest.UpdatedAt+1801))
+	queue, err = model.FindPendingSystemTasks(handler.Type(), 10)
+	require.NoError(t, err)
+	require.Len(t, queue, 2)
 }

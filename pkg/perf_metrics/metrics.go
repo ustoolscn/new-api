@@ -12,6 +12,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
+
+	"github.com/bytedance/gopkg/util/gopool"
 )
 
 var hotBuckets sync.Map
@@ -73,10 +75,14 @@ func Record(sample Sample) {
 	}
 	actual, _ := hotBuckets.LoadOrStore(key, &atomicBucket{})
 	actual.(*atomicBucket).add(sample)
-	recordRedis(key, sample)
+	if common.RedisEnabled && common.RDB != nil {
+		gopool.Go(func() { recordRedis(key, sample) })
+	}
 }
 
 func Query(params QueryParams) (QueryResult, error) {
+	flushMu.RLock()
+	defer flushMu.RUnlock()
 	if params.Hours <= 0 {
 		params.Hours = 24
 	}
@@ -123,6 +129,8 @@ func Query(params QueryParams) (QueryResult, error) {
 }
 
 func QuerySummaryAll(hours int, groups []string) (SummaryAllResult, error) {
+	flushMu.RLock()
+	defer flushMu.RUnlock()
 	if hours <= 0 {
 		hours = 24
 	}

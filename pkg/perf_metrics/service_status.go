@@ -60,6 +60,8 @@ type serviceStatusAccumulator struct {
 }
 
 func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*ServiceStatusResult, error) {
+	flushMu.RLock()
+	defer flushMu.RUnlock()
 	granularity = normalizeServiceStatusGranularity(granularity)
 	now := time.Now()
 	displaySettings := common.GetPublicDisplaySettings()

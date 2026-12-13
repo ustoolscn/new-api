@@ -27,6 +27,8 @@ interface ResponseData<T> {
 export interface PelicanResult {
   id: string
   duration_ms?: number
+  hidden?: boolean
+  reasoning_effort?: string
   group: string
   model: string
   html: string
@@ -38,14 +40,22 @@ export interface Schedule {
   model: string
   minutes: number
   enabled: boolean
+  prompt: string
+  reasoning_effort: string
 }
 
-interface Settings {
+interface Task {
   schedule: Schedule
-  targets: Record<string, string[]>
   status?: 'pending' | 'running' | 'succeeded' | 'failed'
   updated_at?: number
   error?: string
+}
+
+export interface Settings {
+  tasks: Task[]
+  targets: Record<string, string[]>
+  default_prompt: string
+  efforts: string[]
 }
 
 export async function getResults() {
@@ -60,11 +70,38 @@ export async function getSchedule() {
   return data.data
 }
 
-export async function saveSchedule(schedule: Schedule) {
-  const { data } = await api.put<ResponseData<Schedule>>(
-    '/api/channel/iq-test',
-    schedule
+export async function saveSchedules(schedules: Schedule[]) {
+  const { data } = await api.put<ResponseData<null>>('/api/channel/iq-test', {
+    schedules,
+  })
+  if (!data.success) throw new Error(data.message)
+}
+
+export async function runNow({ group, model }: Schedule) {
+  const { data } = await api.post<ResponseData<null>>(
+    '/api/channel/iq-test/run',
+    { group, model }
   )
   if (!data.success) throw new Error(data.message)
+}
+
+export async function getAdminResults(before?: string) {
+  const { data } = await api.get<
+    ResponseData<{ items: PelicanResult[]; more: boolean }>
+  >('/api/channel/iq-test/results', { params: { before } })
+  if (!data.success) throw new Error(data.message)
   return data.data
+}
+
+export async function moderate({
+  id,
+  action,
+}: {
+  id: string
+  action: 'hide' | 'show' | 'delete'
+}) {
+  const { data } = await api.post<ResponseData<null>>(
+    `/api/channel/iq-test/results/${id}/${action}`
+  )
+  if (!data.success) throw new Error(data.message)
 }

@@ -116,7 +116,10 @@ function getPresetRange(preset: TimePreset) {
     case 'last_hour':
       return { start: now.subtract(1, 'hour'), end: now }
     case 'this_week':
-      return { start: now.startOf('week'), end: now }
+      return {
+        start: now.subtract((now.day() + 6) % 7, 'day').startOf('day'),
+        end: now,
+      }
     case 'this_month':
       return { start: now.startOf('month'), end: now }
     case 'today':

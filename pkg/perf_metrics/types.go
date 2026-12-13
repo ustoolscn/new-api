@@ -3,7 +3,6 @@ package perfmetrics
 import (
 	"math"
 	"sync"
-	"sync/atomic"
 )
 
 type Store interface {
@@ -81,111 +80,52 @@ type counters struct {
 	generationMs   int64
 }
 
+// Each sample must be drained as a unit, including its latency histogram.
 type atomicBucket struct {
-	requestCount   atomic.Int64
-	successCount   atomic.Int64
-	totalLatencyMs atomic.Int64
-	ttftMu         sync.Mutex
-	ttftSumMs      int64
-	ttftCount      int64
-	ttftHistogram  [ttftHistogramBinCount]int64
-	outputTokens   atomic.Int64
-	generationMs   atomic.Int64
+	mu     sync.Mutex
+	values counters
 }
 
 func (b *atomicBucket) add(sample Sample) {
-	b.requestCount.Add(1)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v := &b.values
+	v.requestCount++
 	if sample.Success {
-		b.successCount.Add(1)
+		v.successCount++
 	}
 	if sample.LatencyMs > 0 {
-		b.totalLatencyMs.Add(sample.LatencyMs)
+		v.totalLatencyMs += sample.LatencyMs
 	}
 	if sample.HasTtft && sample.TtftMs >= 0 {
-		b.ttftMu.Lock()
-		b.ttftSumMs += sample.TtftMs
-		b.ttftCount++
-		addTtftHistogramSample(&b.ttftHistogram, sample.TtftMs)
-		b.ttftMu.Unlock()
+		v.ttftSumMs += sample.TtftMs
+		v.ttftCount++
+		addTtftHistogramSample(&v.ttftHistogram, sample.TtftMs)
 	}
 	if sample.OutputTokens > 0 && sample.GenerationMs > 0 {
-		b.outputTokens.Add(sample.OutputTokens)
-		b.generationMs.Add(sample.GenerationMs)
+		v.outputTokens += sample.OutputTokens
+		v.generationMs += sample.GenerationMs
 	}
 }
 
 func (b *atomicBucket) snapshot() counters {
-	b.ttftMu.Lock()
-	ttftSumMs := b.ttftSumMs
-	ttftCount := b.ttftCount
-	ttftHistogram := b.ttftHistogram
-	b.ttftMu.Unlock()
-	return counters{
-		requestCount:   b.requestCount.Load(),
-		successCount:   b.successCount.Load(),
-		totalLatencyMs: b.totalLatencyMs.Load(),
-		ttftSumMs:      ttftSumMs,
-		ttftCount:      ttftCount,
-		ttftHistogram:  ttftHistogram,
-		outputTokens:   b.outputTokens.Load(),
-		generationMs:   b.generationMs.Load(),
-	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.values
 }
 
 func (b *atomicBucket) drain() counters {
-	b.ttftMu.Lock()
-	ttftSumMs := b.ttftSumMs
-	ttftCount := b.ttftCount
-	ttftHistogram := b.ttftHistogram
-	b.ttftSumMs = 0
-	b.ttftCount = 0
-	b.ttftHistogram = [ttftHistogramBinCount]int64{}
-	b.ttftMu.Unlock()
-	return counters{
-		requestCount:   b.requestCount.Swap(0),
-		successCount:   b.successCount.Swap(0),
-		totalLatencyMs: b.totalLatencyMs.Swap(0),
-		ttftSumMs:      ttftSumMs,
-		ttftCount:      ttftCount,
-		ttftHistogram:  ttftHistogram,
-		outputTokens:   b.outputTokens.Swap(0),
-		generationMs:   b.generationMs.Swap(0),
-	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v := b.values
+	b.values = counters{}
+	return v
 }
 
 func (b *atomicBucket) addCounters(c counters) {
-	if c.requestCount != 0 {
-		b.requestCount.Add(c.requestCount)
-	}
-	if c.successCount != 0 {
-		b.successCount.Add(c.successCount)
-	}
-	if c.totalLatencyMs != 0 {
-		b.totalLatencyMs.Add(c.totalLatencyMs)
-	}
-	if c.ttftCount > 0 {
-		b.ttftMu.Lock()
-		current := counters{
-			ttftSumMs:     b.ttftSumMs,
-			ttftCount:     b.ttftCount,
-			ttftHistogram: b.ttftHistogram,
-		}
-		mergeCounterValues(&current, counters{
-			ttftSumMs:     c.ttftSumMs,
-			ttftCount:     c.ttftCount,
-			ttftHistogram: c.ttftHistogram,
-		})
-		b.ttftSumMs = current.ttftSumMs
-		b.ttftCount = current.ttftCount
-		b.ttftHistogram = current.ttftHistogram
-		b.ttftMu.Unlock()
-	}
-	if c.outputTokens != 0 {
-		b.outputTokens.Add(c.outputTokens)
-	}
-	if c.generationMs != 0 {
-		b.generationMs.Add(c.generationMs)
-	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	mergeCounterValues(&b.values, c)
 }
 
 func mergeCounterValues(current *counters, value counters) {
