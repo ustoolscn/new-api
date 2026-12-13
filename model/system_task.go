@@ -155,8 +155,8 @@ func FindPendingSystemTasks(taskType string, limit int) ([]*SystemTask, error) {
 	return tasks, err
 }
 
-func FindEarliestPendingSystemTasks(taskTypes []string) (map[string]*SystemTask, error) {
-	tasksByType := map[string]*SystemTask{}
+func FindEarliestPendingSystemTasks(taskTypes []string) (map[string][]*SystemTask, error) {
+	tasksByType := map[string][]*SystemTask{}
 	if len(taskTypes) == 0 {
 		return tasksByType, nil
 	}
@@ -164,13 +164,13 @@ func FindEarliestPendingSystemTasks(taskTypes []string) (map[string]*SystemTask,
 	subQuery := DB.Model(&SystemTask{}).
 		Select("MIN(id)").
 		Where("type IN ? AND status = ?", taskTypes, SystemTaskStatusPending).
-		Group("type")
+		Group("type, CASE WHEN type = '" + SystemTaskTypePelican + "' THEN active_key END")
 	var tasks []*SystemTask
 	if err := DB.Where("id IN (?)", subQuery).Find(&tasks).Error; err != nil {
 		return nil, err
 	}
 	for _, task := range tasks {
-		tasksByType[task.Type] = task
+		tasksByType[task.Type] = append(tasksByType[task.Type], task)
 	}
 	return tasksByType, nil
 }
@@ -232,7 +232,12 @@ func ClaimSystemTask(id int64, taskType string, runnerID string, lockUntil int64
 		return nil, false, err
 	}
 
-	acquired, expiredTaskID, err := acquireSystemTaskLock(taskType, task.TaskID, runnerID, now, lockUntil)
+	// IQ tests share one lease per group/model across manual and scheduled runs.
+	lockKey := taskType
+	if taskType == SystemTaskTypePelican && task.ActiveKey != nil {
+		lockKey = *task.ActiveKey
+	}
+	acquired, expiredTaskID, err := acquireSystemTaskLock(lockKey, task.TaskID, runnerID, now, lockUntil)
 	if err != nil || !acquired {
 		return nil, acquired, err
 	}

@@ -232,3 +232,43 @@ func TestEnqueueSystemTaskReportsCreatedAndExistingActive(t *testing.T) {
 	require.NotNil(t, second)
 	assert.NotEqual(t, first.TaskID, second.TaskID)
 }
+
+func TestPelicanClaimPassRunsTargetsConcurrently(t *testing.T) {
+	truncate(t)
+	started := make(chan *model.SystemTask, 3)
+	ctx, release := context.WithCancel(context.Background())
+	defer release()
+	finished := make(chan error, 3)
+	handler := &stubScheduledHandler{
+		taskType: model.SystemTaskTypePelican,
+		onRun: func(_ context.Context, task *model.SystemTask, runnerID string) {
+			started <- task
+			<-ctx.Done()
+			finished <- model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, "")
+		},
+	}
+	withSystemTaskRegistry(t, handler)
+	targets := []model.PelicanTarget{{Group: "a", Model: "m"}, {Group: "b", Model: "m"}, {Group: "a", Model: "n"}}
+	for i, target := range targets {
+		require.NoError(t, model.EnqueuePelicanJob(model.PelicanJob{PelicanTarget: target, Manual: i == 1}))
+	}
+	runSystemTaskClaimPass("runner-a")
+	var got []model.PelicanTarget
+	for range targets {
+		select {
+		case task := <-started:
+			var job model.PelicanJob
+			require.NoError(t, task.DecodePayload(&job))
+			got = append(got, job.PelicanTarget)
+			require.NoError(t, model.EnqueuePelicanJob(model.PelicanJob{PelicanTarget: job.PelicanTarget, Manual: !job.Manual}))
+		case <-time.After(2 * time.Second):
+			t.Fatal("independent IQ targets did not start together")
+		}
+	}
+	require.ElementsMatch(t, targets, got)
+	require.Equal(t, int64(len(targets)), countSystemTasks(t, handler.taskType))
+	release()
+	for range targets {
+		require.NoError(t, <-finished)
+	}
+}

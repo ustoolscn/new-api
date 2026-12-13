@@ -97,6 +97,35 @@ export function ScheduleDialog({
   )
 }
 
+function RunTestButton({
+  schedule,
+  busy,
+}: {
+  schedule: Schedule
+  busy: boolean
+}) {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  const run = useMutation({
+    mutationFn: runNow,
+    onSuccess: async () => {
+      toast.success(t('Submitted'))
+      await client.invalidateQueries({ queryKey: ['channel', 'iq-test'] })
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  return (
+    <Button
+      className='h-10 flex-1 sm:flex-none'
+      disabled={busy || run.isPending}
+      onClick={() => run.mutate(schedule)}
+    >
+      <Play />
+      {t('Run now')}
+    </Button>
+  )
+}
+
 function TaskManager() {
   const { t } = useTranslation()
   const [editing, setEditing] = useState<{ index: number; draft: Schedule }>()
@@ -113,14 +142,6 @@ function TaskManager() {
       setEditing(undefined)
       setRemove(undefined)
       toast.success(t('Saved successfully'))
-    },
-    onError: (e) => toast.error(e.message),
-  })
-  const run = useMutation({
-    mutationFn: runNow,
-    onSuccess: async () => {
-      toast.success(t('Queued'))
-      await settings.refetch()
     },
     onError: (e) => toast.error(e.message),
   })
@@ -155,7 +176,7 @@ function TaskManager() {
     )
   }
   const labels = {
-    pending: t('Queued'),
+    pending: t('Submitted'),
     running: t('Running'),
     failed: t('Failed'),
     succeeded: t('Success'),
@@ -214,16 +235,10 @@ function TaskManager() {
           </p>
           {error && <p className='text-destructive text-xs'>{error}</p>}
           <div className='flex flex-wrap gap-2'>
-            <Button
-              className='h-10 flex-1 sm:flex-none'
-              disabled={
-                run.isPending || status === 'pending' || status === 'running'
-              }
-              onClick={() => run.mutate(s)}
-            >
-              <Play />
-              {t('Run now')}
-            </Button>
+            <RunTestButton
+              schedule={s}
+              busy={status === 'pending' || status === 'running'}
+            />
             <Button
               className='h-10'
               variant='outline'

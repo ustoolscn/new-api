@@ -228,7 +228,7 @@ func EnqueueSystemTask(taskType string, payload any) (*model.SystemTask, bool, e
 	return task, true, nil
 }
 
-// runSystemTaskClaimPass tries to claim one pending task per registered type
+// runSystemTaskClaimPass claims one pending task per independent lease
 // and dispatches each claimed task in its own goroutine so a long-running
 // handler (e.g. channel test) never blocks another type (e.g. log cleanup).
 func runSystemTaskClaimPass(runnerID string) {
@@ -243,28 +243,21 @@ func runSystemTaskClaimPass(runnerID string) {
 		return
 	}
 	for _, handler := range handlers {
-		task := pendingTasks[handler.Type()]
-		if task == nil {
-			continue
-		}
-		claimedTask, claimed, err := model.ClaimSystemTask(task.ID, handler.Type(), runnerID, systemTaskLockUntil())
-		if err != nil {
-			logger.LogWarn(context.Background(), fmt.Sprintf("system task claim failed: %v", err))
-			continue
-		}
-		if !claimed {
-			continue
-		}
-		dispatchHandler := handler
-		dispatchTask := claimedTask
-		gopool.Go(func() {
-			runWithLeaseHeartbeat(dispatchTask, runnerID, func(ctx context.Context) {
-				dispatchHandler.Run(ctx, dispatchTask, runnerID)
-			})
-			if dispatchTask.Type == model.SystemTaskTypePelican {
-				notifySystemTaskRunner()
+		for _, task := range pendingTasks[handler.Type()] {
+			claimedTask, claimed, err := model.ClaimSystemTask(task.ID, handler.Type(), runnerID, systemTaskLockUntil())
+			if err != nil {
+				logger.LogWarn(context.Background(), fmt.Sprintf("system task claim failed: %v", err))
+				continue
 			}
-		})
+			if !claimed {
+				continue
+			}
+			gopool.Go(func() {
+				runWithLeaseHeartbeat(claimedTask, runnerID, func(ctx context.Context) {
+					handler.Run(ctx, claimedTask, runnerID)
+				})
+			})
+		}
 	}
 }
 

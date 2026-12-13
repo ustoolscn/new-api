@@ -199,8 +199,8 @@ func TestFindEarliestPendingSystemTasks(t *testing.T) {
 	tasks, err := FindEarliestPendingSystemTasks([]string{"type_a", "type_b", "type_c", "missing"})
 	require.NoError(t, err)
 	require.Len(t, tasks, 2)
-	assert.Equal(t, firstA.TaskID, tasks["type_a"].TaskID)
-	assert.Equal(t, firstB.TaskID, tasks["type_b"].TaskID)
+	assert.Equal(t, firstA.TaskID, tasks["type_a"][0].TaskID)
+	assert.Equal(t, firstB.TaskID, tasks["type_b"][0].TaskID)
 	assert.Nil(t, tasks["type_c"])
 	assert.Nil(t, tasks["missing"])
 }
