@@ -22,6 +22,7 @@ const (
 
 var batchUpdateStores []map[int]int
 var batchUpdateLocks []sync.Mutex
+var batchFlushLock sync.Mutex
 
 func init() {
 	for i := 0; i < BatchUpdateTypeCount; i++ {
@@ -34,7 +35,7 @@ func InitBatchUpdater() {
 	gopool.Go(func() {
 		for {
 			time.Sleep(time.Duration(common.BatchUpdateInterval) * time.Second)
-			batchUpdate()
+			FlushBatchUpdates()
 		}
 	})
 }
@@ -49,9 +50,14 @@ func addNewRecord(type_ int, id int, value int) {
 	}
 }
 
-func batchUpdate() {
+// FlushBatchUpdates also runs during graceful shutdown. Two flushes must
+// never commit in reverse order and release a guard before an earlier debit.
+func FlushBatchUpdates() bool {
+	batchFlushLock.Lock()
+	defer batchFlushLock.Unlock()
+	idle := detachIdleWallets()
 	// check if there's any data to update
-	hasData := false
+	hasData := len(idle) != 0
 	for i := 0; i < BatchUpdateTypeCount; i++ {
 		batchUpdateLocks[i].Lock()
 		if len(batchUpdateStores[i]) > 0 {
@@ -63,7 +69,7 @@ func batchUpdate() {
 	}
 
 	if !hasData {
-		return
+		return true
 	}
 
 	common.SysLog("batch update started")
@@ -97,6 +103,9 @@ func batchUpdate() {
 	requestCountStore := stores[BatchUpdateTypeRequestCount]
 
 	userIDs := make(map[int]struct{}, len(userQuotaStore)+len(usedQuotaStore)+len(requestCountStore))
+	for id := range idle {
+		userIDs[id] = struct{}{}
+	}
 	for key := range userQuotaStore {
 		userIDs[key] = struct{}{}
 	}
@@ -106,10 +115,14 @@ func batchUpdate() {
 	for key := range requestCountStore {
 		userIDs[key] = struct{}{}
 	}
+	ok := true
 	for key := range userIDs {
-		updateUserQuotaUsedQuotaAndRequestCount(key, userQuotaStore[key], usedQuotaStore[key], requestCountStore[key])
+		if !updateUserQuotaUsedQuotaAndRequestCount(key, userQuotaStore[key], usedQuotaStore[key], requestCountStore[key], idle[key]) {
+			ok = false
+		}
 	}
 	common.SysLog("batch update finished")
+	return ok
 }
 
 func RecordExist(err error) (bool, error) {

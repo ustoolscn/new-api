@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -42,6 +44,7 @@ type TopUpRefund struct {
 }
 
 type RefundQuote struct {
+	TradeNo          string  `json:"trade_no"`
 	PaidCents        int64   `json:"paid_cents"`
 	UsedCents        int64   `json:"used_cents"`
 	GrossRefundCents int64   `json:"gross_refund_cents"`
@@ -66,14 +69,85 @@ func EpayRefundsEnabled() bool {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
 	settings := operation_setting.GetPaymentSetting()
-	return settings.EpayRefundEnabled && operation_setting.EpayKey != "" && !common.BatchUpdateEnabled &&
+	return settings.EpayRefundEnabled && operation_setting.EpayKey != "" &&
 		operation_setting.IsPaymentComplianceConfirmed() && strings.HasPrefix(operation_setting.PayAddress, "https://") &&
 		operation_setting.EpayId != ""
 }
 
-// Serialize entry to a billable request with refund reservation on the user
-// row. Trusted requests may have zero precharge and settle only after streaming.
+// Option propagation is asynchronous. A node must drain requests started
+// before activation and their last batch before advertising readiness.
+var walletGuards struct {
+	armed       atomic.Bool
+	unprotected atomic.Int64
+	ready       atomic.Bool
+}
+
+// Called by the instance reporter. After publishing "not ready" the
+// reporter can disarm, never before the update has reached the shared DB.
+func ArmWalletGuards() bool {
+	walletGuards.armed.Store(true)
+	if walletGuards.ready.Load() {
+		return true
+	}
+	if walletGuards.unprotected.Load() != 0 {
+		return false
+	}
+	if common.BatchUpdateEnabled && !FlushBatchUpdates() {
+		return false
+	}
+	walletGuards.ready.Store(true)
+	return true
+}
+
+func DisarmWalletGuards() {
+	walletGuards.ready.Store(false)
+	walletGuards.armed.Store(false)
+}
+
+func TrackWalletRequest(userID int) (func(), error) {
+	if !walletGuards.armed.Load() {
+		walletGuards.unprotected.Add(1)
+		if !walletGuards.armed.Load() {
+			return func() { walletGuards.unprotected.Add(-1) }, nil
+		}
+		walletGuards.unprotected.Add(-1)
+	}
+	if err := BeginWalletRequest(userID); err != nil {
+		return nil, err
+	}
+	return func() { EndWalletRequest(userID) }, nil
+}
+
+// In batch mode each node holds one durable guard per busy wallet, shared by
+// concurrent requests. A completed request can still have uncommitted charges.
+// Only the batch writing the last charges can release that node's guard.
+var walletBatches [256]struct {
+	sync.Mutex
+	active map[int]int
+}
+
 func BeginWalletRequest(userID int) error {
+	if common.BatchUpdateEnabled {
+		shard := &walletBatches[uint(userID)%uint(len(walletBatches))]
+		shard.Lock()
+		defer shard.Unlock()
+		if _, exists := shard.active[userID]; exists {
+			shard.active[userID]++
+			return nil
+		}
+		if err := acquireWalletGuard(userID); err != nil {
+			return err
+		}
+		if shard.active == nil {
+			shard.active = make(map[int]int)
+		}
+		shard.active[userID] = 1
+		return nil
+	}
+	return acquireWalletGuard(userID)
+}
+
+func acquireWalletGuard(userID int) error {
 	result := DB.Model(&User{}).Where("id = ?", userID).UpdateColumn("wallet_in_flight", gorm.Expr("wallet_in_flight + 1"))
 	if result.Error != nil {
 		return result.Error
@@ -85,10 +159,49 @@ func BeginWalletRequest(userID int) error {
 }
 
 func EndWalletRequest(userID int) {
+	if common.BatchUpdateEnabled {
+		shard := &walletBatches[uint(userID)%uint(len(walletBatches))]
+		shard.Lock()
+		defer shard.Unlock()
+		if shard.active[userID] > 0 {
+			shard.active[userID]--
+		}
+		return
+	}
 	if err := DB.Model(&User{}).Where("id = ? AND wallet_in_flight > 0", userID).
 		UpdateColumn("wallet_in_flight", gorm.Expr("wallet_in_flight - 1")).Error; err != nil {
 		common.SysError(fmt.Sprintf("释放钱包请求失败 user=%d: %v", userID, err))
 	}
+}
+
+// Detach BEFORE snapshotting the quota deltas. Subsequent requests must
+// acquire a separate database guard even while this batch is in flight.
+func detachIdleWallets() map[int]bool {
+	idle := make(map[int]bool)
+	for i := range walletBatches {
+		shard := &walletBatches[i]
+		shard.Lock()
+		for id, count := range shard.active {
+			if count == 0 {
+				idle[id] = true
+				delete(shard.active, id)
+			}
+		}
+		shard.Unlock()
+	}
+	return idle
+}
+
+// Background billing adjustments can run outside the HTTP request lifetime.
+// Join the same durable guard before exposing the delta to the batch writer.
+func queueWalletDelta(id, delta int) error {
+	end, err := TrackWalletRequest(id)
+	if err != nil {
+		return err
+	}
+	defer end()
+	addNewRecord(BatchUpdateTypeUserQuota, id, delta)
+	return nil
 }
 
 // FIFO: later deposits (including gifts) cannot replenish an earlier order.
@@ -138,75 +251,48 @@ func (order *TopUp) refundQuote(user *User, laterReturns int64) (*RefundQuote, e
 	}
 	usedUSD := used.Div(credited)
 	return &RefundQuote{
-		PaidCents: paid, UsedCents: usedCents, GrossRefundCents: gross,
+		TradeNo: order.TradeNo, PaidCents: paid, UsedCents: usedCents, GrossRefundCents: gross,
 		FeeCents: fee, RefundCents: gross - fee,
 		RefundQuota: refundQuota, UnitPrice: order.EpayUnitPrice,
 		UsedUSD: usedUSD.String(), RemainingUSD: total.Sub(usedUSD).String(),
 	}, nil
 }
 
-// Use one read for the visible page, including any later refunds outside it.
-// This is a display hint only. Submission rechecks the quote under row locks.
-func setOrderRefundAvailability(userID int, orders []UserOrder) error {
-	rows := make(map[int]*UserOrder)
-	ids := make([]int, 0, len(orders))
-	for i := range orders {
-		order := &orders[i]
-		if order.OrderType == UserOrderTypeRecharge && order.PaymentProvider == PaymentProviderEpay && order.InvoiceEligible {
-			rows[order.Id] = order
-			ids = append(ids, order.Id)
-		}
-	}
-	if len(ids) == 0 {
-		return nil
+// MarkAdminRefundOptions exposes the action only on the admin billing list.
+// The authoritative remaining balance is checked under lock in the preview.
+func MarkAdminRefundOptions(orders []AdminTopUp) {
+	if !EpayRefundsEnabled() {
+		return
 	}
 	common.OptionMapRWMutex.RLock()
 	merchant := EpayMerchantID(operation_setting.PayAddress, operation_setting.EpayId)
 	common.OptionMapRWMutex.RUnlock()
-	var snapshots []struct {
-		TopUp
-		Quota         int
-		WalletCredits int64
-		LaterReturns  int64
+	for i := range orders {
+		order := &orders[i]
+		order.RefundAvailable = order.PaymentProvider == PaymentProviderEpay && order.Status == common.TopUpStatusSuccess &&
+			order.Amount > 0 && order.PaidCents > 0 && order.CreditedQuota > 0 && order.EpayUnitPrice > 0 &&
+			order.EpayTradeNo != "" && order.EpayMerchant == merchant && order.InvoiceRequestId == 0 && !refundBlocksInvoice(order.RefundStatus)
 	}
-	err := DB.Table("top_ups").
-		Select(`top_ups.id, top_ups.amount, top_ups.credited_quota, top_ups.credit_end, top_ups.paid_cents,
-			top_ups.epay_unit_price, users.quota, users.wallet_credits,
-			(SELECT COALESCE(SUM(later.refund_quota), 0) FROM top_ups AS later
-			 WHERE later.user_id = top_ups.user_id AND later.credit_end > top_ups.credit_end) AS later_returns`).
-		Joins("JOIN users ON users.id = top_ups.user_id").
-		Where("top_ups.user_id = ? AND top_ups.id IN ? AND top_ups.epay_merchant = ?", userID, ids, merchant).
-		Where("top_ups.epay_trade_no <> '' AND top_ups.credited_quota > 0 AND top_ups.epay_unit_price > 0").
-		Scan(&snapshots).Error
-	if err != nil {
-		return err
-	}
-	for _, snapshot := range snapshots {
-		user := User{Quota: snapshot.Quota, WalletCredits: snapshot.WalletCredits}
-		_, err := snapshot.refundQuote(&user, snapshot.LaterReturns)
-		rows[snapshot.Id].RefundAvailable = err == nil
-		rows[snapshot.Id].RefundExhausted = err != nil
-	}
-	return nil
 }
 
 // A nil confirmation previews the same calculation without reserving funds.
 // On confirmation compare BOTH cash and quota: a small debit can change the
 // quota removed without changing the rounded amount shown to the user.
-func PrepareEpayRefund(userID, orderID int, merchant string, confirmation *RefundQuote) (*RefundQuote, *TopUpRefund, error) {
-	if userID <= 0 || orderID <= 0 || merchant == "" {
+func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *RefundQuote) (*RefundQuote, *TopUpRefund, error) {
+	if operatorID <= 0 || orderID <= 0 || merchant == "" {
 		return nil, nil, ErrTopUpNotFound
 	}
 	var quote *RefundQuote
 	var attempt *TopUpRefund
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var order TopUp
-		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", orderID, userID).First(&order).Error; err != nil {
+		if err := lockForUpdate(tx).First(&order, orderID).Error; err != nil {
 			return ErrTopUpNotFound
 		}
-		if order.Status != common.TopUpStatusSuccess || order.PaymentProvider != PaymentProviderEpay ||
+		userID := order.UserId
+		if userID <= 0 || order.Status != common.TopUpStatusSuccess || order.PaymentProvider != PaymentProviderEpay ||
 			order.Amount <= 0 || order.EpayMerchant != merchant || order.TradeNo == "" || order.EpayTradeNo == "" {
-			return errors.New("该订单不支持易支付自助退款")
+			return errors.New("该订单不支持易支付退款")
 		}
 		if order.InvoiceRequestId != 0 || refundBlocksInvoice(order.RefundStatus) {
 			return errors.New("订单已申请开票或退款，请刷新订单")
@@ -215,7 +301,7 @@ func PrepareEpayRefund(userID, orderID int, merchant string, confirmation *Refun
 		if err := lockForUpdate(tx).Select("id", "quota", "wallet_credits", "wallet_in_flight").First(&user, userID).Error; err != nil {
 			return err
 		}
-		if user.WalletInFlight != 0 || common.BatchUpdateEnabled {
+		if user.WalletInFlight != 0 {
 			return errors.New("钱包仍有请求待结算，请稍后重试")
 		}
 		var tasks int64
@@ -247,7 +333,7 @@ func PrepareEpayRefund(userID, orderID int, merchant string, confirmation *Refun
 		if confirmation == nil {
 			return nil
 		}
-		if confirmation.RefundCents != quote.RefundCents || confirmation.RefundQuota != quote.RefundQuota {
+		if confirmation.TradeNo != order.TradeNo || confirmation.RefundCents != quote.RefundCents || confirmation.RefundQuota != quote.RefundQuota {
 			return errors.New("余额已变动，请重新确认退款金额")
 		}
 		if commission.Id != 0 {
@@ -255,7 +341,7 @@ func PrepareEpayRefund(userID, orderID int, merchant string, confirmation *Refun
 				return err
 			}
 		}
-		attempt = &TopUpRefund{TopUpId: orderID, UserId: userID, TradeNo: order.TradeNo, OutRefundNo: common.GetUUID(),
+		attempt = &TopUpRefund{TopUpId: orderID, UserId: userID, ReviewedBy: operatorID, TradeNo: order.TradeNo, OutRefundNo: common.GetUUID(),
 			FeeCents: quote.FeeCents, RefundCents: quote.RefundCents, RefundQuota: quote.RefundQuota, Status: RefundProcessing}
 		if err := tx.Create(attempt).Error; err != nil {
 			return err
@@ -276,13 +362,15 @@ func PrepareEpayRefund(userID, orderID int, merchant string, confirmation *Refun
 		if result.RowsAffected != 1 {
 			return errors.New("钱包余额已变动")
 		}
-		return nil
+		// Invalidate before releasing the user row lock. An incoming request
+		// must acquire that same lock before its wallet precheck.
+		return invalidateUserCache(userID)
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	if attempt != nil {
-		_ = invalidateUserCache(userID)
+		_ = invalidateUserCache(attempt.UserId)
 	}
 	return quote, attempt, nil
 }
@@ -351,11 +439,13 @@ func ResolveEpayRefund(id int, status string, reviewer int) error {
 		if err := tx.Model(&order).Updates(updates).Error; err != nil {
 			return err
 		}
-		return tx.Model(&refund).Updates(map[string]any{"status": status, "reviewed_by": reviewer}).Error
+		// Preserve the administrator who initiated the payment. A separate
+		// reconciliation operator is recorded in the audit log.
+		return tx.Model(&refund).Update("status", status).Error
 	})
 	if err == nil {
 		_ = invalidateUserCache(refund.UserId)
-		RecordLog(refund.UserId, LogTypeTopup, fmt.Sprintf("易支付退款 订单 %s，退款记录 %d，退款金额 %d 分，手续费 %d 分，额度 %d，状态 %s，核对人 %d", refund.TradeNo, id, refund.RefundCents, refund.FeeCents, refund.RefundQuota, status, reviewer))
+		RecordLog(refund.UserId, LogTypeTopup, fmt.Sprintf("易支付退款 订单 %s，退款记录 %d，发起人 %d，退款金额 %d 分，手续费 %d 分，额度 %d，状态 %s，核对人 %d", refund.TradeNo, id, refund.ReviewedBy, refund.RefundCents, refund.FeeCents, refund.RefundQuota, status, reviewer))
 	}
 	return err
 }

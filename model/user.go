@@ -214,24 +214,26 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 	if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
 		defaultConfig["admin"] = map[string]interface{}{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"invoice":    true,
-			"setting":    false, // 管理员不能访问系统设置
+			"enabled":         true,
+			"channel":         true,
+			"models":          true,
+			"redemption":      true,
+			"user":            true,
+			"orderManagement": true,
+			"invoice":         true,
+			"setting":         false, // 管理员不能访问系统设置
 		}
 	} else if userRole == common.RoleRootUser {
 		// 超级管理员可以访问所有功能
 		defaultConfig["admin"] = map[string]interface{}{
-			"enabled":    true,
-			"channel":    true,
-			"models":     true,
-			"redemption": true,
-			"user":       true,
-			"invoice":    true,
-			"setting":    true,
+			"enabled":         true,
+			"channel":         true,
+			"models":          true,
+			"redemption":      true,
+			"user":            true,
+			"orderManagement": true,
+			"invoice":         true,
+			"setting":         true,
 		}
 	}
 	// 普通用户不包含admin区域
@@ -1280,7 +1282,7 @@ func ValidateAccessToken(token string) (*User, error) {
 
 // GetUserQuota gets quota from Redis first, falls back to DB if needed
 func GetUserQuota(id int, fromDB bool) (quota int, err error) {
-	if EpayRefundsEnabled() {
+	if !common.BatchUpdateEnabled && EpayRefundsEnabled() {
 		// A refund can commit between authentication and the wallet precheck.
 		err = DB.Model(&User{}).Where("id = ?", id).Select("quota").Find(&quota).Error
 		return quota, err
@@ -1432,14 +1434,19 @@ func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
+	batch := !db && common.BatchUpdateEnabled
+	if batch {
+		if err := queueWalletDelta(id, quota); err != nil {
+			return err
+		}
+	}
 	gopool.Go(func() {
 		err := cacheIncrUserQuota(id, int64(quota))
 		if err != nil {
 			common.SysLog("failed to increase user quota: " + err.Error())
 		}
 	})
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, quota)
+	if batch {
 		return nil
 	}
 	return increaseUserQuota(id, quota)
@@ -1457,14 +1464,19 @@ func DecreaseUserQuota(id int, quota int, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
+	batch := !db && common.BatchUpdateEnabled
+	if batch {
+		if err := queueWalletDelta(id, -quota); err != nil {
+			return err
+		}
+	}
 	gopool.Go(func() {
 		err := cacheDecrUserQuota(id, int64(quota))
 		if err != nil {
 			common.SysLog("failed to decrease user quota: " + err.Error())
 		}
 	})
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, -quota)
+	if batch {
 		return nil
 	}
 	return decreaseUserQuota(id, quota)
@@ -1532,21 +1544,35 @@ func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
 	//}
 }
 
-func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int) {
-	if quota == 0 && usedQuota == 0 && requestCount == 0 {
-		return
+func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int, release bool) bool {
+	if quota == 0 && usedQuota == 0 && requestCount == 0 && !release {
+		return true
 	}
 
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]interface{}{
-			"quota":         gorm.Expr("quota + ?", quota),
-			"used_quota":    gorm.Expr("used_quota + ?", usedQuota),
-			"request_count": gorm.Expr("request_count + ?", requestCount),
-		},
-	).Error
-	if err != nil {
-		common.SysLog("failed to batch update user quota, used quota and request count: " + err.Error())
+	updates := map[string]any{
+		"quota":         gorm.Expr("quota + ?", quota),
+		"used_quota":    gorm.Expr("used_quota + ?", usedQuota),
+		"request_count": gorm.Expr("request_count + ?", requestCount),
 	}
+	tx := DB.Model(&User{}).Where("id = ?", id)
+	if release {
+		tx = tx.Where("wallet_in_flight > 0")
+		updates["wallet_in_flight"] = gorm.Expr("wallet_in_flight - 1")
+	}
+	result := tx.Updates(updates)
+	if result.Error != nil || (release && result.RowsAffected != 1) {
+		// Never release a guard after a failed earlier write. Leave it on
+		// the account for reconciliation, even if the next flush succeeds.
+		if !release && quota != 0 {
+			shard := &walletBatches[uint(id)%uint(len(walletBatches))]
+			shard.Lock()
+			delete(shard.active, id)
+			shard.Unlock()
+		}
+		common.SysError(fmt.Sprintf("钱包批次入账异常，需核账 user=%d delta=%d release=%t error=%v", id, quota, release, result.Error))
+		return false
+	}
+	return true
 }
 
 func updateUserUsedQuota(id int, quota int) {

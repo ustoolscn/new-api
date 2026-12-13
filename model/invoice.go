@@ -70,8 +70,6 @@ type UserOrder struct {
 	InvoiceEligible  bool    `json:"invoice_eligible"`
 	RefundStatus     string  `json:"refund_status"`
 	RefundCents      int64   `json:"refund_cents"`
-	RefundAvailable  bool    `json:"refund_available"`
-	RefundExhausted  bool    `json:"refund_exhausted"`
 }
 
 type InvoiceOrder struct {
@@ -254,10 +252,9 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 		_, amountErr := invoiceMoneyToCents(orders[index].Money)
 		orders[index].InvoiceEligible = orders[index].InvoiceSourceId > 0 &&
 			amountErr == nil && orders[index].InvoiceRequestId <= 0 && !refundBlocksInvoice(orders[index].RefundStatus)
-	}
-	if EpayRefundsEnabled() {
-		if err := setOrderRefundAvailability(userId, orders); err != nil {
-			return nil, err
+		if orders[index].RefundStatus != RefundSuccess {
+			orders[index].RefundStatus = ""
+			orders[index].RefundCents = 0
 		}
 	}
 

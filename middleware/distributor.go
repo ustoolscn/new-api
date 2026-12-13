@@ -162,12 +162,13 @@ func Distribute() func(c *gin.Context) {
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
 		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
-		if userID := c.GetInt("id"); userID > 0 && model.EpayRefundsEnabled() {
-			if err := model.BeginWalletRequest(userID); err != nil {
+		if userID := c.GetInt("id"); userID > 0 {
+			end, err := model.TrackWalletRequest(userID)
+			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "wallet_unavailable")
 				return
 			}
-			defer model.EndWalletRequest(userID)
+			defer end()
 		}
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {

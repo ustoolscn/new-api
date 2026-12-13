@@ -84,3 +84,73 @@ func TestEpayPaymentNotificationBindsRefundToOriginalTrade(t *testing.T) {
 	assert.Equal(t, common.QuotaFromFloat(100*common.QuotaPerUnit), user.Quota)
 	assert.Equal(t, int64(user.Quota), user.WalletCredits)
 }
+
+func TestEpayRefundRequiresAdminForPreviewAndSubmit(t *testing.T) {
+	for _, handler := range []gin.HandlerFunc{AdminPreviewEpayRefund, AdminSubmitEpayRefund} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Set("role", common.RoleCommonUser)
+		c.Set("id", 71)
+		c.Params = gin.Params{{Key: "id", Value: "19"}}
+		handler(c)
+		assert.Contains(t, recorder.Body.String(), "仅管理员可操作退款")
+		assert.Contains(t, recorder.Body.String(), `"success":false`)
+	}
+}
+
+func TestAdminOrdersFilterByUserAndTrade(t *testing.T) {
+	db, logs := model.DB, model.LOG_DB
+	t.Cleanup(func() { model.DB, model.LOG_DB = db, logs })
+	testDB := openTokenControllerTestDB(t)
+	require.NoError(t, testDB.AutoMigrate(&model.User{}, &model.TopUp{}))
+	for id, username := range map[int]string{71: "buyer_01", 72: "71"} {
+		require.NoError(t, testDB.Create(&model.User{Id: id, Username: username, AffCode: username}).Error)
+	}
+	for i, id := range []int{71, 72, 71} {
+		require.NoError(t, testDB.Create(&model.TopUp{UserId: id, TradeNo: []string{"first", "second", "third"}[i], Amount: 100, Status: common.TopUpStatusSuccess}).Error)
+	}
+	for _, tc := range []struct {
+		query, username, trade string
+		total                  int
+	}{
+		{"user_id=71", "buyer_01", "third", 2},
+		{"username=buyer_01&p=2", "buyer_01", "first", 2},
+		{"username=71", "71", "second", 1},
+		{"username=buyer_01&user_id=72", "", "", 0},
+		{"keyword=second&user_id=71", "", "", 0},
+		{"keyword=first&username=buyer_01", "buyer_01", "first", 1},
+		{"keyword=second", "71", "second", 1},
+		{"user_id=0", "", "", -1},
+		{"user_id=invalid", "", "", -1},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Set("id", 10)
+			c.Set("role", common.RoleAdminUser)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/user/topup?page_size=1&"+tc.query, nil)
+			GetAllTopUps(c)
+			var result struct {
+				Success bool `json:"success"`
+				Data    struct {
+					Items []model.AdminTopUp `json:"items"`
+					Total int                `json:"total"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+			require.Equal(t, tc.total >= 0, result.Success, recorder.Body.String())
+			if tc.total < 0 {
+				return
+			}
+			assert.Equal(t, tc.total, result.Data.Total)
+			if tc.total == 0 {
+				require.Empty(t, result.Data.Items)
+				return
+			}
+			require.Len(t, result.Data.Items, 1)
+			assert.Equal(t, tc.username, result.Data.Items[0].Username)
+			assert.Equal(t, tc.trade, result.Data.Items[0].TradeNo)
+			assert.NotContains(t, recorder.Body.String(), "wallet_credits")
+		})
+	}
+}

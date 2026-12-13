@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -438,6 +439,12 @@ func GetUserTopUps(c *gin.Context) {
 		return
 	}
 
+	for _, order := range topups {
+		if order.RefundStatus != model.RefundSuccess {
+			order.RefundStatus = ""
+			order.RefundCents = 0
+		}
+	}
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(topups)
 	common.ApiSuccess(c, pageInfo)
@@ -446,23 +453,23 @@ func GetUserTopUps(c *gin.Context) {
 // GetAllTopUps 管理员获取全平台充值记录
 func GetAllTopUps(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	keyword := c.Query("keyword")
-
-	var (
-		topups []*model.TopUp
-		total  int64
-		err    error
-	)
-	if keyword != "" {
-		topups, total, err = model.SearchAllTopUps(keyword, pageInfo)
-	} else {
-		topups, total, err = model.GetAllTopUps(pageInfo)
+	filter := model.AdminTopUpFilter{
+		TradeNo:  strings.TrimSpace(c.Query("keyword")),
+		Username: strings.TrimSpace(c.Query("username")),
 	}
+	if value, present := c.GetQuery("user_id"); present {
+		id, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || id <= 0 {
+			common.ApiErrorMsg(c, "用户 ID 必须为正整数")
+			return
+		}
+		filter.UserID = id
+	}
+	topups, total, err := model.GetAllTopUps(filter, pageInfo)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(topups)
 	common.ApiSuccess(c, pageInfo)

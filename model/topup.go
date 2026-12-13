@@ -315,35 +315,6 @@ func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, tota
 	return topups, total, nil
 }
 
-// GetAllTopUps 获取全平台的充值记录（管理员使用，不限制时间窗口）
-func GetAllTopUps(pageInfo *common.PageInfo) (topups []*TopUp, total int64, err error) {
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return nil, 0, tx.Error
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-		}
-	}()
-
-	if err = tx.Model(&TopUp{}).Count(&total).Error; err != nil {
-		tx.Rollback()
-		return nil, 0, err
-	}
-
-	if err = tx.Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error; err != nil {
-		tx.Rollback()
-		return nil, 0, err
-	}
-
-	if err = tx.Commit().Error; err != nil {
-		return nil, 0, err
-	}
-
-	return topups, total, nil
-}
-
 // searchTopUpCountHardLimit 搜索充值记录时 COUNT 的安全上限，
 // 防止对超大表执行无界 COUNT 触发 DoS。
 const searchTopUpCountHardLimit = 10000
@@ -388,44 +359,56 @@ func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo) (to
 	return topups, total, nil
 }
 
-// SearchAllTopUps 按订单号搜索全平台充值记录（管理员使用，不限制时间窗口）
-func SearchAllTopUps(keyword string, pageInfo *common.PageInfo) (topups []*TopUp, total int64, err error) {
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return nil, 0, tx.Error
+type AdminTopUp struct {
+	TopUp
+	Username        string `json:"username"`
+	RefundAvailable bool   `json:"refund_available" gorm:"-"`
+}
+
+type AdminTopUpFilter struct {
+	TradeNo  string
+	Username string
+	UserID   int
+}
+
+// Admin orders include the entire wallet history, even for removed accounts.
+// Exact usernames and numeric IDs are separate filters so they cannot collide.
+func GetAllTopUps(filter AdminTopUpFilter, pageInfo *common.PageInfo) ([]AdminTopUp, int64, error) {
+	if filter.UserID < 0 || pageInfo.GetStartIdx() < 0 || pageInfo.GetPageSize() <= 0 {
+		return nil, 0, errors.New("无效的订单查询参数")
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
+	q := DB.Model(&TopUp{})
+	if filter.TradeNo != "" {
+		if strings.Contains(filter.TradeNo, "%") {
+			pattern, err := sanitizeLikePattern(filter.TradeNo)
+			if err != nil {
+				return nil, 0, err
+			}
+			q = q.Where("top_ups.trade_no LIKE ? ESCAPE '!'", pattern)
+		} else {
+			q = q.Where("top_ups.trade_no = ?", filter.TradeNo)
 		}
-	}()
-
-	query := tx.Model(&TopUp{})
-	if keyword != "" {
-		pattern, perr := sanitizeLikePattern(keyword)
-		if perr != nil {
-			tx.Rollback()
-			return nil, 0, perr
-		}
-		query = query.Where("trade_no LIKE ? ESCAPE '!'", pattern)
 	}
-
-	if err = query.Limit(searchTopUpCountHardLimit).Count(&total).Error; err != nil {
-		tx.Rollback()
-		common.SysError("failed to count search topups: " + err.Error())
-		return nil, 0, errors.New("搜索充值记录失败")
+	if filter.UserID > 0 {
+		q = q.Where("top_ups.user_id = ?", filter.UserID)
 	}
-
-	if err = query.Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error; err != nil {
-		tx.Rollback()
-		common.SysError("failed to search topups: " + err.Error())
-		return nil, 0, errors.New("搜索充值记录失败")
+	if filter.Username != "" {
+		users := DB.Unscoped().Model(&User{}).Select("id").Where("username = ?", filter.Username)
+		q = q.Where("top_ups.user_id IN (?)", users)
 	}
-
-	if err = tx.Commit().Error; err != nil {
+	var total int64
+	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	return topups, total, nil
+	var rows []AdminTopUp
+	err := q.Select("top_ups.*, users.username AS username").
+		Joins("LEFT JOIN users ON users.id = top_ups.user_id").
+		Order("top_ups.id DESC").Offset(pageInfo.GetStartIdx()).Limit(pageInfo.GetPageSize()).Find(&rows).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	MarkAdminRefundOptions(rows)
+	return rows, total, nil
 }
 
 // ManualCompleteTopUp 管理员手动完成订单并给用户充值

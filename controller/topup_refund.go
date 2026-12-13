@@ -10,8 +10,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func PreviewEpayRefund(c *gin.Context) {
+func AdminPreviewEpayRefund(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
+	if c.GetInt("role") < common.RoleAdminUser || !model.IsAdmin(c.GetInt("id")) {
+		common.ApiErrorMsg(c, "仅管理员可操作退款")
+		return
+	}
 	orderID, _ := strconv.Atoi(c.Param("id"))
 	quote, err := service.PreviewEpayRefund(c.GetInt("id"), orderID)
 	if err != nil {
@@ -21,10 +25,14 @@ func PreviewEpayRefund(c *gin.Context) {
 	common.ApiSuccess(c, quote)
 }
 
-func SubmitEpayRefund(c *gin.Context) {
+func AdminSubmitEpayRefund(c *gin.Context) {
+	if c.GetInt("role") < common.RoleAdminUser || !model.IsAdmin(c.GetInt("id")) {
+		common.ApiErrorMsg(c, "仅管理员可操作退款")
+		return
+	}
 	orderID, _ := strconv.Atoi(c.Param("id"))
 	var confirmation model.RefundQuote
-	if err := common.DecodeJson(c.Request.Body, &confirmation); err != nil || confirmation.RefundCents <= 0 || confirmation.RefundQuota <= 0 {
+	if err := common.DecodeJson(c.Request.Body, &confirmation); err != nil || confirmation.TradeNo == "" || confirmation.RefundCents <= 0 || confirmation.RefundQuota <= 0 {
 		common.ApiErrorMsg(c, "请先确认退款金额和收回额度")
 		return
 	}
@@ -37,6 +45,7 @@ func SubmitEpayRefund(c *gin.Context) {
 }
 
 func PendingEpayRefunds(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	page := common.GetPageQuery(c)
 	var rows []model.TopUpRefund
 	var count int64

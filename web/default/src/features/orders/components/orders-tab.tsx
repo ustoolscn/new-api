@@ -48,7 +48,6 @@ import { formatOrderTimestamp, getInvoiceStatusConfig } from '../lib/format'
 import type { UserOrder } from '../types'
 import { InvoiceApplicationDialog } from './invoice-application-dialog'
 import { ListPagination } from './list-pagination'
-import { RefundAction } from './refund-action'
 
 const PAGE_SIZE = 20
 const MAX_SELECTED_ORDERS = 100
@@ -113,10 +112,6 @@ export function OrdersTab() {
   })
 
   const orders = ordersQuery.data?.items ?? []
-  const showRefunds = orders.some(
-    (order) =>
-      order.refund_available || order.refund_exhausted || order.refund_status
-  )
   const eligibleOrders = orders.filter((order) => order.invoice_eligible)
   const selectedList = useMemo(
     () => [...selectedOrders.values()],
@@ -267,11 +262,6 @@ export function OrdersTab() {
                 </TableHead>
                 <TableHead>{t('Order type')}</TableHead>
                 <TableHead className='pr-4'>{t('Invoice status')}</TableHead>
-                {showRefunds && (
-                  <TableHead className='pr-4 text-right'>
-                    {t('Refund')}
-                  </TableHead>
-                )}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -320,7 +310,7 @@ export function OrdersTab() {
                           showDot
                         />
                       )
-                    } else {
+                    } else if (order.refund_status !== 'success') {
                       invoiceStatusContent = (
                         <span className='text-muted-foreground text-sm'>
                           {t('Not requested')}
@@ -367,6 +357,17 @@ export function OrdersTab() {
                         </TableCell>
                         <TableCell className='text-right font-medium'>
                           {formatNumber(order.money)}
+                          {order.refund_status === 'success' && (
+                            <div className='mt-1'>
+                              <StatusBadge
+                                label={t('Refunded {{amount}}', {
+                                  amount: `¥${(order.refund_cents / 100).toFixed(2)}`,
+                                })}
+                                variant='info'
+                                copyable={false}
+                              />
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell>
                           <StatusBadge
@@ -387,14 +388,6 @@ export function OrdersTab() {
                         <TableCell className='pr-4'>
                           {invoiceStatusContent}
                         </TableCell>
-                        {showRefunds && (
-                          <TableCell className='pr-4 text-right'>
-                            <RefundAction
-                              order={order}
-                              onSubmit={() => toggleOrder(order, false)}
-                            />
-                          </TableCell>
-                        )}
                       </TableRow>
                     )
                   })}

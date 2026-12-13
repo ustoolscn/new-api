@@ -31,6 +31,7 @@ import {
   MessageSquare,
   Radio,
   ReceiptText,
+  ClipboardList,
   ServerCog,
   Settings,
   Ticket,
@@ -167,6 +168,12 @@ export function useSidebarData(): SidebarData {
             title: t('Subscriptions'),
             url: '/subscriptions',
             icon: CreditCard,
+          },
+          {
+            title: t('Order Management'),
+            url: '/order-management',
+            icon: ClipboardList,
+            requiredRole: ROLE.ADMIN,
           },
           {
             title: t('Invoice Management'),

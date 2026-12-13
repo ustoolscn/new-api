@@ -1254,10 +1254,10 @@ export function PaymentSettingsSection({
                   render={({ field }) => (
                     <SettingsSwitchItem>
                       <SettingsSwitchContent>
-                        <FormLabel>{t('Self-service Epay refunds')}</FormLabel>
+                        <FormLabel>{t('Administrator Epay refunds')}</FormLabel>
                         <FormDescription>
                           {t(
-                            'Refunds use your existing Epay V1 merchant ID and key. Enable the refund API and partial refunds in Epay. HTTPS and immediate balance updates are required.'
+                            'Only admins can issue refunds from Order Management or Order History. Epay V1 supports batch updates. Enable the refund API and partial refunds in Epay.'
                           )}
                         </FormDescription>
                       </SettingsSwitchContent>

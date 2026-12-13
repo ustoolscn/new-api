@@ -179,10 +179,6 @@ func UpdateOption(c *gin.Context) {
 				common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
 				return
 			}
-			if common.BatchUpdateEnabled {
-				common.ApiErrorMsg(c, "请先关闭额度批量更新，确保退款前所有消费已入账")
-				return
-			}
 		default:
 			common.ApiErrorMsg(c, "易支付退款配置无效")
 			return

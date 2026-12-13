@@ -100,21 +100,45 @@ func (g *epayRefundGateway) refund(ctx context.Context, attempt *model.TopUpRefu
 	return model.RefundSuccess
 }
 
-func PreviewEpayRefund(userID, orderID int) (*model.RefundQuote, error) {
+// An instance advertises readiness only after all pre-activation charges
+// have drained. Do not rely on the option cache of the admin's node alone.
+func checkRefundReadiness() error {
 	if !model.EpayRefundsEnabled() {
-		return nil, errors.New("未启用易支付自助退款")
+		return errors.New("未启用易支付管理员退款")
+	}
+	var option model.Option
+	if err := model.DB.Where(&model.Option{Key: "payment_setting.epay_refund_enabled"}).Take(&option).Error; err != nil || option.Value != "true" {
+		return errors.New("退款开关尚未同步，请稍后重试")
+	}
+	var instances []model.SystemInstance
+	err := model.DB.Select("info").Where("last_seen_at >= ?", common.GetTimestamp()-model.SystemInstanceStaleAfterSeconds).Find(&instances).Error
+	if err != nil || len(instances) == 0 {
+		return errors.New("无法确认节点结算状态，请稍后重试")
+	}
+	for _, instance := range instances {
+		var info SystemInstanceInfo
+		if common.UnmarshalJsonStr(instance.Info, &info) != nil || !info.Runtime.RefundGuardReady {
+			return errors.New("各节点正在同步退款配置或结算历史消费，请稍后重试")
+		}
+	}
+	return nil
+}
+
+func PreviewEpayRefund(operatorID, orderID int) (*model.RefundQuote, error) {
+	if err := checkRefundReadiness(); err != nil {
+		return nil, err
 	}
 	gateway, err := currentEpayRefundGateway()
 	if err != nil {
 		return nil, err
 	}
-	quote, _, err := model.PrepareEpayRefund(userID, orderID, gateway.merchant, nil)
+	quote, _, err := model.PrepareEpayRefund(operatorID, orderID, gateway.merchant, nil)
 	return quote, err
 }
 
-func SubmitEpayRefund(ctx context.Context, userID, orderID int, confirmation model.RefundQuote) (string, error) {
-	if !model.EpayRefundsEnabled() {
-		return "", errors.New("未启用易支付自助退款")
+func SubmitEpayRefund(ctx context.Context, operatorID, orderID int, confirmation model.RefundQuote) (string, error) {
+	if err := checkRefundReadiness(); err != nil {
+		return "", err
 	}
 	gateway, err := currentEpayRefundGateway()
 	if err != nil {
@@ -123,7 +147,7 @@ func SubmitEpayRefund(ctx context.Context, userID, orderID int, confirmation mod
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	_, attempt, err := model.PrepareEpayRefund(userID, orderID, gateway.merchant, &confirmation)
+	_, attempt, err := model.PrepareEpayRefund(operatorID, orderID, gateway.merchant, &confirmation)
 	if err != nil {
 		return "", err
 	}

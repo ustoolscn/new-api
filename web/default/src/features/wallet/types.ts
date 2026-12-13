@@ -237,12 +237,17 @@ export interface UserWalletData {
 /**
  * Topup record status
  */
-export type TopupStatus = 'success' | 'pending' | 'expired'
+export type TopupStatus = 'success' | 'pending' | 'expired' | 'failed'
 
 /**
  * Topup billing record
  */
 export interface TopupRecord {
+  username?: string
+  payment_provider?: string
+  refund_available?: boolean
+  refund_status: '' | 'processing' | 'review' | 'failed' | 'success'
+  refund_cents: number
   /** Record ID */
   id: number
   /** User ID */

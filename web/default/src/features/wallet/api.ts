@@ -191,7 +191,9 @@ export async function getUserBillingHistory(
 export async function getAllBillingHistory(
   page: number,
   pageSize: number,
-  keyword?: string
+  keyword?: string,
+  username?: string,
+  userId?: string
 ): Promise<ApiResponse<BillingHistoryResponse>> {
   const params = new URLSearchParams({
     p: page.toString(),
@@ -200,6 +202,8 @@ export async function getAllBillingHistory(
   if (keyword) {
     params.append('keyword', keyword)
   }
+  if (username) params.set('username', username)
+  if (userId) params.set('user_id', userId)
   const res = await api.get(`/api/user/topup?${params.toString()}`)
   return res.data
 }

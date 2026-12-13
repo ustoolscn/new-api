@@ -35,10 +35,11 @@ type SystemInstanceRoleInfo struct {
 }
 
 type SystemInstanceRuntimeInfo struct {
-	Version   string `json:"version"`
-	GOOS      string `json:"goos"`
-	GOARCH    string `json:"goarch"`
-	StartedAt int64  `json:"started_at"`
+	RefundGuardReady bool   `json:"refund_guard_ready"`
+	Version          string `json:"version"`
+	GOOS             string `json:"goos"`
+	GOARCH           string `json:"goarch"`
+	StartedAt        int64  `json:"started_at"`
 }
 
 type SystemInstanceHostInfo struct {
@@ -90,6 +91,7 @@ func ReportCurrentSystemInstance() error {
 	}
 	systemStatus := common.GetSystemStatus()
 	diskInfo := common.GetDiskSpaceInfo()
+	enabled := model.EpayRefundsEnabled()
 	info := SystemInstanceInfo{
 		SchemaVersion: 1,
 		Node:          identity,
@@ -97,10 +99,11 @@ func ReportCurrentSystemInstance() error {
 			IsMaster: common.IsMasterNode,
 		},
 		Runtime: SystemInstanceRuntimeInfo{
-			Version:   common.Version,
-			GOOS:      runtime.GOOS,
-			GOARCH:    runtime.GOARCH,
-			StartedAt: common.StartTime,
+			RefundGuardReady: enabled && model.ArmWalletGuards(),
+			Version:          common.Version,
+			GOOS:             runtime.GOOS,
+			GOARCH:           runtime.GOARCH,
+			StartedAt:        common.StartTime,
 		},
 		Host: SystemInstanceHostInfo{
 			Hostname: hostname,
@@ -120,7 +123,13 @@ func ReportCurrentSystemInstance() error {
 			},
 		},
 	}
-	return model.UpsertSystemInstance(identity.Name, info, common.StartTime, common.GetTimestamp())
+	if err := model.UpsertSystemInstance(identity.Name, info, common.StartTime, common.GetTimestamp()); err != nil {
+		return err
+	}
+	if !enabled {
+		model.DisarmWalletGuards()
+	}
+	return nil
 }
 
 func reportSystemInstanceWithLog() {

@@ -37,7 +37,7 @@ func TestEpayV1Refund(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			truncate(t)
-			require.NoError(t, model.DB.AutoMigrate(&model.TopUpRefund{}, &model.ReferralCommission{}, &model.SubscriptionOrder{}, &model.InvoiceRequest{}))
+			require.NoError(t, model.DB.AutoMigrate(&model.TopUpRefund{}, &model.ReferralCommission{}, &model.SubscriptionOrder{}, &model.InvoiceRequest{}, &model.SystemInstance{}, &model.Option{}))
 			original := *operation_setting.GetPaymentSetting()
 			address, pid, key := operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey
 			previousClient := epayRefundHTTP
@@ -46,6 +46,8 @@ func TestEpayV1Refund(t *testing.T) {
 				operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey = address, pid, key
 				epayRefundHTTP = previousClient
 				require.NoError(t, model.DB.Exec("DELETE FROM top_up_refunds").Error)
+				require.NoError(t, model.DB.Where(&model.Option{Key: "payment_setting.epay_refund_enabled"}).Delete(&model.Option{}).Error)
+				require.NoError(t, model.DB.Where("node_name IN ?", []string{"node-1", "node-2"}).Delete(&model.SystemInstance{}).Error)
 			})
 			const testKey = "synthetic-test-key+&=?%"
 			var calls atomic.Int32
@@ -90,18 +92,39 @@ func TestEpayV1Refund(t *testing.T) {
 			require.NoError(t, order.Insert())
 			require.NoError(t, model.RechargeEpay(order.TradeNo, "alipay", "", "600.00", order.EpayMerchant, "platform-1"))
 			require.NoError(t, model.DecreaseUserQuota(71, common.QuotaFromFloat(10*common.QuotaPerUnit), true))
-			_, err := PreviewEpayRefund(71, order.Id)
+			_, err := PreviewEpayRefund(10, order.Id)
 			require.Error(t, err)
 			settings.EpayRefundEnabled = true
+			if tc.name == "success" {
+				batch := common.BatchUpdateEnabled
+				common.BatchUpdateEnabled = true
+				t.Cleanup(func() {
+					model.FlushBatchUpdates()
+					model.DisarmWalletGuards()
+					common.BatchUpdateEnabled = batch
+				})
+				require.True(t, model.ArmWalletGuards())
+			}
+			require.NoError(t, model.DB.Create(&model.Option{Key: "payment_setting.epay_refund_enabled", Value: "true"}).Error)
+			ready := SystemInstanceInfo{Runtime: SystemInstanceRuntimeInfo{RefundGuardReady: true}}
+			require.NoError(t, model.UpsertSystemInstance("node-1", ready, 1, common.GetTimestamp()))
+			require.NoError(t, model.UpsertSystemInstance("node-2", SystemInstanceInfo{}, 1, common.GetTimestamp()))
+			_, err = PreviewEpayRefund(10, order.Id)
+			require.ErrorContains(t, err, "各节点")
+			require.NoError(t, model.UpsertSystemInstance("node-2", ready, 1, common.GetTimestamp()))
 			if tc.name == "spent" {
 				require.NoError(t, model.DecreaseUserQuota(71, common.QuotaFromFloat(80*common.QuotaPerUnit), true))
 			}
 			orders, err := model.GetUserOrders(71, "", &common.PageInfo{Page: 1, PageSize: 20})
 			require.NoError(t, err)
-			row := orders.Items.([]model.UserOrder)[0]
-			assert.Equal(t, tc.name != "spent", row.RefundAvailable)
-			assert.Equal(t, tc.name == "spent", row.RefundExhausted)
-			quote, err := PreviewEpayRefund(71, order.Id)
+			userOrder := orders.Items.([]model.UserOrder)[0]
+			assert.Empty(t, userOrder.RefundStatus)
+			adminOrder := model.GetTopUpById(order.Id)
+			require.NotNil(t, adminOrder)
+			adminRows := []model.AdminTopUp{{TopUp: *adminOrder}}
+			model.MarkAdminRefundOptions(adminRows)
+			assert.True(t, adminRows[0].RefundAvailable)
+			quote, err := PreviewEpayRefund(10, order.Id)
 			if tc.name == "spent" {
 				require.Error(t, err)
 				assert.Zero(t, calls.Load())
@@ -109,25 +132,51 @@ func TestEpayV1Refund(t *testing.T) {
 			}
 			require.NoError(t, err)
 			ctx := context.Background()
+			if tc.name == "success" {
+				end, err := model.TrackWalletRequest(71)
+				require.NoError(t, err)
+				end()
+				_, err = SubmitEpayRefund(ctx, 10, order.Id, *quote)
+				require.ErrorContains(t, err, "待结算")
+				require.True(t, model.FlushBatchUpdates())
+				assert.Zero(t, calls.Load())
+			}
 			modified := *quote
 			modified.RefundCents = quote.GrossRefundCents
 			modified.FeeCents = 0
-			_, err = SubmitEpayRefund(ctx, 71, order.Id, modified)
+			_, err = SubmitEpayRefund(ctx, 10, order.Id, modified)
 			require.Error(t, err)
-			_, err = SubmitEpayRefund(ctx, 72, order.Id, *quote)
+			_, err = SubmitEpayRefund(ctx, 0, order.Id, *quote)
+			require.Error(t, err)
+			modified = *quote
+			modified.TradeNo = "not-the-previewed-order"
+			_, err = SubmitEpayRefund(ctx, 10, order.Id, modified)
 			require.Error(t, err)
 			operation_setting.EpayId = "9999"
-			_, err = SubmitEpayRefund(ctx, 71, order.Id, *quote)
+			_, err = SubmitEpayRefund(ctx, 10, order.Id, *quote)
 			require.Error(t, err)
 			operation_setting.EpayId = "1234"
 			assert.Zero(t, calls.Load())
 
-			status, err := SubmitEpayRefund(ctx, 71, order.Id, *quote)
+			status, err := SubmitEpayRefund(ctx, 10, order.Id, *quote)
 			require.NoError(t, err)
 			require.Equal(t, tc.status, status)
 			var record model.TopUpRefund
 			require.NoError(t, model.DB.Where("top_up_id = ?", order.Id).First(&record).Error)
 			assert.Equal(t, tc.status, record.Status)
+			assert.Equal(t, 10, record.ReviewedBy)
+			assert.Equal(t, 71, record.UserId)
+			orders, err = model.GetUserOrders(71, "", &common.PageInfo{Page: 1, PageSize: 20})
+			require.NoError(t, err)
+			userOrder = orders.Items.([]model.UserOrder)[0]
+			if tc.status == model.RefundSuccess {
+				assert.Equal(t, model.RefundSuccess, userOrder.RefundStatus)
+				assert.Equal(t, int64(52470), userOrder.RefundCents)
+				assert.False(t, userOrder.InvoiceEligible)
+			} else {
+				assert.Empty(t, userOrder.RefundStatus)
+				assert.Zero(t, userOrder.RefundCents)
+			}
 			assert.Equal(t, int64(530), record.FeeCents)
 			assert.Equal(t, int64(52470), record.RefundCents)
 			quota, err := model.GetUserQuota(71, true)
@@ -136,7 +185,7 @@ func TestEpayV1Refund(t *testing.T) {
 				assert.Equal(t, quote.RefundQuota, quota)
 			} else {
 				assert.Zero(t, quota)
-				_, err = SubmitEpayRefund(ctx, 71, order.Id, *quote)
+				_, err = SubmitEpayRefund(ctx, 10, order.Id, *quote)
 				require.Error(t, err)
 			}
 			if status == model.RefundReview {

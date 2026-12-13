@@ -32,12 +32,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
+import type { TopupRecord } from '@/features/wallet/types'
 
 import { previewRefund, submitRefund } from '../api'
-import type { RefundQuote, UserOrder } from '../types'
+import type { RefundQuote } from '../types'
 
 type RefundProps = {
-  order: UserOrder
+  order: TopupRecord
   onSubmit: () => void
 }
 
@@ -45,19 +46,11 @@ function yuan(cents: number): string {
   return `¥${(cents / 100).toFixed(2)}`
 }
 
-export function RefundAction(props: RefundProps) {
+export function AdminRefundAction(props: RefundProps) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const order = props.order
 
-  if (order.refund_status === 'success') {
-    return (
-      <span className='font-medium tabular-nums'>
-        {t('Refunded {{amount}}', { amount: yuan(order.refund_cents) })}
-      </span>
-    )
-  }
   if (
     order.refund_status === 'review' ||
     order.refund_status === 'processing'
@@ -71,23 +64,14 @@ export function RefundAction(props: RefundProps) {
           type='button'
           size='xs'
           variant='outline'
-          onClick={() =>
-            void queryClient.invalidateQueries({ queryKey: ['orders'] })
-          }
+          onClick={props.onSubmit}
         >
           {t('Refresh')}
         </Button>
       </div>
     )
   }
-  if (order.refund_exhausted) {
-    return (
-      <span className='text-muted-foreground text-sm'>
-        {t('No refundable amount')}
-      </span>
-    )
-  }
-  if (!order.refund_available) return '—'
+  if (!order.refund_available) return null
 
   return (
     <>
@@ -130,7 +114,9 @@ function RefundDialog(props: RefundProps & { onClose: () => void }) {
           )
           break
         case 'failed':
-          toast.error(t('Refund declined. Your balance has been restored.'))
+          toast.error(
+            t('Refund declined. The user’s balance has been restored.')
+          )
           break
         default:
           toast.info(t('Awaiting refund verification'))
@@ -157,7 +143,8 @@ function RefundDialog(props: RefundProps & { onClose: () => void }) {
         <DialogHeader>
           <DialogTitle>{t('Refund Details')}</DialogTitle>
           <DialogDescription className='break-all'>
-            {t('Order number')} · {order.trade_no}
+            {t('User ID')} #{order.user_id} · {t('Order number')}{' '}
+            {order.trade_no}
           </DialogDescription>
         </DialogHeader>
         {quoteQuery.isPending && <Spinner className='mx-auto' />}

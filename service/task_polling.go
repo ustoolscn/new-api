@@ -567,11 +567,12 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 	if isDone && snap.Status != task.Status {
 		// Keep refunds blocked until the final wallet adjustment has been persisted.
-		if model.EpayRefundsEnabled() && (shouldSettle || shouldRefund) {
-			if err := model.BeginWalletRequest(task.UserId); err != nil {
+		if shouldSettle || shouldRefund {
+			end, err := model.TrackWalletRequest(task.UserId)
+			if err != nil {
 				return err
 			}
-			defer model.EndWalletRequest(task.UserId)
+			defer end()
 		}
 		won, err := task.UpdateWithStatus(snap.Status)
 		if err != nil {

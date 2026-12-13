@@ -154,6 +154,12 @@ export function SidebarModulesSection({
         title: t('Users'),
         description: t('Administer user accounts and roles.'),
       },
+      orderManagement: {
+        title: t('Order Management'),
+        description: t(
+          'Search by order number, username or user ID. Select a user to see all their orders.'
+        ),
+      },
       invoice: {
         title: t('Invoice Management'),
         description: t('Review invoice requests and upload issued PDFs.'),

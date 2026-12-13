@@ -1,12 +1,14 @@
 package model
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func newEpayRefundOrder(t *testing.T, trade string) *TopUp {
@@ -52,7 +54,7 @@ func TestEpayRefundDiscountAndFIFO(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, attempt)
 	assert.Equal(t, &RefundQuote{
-		PaidCents: 60000, UsedCents: 7000, GrossRefundCents: 53000, FeeCents: 530, RefundCents: 52470,
+		TradeNo: first.TradeNo, PaidCents: 60000, UsedCents: 7000, GrossRefundCents: 53000, FeeCents: 530, RefundCents: 52470,
 		RefundQuota: 90000, UnitPrice: 7, UsedUSD: "10", RemainingUSD: "90",
 	}, quote)
 	assert.Equal(t, 210000, getUserQuotaForPaymentGuardTest(t, 901))
@@ -79,7 +81,6 @@ func TestEpayRefundDiscountAndFIFO(t *testing.T) {
 	require.NoError(t, err)
 	row := orders.Items.([]UserOrder)[0]
 	assert.False(t, row.InvoiceEligible)
-	assert.False(t, row.RefundAvailable)
 	assert.Equal(t, RefundSuccess, row.RefundStatus)
 	assert.Equal(t, int64(52470), row.RefundCents)
 	now := common.GetTimestamp()
@@ -93,7 +94,7 @@ func TestEpayRefundHoldReconciliationAndEligibility(t *testing.T) {
 	truncateTables(t)
 	insertUserForPaymentGuardTest(t, 901, 0)
 	order := newEpayRefundOrder(t, "review")
-	_, _, err := PrepareEpayRefund(902, order.Id, "merchant", nil)
+	_, _, err := PrepareEpayRefund(0, order.Id, "merchant", nil)
 	require.Error(t, err)
 	_, _, err = PrepareEpayRefund(901, order.Id, "other", nil)
 	require.Error(t, err)
@@ -186,4 +187,89 @@ func TestEpayCallbackMismatchDoesNotCreditWallet(t *testing.T) {
 	require.Error(t, RechargeEpay(order.TradeNo, "alipay", "", "600.00", "other", "platform"))
 	assert.Zero(t, getUserQuotaForPaymentGuardTest(t, 901))
 	assert.Equal(t, common.TopUpStatusPending, GetTopUpById(order.Id).Status)
+}
+
+func TestEpayRefundBatchWaitsForEveryNodeAndFinalSettlement(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 901, 0)
+	order := newEpayRefundOrder(t, "batched")
+	original := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = true
+	t.Cleanup(func() { FlushBatchUpdates(); common.BatchUpdateEnabled = original })
+	before, _, err := PrepareEpayRefund(901, order.Id, "merchant", nil)
+	require.NoError(t, err)
+	require.NoError(t, BeginWalletRequest(901))
+	require.NoError(t, BeginWalletRequest(901))
+	require.NoError(t, acquireWalletGuard(901)) // another instance, sharing the database
+	var user User
+	require.NoError(t, DB.First(&user, 901).Error)
+	assert.Equal(t, 2, user.WalletInFlight, "concurrent requests on this node share a guard")
+	delta := before.RefundQuota / 10
+	require.NoError(t, DecreaseUserQuota(901, delta, false))
+	EndWalletRequest(901)
+	FlushBatchUpdates()
+	_, _, err = PrepareEpayRefund(901, order.Id, "merchant", before)
+	require.Error(t, err)
+	require.NoError(t, DecreaseUserQuota(901, delta, false))
+	EndWalletRequest(901)
+	_, _, err = PrepareEpayRefund(901, order.Id, "merchant", nil)
+	require.Error(t, err, "request finished but its final charge has not been flushed")
+	FlushBatchUpdates()
+	_, _, err = PrepareEpayRefund(901, order.Id, "merchant", nil)
+	require.Error(t, err, "second node has not flushed")
+	updateUserQuotaUsedQuotaAndRequestCount(901, -delta, 0, 0, true)
+	_, _, err = PrepareEpayRefund(901, order.Id, "merchant", before)
+	require.Error(t, err, "stale confirmation cannot reserve funds")
+	after, _, err := PrepareEpayRefund(901, order.Id, "merchant", nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(38610), after.RefundCents) // (600 - 30*7) * 99%
+	assert.Equal(t, before.RefundQuota-3*delta, after.RefundQuota)
+	_, pending, err := PrepareEpayRefund(901, order.Id, "merchant", after)
+	require.NoError(t, err)
+	assert.Equal(t, RefundProcessing, pending.Status)
+	assert.True(t, common.BatchUpdateEnabled)
+}
+
+func TestEpayRefundActivationWaitsForOldWalletBatches(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 901, 0)
+	order := newEpayRefundOrder(t, "activation")
+	original := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = true
+	t.Cleanup(func() { FlushBatchUpdates(); DisarmWalletGuards(); common.BatchUpdateEnabled = original })
+	end, err := TrackWalletRequest(901)
+	require.NoError(t, err)
+	require.NoError(t, DecreaseUserQuota(901, common.QuotaFromFloat(common.QuotaPerUnit*10), false))
+	require.False(t, ArmWalletGuards(), "previously unguarded request is still running")
+	end()
+	require.True(t, ArmWalletGuards())
+	quote, _, err := PrepareEpayRefund(10, order.Id, "merchant", nil)
+	require.NoError(t, err)
+	assert.Equal(t, int64(52470), quote.RefundCents)
+	require.NoError(t, DecreaseUserQuota(901, 1, false))
+	_, _, err = PrepareEpayRefund(10, order.Id, "merchant", nil)
+	require.ErrorContains(t, err, "待结算")
+	require.True(t, FlushBatchUpdates())
+}
+
+func TestEpayRefundFailedBatchRetainsHold(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 901, 0)
+	order := newEpayRefundOrder(t, "batch-failed")
+	original := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = true
+	t.Cleanup(func() { FlushBatchUpdates(); DisarmWalletGuards(); common.BatchUpdateEnabled = original })
+	require.True(t, ArmWalletGuards())
+	require.NoError(t, DecreaseUserQuota(901, 100, false))
+	const name = "test:reject_wallet_batch"
+	require.NoError(t, DB.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+		tx.AddError(errors.New("simulated batch write failure"))
+	}))
+	ok := FlushBatchUpdates()
+	require.NoError(t, DB.Callback().Update().Remove(name))
+	require.False(t, ok)
+	require.NoError(t, DecreaseUserQuota(901, 20, false))
+	require.True(t, FlushBatchUpdates())
+	_, _, err := PrepareEpayRefund(10, order.Id, "merchant", nil)
+	require.ErrorContains(t, err, "待结算")
 }

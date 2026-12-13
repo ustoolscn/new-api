@@ -54,7 +54,7 @@ export async function getUserOrders(
 export async function previewRefund(
   orderId: number
 ): Promise<ApiResponse<RefundQuote>> {
-  const response = await api.get(`/api/user/orders/${orderId}/refund`, {
+  const response = await api.get(`/api/user/topup/${orderId}/refund`, {
     skipBusinessError: true,
   })
   return response.data
@@ -64,7 +64,8 @@ export async function submitRefund(
   orderId: number,
   quote: RefundQuote
 ): Promise<ApiResponse<{ status: RefundStatus }>> {
-  const response = await api.post(`/api/user/orders/${orderId}/refund`, {
+  const response = await api.post(`/api/user/topup/${orderId}/refund`, {
+    trade_no: quote.trade_no,
     refund_cents: quote.refund_cents,
     refund_quota: quote.refund_quota,
   })
