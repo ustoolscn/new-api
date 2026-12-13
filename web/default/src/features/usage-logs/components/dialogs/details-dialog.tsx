@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import {
@@ -201,6 +202,36 @@ function formatSnapshotValue(value: unknown): string {
   return JSON.stringify(value, null, 2)
 }
 
+function SnapshotImage({ src, index }: { src: string; index: number }) {
+  const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  if (!/^data:image\/(png|jpeg|gif|webp);base64,/.test(src)) return null
+
+  return (
+    <button
+      type='button'
+      aria-expanded={expanded}
+      title={expanded ? t('Collapse') : t('Expand')}
+      className={cn(
+        'bg-muted/30 flex flex-col items-center gap-1 overflow-hidden rounded-md border p-1 text-xs',
+        expanded ? 'w-full cursor-zoom-out' : 'cursor-zoom-in'
+      )}
+      onClick={() => setExpanded(!expanded)}
+    >
+      <img
+        src={src}
+        alt={`${t('Image')} ${index}`}
+        loading='lazy'
+        className={cn(
+          'object-contain',
+          expanded ? 'max-h-[65vh] w-full' : 'size-24'
+        )}
+      />
+      {t('Image')} {index}
+    </button>
+  )
+}
+
 function RequestSnapshotSection(props: {
   log: UsageLog
   snapshot: RequestSnapshot | null
@@ -223,6 +254,7 @@ function RequestSnapshotSection(props: {
     gcTime: 0,
   })
   const snapshot = props.snapshot ?? snapshotQuery.data
+  const copyText = useMemo(() => JSON.stringify(snapshot, null, 2), [snapshot])
   if (!snapshot) {
     return (
       <DetailSection label={t('Request Snapshot')}>
@@ -255,7 +287,6 @@ function RequestSnapshotSection(props: {
   }
   const headersText = formatSnapshotValue(snapshot.headers)
   const bodyText = formatSnapshotValue(snapshot.body ?? snapshot.body_preview)
-  const copyText = JSON.stringify(snapshot, null, 2)
 
   return (
     <DetailSection label={t('Request Snapshot')}>
@@ -309,6 +340,13 @@ function RequestSnapshotSection(props: {
             <pre className='bg-background/60 mt-1 max-h-48 overflow-auto rounded border p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap'>
               {headersText}
             </pre>
+          </div>
+        )}
+        {!!snapshot.images?.length && (
+          <div className='mt-2 flex min-w-0 flex-wrap gap-2'>
+            {Object.entries(snapshot.images).map(([id, src]) => (
+              <SnapshotImage key={id} src={src} index={Number(id) + 1} />
+            ))}
           </div>
         )}
         {(snapshot.body != null || snapshot.body_preview) && (

@@ -306,6 +306,7 @@ export interface RequestSnapshot {
   content_length?: number
   headers?: Record<string, string[]>
   body?: unknown
+  images?: string[]
   body_preview?: string
   body_truncated?: boolean
   body_error?: string
