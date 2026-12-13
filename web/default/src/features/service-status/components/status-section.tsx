@@ -91,8 +91,7 @@ export function StatusSection({
             {t('Group status')}
           </h2>
           <p className='text-muted-foreground mt-1 text-sm'>
-            {t('IQ Test')} ·{' '}
-            {t('Draw a pelican riding a bicycle using HTML and SVG.')}
+            {t('IQ Test')} · {t('Test results')}
           </p>
         </div>
         {(groups.length > 1 || search) && (

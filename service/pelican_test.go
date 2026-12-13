@@ -37,3 +37,29 @@ func TestPelicanHTMLPublishesOnlyDrawing(t *testing.T) {
 	_, err = PelicanHTML([]byte(`{"choices":[{"message":{"content":"<script>only()</script>"}}]}`))
 	require.Error(t, err)
 }
+
+func TestPelicanCSSAndDeclarativeAnimation(t *testing.T) {
+	raw := `<html><head><style>
+ body {margin:0}
+ .wheel { transform-box:fill-box; transform-origin:center; animation:spin 1.5s linear infinite; background:url(https://private); }
+ @keyframes spin { from { transform:rotate(0deg) } to {transform:rotate(360deg)} }
+ </style></head><body><svg viewBox="0 0 200 100">
+ <defs><g id="unit"><rect width="30" height="10"/></g></defs>
+ <use class="wheel" href="#unit" style="fill:orange;stroke:url(https://private)" />
+ <use href="https://private"/>
+ <circle r="4"><animate attributeName="opacity" dur="500ms" values="1;0;1" repeatCount="indefinite"/>
+ <animateMotion dur="2s" repeatCount="indefinite" path="M0 0 L 90 0 Z"/>
+ <animateTransform attributeName="transform" type="scale" values="1;1.2;1" dur=".8s" repeatCount="indefinite" additive="sum"/>
+ <animate attributeName="href" to="https://private" dur="1s"/>
+ </circle></svg></body></html>`
+	data, err := common.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": raw}}}})
+	require.NoError(t, err)
+	doc, err := PelicanHTML(data)
+	require.NoError(t, err)
+	for _, part := range []string{`class="wheel"`, `href="#unit"`, `animation:spin 1.5s linear infinite`, `@keyframes spin`, `rotate(360deg)`, `style="fill:orange;"`, `<animate attributeName="opacity"`, `<animateMotion`, `type="scale"`, `additive="sum"`} {
+		require.Contains(t, doc, part)
+	}
+	require.NotContains(t, doc, "private")
+	require.NotContains(t, doc, "attributeName=\"href\"")
+	require.NotContains(t, doc, "body {")
+}

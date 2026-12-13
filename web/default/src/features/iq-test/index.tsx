@@ -16,7 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronLeft, ChevronRight, Bike, Expand, Timer } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Bike,
+  Expand,
+  Timer,
+  Play,
+  Square,
+} from 'lucide-react'
 import { useRef, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,25 +35,56 @@ import dayjs from '@/lib/dayjs'
 
 import type { PelicanResult } from './api'
 
-export function Illustration({ result }: { result: PelicanResult }) {
+function hasMotion(html: string) {
+  return (
+    /<animate(?:Motion|Transform)?\b/i.test(html) ||
+    (html.includes('@keyframes') && /animation(?:-name)?:/.test(html))
+  )
+}
+
+export function Illustration({
+  result,
+  controls = false,
+}: {
+  result: PelicanResult
+  controls?: boolean
+}) {
   const { t } = useTranslation()
   const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
-  const html = reduced
-    ? result.html.replaceAll(
-        /<animateTransform\b[^>]*><\/animateTransform>/gi,
+  const [override, setOverride] = useState<boolean>()
+  const playing = override ?? !reduced
+  const animated = hasMotion(result.html)
+  const html = result.html
+  let svg = html.slice(html.indexOf('<svg'), html.lastIndexOf('</svg>') + 6)
+  if (animated && !playing) {
+    svg = svg
+      .replaceAll(
+        /<animate(?:Transform|Motion)?\b[^>]*><\/animate(?:Transform|Motion)?>/gi,
         ''
       )
-    : result.html
-  // The server rebuilds exactly one SVG. Image rendering keeps its viewBox
-  // independent of the browser's minimum frame viewport on mobile.
-  const svg = html.slice(html.indexOf('<svg'), html.lastIndexOf('</svg>') + 6)
+      .replace('</svg>', '<style>*{animation:none!important}</style></svg>')
+  }
   return (
-    <img
-      className='pointer-events-none block size-full bg-white object-contain'
-      alt={`${result.model} · ${t('Pelican test')}`}
-      loading='lazy'
-      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
-    />
+    <div className='relative size-full'>
+      <img
+        className='pointer-events-none block size-full bg-white object-contain'
+        alt={`${result.model} · ${t('IQ Test')}`}
+        loading='lazy'
+        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
+      />
+      {controls && animated && (
+        <Button
+          type='button'
+          variant='secondary'
+          size='sm'
+          className='absolute bottom-3 left-3 shadow-sm'
+          onClick={() => setOverride(!playing)}
+        >
+          {playing ? <Square /> : <Play />}
+          {playing ? t('Stop animation') : t('Play animation')}
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -128,9 +167,7 @@ export function GalleryRow({
       <div className='flex items-center justify-between gap-3'>
         <div className='flex min-w-0 items-center gap-2.5'>
           <Bike className='size-5 text-teal-600 dark:text-teal-400' />
-          <h4 className='text-sm font-semibold'>
-            {t('IQ Test')} · {t('Pelican test')}
-          </h4>
+          <h4 className='text-sm font-semibold'>{t('IQ Test')}</h4>
           <span className='text-muted-foreground text-xs tabular-nums'>
             {items.length}
           </span>
@@ -173,6 +210,11 @@ export function GalleryRow({
           >
             <div className='relative aspect-[4/3] overflow-hidden border-b'>
               <Illustration result={result} />
+              {!hasMotion(result.html) && (
+                <span className='absolute bottom-2 left-2 rounded-md bg-slate-950/70 px-2 py-1 text-xs text-white'>
+                  {t('Static image')}
+                </span>
+              )}
               <span className='absolute right-3 bottom-3 grid size-8 place-items-center rounded-full bg-slate-950/70 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100'>
                 <Expand size={15} />
               </span>
@@ -198,7 +240,7 @@ export function GalleryRow({
           {selected && (
             <>
               <div className='h-[min(65dvh,68vw)] overflow-hidden rounded-xl border'>
-                <Illustration result={selected} />
+                <Illustration key={selected.id} result={selected} controls />
               </div>
               <div className='flex items-center justify-between gap-1 max-sm:flex-col max-sm:[&>div:first-child]:w-full'>
                 <Caption result={selected} />

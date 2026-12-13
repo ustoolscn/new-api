@@ -44,11 +44,12 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 		}
 		assert.NoError(t, common.DecodeJson(r.Body, &request))
 		assert.Equal(t, "gpt-4o", request.Model)
-		if assert.Len(t, request.Messages, 1) {
+		if assert.Len(t, request.Messages, 2) {
+			assert.Equal(t, service.IllustrationInstructions, request.Messages[0].Content)
 			if request.ReasoningEffort == "high" {
-				assert.Equal(t, "custom test", request.Messages[0].Content)
+				assert.Equal(t, "custom test", request.Messages[1].Content)
 			} else {
-				assert.Equal(t, service.PelicanPrompt, request.Messages[0].Content)
+				assert.Equal(t, service.PelicanPrompt, request.Messages[1].Content)
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")

@@ -11,7 +11,10 @@ import (
 	"golang.org/x/net/html"
 )
 
-const PelicanPrompt = "Draw a pelican riding a bicycle. Return a single self-contained inline SVG in HTML."
+const PelicanPrompt = "Animate a pelican riding a bicycle. Return a single self-contained inline SVG in HTML."
+
+// Keep the administrator's test question intact. Explain the rendering environment separately.
+const IllustrationInstructions = "The viewer displays one self-contained SVG as an image. Return one inline SVG with a viewBox inside HTML. For motion use looping SVG animateTransform, animate or animateMotion on the element being animated, with explicit durations and repeatCount=indefinite. Include all visible geometry in the SVG. JavaScript, canvas, external files and HTML controls are unavailable."
 
 // Read only visible assistant output, never reasoning, tool arguments or upstream errors.
 func PelicanHTML(response []byte) (string, error) {
@@ -67,6 +70,23 @@ func PelicanHTML(response []byte) (string, error) {
 	if drawing == nil || drawing.FirstChild == nil {
 		return "", errors.New("empty pelican illustration")
 	}
+	// Models often put the SVG animation rules in the HTML head.
+	var styles strings.Builder
+	for node := range doc.Descendants() {
+		if node.Data != "style" || node.Type != html.ElementNode {
+			continue
+		}
+		for child := range node.ChildNodes() {
+			if child.Type == html.TextNode {
+				styles.WriteString(illustrationCSS(child.Data, false))
+			}
+		}
+	}
+	if styles.Len() > 0 {
+		style := &html.Node{Type: html.ElementNode, Namespace: "svg", Data: "style"}
+		style.AppendChild(&html.Node{Type: html.TextNode, Data: styles.String()})
+		drawing.InsertBefore(style, drawing.FirstChild)
+	}
 	drawing.Attr = append(drawing.Attr, html.Attribute{Key: "xmlns", Val: "http://www.w3.org/2000/svg"})
 	var buf bytes.Buffer
 	if err := html.Render(&buf, drawing); err != nil {
@@ -86,47 +106,27 @@ func pelicanDrawingNode(n *html.Node, depth int) *html.Node {
 		return nil
 	}
 	switch n.Data {
-	case "animateTransform":
-		// Only transform the parent element, never an arbitrary target.
-		anim := &html.Node{Type: html.ElementNode, Data: n.Data, Namespace: "svg", Attr: []html.Attribute{{Key: "attributeName", Val: "transform"}}}
-		for _, attr := range n.Attr {
-			if attr.Namespace != "" {
-				continue
-			}
-			switch attr.Key {
-			case "type":
-				if attr.Val != "rotate" && attr.Val != "translate" {
-					return nil
-				}
-			case "from", "to", "values":
-				if len(attr.Val) > 256 || !transformNumbers.MatchString(attr.Val) {
-					return nil
-				}
-			case "dur":
-				if !transformDuration.MatchString(attr.Val) {
-					return nil
-				}
-			case "repeatCount":
-				if attr.Val != "indefinite" {
-					continue
-				}
-			default:
-				continue
-			}
-			anim.Attr = append(anim.Attr, attr)
-		}
-		return anim
-	case "svg", "g", "defs", "linearGradient", "radialGradient", "stop", "clipPath", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
+	case "animateTransform", "animate", "animateMotion":
+		return illustrationAnimation(n)
+	case "svg", "g", "use", "symbol", "defs", "linearGradient", "radialGradient", "stop", "clipPath", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
 	default:
 		return nil
 	}
 	dst := &html.Node{Type: html.ElementNode, Data: n.Data, Namespace: "svg"}
 	for _, a := range n.Attr {
+		if n.Data == "use" && a.Key == "href" && (a.Namespace == "" || a.Namespace == "xlink") && localSVGReference.MatchString(a.Val) {
+			dst.Attr = append(dst.Attr, html.Attribute{Key: "href", Val: a.Val})
+			continue
+		}
 		if a.Namespace != "" || strings.ContainsAny(a.Val, "\\<>") {
 			continue
 		}
 		switch a.Key {
-		case "viewBox", "preserveAspectRatio", "id", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "rx", "ry", "r", "fx", "fy", "width", "height", "points", "d", "transform", "opacity", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-opacity", "stroke-dasharray", "stroke-dashoffset", "offset", "stop-color", "stop-opacity", "gradientTransform", "gradientUnits", "clip-path":
+		case "style":
+			if value := illustrationDeclarations(a.Val); value != "" {
+				dst.Attr = append(dst.Attr, html.Attribute{Key: "style", Val: value})
+			}
+		case "class", "viewBox", "preserveAspectRatio", "id", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "rx", "ry", "r", "fx", "fy", "width", "height", "points", "d", "transform", "opacity", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-opacity", "stroke-dasharray", "stroke-dashoffset", "offset", "stop-color", "stop-opacity", "gradientTransform", "gradientUnits", "clip-path":
 			if strings.Contains(a.Val, "(") && a.Key != "transform" && a.Key != "gradientTransform" && !localSVGPaint.MatchString(a.Val) {
 				continue
 			}
@@ -140,8 +140,5 @@ func pelicanDrawingNode(n *html.Node, depth int) *html.Node {
 	}
 	return dst
 }
-
-var transformNumbers = regexp.MustCompile(`^[0-9.,; +\-]+$`)
-var transformDuration = regexp.MustCompile(`^([1-9][0-9]?(\.[0-9]+)?|0\.[1-9][0-9]*)s$`)
 
 var localSVGPaint = regexp.MustCompile(`^(url\(#[a-zA-Z0-9_-]+\)|(rgb|hsl)a?\([0-9.,% /-]+\))$`)

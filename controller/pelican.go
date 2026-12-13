@@ -253,7 +253,11 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 	if effort == "default" {
 		effort = ""
 	}
-	chat := &dto.GeneralOpenAIRequest{Model: config.Model, Messages: []dto.Message{{Role: "user", Content: prompt}}, ReasoningEffort: effort, MaxTokens: &limit}
+	messages := []dto.Message{{Role: "user", Content: prompt}}
+	chat := &dto.GeneralOpenAIRequest{
+		Model: config.Model, Messages: append([]dto.Message{{Role: "system", Content: service.IllustrationInstructions}}, messages...),
+		ReasoningEffort: effort, MaxTokens: &limit,
+	}
 	if dto.IsOpenAIReasoningOModel(config.Model) {
 		chat.MaxTokens = nil
 		chat.MaxCompletionTokens = &limit
@@ -261,11 +265,15 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 	var request dto.Request = chat
 	if channel.Type == constant.ChannelTypeCodex || strings.Contains(strings.ToLower(config.Model), "codex") {
 		endpoint = constant.EndpointTypeOpenAIResponse
-		input, err := common.Marshal(chat.Messages)
+		input, err := common.Marshal(messages)
 		if err != nil {
 			return nil, err
 		}
-		responses := &dto.OpenAIResponsesRequest{Model: config.Model, Input: input, Stream: &stream, MaxOutputTokens: &limit}
+		instructions, err := common.Marshal(service.IllustrationInstructions)
+		if err != nil {
+			return nil, err
+		}
+		responses := &dto.OpenAIResponsesRequest{Instructions: instructions, Model: config.Model, Input: input, Stream: &stream, MaxOutputTokens: &limit}
 		if effort != "" {
 			responses.Reasoning = &dto.Reasoning{Effort: effort}
 		}

@@ -62,9 +62,7 @@ export function ScheduleDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-h-[92dvh] max-w-[96vw] grid-cols-1 gap-4 overflow-y-auto sm:max-w-3xl'>
         <DialogHeader className='pr-5 text-left'>
-          <DialogTitle>
-            {t('IQ Test')} · {t('Pelican test')}
-          </DialogTitle>
+          <DialogTitle>{t('IQ Test')}</DialogTitle>
           <DialogDescription>
             {t(
               'Enabling the test or changing the target starts a run. Each run uses upstream quota and publishes the group, model and drawing.'
@@ -361,7 +359,9 @@ function ScheduleForm({
           required
         />
         <p className='text-muted-foreground text-xs'>
-          {t('Ask for one inline SVG. Only the SVG is displayed.')}
+          {t(
+            'Use SVG animations or CSS keyframes. Scripts cannot run in the viewer.'
+          )}
         </p>
       </div>
       <div className='bg-muted/40 grid gap-3 rounded-lg p-3'>
@@ -446,7 +446,7 @@ function ResultManager() {
               )}
             </div>
             <div className='aspect-[4/3] border-y'>
-              <Illustration result={item} />
+              <Illustration result={item} controls />
             </div>
             <Caption result={item} />
             <div className='flex gap-2 px-3 pb-3'>
