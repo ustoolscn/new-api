@@ -25,6 +25,8 @@ import type {
   InvoiceStatus,
   IssueInvoiceRequestInput,
   PageData,
+  RefundQuote,
+  RefundStatus,
   ReviewInvoiceRequestInput,
   UserOrder,
 } from './types'
@@ -46,6 +48,33 @@ export async function getUserOrders(
       keyword: params.keyword || undefined,
     },
   })
+  return response.data
+}
+
+export async function previewRefund(
+  orderId: number
+): Promise<ApiResponse<RefundQuote>> {
+  const response = await api.get(`/api/user/orders/${orderId}/refund`, {
+    skipBusinessError: true,
+  })
+  return response.data
+}
+
+export async function submitRefund(
+  orderId: number,
+  quote: RefundQuote
+): Promise<ApiResponse<{ status: RefundStatus }>> {
+  const response = await api.post(`/api/user/orders/${orderId}/refund`, {
+    refund_cents: quote.refund_cents,
+    refund_quota: quote.refund_quota,
+  })
+  return response.data
+}
+
+export async function checkRefund(
+  orderId: number
+): Promise<ApiResponse<{ status: RefundStatus }>> {
+  const response = await api.post(`/api/user/orders/${orderId}/refund/query`)
   return response.data
 }
 

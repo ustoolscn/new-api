@@ -36,6 +36,24 @@ export type UserOrder = {
   invoice_request_id: number
   invoice_status: InvoiceStatus | ''
   invoice_eligible: boolean
+  refund_available: boolean
+  refund_exhausted: boolean
+  refund_status: RefundStatus | ''
+  refund_cents: number
+}
+
+export type RefundStatus = 'processing' | 'review' | 'failed' | 'success'
+
+export type RefundQuote = {
+  paid_cents: number
+  used_cents: number
+  gross_refund_cents: number
+  fee_cents: number
+  refund_cents: number
+  refund_quota: number
+  unit_price: number
+  used_usd: string
+  remaining_usd: string
 }
 
 export type InvoiceOrder = {

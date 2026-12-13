@@ -110,6 +110,9 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
 				selfRoute.GET("/orders", controller.GetUserOrders)
+				selfRoute.GET("/orders/:id/refund", controller.PreviewEpayRefund)
+				selfRoute.POST("/orders/:id/refund", middleware.CriticalRateLimit(), controller.SubmitEpayRefund)
+				selfRoute.POST("/orders/:id/refund/query", middleware.CriticalRateLimit(), controller.CheckEpayRefund)
 				selfRoute.GET("/invoices", controller.GetUserInvoiceRequests)
 				selfRoute.POST("/invoices", middleware.CriticalRateLimit(), controller.CreateInvoiceRequest)
 				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
@@ -140,6 +143,9 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
 				selfRoute.DELETE("/oauth/bindings/:provider_id", controller.UnbindCustomOAuth)
 			}
+
+			userRoute.GET("/refunds/pending", middleware.RootAuth(), controller.PendingEpayRefunds)
+			userRoute.POST("/refunds/:id/reconcile", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ReconcileEpayRefund)
 
 			adminRoute := userRoute.Group("/")
 			adminRoute.Use(middleware.AdminAuth())

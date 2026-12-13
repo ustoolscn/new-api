@@ -96,6 +96,8 @@ type User struct {
 	SmsCode          string  `json:"sms_code" gorm:"-:all"`                                  // this field is only for phone verification, don't save it to database!
 	AccessToken      *string `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
 	Quota            int     `json:"quota" gorm:"type:int;default:0"`
+	WalletCredits    int64   `json:"-" gorm:"not null;default:0"`
+	WalletInFlight   int     `json:"-" gorm:"not null;default:0"`
 	UsedQuota        int     `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	RequestCount     int     `json:"request_count" gorm:"type:int;default:0;"`               // request number
 	Group            string  `json:"group" gorm:"type:varchar(64);default:'default'"`
@@ -670,14 +672,11 @@ func HardDeleteUserById(id int) error {
 }
 
 func inviteUser(inviterId int) (err error) {
-	user, err := GetUserById(inviterId, true)
-	if err != nil {
-		return err
-	}
-	user.AffCount++
-	user.AffQuota += common.QuotaForInviter
-	user.AffHistoryQuota += common.QuotaForInviter
-	return DB.Save(user).Error
+	return DB.Model(&User{}).Where("id = ?", inviterId).Updates(map[string]any{
+		"aff_count":   gorm.Expr("aff_count + 1"),
+		"aff_quota":   gorm.Expr("aff_quota + ?", common.QuotaForInviter),
+		"aff_history": gorm.Expr("aff_history + ?", common.QuotaForInviter),
+	}).Error
 }
 
 func (user *User) TransferAffQuotaToQuota(quota int) error {
@@ -707,6 +706,7 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	// 更新用户额度
 	user.AffQuota -= quota
 	user.Quota += quota
+	user.WalletCredits += int64(quota)
 
 	// 保存用户状态
 	if err := tx.Save(user).Error; err != nil {
@@ -829,7 +829,7 @@ func (user *User) finishInsert(inviterId int) {
 	}
 	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
 		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
+			_ = GrantUserQuota(user.Id, common.QuotaForInvitee)
 			RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(common.QuotaForInvitee)))
 		}
 		if common.QuotaForInviter > 0 {
@@ -886,7 +886,7 @@ func (user *User) FinalizeOAuthUserCreation(inviterId int) {
 	}
 	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
 		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
+			_ = GrantUserQuota(user.Id, common.QuotaForInvitee)
 			RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(common.QuotaForInvitee)))
 		}
 		if common.QuotaForInviter > 0 {
@@ -916,7 +916,7 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	if err = tx.First(&current, user.Id).Error; err != nil {
 		return err
 	}
-	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count").Updates(newUser).Error; err != nil {
+	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "wallet_credits", "wallet_in_flight").Updates(newUser).Error; err != nil {
 		return err
 	}
 	return tx.First(user, user.Id).Error
@@ -1280,6 +1280,11 @@ func ValidateAccessToken(token string) (*User, error) {
 
 // GetUserQuota gets quota from Redis first, falls back to DB if needed
 func GetUserQuota(id int, fromDB bool) (quota int, err error) {
+	if EpayRefundsEnabled() {
+		// A refund can commit between authentication and the wallet precheck.
+		err = DB.Model(&User{}).Where("id = ?", id).Select("quota").Find(&quota).Error
+		return quota, err
+	}
 	defer func() {
 		// Update Redis cache asynchronously on successful DB read
 		if shouldUpdateRedis(fromDB, err) {
@@ -1382,6 +1387,47 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 	return userBase.GetSetting(), nil
 }
 
+// walletCreditUpdates counts fresh funds only. Reversals of usage and precharges
+// restore their original place in the FIFO balance and must not move this counter.
+func walletCreditUpdates(quota int) map[string]any {
+	return map[string]any{
+		"quota":          gorm.Expr("quota + ?", quota),
+		"wallet_credits": gorm.Expr("wallet_credits + ?", quota),
+	}
+}
+
+func GrantUserQuota(id, quota int) error {
+	if quota <= 0 || quota > common.MaxQuota {
+		return errors.New("无效的赠送额度")
+	}
+	if err := DB.Model(&User{}).Where("id = ?", id).Updates(walletCreditUpdates(quota)).Error; err != nil {
+		return err
+	}
+	_ = invalidateUserCache(id)
+	return nil
+}
+
+func OverrideUserQuota(id, quota int) error {
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var user User
+		if err := lockForUpdate(tx).Select("id", "quota").First(&user, id).Error; err != nil {
+			return err
+		}
+		if quota > common.MaxQuota || quota < -common.MaxQuota {
+			return errors.New("无效的额度")
+		}
+		return tx.Model(&user).Updates(map[string]any{
+			"quota":          quota,
+			"wallet_credits": gorm.Expr("wallet_credits + ?", max(int64(quota)-int64(user.Quota), 0)),
+		}).Error
+	})
+	if err == nil {
+		_ = invalidateUserCache(id)
+	}
+	return err
+}
+
+// IncreaseUserQuota reverses wallet usage. Use GrantUserQuota for new funds.
 func IncreaseUserQuota(id int, quota int, db bool) (err error) {
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")

@@ -68,6 +68,10 @@ type UserOrder struct {
 	InvoiceRequestId int     `json:"invoice_request_id"`
 	InvoiceStatus    string  `json:"invoice_status"`
 	InvoiceEligible  bool    `json:"invoice_eligible"`
+	RefundStatus     string  `json:"refund_status"`
+	RefundCents      int64   `json:"refund_cents"`
+	RefundAvailable  bool    `json:"refund_available"`
+	RefundExhausted  bool    `json:"refund_exhausted"`
 }
 
 type InvoiceOrder struct {
@@ -200,7 +204,7 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 		SELECT id, id AS invoice_source_id, '` + UserOrderTypeRecharge + `' AS order_type,
 			0 AS plan_id, '' AS product_name,
 			amount, money, trade_no, payment_method, payment_provider, create_time, complete_time,
-			status, invoice_request_id
+			status, invoice_request_id, refund_status, refund_cents
 		FROM top_ups
 		WHERE user_id = ? AND amount > 0 AND status = ?` + topUpKeywordCondition + `
 		UNION ALL
@@ -210,7 +214,8 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 			0 AS amount, subscription_orders.money, subscription_orders.trade_no,
 			subscription_orders.payment_method, subscription_orders.payment_provider,
 			subscription_orders.create_time, subscription_orders.complete_time,
-			subscription_orders.status, COALESCE(top_ups.invoice_request_id, 0) AS invoice_request_id
+			subscription_orders.status, COALESCE(top_ups.invoice_request_id, 0) AS invoice_request_id,
+			'' AS refund_status, 0 AS refund_cents
 		FROM subscription_orders
 		LEFT JOIN subscription_plans ON subscription_plans.id = subscription_orders.plan_id
 		LEFT JOIN top_ups ON top_ups.trade_no = subscription_orders.trade_no
@@ -248,7 +253,12 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 		}
 		_, amountErr := invoiceMoneyToCents(orders[index].Money)
 		orders[index].InvoiceEligible = orders[index].InvoiceSourceId > 0 &&
-			amountErr == nil && orders[index].InvoiceRequestId <= 0
+			amountErr == nil && orders[index].InvoiceRequestId <= 0 && !refundBlocksInvoice(orders[index].RefundStatus)
+	}
+	if EpayRefundsEnabled() {
+		if err := setOrderRefundAvailability(userId, orders); err != nil {
+			return nil, err
+		}
 	}
 
 	pageInfo.SetTotal(int(topUpTotal + subscriptionTotal))
@@ -319,6 +329,9 @@ func CreateInvoiceRequest(userId int, invoiceTitle string, topUpIds []int) (*Inv
 
 		var totalCents int64
 		for _, topUp := range topUps {
+			if refundBlocksInvoice(topUp.RefundStatus) {
+				return errors.New("退款中的订单或已退款的订单不能申请开票")
+			}
 			if topUp.InvoiceRequestId > 0 {
 				return errors.New("所选订单中包含已申请开票的订单")
 			}
@@ -360,7 +373,7 @@ func CreateInvoiceRequest(userId int, invoiceTitle string, topUpIds []int) (*Inv
 			return err
 		}
 		result := tx.Model(&TopUp{}).
-			Where("id IN ? AND user_id = ? AND (invoice_request_id = 0 OR invoice_request_id IS NULL)", orderedIds, userId).
+			Where("id IN ? AND user_id = ? AND (invoice_request_id = 0 OR invoice_request_id IS NULL) AND refund_status IN ?", orderedIds, userId, []string{"", RefundFailed}).
 			Update("invoice_request_id", request.Id)
 		if result.Error != nil {
 			return result.Error

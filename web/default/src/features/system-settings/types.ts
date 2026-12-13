@@ -342,6 +342,8 @@ export type BillingSettings = {
   PayAddress: string
   EpayId: string
   EpayKey: string
+  'payment_setting.epay_refund_enabled': boolean
+  'payment_setting.epay_platform_public_key': string
   Price: number
   MinTopUp: number
   CustomCallbackAddress: string

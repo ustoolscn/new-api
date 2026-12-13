@@ -102,6 +102,9 @@ const paymentSchema = z.object({
   }, 'Provide a valid callback URL starting with http:// or https://'),
   EpayId: z.string(),
   EpayKey: z.string(),
+  EpayRefundEnabled: z.boolean(),
+  EpayRefundPrivateKey: z.string(),
+  EpayPlatformPublicKey: z.string(),
   Price: z.coerce.number().min(0),
   MinTopUp: z.coerce.number().min(0),
   CustomCallbackAddress: z
@@ -421,6 +424,9 @@ export function PaymentSettingsSection({
       PayAddress: removeTrailingSlash(values.PayAddress),
       EpayId: values.EpayId.trim(),
       EpayKey: values.EpayKey.trim(),
+      EpayRefundEnabled: values.EpayRefundEnabled,
+      EpayRefundPrivateKey: values.EpayRefundPrivateKey.trim(),
+      EpayPlatformPublicKey: values.EpayPlatformPublicKey.trim(),
       Price: values.Price,
       MinTopUp: values.MinTopUp,
       CustomCallbackAddress: removeTrailingSlash(values.CustomCallbackAddress),
@@ -463,6 +469,8 @@ export function PaymentSettingsSection({
       PayAddress: removeTrailingSlash(initialRef.current.PayAddress),
       EpayId: initialRef.current.EpayId.trim(),
       EpayKey: initialRef.current.EpayKey.trim(),
+      EpayRefundEnabled: initialRef.current.EpayRefundEnabled,
+      EpayPlatformPublicKey: initialRef.current.EpayPlatformPublicKey.trim(),
       Price: initialRef.current.Price,
       MinTopUp: initialRef.current.MinTopUp,
       CustomCallbackAddress: removeTrailingSlash(
@@ -518,6 +526,25 @@ export function PaymentSettingsSection({
 
     if (sanitized.EpayKey && sanitized.EpayKey !== initial.EpayKey) {
       updates.push({ key: 'EpayKey', value: sanitized.EpayKey })
+    }
+
+    if (sanitized.EpayRefundPrivateKey) {
+      updates.push({
+        key: 'payment_setting.epay_refund_private_key',
+        value: sanitized.EpayRefundPrivateKey,
+      })
+    }
+    if (sanitized.EpayPlatformPublicKey !== initial.EpayPlatformPublicKey) {
+      updates.push({
+        key: 'payment_setting.epay_platform_public_key',
+        value: sanitized.EpayPlatformPublicKey,
+      })
+    }
+    if (sanitized.EpayRefundEnabled !== initial.EpayRefundEnabled) {
+      updates.push({
+        key: 'payment_setting.epay_refund_enabled',
+        value: sanitized.EpayRefundEnabled,
+      })
     }
 
     if (sanitized.Price !== initial.Price) {
@@ -715,6 +742,9 @@ export function PaymentSettingsSection({
 
     for (const update of updates) {
       await updateOption.mutateAsync(update)
+      if (update.key === 'payment_setting.epay_refund_private_key') {
+        form.resetField('EpayRefundPrivateKey')
+      }
     }
 
     if (!hasWaffoPancakeChanges) {
@@ -1238,6 +1268,84 @@ export function PaymentSettingsSection({
                     )}
                   />
                 </div>
+                <div className='grid gap-6 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='EpayRefundPrivateKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Epay V2 merchant private key')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type='password'
+                            autoComplete='new-password'
+                            placeholder={t('Enter new key to update')}
+                            {...field}
+                            onPaste={(event) => {
+                              event.preventDefault()
+                              field.onChange(
+                                event.clipboardData
+                                  .getData('text')
+                                  .replaceAll(
+                                    /-----(?:BEGIN|END) (?:RSA )?PRIVATE KEY-----/g,
+                                    ''
+                                  )
+                                  .replaceAll(/\s/g, '')
+                              )
+                            }}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Leave blank unless rotating the secret')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='EpayPlatformPublicKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Epay V2 platform public key')}
+                        </FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={3}
+                            className='font-mono text-xs'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+                <FormField
+                  control={form.control}
+                  name='EpayRefundEnabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Self-service Epay refunds')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Enable the refund API in Epay and verify partial refunds. Requires HTTPS and immediate balance updates.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
               </div>
             </TabsContent>
 

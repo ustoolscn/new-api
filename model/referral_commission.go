@@ -104,12 +104,13 @@ type ReferralInviterSummary struct {
 }
 
 type referralTopUpAggregate struct {
-	UserId          int
-	PaymentProvider string
-	PaymentMethod   string
-	TopUpCount      int64
-	AmountTotal     int64
-	MoneyTotal      float64
+	UserId           int
+	PaymentProvider  string
+	PaymentMethod    string
+	TopUpCount       int64
+	AmountTotal      int64
+	NetCreditedQuota int64
+	MoneyTotal       float64
 }
 
 // referralNonBalancePaymentCondition excludes wallet-balance payments so that
@@ -206,8 +207,12 @@ func queryReferralTopUpAggregates(base *gorm.DB, tableAlias string, includeUserI
 	if tableAlias != "" {
 		prefix = tableAlias + "."
 	}
-	selectCols := fmt.Sprintf("%spayment_provider, %spayment_method, COUNT(*) AS top_up_count, COALESCE(SUM(%samount), 0) AS amount_total, COALESCE(SUM(%smoney), 0) AS money_total",
-		prefix, prefix, prefix, prefix)
+	// Use exact wallet credits for snapshotted recharges. Older rows and
+	// subscription companions still use the provider-specific conversion.
+	selectCols := fmt.Sprintf(`%[1]spayment_provider, %[1]spayment_method, COUNT(*) AS top_up_count,
+		COALESCE(SUM(CASE WHEN %[1]scredited_quota > 0 THEN 0 ELSE %[1]samount END), 0) AS amount_total,
+		COALESCE(SUM(%[1]smoney), 0) AS money_total,
+		COALESCE(SUM(%[1]scredited_quota - CASE WHEN %[1]srefund_status = 'success' THEN %[1]srefund_quota ELSE 0 END), 0) AS net_credited_quota`, prefix)
 	if includeUserId {
 		selectCols = prefix + "user_id, " + selectCols
 	}
@@ -216,7 +221,8 @@ func queryReferralTopUpAggregates(base *gorm.DB, tableAlias string, includeUserI
 	if isSubscription {
 		query = query.Where(prefix + "amount = 0 AND " + prefix + "money > 0")
 	} else {
-		query = query.Where(prefix + "amount > 0")
+		query = query.Where(prefix+"amount > 0").
+			Where(prefix+"refund_status <> ? OR "+prefix+"refund_quota < "+prefix+"credited_quota", RefundSuccess)
 	}
 	if endTimestamp > 0 {
 		condition, args := referralTopUpInRangeCondition(startTimestamp, endTimestamp)
@@ -252,6 +258,7 @@ func accumulateReferralTopUpAggregates(aggregates []referralTopUpAggregate, isSu
 		if err != nil {
 			return err
 		}
+		credited = credited.Add(decimal.NewFromInt(aggregate.NetCreditedQuota))
 		if err := add(aggregate.UserId, aggregate.TopUpCount, credited); err != nil {
 			return err
 		}
@@ -907,7 +914,7 @@ func ClaimReferralCommissions(inviterId int) (int, error) {
 
 		claimedQuota = int(total)
 		if err := tx.Model(&User{}).Where("id = ?", inviterId).
-			Update("quota", gorm.Expr("quota + ?", claimedQuota)).Error; err != nil {
+			Updates(walletCreditUpdates(claimedQuota)).Error; err != nil {
 			return err
 		}
 		now := common.GetTimestamp()

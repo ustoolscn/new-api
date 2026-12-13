@@ -62,6 +62,8 @@ const defaultBillingSettings: BillingSettings = {
   PayAddress: '',
   EpayId: '',
   EpayKey: '',
+  'payment_setting.epay_refund_enabled': false,
+  'payment_setting.epay_platform_public_key': '',
   Price: 7.3,
   MinTopUp: 1,
   CustomCallbackAddress: '',

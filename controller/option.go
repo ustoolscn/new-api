@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -54,7 +55,7 @@ func isVisiblePublicKeyOption(key string) bool {
 }
 
 func isHiddenOptionKey(key string) bool {
-	return key == "AITranslationSnapshot"
+	return key == "AITranslationSnapshot" || key == "payment_setting.epay_refund_private_key"
 }
 
 func collectModelNamesFromOptionValue(raw string, modelNames map[string]struct{}) {
@@ -163,6 +164,26 @@ func UpdateOption(c *gin.Context) {
 	case "QuotaForInviter", "QuotaForInvitee":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
+			return
+		}
+	case "payment_setting.epay_refund_enabled":
+		switch option.Value {
+		case "false":
+		case "true":
+			if err := service.ValidateEpayRefundConfig(); err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			if !operation_setting.IsPaymentComplianceConfirmed() {
+				common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
+				return
+			}
+			if common.BatchUpdateEnabled {
+				common.ApiErrorMsg(c, "请先关闭额度批量更新，确保退款前所有消费已入账")
+				return
+			}
+		default:
+			common.ApiErrorMsg(c, "易支付退款配置无效")
 			return
 		}
 	case "payment_setting.referral_commission_rate":

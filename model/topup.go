@@ -3,6 +3,9 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -19,6 +22,15 @@ type TopUp struct {
 	TradeNo          string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod    string  `json:"payment_method" gorm:"type:varchar(50)"`
 	PaymentProvider  string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
+	PaidCents        int64   `json:"-" gorm:"not null;default:0"`
+	EpayTradeNo      string  `json:"-" gorm:"type:varchar(100)"`
+	EpayUnitPrice    float64 `json:"-"`
+	EpayMerchant     string  `json:"-" gorm:"type:varchar(64)"`
+	CreditedQuota    int     `json:"-" gorm:"not null;default:0"`
+	CreditEnd        int64   `json:"-" gorm:"not null;default:0"`
+	RefundStatus     string  `json:"refund_status" gorm:"type:varchar(20);not null;default:''"`
+	RefundCents      int64   `json:"refund_cents" gorm:"not null;default:0"`
+	RefundQuota      int     `json:"-" gorm:"not null;default:0"`
 	InvoiceRequestId int     `json:"invoice_request_id" gorm:"index;not null;default:0"`
 	CreateTime       int64   `json:"create_time"`
 	CompleteTime     int64   `json:"complete_time"`
@@ -158,7 +170,9 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 		if err != nil {
 			return err
 		}
-		err = tx.Model(&User{}).Where("id = ?", topUp.UserId).Updates(map[string]interface{}{"stripe_customer": customerId, "quota": gorm.Expr("quota + ?", quota)}).Error
+		updates := walletCreditUpdates(quota)
+		updates["stripe_customer"] = customerId
+		err = tx.Model(&User{}).Where("id = ?", topUp.UserId).Updates(updates).Error
 		if err != nil {
 			return err
 		}
@@ -176,7 +190,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 	return nil
 }
 
-func RechargeEpay(tradeNo string, paymentMethod string, callerIp string) error {
+func RechargeEpay(tradeNo, paymentMethod, callerIp, paidMoney, merchant, platformTradeNo string) error {
 	if tradeNo == "" {
 		return errors.New("未提供支付单号")
 	}
@@ -201,24 +215,48 @@ func RechargeEpay(tradeNo string, paymentMethod string, callerIp string) error {
 		if topUp.Status != common.TopUpStatusPending {
 			return ErrTopUpStatusInvalid
 		}
+		if len(paidMoney) > 24 || strings.ContainsAny(paidMoney, "eE") ||
+			(topUp.EpayMerchant != "" && topUp.EpayMerchant != merchant) {
+			return errors.New("易支付回调商户或金额不匹配")
+		}
+		// Legacy pending rows stored the unrounded price. Match exactly the
+		// two-decimal string used by the original V1 purchase request.
+		expected, err := decimal.NewFromString(strconv.FormatFloat(topUp.Money, 'f', 2, 64))
+		paid, parseErr := decimal.NewFromString(paidMoney)
+		if err != nil || parseErr != nil || !paid.IsPositive() || !paid.Equal(expected) {
+			return errors.New("易支付回调金额不匹配")
+		}
 		if paymentMethod != "" {
 			topUp.PaymentMethod = paymentMethod
 		}
 
-		var err error
 		quotaToAdd, err = topUpQuotaFromDecimal(
 			decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
 		)
 		if err != nil {
 			return err
 		}
+		var user User
+		if err := lockForUpdate(tx).Select("id", "quota", "wallet_credits").First(&user, topUp.UserId).Error; err != nil {
+			return err
+		}
+		if user.Quota > common.MaxQuota-quotaToAdd || user.WalletCredits > math.MaxInt64-int64(quotaToAdd) {
+			return errors.New("充值后余额超出上限")
+		}
+		topUp.PaidCents, err = invoiceMoneyToCents(topUp.Money)
+		if err != nil {
+			return err
+		}
+		topUp.EpayTradeNo = platformTradeNo
+		topUp.CreditedQuota = quotaToAdd
+		topUp.CreditEnd = user.WalletCredits + int64(quotaToAdd)
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
 		if err := tx.Save(&topUp).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).
-			Update("quota", gorm.Expr("quota + ?", quotaToAdd)).Error; err != nil {
+			Updates(walletCreditUpdates(quotaToAdd)).Error; err != nil {
 			return err
 		}
 		return createReferralCommissionTx(tx, &topUp, quotaToAdd)
@@ -227,6 +265,7 @@ func RechargeEpay(tradeNo string, paymentMethod string, callerIp string) error {
 		return err
 	}
 	if quotaToAdd > 0 {
+		_ = invalidateUserCache(topUp.UserId)
 		RecordTopupLog(topUp.UserId, fmt.Sprintf("使用在线充值成功，充值金额: %v，支付金额：%f", logger.LogQuota(quotaToAdd), topUp.Money), callerIp, topUp.PaymentMethod, PaymentProviderEpay)
 	}
 	return nil
@@ -447,7 +486,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		}
 
 		// 增加用户额度（立即写库，保持一致性）
-		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Update("quota", gorm.Expr("quota + ?", quotaToAdd)).Error; err != nil {
+		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Updates(walletCreditUpdates(quotaToAdd)).Error; err != nil {
 			return err
 		}
 		if err := createReferralCommissionTx(tx, topUp, quotaToAdd); err != nil {
@@ -509,9 +548,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 		}
 
 		// 构建更新字段，优先使用邮箱，如果邮箱为空则使用用户名
-		updateFields := map[string]interface{}{
-			"quota": gorm.Expr("quota + ?", quota),
-		}
+		updateFields := walletCreditUpdates(quota)
 
 		// 如果有客户邮箱，尝试更新用户邮箱（仅当用户邮箱为空时）
 		if customerEmail != "" {
@@ -591,7 +628,7 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return err
 		}
 
-		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Update("quota", gorm.Expr("quota + ?", quotaToAdd)).Error; err != nil {
+		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Updates(walletCreditUpdates(quotaToAdd)).Error; err != nil {
 			return err
 		}
 
@@ -655,7 +692,7 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return err
 		}
 
-		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Update("quota", gorm.Expr("quota + ?", quotaToAdd)).Error; err != nil {
+		if err := tx.Model(&User{}).Where("id = ?", topUp.UserId).Updates(walletCreditUpdates(quotaToAdd)).Error; err != nil {
 			return err
 		}
 
