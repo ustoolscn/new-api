@@ -12,7 +12,11 @@ import (
 const PelicanPrompt = "Animate a pelican riding a bicycle. Return a single self-contained inline SVG in HTML."
 
 // Keep the administrator's test question intact. Explain the rendering environment separately.
-const IllustrationInstructions = "Return only one self-contained HTML document, without Markdown or commentary. Show only the artwork, filling a 16:9 viewport (960 by 540 CSS pixels) without cropping or scrolling. Keep the main subject visible from the first frame. Start animations automatically and loop seamlessly without user interaction. Do not include buttons, playback controls, menus, instructions, titles, captions, watermarks or other UI overlays. Inline SVG, CSS, JavaScript and canvas are supported. Embed all assets directly. Network resources are unavailable."
+const IllustrationInstructions = "Return only one self-contained HTML document, without Markdown or commentary. " +
+	"Compose the artwork itself in landscape 16:9 to match the gallery. Use a 960 by 540 CSS pixel stage, with viewBox=\"0 0 960 540\" for the main SVG or a 16:9 drawing buffer for the main canvas. " +
+	"Fill the stage edge to edge without borders, stretching or scrolling. Keep the main subject visible from the first frame and important details away from the edges throughout the animation. " +
+	"Start animations automatically and loop seamlessly without user interaction. Do not include buttons, playback controls, menus, instructions, titles, captions, watermarks or other UI overlays. " +
+	"Inline SVG, CSS, JavaScript and canvas are supported. Embed all assets directly. Network resources are unavailable."
 
 // Read only visible assistant output, never reasoning, tool arguments or upstream errors.
 func PelicanHTML(response []byte) (string, error) {

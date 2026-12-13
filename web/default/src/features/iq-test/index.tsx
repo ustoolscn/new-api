@@ -24,7 +24,7 @@ import {
   Play,
   Square,
 } from 'lucide-react'
-import { useRef, useState, useEffect } from 'react'
+import { useMemo, useRef, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -53,6 +53,62 @@ function previewDocument(html: string) {
 </style>${html}`
 }
 
+// Read dimensions only. Never parse model markup into the host DOM.
+// Small SVGs are often toolbar icons, not the artwork.
+function artworkViewport(html: string) {
+  for (const [tag] of html.matchAll(/<(?:svg|canvas)\b[^>]*>/gi)) {
+    const box = tag
+      .match(/\sviewBox\s*=\s*["']([^"']+)["']/i)?.[1]
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number)
+    const width =
+      box?.[2] ??
+      Number(tag.match(/\swidth\s*=\s*["']?(\d+)(?:px)?(?=["'\s/>])/i)?.[1])
+    const height =
+      box?.[3] ??
+      Number(tag.match(/\sheight\s*=\s*["']?(\d+)(?:px)?(?=["'\s/>])/i)?.[1])
+    if (
+      width >= 240 &&
+      height >= 180 &&
+      width <= 4096 &&
+      height <= 4096 &&
+      width * height <= 4096 * 2160
+    ) {
+      return { width, height }
+    }
+  }
+  return { width: 960, height: 540 }
+}
+
+// Some works calculate their SVG viewBox just once at startup. Wait for
+// the blank frame to have a viewport before running any generated scripts.
+function ArtworkFrame({ html, title }: { html: string; title: string }) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  useEffect(() => {
+    const element = frame.current
+    if (!element) return
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      if (!contentRect.width || !contentRect.height) return
+      observer.disconnect()
+      element.srcdoc = previewDocument(html)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [html])
+
+  return (
+    <iframe
+      ref={frame}
+      className='pointer-events-none block size-full border-0'
+      title={title}
+      tabIndex={-1}
+      sandbox='allow-scripts'
+      referrerPolicy='no-referrer'
+    />
+  )
+}
+
 export function Illustration({
   result,
   controls = false,
@@ -68,20 +124,25 @@ export function Illustration({
   const container = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
 
-  // Lay out model HTML at desktop size even on phones. Resizing the iframe
-  // itself can clip fixed-size canvases and trigger mobile-only overlays.
+  const { width, height } = useMemo(
+    () => artworkViewport(result.html),
+    [result.html]
+  )
+
+  // Only transform the outer stage. The document sees identical CSS pixels
+  // in the gallery, the dialog and the admin preview, even across resizes.
   useEffect(() => {
     const element = container.current
     if (!element) return
-    const observer = new ResizeObserver(([entry]) => {
-      element.style.setProperty(
-        '--preview-scale',
-        String(entry.contentRect.width / 960)
-      )
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      // Cover the thumbnail, but contain the entire work in detailed views.
+      const fit = controls ? Math.min : Math.max
+      const scale = fit(contentRect.width / width, contentRect.height / height)
+      element.style.setProperty('--preview-scale', String(scale))
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [controls, width, height])
 
   // Unmount offscreen documents so a gallery does not run 20 scripts per group.
   useEffect(() => {
@@ -98,17 +159,27 @@ export function Illustration({
     <>
       <div
         ref={container}
-        className='relative aspect-video w-full overflow-hidden bg-white'
+        className='bg-muted relative grid w-full place-items-center overflow-clip'
+        style={
+          controls
+            ? { aspectRatio: width / height, maxHeight: '65dvh' }
+            : { aspectRatio: '16 / 9' }
+        }
       >
         {visible && (playing || !animated) && (
-          <iframe
-            className='pointer-events-none absolute top-0 left-0 h-[540px] w-[960px] origin-top-left scale-(--preview-scale) border-0'
-            title={`${result.model} · ${t('IQ Test')}`}
-            tabIndex={-1}
-            sandbox='allow-scripts'
-            referrerPolicy='no-referrer'
-            srcDoc={previewDocument(result.html)}
-          />
+          <div
+            className='absolute'
+            style={{
+              width,
+              height,
+              transform: 'scale(var(--preview-scale, 1))',
+            }}
+          >
+            <ArtworkFrame
+              html={result.html}
+              title={`${result.model} · ${t('IQ Test')}`}
+            />
+          </div>
         )}
         {animated && !playing && (
           <div className='absolute inset-0 grid place-items-center bg-slate-100 text-slate-600'>
@@ -305,7 +376,7 @@ export function GalleryRow({
           <DialogTitle className='truncate pr-9'>{name}</DialogTitle>
           {selected && (
             <>
-              <div className='mx-auto w-full max-w-[115dvh] overflow-hidden rounded-xl border'>
+              <div className='w-full overflow-hidden rounded-xl border'>
                 <Illustration key={selected.id} result={selected} controls />
               </div>
               <div className='flex items-center justify-between gap-1 max-sm:flex-col max-sm:[&>div:first-child]:w-full'>
