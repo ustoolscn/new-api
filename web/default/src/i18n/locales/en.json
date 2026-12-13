@@ -5357,7 +5357,7 @@
     "Use presets or upstream discovery to populate the model list faster.": "Use presets or upstream discovery to populate the model list faster.",
     "Use secure connection when sending emails": "Use secure connection when sending emails",
     "Use sidebar shortcut": "Use sidebar shortcut",
-    "Use SVG animations or CSS keyframes. Scripts cannot run in the viewer.": "Use SVG animations or CSS keyframes. Scripts cannot run in the viewer.",
+    "Use self-contained HTML with inline SVG, CSS, JavaScript or canvas. Embed all assets.": "Use self-contained HTML with inline SVG, CSS, JavaScript or canvas. Embed all assets.",
     "Use the full-width table to scan prices, then select a row to edit it here.": "Use the full-width table to scan prices, then select a row to edit it here.",
     "Use the group set on the token. If the token has no group, use the user group. The auto group tries the auto assignment order from top to bottom.": "Use the group set on the token. If the token has no group, use the user group. The auto group tries the auto assignment order from top to bottom.",
     "Use the pricing group table to manage the ratio and whether the group appears in the token creation dropdown.": "Use the pricing group table to manage the ratio and whether the group appears in the token creation dropdown.",

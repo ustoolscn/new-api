@@ -5357,7 +5357,7 @@
     "Use presets or upstream discovery to populate the model list faster.": "使用预设或上游发现来更快填充模型列表。",
     "Use secure connection when sending emails": "发送电子邮件时使用安全连接",
     "Use sidebar shortcut": "使用侧边栏快捷方式",
-    "Use SVG animations or CSS keyframes. Scripts cannot run in the viewer.": "请使用 SVG 动画或 CSS 关键帧，预览不执行脚本。",
+    "Use self-contained HTML with inline SVG, CSS, JavaScript or canvas. Embed all assets.": "请使用独立 HTML，支持内联 SVG、CSS、JavaScript 和 Canvas。请将所有资源嵌入页面。",
     "Use the full-width table to scan prices, then select a row to edit it here.": "先在表格中快速浏览价格，然后选择一行在这里编辑。",
     "Use the group set on the token. If the token has no group, use the user group. The auto group tries the auto assignment order from top to bottom.": "使用令牌上设置的分组；令牌未设置分组时，使用用户分组。auto 分组会按自动分组顺序从上到下尝试。",
     "Use the pricing group table to manage the ratio and whether the group appears in the token creation dropdown.": "使用定价分组表管理倍率，以及该分组是否出现在创建令牌的下拉框中。",

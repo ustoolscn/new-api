@@ -375,7 +375,7 @@ function ScheduleForm({
         />
         <p className='text-muted-foreground text-xs'>
           {t(
-            'Use SVG animations or CSS keyframes. Scripts cannot run in the viewer.'
+            'Use self-contained HTML with inline SVG, CSS, JavaScript or canvas. Embed all assets.'
           )}
         </p>
       </div>

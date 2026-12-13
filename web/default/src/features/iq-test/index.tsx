@@ -36,10 +36,22 @@ import dayjs from '@/lib/dayjs'
 import type { PelicanResult } from './api'
 
 function hasMotion(html: string) {
-  return (
-    /<animate(?:Motion|Transform)?\b/i.test(html) ||
-    (html.includes('@keyframes') && /animation(?:-name)?:/.test(html))
+  return /<(?:animate(?:Motion|Transform)?|set|script|canvas)\b|@(?:-webkit-)?keyframes|\bonload\s*=/i.test(
+    html
   )
+}
+
+// The HTML is model output. Keep it in an opaque origin, even in admin previews.
+// Put policy before any generated markup, including the document head.
+function previewDocument(html: string) {
+  return `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<style>
+:where(html,body){margin:0;width:100%;height:100%;overflow:hidden}
+:where(body>svg:only-of-type){display:block;width:100%;height:100%}
+:where(canvas){max-width:100%;max-height:100%}
+</style>${html}`
 }
 
 export function Illustration({
@@ -54,24 +66,37 @@ export function Illustration({
   const [override, setOverride] = useState<boolean>()
   const playing = override ?? !reduced
   const animated = hasMotion(result.html)
-  const html = result.html
-  let svg = html.slice(html.indexOf('<svg'), html.lastIndexOf('</svg>') + 6)
-  if (animated && !playing) {
-    svg = svg
-      .replaceAll(
-        /<animate(?:Transform|Motion)?\b[^>]*><\/animate(?:Transform|Motion)?>/gi,
-        ''
-      )
-      .replace('</svg>', '<style>*{animation:none!important}</style></svg>')
-  }
+  const container = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
+
+  // Unmount offscreen documents so a gallery does not run 20 scripts per group.
+  useEffect(() => {
+    const element = container.current
+    if (!element) return
+    const observer = new IntersectionObserver(([entry]) =>
+      setVisible(entry.isIntersecting)
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
   return (
-    <div className='relative size-full'>
-      <img
-        className='pointer-events-none block size-full bg-white object-contain'
-        alt={`${result.model} · ${t('IQ Test')}`}
-        loading='lazy'
-        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
-      />
+    <div ref={container} className='relative size-full bg-white'>
+      {visible && (playing || !animated) && (
+        <iframe
+          className='pointer-events-none block size-full border-0'
+          title={`${result.model} · ${t('IQ Test')}`}
+          tabIndex={-1}
+          sandbox='allow-scripts'
+          referrerPolicy='no-referrer'
+          srcDoc={previewDocument(result.html)}
+        />
+      )}
+      {animated && !playing && (
+        <div className='absolute inset-0 grid place-items-center bg-slate-100 text-slate-600'>
+          <Play aria-label={t('Play animation')} />
+        </div>
+      )}
       {controls && animated && (
         <Button
           type='button'
