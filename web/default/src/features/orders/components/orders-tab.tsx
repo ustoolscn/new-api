@@ -23,7 +23,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { FileText, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -83,6 +83,31 @@ export function OrdersTab() {
     placeholderData: keepPreviousData,
   })
 
+  // Selections span pages. Prune only orders confirmed to be unavailable,
+  // and require a fresh confirmation if the invoice amount changed.
+  const removeUnavailable = useCallback((ids: Set<number>) => {
+    setSelectedOrders((current) => {
+      const next = new Map(current)
+      for (const [key, order] of current) {
+        if (ids.has(order.invoice_source_id)) next.delete(key)
+      }
+      return next
+    })
+    setDialogOpen(false)
+  }, [])
+
+  useEffect(() => {
+    if (!ordersQuery.data || selectedOrders.size === 0) return
+    const ids = new Set<number>()
+    for (const order of ordersQuery.data.items ?? []) {
+      const selected = selectedOrders.get(getOrderSelectionKey(order))
+      if (selected && !order.invoice_eligible) {
+        ids.add(selected.invoice_source_id)
+      }
+    }
+    if (ids.size > 0) removeUnavailable(ids)
+  }, [ordersQuery.data, selectedOrders, removeUnavailable])
+
   const createMutation = useMutation({
     mutationFn: async (invoiceTitle: string) => {
       const response = await createInvoiceRequest({
@@ -92,6 +117,10 @@ export function OrdersTab() {
         ),
       })
       if (!response.success) {
+        if (response.unavailable_top_up_ids?.length) {
+          removeUnavailable(new Set(response.unavailable_top_up_ids))
+          void queryClient.invalidateQueries({ queryKey: ['orders'] })
+        }
         throw new Error(
           response.message || t('Failed to submit invoice request')
         )
@@ -298,9 +327,7 @@ export function OrdersTab() {
                     const invoiceStatus = order.invoice_status
                       ? getInvoiceStatusConfig(order.invoice_status, t)
                       : null
-                    let invoiceStatusContent = (
-                      <span className='text-muted-foreground'>-</span>
-                    )
+                    let invoiceStatusContent
                     if (invoiceStatus) {
                       invoiceStatusContent = (
                         <StatusBadge
@@ -310,10 +337,12 @@ export function OrdersTab() {
                           showDot
                         />
                       )
-                    } else if (order.refund_status !== 'success') {
+                    } else {
                       invoiceStatusContent = (
                         <span className='text-muted-foreground text-sm'>
-                          {t('Not requested')}
+                          {order.invoice_eligible
+                            ? t('Not requested')
+                            : t('Not invoiceable')}
                         </span>
                       )
                     }

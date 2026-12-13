@@ -245,6 +245,7 @@ export type TopupStatus = 'success' | 'pending' | 'expired' | 'failed'
 export interface TopupRecord {
   username?: string
   payment_provider?: string
+  invoice_request_id: number
   refund_available?: boolean
   refund_status: '' | 'processing' | 'review' | 'failed' | 'success'
   refund_cents: number

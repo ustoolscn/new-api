@@ -74,8 +74,12 @@ export async function submitRefund(
 
 export async function createInvoiceRequest(
   input: CreateInvoiceRequestInput
-): Promise<ApiResponse<InvoiceRequest>> {
-  const response = await api.post('/api/user/invoices', input)
+): Promise<
+  ApiResponse<InvoiceRequest> & { unavailable_top_up_ids?: number[] }
+> {
+  const response = await api.post('/api/user/invoices', input, {
+    skipBusinessError: true,
+  })
   return response.data
 }
 

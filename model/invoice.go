@@ -251,7 +251,7 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 		}
 		_, amountErr := invoiceMoneyToCents(orders[index].Money)
 		orders[index].InvoiceEligible = orders[index].InvoiceSourceId > 0 &&
-			amountErr == nil && orders[index].InvoiceRequestId <= 0 && !refundBlocksInvoice(orders[index].RefundStatus)
+			amountErr == nil && orders[index].InvoiceRequestId == 0 && !refundBlocksInvoice(orders[index].RefundStatus)
 		if orders[index].RefundStatus != RefundSuccess {
 			orders[index].RefundStatus = ""
 			orders[index].RefundCents = 0
@@ -261,6 +261,20 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 	pageInfo.SetTotal(int(topUpTotal + subscriptionTotal))
 	pageInfo.SetItems(orders)
 	return pageInfo, nil
+}
+
+// InvoiceOrderConflict identifies stale selections only after ownership of
+// the whole selection has been checked. Never silently issue a smaller invoice.
+type InvoiceOrderConflict struct {
+	TopUpIDs  []int
+	hasRefund bool
+}
+
+func (conflict *InvoiceOrderConflict) Error() string {
+	if conflict.hasRefund {
+		return "退款中或已退款的订单不能开票，请核对剩余订单后重新提交"
+	}
+	return "所选订单中包含已申请开票的订单，请核对剩余订单后重新提交"
 }
 
 func CreateInvoiceRequest(userId int, invoiceTitle string, topUpIds []int) (*InvoiceRequestView, error) {
@@ -303,11 +317,20 @@ func CreateInvoiceRequest(userId int, invoiceTitle string, topUpIds []int) (*Inv
 			return errors.New("部分订单不存在或不属于当前用户")
 		}
 
+		var conflict InvoiceOrderConflict
 		subscriptionTradeNos := make([]string, 0, len(topUps))
 		for _, topUp := range topUps {
+			blocked := refundBlocksInvoice(topUp.RefundStatus)
+			if blocked || topUp.InvoiceRequestId != 0 {
+				conflict.TopUpIDs = append(conflict.TopUpIDs, topUp.Id)
+				conflict.hasRefund = conflict.hasRefund || blocked
+			}
 			if topUp.Amount == 0 {
 				subscriptionTradeNos = append(subscriptionTradeNos, topUp.TradeNo)
 			}
+		}
+		if len(conflict.TopUpIDs) > 0 {
+			return &conflict
 		}
 		externalSubscriptions := make(map[string]struct{}, len(subscriptionTradeNos))
 		if len(subscriptionTradeNos) > 0 {
@@ -326,12 +349,6 @@ func CreateInvoiceRequest(userId int, invoiceTitle string, topUpIds []int) (*Inv
 
 		var totalCents int64
 		for _, topUp := range topUps {
-			if refundBlocksInvoice(topUp.RefundStatus) {
-				return errors.New("退款中的订单或已退款的订单不能申请开票")
-			}
-			if topUp.InvoiceRequestId > 0 {
-				return errors.New("所选订单中包含已申请开票的订单")
-			}
 			if topUp.Status != common.TopUpStatusSuccess {
 				return errors.New("只有支付成功的订单可以申请开票")
 			}
@@ -505,6 +522,34 @@ func buildInvoiceRequestView(request *InvoiceRequest, items []InvoiceRequestItem
 	return view
 }
 
+// Recheck every original order before approval and issuance, including
+// combined requests created before refund restrictions were introduced.
+func validateInvoiceOrders(tx *gorm.DB, request *InvoiceRequest) error {
+	var ids []int
+	if err := tx.Model(&InvoiceRequestItem{}).Where("invoice_request_id = ?", request.Id).
+		Limit(MaxInvoiceOrderCount+1).Pluck("top_up_id", &ids).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 || len(ids) > MaxInvoiceOrderCount {
+		return errors.New("发票关联订单异常，请核对")
+	}
+	var orders []TopUp
+	if err := lockForUpdate(tx).Select("id", "refund_status").
+		Where("id IN ? AND user_id = ? AND invoice_request_id = ?", ids, request.UserId, request.Id).
+		Order("id ASC").Find(&orders).Error; err != nil {
+		return err
+	}
+	if len(orders) != len(ids) {
+		return errors.New("发票关联订单已变更，请核对")
+	}
+	for _, order := range orders {
+		if refundBlocksInvoice(order.RefundStatus) {
+			return errors.New("退款中或已退款的订单不能开票")
+		}
+	}
+	return nil
+}
+
 func ReviewInvoiceRequest(requestId int, adminId int, approve bool, remark string) error {
 	if requestId <= 0 || adminId <= 0 {
 		return errors.New("无效的审核参数")
@@ -528,6 +573,9 @@ func ReviewInvoiceRequest(requestId int, adminId int, approve bool, remark strin
 
 		status := InvoiceRequestStatusRejected
 		if approve {
+			if err := validateInvoiceOrders(tx, &request); err != nil {
+				return err
+			}
 			status = InvoiceRequestStatusApproved
 		}
 		if err := tx.Model(&InvoiceRequest{}).Where("id = ?", requestId).Updates(map[string]interface{}{
@@ -570,6 +618,9 @@ func SetInvoiceURL(requestId int, adminId int, invoiceURL string) error {
 		}
 		if request.Status != InvoiceRequestStatusApproved && request.Status != InvoiceRequestStatusIssued {
 			return errors.New("发票申请审核通过后才能设置下载地址")
+		}
+		if err := validateInvoiceOrders(tx, &request); err != nil {
+			return err
 		}
 
 		now := common.GetTimestamp()

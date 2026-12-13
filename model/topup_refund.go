@@ -294,8 +294,11 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 			order.Amount <= 0 || order.EpayMerchant != merchant || order.TradeNo == "" || order.EpayTradeNo == "" {
 			return errors.New("该订单不支持易支付退款")
 		}
-		if order.InvoiceRequestId != 0 || refundBlocksInvoice(order.RefundStatus) {
-			return errors.New("订单已申请开票或退款，请刷新订单")
+		if order.InvoiceRequestId != 0 {
+			return errors.New("开票中或已开票的订单不能退款")
+		}
+		if refundBlocksInvoice(order.RefundStatus) {
+			return errors.New("订单正在退款或已退款，请刷新订单")
 		}
 		var user User
 		if err := lockForUpdate(tx).Select("id", "quota", "wallet_credits", "wallet_in_flight").First(&user, userID).Error; err != nil {

@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -52,6 +54,15 @@ func CreateInvoiceRequest(c *gin.Context) {
 	}
 	invoiceRequest, err := model.CreateInvoiceRequest(c.GetInt("id"), request.InvoiceTitle, request.TopUpIds)
 	if err != nil {
+		var conflict *model.InvoiceOrderConflict
+		if errors.As(err, &conflict) {
+			c.JSON(http.StatusOK, gin.H{
+				"success":                false,
+				"message":                conflict.Error(),
+				"unavailable_top_up_ids": conflict.TopUpIDs,
+			})
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}

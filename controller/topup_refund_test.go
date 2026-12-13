@@ -154,3 +154,37 @@ func TestAdminOrdersFilterByUserAndTrade(t *testing.T) {
 		})
 	}
 }
+
+func TestInvoiceConflictOnlyReportsUnavailableOwnedOrders(t *testing.T) {
+	db, logs := model.DB, model.LOG_DB
+	t.Cleanup(func() { model.DB, model.LOG_DB = db, logs })
+	testDB := openTokenControllerTestDB(t)
+	require.NoError(t, testDB.AutoMigrate(&model.TopUp{}))
+	orders := []model.TopUp{
+		{Id: 1, TradeNo: "valid", UserId: 71, Amount: 100, Money: 600, Status: common.TopUpStatusSuccess},
+		{Id: 2, TradeNo: "refunded", UserId: 71, Amount: 100, Money: 600, Status: common.TopUpStatusSuccess, RefundStatus: model.RefundSuccess},
+		{Id: 3, TradeNo: "invoiced", UserId: 71, Amount: 100, Money: 600, Status: common.TopUpStatusSuccess, InvoiceRequestId: 15},
+		{Id: 4, TradeNo: "foreign", UserId: 72, Amount: 100, Money: 600, Status: common.TopUpStatusSuccess, RefundStatus: model.RefundSuccess},
+	}
+	require.NoError(t, testDB.Create(&orders).Error)
+	for _, tc := range []struct {
+		ids  string
+		want []int
+	}{
+		{"[1,2,3]", []int{2, 3}},
+		{"[2,4]", nil},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Set("id", 71)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/user/invoices", strings.NewReader(`{"invoice_title":"Test","top_up_ids":`+tc.ids+`}`))
+		CreateInvoiceRequest(c)
+		var result struct {
+			Success     bool  `json:"success"`
+			Unavailable []int `json:"unavailable_top_up_ids"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+		require.False(t, result.Success)
+		assert.Equal(t, tc.want, result.Unavailable)
+	}
+}

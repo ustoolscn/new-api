@@ -63,10 +63,18 @@ export function PaymentStatus(props: { order: TopupRecord }) {
 }
 
 export function AdminOrderActions(props: Props) {
+  const { t } = useTranslation()
   if (props.order.status === 'pending') {
     return <CompleteOrderAction {...props} />
   }
   if (props.order.status !== 'success') return null
+  if (props.order.invoice_request_id > 0) {
+    return (
+      <span className='text-muted-foreground text-xs'>
+        {t('Invoice pending or issued · No refund')}
+      </span>
+    )
+  }
   return <AdminRefundAction {...props} />
 }
 

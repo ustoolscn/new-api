@@ -149,3 +149,87 @@ func TestSetInvoiceURLValidation(t *testing.T) {
 	assert.Equal(t, InvoiceRequestStatusApproved, stored.Status)
 	assert.Empty(t, stored.InvoiceURL)
 }
+
+func TestInvoiceExcludesRefundThroughoutLifecycle(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 901, 0)
+	order := newEpayRefundOrder(t, "invoice-before-refund")
+	quote, _, err := PrepareEpayRefund(10, order.Id, "merchant", nil)
+	require.NoError(t, err)
+	before := getUserQuotaForPaymentGuardTest(t, 901)
+	request, err := CreateInvoiceRequest(901, "Company", []int{order.Id})
+	require.NoError(t, err)
+	for _, status := range []string{InvoiceRequestStatusPending, InvoiceRequestStatusApproved, InvoiceRequestStatusIssued} {
+		switch status {
+		case InvoiceRequestStatusApproved:
+			require.NoError(t, ReviewInvoiceRequest(request.Id, 10, true, ""))
+		case InvoiceRequestStatusIssued:
+			require.NoError(t, SetInvoiceURL(request.Id, 10, "https://example.org/issued.pdf"))
+		}
+		for _, confirmation := range []*RefundQuote{nil, quote} {
+			_, hold, err := PrepareEpayRefund(10, order.Id, "merchant", confirmation)
+			require.ErrorContains(t, err, "开票", status)
+			require.Nil(t, hold)
+		}
+		assert.Equal(t, before, getUserQuotaForPaymentGuardTest(t, 901))
+		assert.Empty(t, GetTopUpById(order.Id).RefundStatus)
+	}
+	var attempts int64
+	require.NoError(t, DB.Model(&TopUpRefund{}).Where("top_up_id = ?", order.Id).Count(&attempts).Error)
+	assert.Zero(t, attempts)
+}
+
+func TestRefundExcludesSingleAndMergedInvoices(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 901, 0)
+	refunded := newEpayRefundOrder(t, "refund-before-invoice")
+	require.NoError(t, DecreaseUserQuota(901, common.QuotaFromFloat(common.QuotaPerUnit*10), true))
+	other := newEpayRefundOrder(t, "unrelated")
+	quote, _, err := PrepareEpayRefund(10, refunded.Id, "merchant", nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(52470), quote.RefundCents)
+	_, attempt, err := PrepareEpayRefund(10, refunded.Id, "merchant", quote)
+	require.NoError(t, err)
+	for _, status := range []string{RefundProcessing, RefundReview, RefundSuccess} {
+		switch status {
+		case RefundReview:
+			require.NoError(t, ResolveEpayRefund(attempt.Id, RefundReview, 0))
+		case RefundSuccess:
+			require.NoError(t, ResolveEpayRefund(attempt.Id, RefundSuccess, 10))
+		}
+		for _, ids := range [][]int{{refunded.Id}, {other.Id, refunded.Id}} {
+			request, err := CreateInvoiceRequest(901, "Company", ids)
+			var conflict *InvoiceOrderConflict
+			require.ErrorAs(t, err, &conflict, status)
+			assert.Equal(t, []int{refunded.Id}, conflict.TopUpIDs)
+			assert.Nil(t, request)
+		}
+		assert.Zero(t, GetTopUpById(other.Id).InvoiceRequestId)
+		assert.Zero(t, GetTopUpById(refunded.Id).InvoiceRequestId)
+	}
+	request, err := CreateInvoiceRequest(901, "Company", []int{other.Id})
+	require.NoError(t, err)
+	require.NoError(t, ReviewInvoiceRequest(request.Id, 10, false, ""))
+	_, _, err = PrepareEpayRefund(10, other.Id, "merchant", nil)
+	require.NoError(t, err, "rejection releases the order")
+}
+
+func TestInvoiceApprovalAndIssueRecheckAllOrders(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 901, 0)
+	first := newEpayRefundOrder(t, "merge-first")
+	second := newEpayRefundOrder(t, "merge-second")
+	request, err := CreateInvoiceRequest(901, "Company", []int{first.Id, second.Id})
+	require.NoError(t, err)
+	// Simulate a historical conflict on one member of the invoice.
+	require.NoError(t, DB.Model(second).Update("refund_status", RefundReview).Error)
+	require.ErrorContains(t, ReviewInvoiceRequest(request.Id, 10, true, ""), "退款")
+	require.NoError(t, DB.Model(second).Update("refund_status", RefundFailed).Error)
+	require.NoError(t, ReviewInvoiceRequest(request.Id, 10, true, ""))
+	require.NoError(t, DB.Model(first).Update("refund_status", RefundSuccess).Error)
+	require.ErrorContains(t, SetInvoiceURL(request.Id, 10, "https://example.org/invoice.pdf"), "退款")
+	var stored InvoiceRequest
+	require.NoError(t, DB.First(&stored, request.Id).Error)
+	assert.Equal(t, InvoiceRequestStatusApproved, stored.Status)
+	assert.Empty(t, stored.InvoiceURL)
+}
