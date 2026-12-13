@@ -193,7 +193,7 @@ func (pelicanTestHandler) ScheduleDue(now int64) error {
 }
 
 func (pelicanTestHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	var job model.PelicanJob
 	if err := task.DecodePayload(&job); err != nil {
