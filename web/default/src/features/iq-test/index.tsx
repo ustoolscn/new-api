@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   ChevronLeft,
   ChevronRight,
-  Bike,
   Expand,
   Timer,
   Play,
@@ -180,7 +179,13 @@ export function GalleryRow({
   }, [items.length])
   function slide(direction: number) {
     const el = track.current
-    if (el) el.scrollBy({ left: direction * el.clientWidth, behavior: 'auto' })
+    if (!el || el.children.length < 2) return
+    const stride =
+      el.children[1].getBoundingClientRect().left -
+      el.children[0].getBoundingClientRect().left
+    if (stride <= 0) return
+    const count = Math.max(1, Math.floor(el.clientWidth / stride))
+    el.scrollBy({ left: direction * count * stride, behavior: 'auto' })
   }
   function step(delta: number) {
     if (selected) {
@@ -188,66 +193,82 @@ export function GalleryRow({
     }
   }
   return (
-    <section className='min-w-0 space-y-4'>
-      <div className='flex items-center justify-between gap-3'>
-        <div className='flex min-w-0 items-center gap-2.5'>
-          <Bike className='size-5 text-teal-600 dark:text-teal-400' />
-          <h4 className='text-sm font-semibold'>{t('IQ Test')}</h4>
-          <span className='text-muted-foreground text-xs tabular-nums'>
-            {items.length}
-          </span>
-        </div>
-        {!(edges.start && edges.end) && (
-          <div className='flex gap-1.5'>
-            <Button
-              aria-label={t('Previous')}
-              className='rounded-full'
-              size='icon-sm'
-              variant='outline'
-              disabled={edges.start}
-              onClick={() => slide(-1)}
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              aria-label={t('Next')}
-              className='rounded-full'
-              size='icon-sm'
-              variant='outline'
-              disabled={edges.end}
-              onClick={() => slide(1)}
-            >
-              <ChevronRight />
-            </Button>
-          </div>
-        )}
-      </div>
+    <section className='relative min-w-0' aria-label={t('Test results')}>
       <div
         ref={track}
-        className='flex snap-x snap-mandatory [scrollbar-width:none] gap-3 overflow-x-auto overscroll-x-contain px-px pb-3 motion-safe:scroll-smooth'
+        className='flex min-w-0 snap-x snap-mandatory [scrollbar-width:none] gap-2 overflow-x-auto overscroll-x-contain motion-safe:scroll-smooth'
       >
         {items.map((result) => (
           <button
             key={result.id ?? result.tested_at}
             type='button'
-            className='group bg-card w-[80%] min-w-0 shrink-0 snap-start overflow-hidden rounded-2xl border text-left shadow-sm transition hover:border-teal-500/60 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset sm:w-[calc((100%-0.75rem)/2)] md:w-[calc((100%-1.5rem)/3)] lg:w-[calc((100%-2.25rem)/4)]'
+            className='group bg-card w-[106px] shrink-0 snap-start overflow-hidden rounded-lg border text-left transition hover:border-teal-500/60 focus-visible:ring-2 focus-visible:ring-inset sm:w-[126px]'
             onClick={() => setSelectedId(result.id)}
           >
-            <div className='relative aspect-[4/3] overflow-hidden border-b'>
+            <div className='relative h-[60px] overflow-hidden bg-white sm:h-[72px]'>
               <Illustration result={result} />
               {!hasMotion(result.html) && (
-                <span className='absolute bottom-2 left-2 rounded-md bg-slate-950/70 px-2 py-1 text-xs text-white'>
+                <span className='absolute inset-x-0 bottom-0 bg-slate-950/70 px-1 text-center text-[10px] text-white'>
                   {t('Static image')}
                 </span>
               )}
-              <span className='absolute right-3 bottom-3 grid size-8 place-items-center rounded-full bg-slate-950/70 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100'>
-                <Expand size={15} />
+              <span className='absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-slate-950/70 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100'>
+                <Expand size={12} />
               </span>
             </div>
-            <Caption result={result} />
+            <div className='px-1.5 py-0.5'>
+              <div
+                className='truncate text-xs font-semibold'
+                title={result.model}
+              >
+                {result.model}
+              </div>
+              <div className='text-muted-foreground flex items-center justify-between gap-1 text-[11px] tabular-nums'>
+                <span
+                  className='truncate font-medium text-teal-700 dark:text-teal-300'
+                  title={t('Reasoning level')}
+                >
+                  {result.reasoning_effort === 'default'
+                    ? t('Default')
+                    : result.reasoning_effort || t('Not recorded')}
+                </span>
+                <time
+                  title={dayjs
+                    .unix(result.tested_at)
+                    .format('YYYY-MM-DD HH:mm:ss')}
+                >
+                  <span className='hidden sm:inline'>
+                    {dayjs.unix(result.tested_at).format('MM-DD')}{' '}
+                  </span>
+                  {dayjs.unix(result.tested_at).format('HH:mm')}
+                </time>
+              </div>
+            </div>
           </button>
         ))}
       </div>
+      {!edges.start && (
+        <Button
+          aria-label={t('Previous')}
+          className='absolute left-1 top-1/2 -translate-y-1/2 rounded-full shadow-md'
+          size='icon-sm'
+          variant='outline'
+          onClick={() => slide(-1)}
+        >
+          <ChevronLeft />
+        </Button>
+      )}
+      {!edges.end && (
+        <Button
+          aria-label={t('Next')}
+          className='absolute right-1 top-1/2 -translate-y-1/2 rounded-full shadow-md'
+          size='icon-sm'
+          variant='outline'
+          onClick={() => slide(1)}
+        >
+          <ChevronRight />
+        </Button>
+      )}
       <Dialog
         open={!!selected}
         onOpenChange={(open) => {

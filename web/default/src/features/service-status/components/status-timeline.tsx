@@ -25,7 +25,7 @@ import type { ServiceStatusPeriod, ServiceStatusPoint } from '../types'
 type StatusTimelineProps = {
   periods: ServiceStatusPeriod[]
   series: ServiceStatusPoint[]
-  className?: string
+  compact?: boolean
 }
 
 function getPointClass(point: ServiceStatusPoint): string {
@@ -46,37 +46,39 @@ export function StatusTimeline(props: StatusTimelineProps) {
   const endLabel = props.periods.at(-1)?.bucket_label ?? ''
 
   return (
-    <div className={cn('space-y-1.5', props.className)}>
-      <div className='overflow-x-auto pb-1'>
-        <div
-          className='flex h-7 min-w-[680px] items-stretch gap-1'
-          role='img'
-          aria-label={t('Request success timeline')}
-        >
-          {props.series.map((point, index) => {
-            const period = props.periods[index]
-            const rateLabel =
-              point.success_rate == null
-                ? t('No data')
-                : `${point.success_rate.toFixed(2)}%`
-            const ttftLabel =
-              point.median_ttft_ms == null
-                ? t('No data')
-                : `${point.median_ttft_ms.toLocaleString()} ms`
-            const detail = `${period?.bucket_label ?? ''} · ${t('Requests')}: ${point.request_count.toLocaleString()} · ${t('Success rate')}: ${rateLabel} · ${t('Median first-token response')}: ${ttftLabel}`
-            return (
-              <div
-                key={period?.bucket_start ?? index}
-                className={cn(
-                  'min-w-1 flex-1 rounded-[3px] transition-opacity hover:opacity-75',
-                  getPointClass(point)
-                )}
-                title={detail}
-                aria-label={detail}
-              />
-            )
-          })}
-        </div>
+    <div className='space-y-1'>
+      <div
+        className={cn(
+          'flex items-stretch',
+          props.compact ? 'h-3.5' : 'h-5',
+          props.series.length > 24 ? 'gap-px sm:gap-0.5' : 'gap-0.5 sm:gap-1'
+        )}
+        role='img'
+        aria-label={t('Request success timeline')}
+      >
+        {props.series.map((point, index) => {
+          const period = props.periods[index]
+          const rateLabel =
+            point.success_rate == null
+              ? t('No data')
+              : `${point.success_rate.toFixed(2)}%`
+          const ttftLabel =
+            point.median_ttft_ms == null
+              ? t('No data')
+              : `${point.median_ttft_ms.toLocaleString()} ms`
+          const detail = `${period?.bucket_label ?? ''} · ${t('Requests')}: ${point.request_count.toLocaleString()} · ${t('Success rate')}: ${rateLabel} · ${t('Median first-token response')}: ${ttftLabel}`
+          return (
+            <div
+              key={period?.bucket_start ?? index}
+              className={cn(
+                'min-w-0 flex-1 rounded-[2px] transition-opacity hover:opacity-75',
+                getPointClass(point)
+              )}
+              title={detail}
+              aria-label={detail}
+            />
+          )
+        })}
       </div>
       <div className='text-muted-foreground flex justify-between gap-4 text-[11px] tabular-nums'>
         <span>{props.periods[0]?.bucket_label}</span>

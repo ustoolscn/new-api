@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Bike, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -84,104 +84,101 @@ export function StatusSection({
   else if (snapshot.groups_truncated) missingMetric = t('No data')
 
   return (
-    <section className='space-y-4'>
-      <div className='flex flex-col justify-between gap-3 sm:flex-row sm:items-end'>
-        <div>
-          <h2 className='text-xl font-semibold tracking-tight'>
-            {t('Group status')}
-          </h2>
-          <p className='text-muted-foreground mt-1 text-sm'>
-            {t('IQ Test')} · {t('Test results')}
-          </p>
-        </div>
+    <section className='space-y-2.5'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h2 className='text-base font-semibold tracking-tight'>
+          {t('Group status')}
+        </h2>
         {(groups.length > 1 || search) && (
-          <div className='relative w-full sm:w-64'>
+          <div className='relative w-40 sm:w-60'>
             <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={t('Search groups...')}
-              className='pl-9'
+              className='h-8 pl-9 text-sm'
+              aria-label={t('Search groups...')}
             />
           </div>
         )}
       </div>
 
-      <div className='space-y-5'>
+      {failed && visibleGroups.length > 0 && (
+        <p role='status' className='text-muted-foreground text-xs'>
+          {t('Test results')} · {t('Request failed')}
+        </p>
+      )}
+      <div className='grid grid-cols-1 gap-2.5'>
         {visibleGroups.length === 0 ? (
-          <div className='text-muted-foreground py-10 text-center text-sm'>
+          <div className='text-muted-foreground col-span-full py-10 text-center text-sm'>
             {normalizedSearch ? t('No matching results') : emptyGallery}
           </div>
         ) : (
           visibleGroups.map(({ name, metric, items }) => (
             <article
               key={name}
-              className='bg-card min-w-0 overflow-hidden rounded-2xl border shadow-sm'
+              className='bg-card min-w-0 overflow-hidden rounded-xl border shadow-xs'
             >
-              <div className='space-y-4 px-4 py-5 sm:px-5'>
-                <div className='flex flex-wrap items-center justify-between gap-3'>
-                  <div className='min-w-0'>
-                    <h3 className='truncate text-lg font-semibold' title={name}>
-                      {name}
-                    </h3>
-                    <p className='text-muted-foreground mt-1 text-xs'>
-                      {metric ? (
-                        <>
-                          {t('Requests')} ·{' '}
-                          {formatCompactNumber(metric.request_count)}
-                        </>
-                      ) : (
-                        missingMetric
-                      )}
-                    </p>
-                  </div>
-                  {metric && (
-                    <div className='grid grid-cols-2 gap-5 text-right'>
-                      <div>
-                        <div className='font-mono text-sm font-semibold tabular-nums'>
-                          {metric.success_rate == null
-                            ? t('No data')
-                            : `${metric.success_rate.toFixed(2)}%`}
-                        </div>
-                        <div className='text-muted-foreground mt-1 text-xs'>
-                          {t('Success rate')}
-                        </div>
+              <div className='grid grid-cols-[minmax(5rem,1fr)_minmax(0,auto)] items-center gap-2 px-3 py-2 sm:px-4 md:grid-cols-[minmax(8rem,15%)_minmax(0,1fr)_auto] md:gap-5'>
+                <div className={metric ? 'min-w-0' : 'col-span-full min-w-0'}>
+                  <h3 className='truncate text-base font-semibold' title={name}>
+                    {name}
+                  </h3>
+                  <p className='text-muted-foreground text-xs'>
+                    {metric ? (
+                      <>
+                        {t('Requests')} ·{' '}
+                        {formatCompactNumber(metric.request_count)}
+                      </>
+                    ) : (
+                      missingMetric
+                    )}
+                  </p>
+                </div>
+                {metric && (
+                  <div className='flex justify-end gap-3 text-right sm:gap-6 md:col-start-3 md:row-start-1 md:min-w-44'>
+                    <div>
+                      <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
+                        {metric.success_rate == null
+                          ? t('No data')
+                          : `${metric.success_rate.toFixed(2)}%`}
                       </div>
-                      <div>
-                        <div className='font-mono text-sm font-semibold tabular-nums'>
-                          {metric.median_ttft_ms == null
-                            ? t('No data')
-                            : `${metric.median_ttft_ms.toLocaleString()} ms`}
-                        </div>
-                        <div className='text-muted-foreground mt-1 text-xs'>
-                          {t('Median first-token response')}
-                        </div>
+                      <div className='text-muted-foreground text-xs'>
+                        {t('Success rate')}
                       </div>
                     </div>
-                  )}
-                </div>
-                {metric && snapshot && (
-                  <StatusTimeline
-                    periods={snapshot.periods}
-                    series={metric.series}
-                  />
+                    <div>
+                      <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
+                        {metric.median_ttft_ms == null
+                          ? t('No data')
+                          : `${metric.median_ttft_ms.toLocaleString()} ms`}
+                      </div>
+                      <div className='text-muted-foreground text-xs'>
+                        {t('Median first-token response')}
+                      </div>
+                    </div>
+                  </div>
                 )}
-              </div>
-              <div className='bg-muted/30 border-t px-4 py-3 sm:px-5'>
-                {items.length ? (
-                  <GalleryRow name={name} items={items} />
-                ) : (
-                  <div className='text-muted-foreground flex items-center gap-2 text-sm'>
-                    <Bike className='size-4' />
-                    {t('IQ Test')} ·{emptyGallery}
+                {metric && snapshot && (
+                  <div className='col-span-full min-w-0 md:col-span-1 md:col-start-2 md:row-start-1'>
+                    <StatusTimeline
+                      periods={snapshot.periods}
+                      series={metric.series}
+                      compact
+                    />
                   </div>
                 )}
               </div>
+              {items.length > 0 && (
+                <div className='bg-muted/20 border-t px-3 py-2 sm:px-4'>
+                  <GalleryRow name={name} items={items} />
+                </div>
+              )}
             </article>
           ))
         )}
       </div>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
         {snapshot?.groups_truncated && (
           <p className='text-muted-foreground text-xs'>
             {t('Showing {{visible}} of {{total}} active items.', {
