@@ -725,6 +725,8 @@
     "By quota": "Par quota",
     "By requests": "Par requêtes",
     "By tokens": "Par jetons",
+    "Cache hit rate": "Taux de cache",
+    "Cache read tokens divided by total input tokens": "Tokens lus en cache divisés par le total des tokens en entrée",
     "Cache": "Cache",
     "Cache adjustment (%)": "Variation du cache (%)",
     "Cache create (1h) price": "Prix de création du cache (1 h)",

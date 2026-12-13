@@ -725,6 +725,8 @@
     "By quota": "By quota",
     "By requests": "By requests",
     "By tokens": "By tokens",
+    "Cache hit rate": "Cache hit rate",
+    "Cache read tokens divided by total input tokens": "Cache read tokens divided by total input tokens",
     "Cache": "Cache",
     "Cache adjustment (%)": "Cache adjustment (%)",
     "Cache create (1h) price": "Cache create (1h) price",

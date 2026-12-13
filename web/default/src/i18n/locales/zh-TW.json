@@ -725,6 +725,8 @@
     "By quota": "按額度",
     "By requests": "按請求數",
     "By tokens": "按 Token",
+    "Cache hit rate": "快取命中率",
+    "Cache read tokens divided by total input tokens": "快取讀取 Token 數 ÷ 總輸入 Token 數",
     "Cache": "緩存",
     "Cache adjustment (%)": "Cache adjustment (%)",
     "Cache create (1h) price": "1 小時緩存寫入價格",

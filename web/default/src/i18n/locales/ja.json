@@ -725,6 +725,8 @@
     "By quota": "クォータ別",
     "By requests": "リクエスト数別",
     "By tokens": "トークン数別",
+    "Cache hit rate": "キャッシュヒット率",
+    "Cache read tokens divided by total input tokens": "キャッシュ読み取りトークン数 ÷ 総入力トークン数",
     "Cache": "キャッシュ",
     "Cache adjustment (%)": "キャッシュ変動（%）",
     "Cache create (1h) price": "キャッシュ作成価格 (1時間)",

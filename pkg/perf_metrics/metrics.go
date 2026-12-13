@@ -26,7 +26,7 @@ func Init() {
 	go flushLoop()
 }
 
-func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens int64) {
+func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 	if info == nil {
 		return
 	}
@@ -44,16 +44,13 @@ func RecordRelaySample(info *relaycommon.RelayInfo, success bool, outputTokens i
 	if generationMs <= 0 {
 		generationMs = latencyMs
 	}
-	Record(Sample{
-		Model:        info.OriginModelName,
-		Group:        info.UsingGroup,
-		LatencyMs:    latencyMs,
-		TtftMs:       ttftMs,
-		HasTtft:      hasTtft,
-		Success:      success,
-		OutputTokens: outputTokens,
-		GenerationMs: generationMs,
-	})
+	sample.Model = info.OriginModelName
+	sample.Group = info.UsingGroup
+	sample.LatencyMs = latencyMs
+	sample.TtftMs = ttftMs
+	sample.HasTtft = hasTtft
+	sample.GenerationMs = generationMs
+	Record(sample)
 }
 
 func Record(sample Sample) {
@@ -373,6 +370,10 @@ func recordRedis(key bucketKey, sample Sample) {
 	pipe.HIncrBy(ctx, redisKey, "req", 1)
 	if sample.Success {
 		pipe.HIncrBy(ctx, redisKey, "ok", 1)
+		if sample.hasInputUsage() {
+			pipe.HIncrBy(ctx, redisKey, "in", sample.InputTokens)
+			pipe.HIncrBy(ctx, redisKey, "cache_read", sample.CacheReadTokens)
+		}
 	}
 	if sample.LatencyMs > 0 {
 		pipe.HIncrBy(ctx, redisKey, "lat", sample.LatencyMs)

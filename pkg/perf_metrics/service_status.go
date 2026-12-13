@@ -29,10 +29,12 @@ type ServiceStatusPoint struct {
 	RequestCount int64    `json:"request_count"`
 	SuccessCount int64    `json:"success_count"`
 	SuccessRate  *float64 `json:"success_rate"`
+	CacheHitRate *float64 `json:"cache_hit_rate"`
 	MedianTtftMs *int64   `json:"median_ttft_ms"`
 }
 
 type ServiceStatusMetric struct {
+	CacheHitRate *float64             `json:"cache_hit_rate"`
 	Name         string               `json:"name"`
 	RequestCount int64                `json:"request_count"`
 	SuccessCount int64                `json:"success_count"`
@@ -92,9 +94,11 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 	for _, row := range rows {
 		for index, bucket := range row.Buckets {
 			value := counters{
-				requestCount: bucket.RequestCount,
-				successCount: bucket.SuccessCount,
-				ttftCount:    bucket.TtftCount,
+				requestCount:    bucket.RequestCount,
+				successCount:    bucket.SuccessCount,
+				ttftCount:       bucket.TtftCount,
+				inputTokens:     bucket.InputTokens,
+				cacheReadTokens: bucket.CacheReadTokens,
 			}
 			overall.add(index, value)
 			getServiceStatusAccumulator(groupAccumulators, row.Group, bucketCount).add(index, value)
@@ -292,7 +296,8 @@ func serviceStatusMetricNames(metrics []ServiceStatusMetric, limit int) []string
 func serviceStatusMetric(name string, accumulator *serviceStatusAccumulator, periods []ServiceStatusPeriod, settings common.PublicDisplaySettings, dimension string) ServiceStatusMetric {
 	metric := ServiceStatusMetric{
 		Name:         name,
-		SuccessRate:  serviceStatusSuccessRate(accumulator.total.requestCount, accumulator.total.successCount),
+		SuccessRate:  serviceStatusPercentage(accumulator.total.requestCount, accumulator.total.successCount),
+		CacheHitRate: serviceStatusPercentage(accumulator.total.inputTokens, accumulator.total.cacheReadTokens),
 		MedianTtftMs: serviceStatusMedianTtft(accumulator.total),
 		Series:       make([]ServiceStatusPoint, len(accumulator.buckets)),
 	}
@@ -312,7 +317,8 @@ func serviceStatusMetric(name string, accumulator *serviceStatusAccumulator, per
 		metric.Series[index] = ServiceStatusPoint{
 			RequestCount: displayedRequestCount,
 			SuccessCount: displayedSuccessCount,
-			SuccessRate:  serviceStatusSuccessRate(bucket.requestCount, bucket.successCount),
+			SuccessRate:  serviceStatusPercentage(bucket.requestCount, bucket.successCount),
+			CacheHitRate: serviceStatusPercentage(bucket.inputTokens, bucket.cacheReadTokens),
 			MedianTtftMs: serviceStatusMedianTtft(bucket),
 		}
 	}
@@ -353,11 +359,11 @@ func serviceStatusSaturatingAdd(total int64, value int64) int64 {
 	return total + value
 }
 
-func serviceStatusSuccessRate(requestCount int64, successCount int64) *float64 {
-	if requestCount <= 0 {
+func serviceStatusPercentage(total int64, part int64) *float64 {
+	if total <= 0 {
 		return nil
 	}
-	rate := float64(successCount) / float64(requestCount) * 100
+	rate := float64(part) / float64(total) * 100
 	rate = math.Round(rate*100) / 100
 	return &rate
 }

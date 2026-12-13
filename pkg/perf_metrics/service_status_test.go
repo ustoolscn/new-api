@@ -21,7 +21,7 @@ func TestServiceStatusPointUsesMedianTtftResponseField(t *testing.T) {
 		MedianTtftMs: int64Pointer(100),
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"request_count":1,"success_count":1,"success_rate":null,"median_ttft_ms":100}`, string(payload))
+	assert.JSONEq(t, `{"request_count":1,"success_count":1,"success_rate":null,"cache_hit_rate":null,"median_ttft_ms":100}`, string(payload))
 }
 
 func TestServiceStatusMetricUsesPublicRequestDisplaySettings(t *testing.T) {
@@ -92,4 +92,22 @@ func histogramWithSamples(values ...int64) [ttftHistogramBinCount]int64 {
 
 func int64Pointer(value int64) *int64 {
 	return &value
+}
+
+func TestServiceStatusCacheRateWeightsInputsAcrossBuckets(t *testing.T) {
+	acc := newServiceStatusAccumulator(3)
+	acc.add(0, counters{requestCount: 2, inputTokens: 200, cacheReadTokens: 70})
+	var hot atomicBucket
+	hot.add(Sample{Success: true, InputTokens: 800, CacheReadTokens: 30})
+	hot.add(Sample{Success: false, InputTokens: 200, CacheReadTokens: 200})
+	hot.add(Sample{Success: true, InputTokens: 20, CacheReadTokens: 30})
+	acc.add(1, hot.snapshot())
+	acc.add(2, counters{requestCount: 100})
+	m := serviceStatusMetric("group", acc, nil, common.PublicDisplaySettings{Multiplier: 5}, "group")
+	require.NotNil(t, m.CacheHitRate)
+	require.Equal(t, 10.0, *m.CacheHitRate)
+	require.Equal(t, 35.0, *m.Series[0].CacheHitRate)
+	require.Equal(t, 3.75, *m.Series[1].CacheHitRate)
+	require.Nil(t, m.Series[2].CacheHitRate)
+	require.Equal(t, 0.0, *serviceStatusPercentage(100, 0))
 }

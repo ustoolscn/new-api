@@ -13,8 +13,8 @@ func TestGetPerfMetricStatusSeriesAggregatesAcrossModelsByGroupAndBucket(t *test
 
 	start := time.Date(2026, 7, 20, 8, 0, 0, 0, time.Local)
 	metrics := []PerfMetric{
-		{ModelName: "model-a", Group: "default", BucketTs: start.Unix(), RequestCount: 10, SuccessCount: 9, TtftSumMs: 600, TtftCount: 3},
-		{ModelName: "model-b", Group: "default", BucketTs: start.Add(30 * time.Minute).Unix(), RequestCount: 2, SuccessCount: 2, TtftSumMs: 90, TtftCount: 2},
+		{ModelName: "model-a", Group: "default", BucketTs: start.Unix(), RequestCount: 10, SuccessCount: 9, InputTokens: 100, CacheReadTokens: 60, TtftSumMs: 600, TtftCount: 3},
+		{ModelName: "model-b", Group: "default", BucketTs: start.Add(30 * time.Minute).Unix(), RequestCount: 2, SuccessCount: 2, InputTokens: 900, CacheReadTokens: 40, TtftSumMs: 90, TtftCount: 2},
 		{ModelName: "model-a", Group: "premium", BucketTs: start.Add(time.Hour).Unix(), RequestCount: 5, SuccessCount: 5},
 		{ModelName: "model-b", Group: "default", BucketTs: start.Add(time.Hour).Unix(), RequestCount: 4, SuccessCount: 1},
 		{ModelName: "outside", Group: "default", BucketTs: start.Add(2 * time.Hour).Unix(), RequestCount: 20, SuccessCount: 20},
@@ -37,6 +37,9 @@ func TestGetPerfMetricStatusSeriesAggregatesAcrossModelsByGroupAndBucket(t *test
 
 	defaultGroup := byGroup["default"]
 	require.Len(t, defaultGroup.Buckets, 2)
+	assert.Equal(t, int64(1000), defaultGroup.Buckets[0].InputTokens)
+	assert.Equal(t, int64(100), defaultGroup.Buckets[0].CacheReadTokens)
+	assert.Zero(t, defaultGroup.Buckets[1].InputTokens)
 	assert.Equal(t, int64(12), defaultGroup.Buckets[0].RequestCount)
 	assert.Equal(t, int64(11), defaultGroup.Buckets[0].SuccessCount)
 	assert.Equal(t, int64(5), defaultGroup.Buckets[0].TtftCount)
@@ -46,6 +49,19 @@ func TestGetPerfMetricStatusSeriesAggregatesAcrossModelsByGroupAndBucket(t *test
 
 	assert.Equal(t, int64(4), defaultGroup.Buckets[1].RequestCount)
 	assert.Equal(t, int64(1), defaultGroup.Buckets[1].SuccessCount)
+
+	daily := make([]PerfMetricStatusBucketRange, 90)
+	for i := range daily {
+		daily[i] = PerfMetricStatusBucketRange{Start: start.AddDate(0, 0, i).Unix(), End: start.AddDate(0, 0, i+1).Unix()}
+	}
+	dailySeries, err := GetPerfMetricStatusSeries(start.Unix(), daily[89].End, daily)
+	require.NoError(t, err)
+	for _, row := range dailySeries {
+		if row.Group == "default" {
+			require.Equal(t, int64(1000), row.Buckets[0].InputTokens)
+			require.Equal(t, int64(100), row.Buckets[0].CacheReadTokens)
+		}
+	}
 }
 
 func TestUpsertPerfMetricWithTtftBinsMergesHistogramCounts(t *testing.T) {

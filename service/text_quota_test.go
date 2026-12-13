@@ -779,3 +779,18 @@ func TestCalculateTextQuotaSummaryFixedPriceAppliesImageCountOnceAndAllowsOverri
 	summary = calculateTextQuotaSummary(ctx, relayInfo, usage)
 	require.Equal(t, 120000, summary.Quota)
 }
+
+func TestTextPerformanceSampleNormalizesCacheInput(t *testing.T) {
+	usage := &dto.Usage{PromptTokens: 100}
+	usage.PromptTokensDetails.CachedTokens = 60
+	openai := textPerformanceSample(usage, textQuotaSummary{PromptTokens: 100, CacheCreationTokens: 10}, false)
+	require.Equal(t, int64(100), openai.InputTokens)
+	require.Equal(t, int64(60), openai.CacheReadTokens)
+	claude := textQuotaSummary{PromptTokens: 30, IsClaudeUsageSemantic: true, CacheCreationTokens5m: 4, CacheCreationTokens1h: 6}
+	require.Equal(t, openai, textPerformanceSample(usage, claude, false))
+	usage.PromptTokens = 0
+	usage.InputTokens = 70
+	claude.PromptTokens = 0
+	require.Equal(t, int64(70), textPerformanceSample(usage, claude, false).InputTokens)
+	require.Zero(t, textPerformanceSample(nil, claude, false).InputTokens)
+}

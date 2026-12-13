@@ -725,6 +725,8 @@
     "By quota": "По квоте",
     "By requests": "По запросам",
     "By tokens": "По токенам",
+    "Cache hit rate": "Попадания в кэш",
+    "Cache read tokens divided by total input tokens": "Доля прочитанных из кэша токенов среди всех входных токенов",
     "Cache": "Кэш",
     "Cache adjustment (%)": "Изменение кэша (%)",
     "Cache create (1h) price": "Цена создания кэша (1 ч)",

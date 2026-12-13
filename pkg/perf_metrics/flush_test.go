@@ -26,7 +26,7 @@ func TestFlushPersistsCurrentBucketExactlyOnce(t *testing.T) {
 	b := &atomicBucket{}
 	hotBuckets.Store(k, b)
 	defer hotBuckets.Delete(k)
-	sample := Sample{Success: true, HasTtft: true, TtftMs: 123}
+	sample := Sample{Success: true, InputTokens: 100, CacheReadTokens: 35, HasTtft: true, TtftMs: 123}
 	b.add(sample)
 	// Missing histogram table forces a rollback after the counter upsert.
 	Flush()
@@ -44,6 +44,8 @@ func TestFlushPersistsCurrentBucketExactlyOnce(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(3), rows[0].RequestCount)
 	assert.Equal(t, int64(2), rows[0].SuccessCount)
+	require.Equal(t, int64(200), rows[0].InputTokens)
+	require.Equal(t, int64(70), rows[0].CacheReadTokens)
 	var bins []model.PerfMetricTtftBin
 	require.NoError(t, db.Find(&bins).Error)
 	require.Len(t, bins, 1)

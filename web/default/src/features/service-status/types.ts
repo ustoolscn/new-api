@@ -27,6 +27,7 @@ export type ServiceStatusPoint = {
   request_count: number
   success_count: number
   success_rate: number | null
+  cache_hit_rate: number | null
   median_ttft_ms: number | null
 }
 
@@ -35,6 +36,7 @@ export type ServiceStatusMetric = {
   request_count: number
   success_count: number
   success_rate: number | null
+  cache_hit_rate: number | null
   median_ttft_ms: number | null
   series: ServiceStatusPoint[]
 }

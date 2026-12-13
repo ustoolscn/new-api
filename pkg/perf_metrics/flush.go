@@ -41,16 +41,18 @@ func Flush() {
 		}
 
 		metric := &model.PerfMetric{
-			ModelName:      k.model,
-			Group:          k.group,
-			BucketTs:       k.bucketTs,
-			RequestCount:   drained.requestCount,
-			SuccessCount:   drained.successCount,
-			TotalLatencyMs: drained.totalLatencyMs,
-			TtftSumMs:      drained.ttftSumMs,
-			TtftCount:      drained.ttftCount,
-			OutputTokens:   drained.outputTokens,
-			GenerationMs:   drained.generationMs,
+			ModelName:       k.model,
+			Group:           k.group,
+			BucketTs:        k.bucketTs,
+			RequestCount:    drained.requestCount,
+			SuccessCount:    drained.successCount,
+			TotalLatencyMs:  drained.totalLatencyMs,
+			TtftSumMs:       drained.ttftSumMs,
+			TtftCount:       drained.ttftCount,
+			InputTokens:     drained.inputTokens,
+			CacheReadTokens: drained.cacheReadTokens,
+			OutputTokens:    drained.outputTokens,
+			GenerationMs:    drained.generationMs,
 		}
 		ttftBins := make([]model.PerfMetricTtftBin, 0, ttftHistogramBinCount)
 		for binIndex, sampleCount := range drained.ttftHistogram {
@@ -95,13 +97,15 @@ func cleanupExpiredMetrics(retentionDays int) {
 
 func redisCounters(values map[string]string) counters {
 	return counters{
-		requestCount:   parseRedisInt(values["req"]),
-		successCount:   parseRedisInt(values["ok"]),
-		totalLatencyMs: parseRedisInt(values["lat"]),
-		ttftSumMs:      parseRedisInt(values["ttft"]),
-		ttftCount:      parseRedisInt(values["ttft_n"]),
-		outputTokens:   parseRedisInt(values["out"]),
-		generationMs:   parseRedisInt(values["gen_ms"]),
+		requestCount:    parseRedisInt(values["req"]),
+		successCount:    parseRedisInt(values["ok"]),
+		totalLatencyMs:  parseRedisInt(values["lat"]),
+		ttftSumMs:       parseRedisInt(values["ttft"]),
+		ttftCount:       parseRedisInt(values["ttft_n"]),
+		inputTokens:     parseRedisInt(values["in"]),
+		cacheReadTokens: parseRedisInt(values["cache_read"]),
+		outputTokens:    parseRedisInt(values["out"]),
+		generationMs:    parseRedisInt(values["gen_ms"]),
 	}
 }
 

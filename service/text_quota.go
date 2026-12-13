@@ -347,6 +347,35 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 	return "openai"
 }
 
+// Use settled token counts rather than prices or per-request percentages.
+func usagePerformanceSample(usage *dto.Usage) perfmetrics.Sample {
+	sample := perfmetrics.Sample{Success: true}
+	if usage == nil {
+		return sample
+	}
+	_, reads, hit := usageCacheSignals(usage)
+	if reads == 0 {
+		reads = hit
+	}
+	sample.CacheReadTokens = reads
+	sample.OutputTokens = int64(usage.CompletionTokens)
+	sample.InputTokens = int64(usagePromptTokens(usage))
+	if usage.UsageSource != "" && usage.InputTokens > 0 {
+		sample.InputTokens = int64(usage.InputTokens)
+	}
+	return sample
+}
+
+func textPerformanceSample(usage *dto.Usage, summary textQuotaSummary, legacyClaude bool) perfmetrics.Sample {
+	sample := usagePerformanceSample(usage)
+	sample.OutputTokens = int64(summary.CompletionTokens)
+	// The settled Claude prompt excludes reads and writes, including after OpenRouter normalization.
+	if usage != nil && (summary.IsClaudeUsageSemantic || legacyClaude) {
+		sample.InputTokens = int64(summary.PromptTokens) + sample.CacheReadTokens + int64(cacheWriteTokensTotal(summary))
+	}
+	return sample
+}
+
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
@@ -508,5 +537,6 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		Other:                  other,
 		CaptureRequestSnapshot: summary.Quota == 0 && summary.TotalTokens == 0,
 	})
-	perfmetrics.RecordRelaySample(relayInfo, true, int64(summary.CompletionTokens))
+	sample := textPerformanceSample(billingUsage, summary, isLegacyClaudeDerivedOpenAIUsage(relayInfo, billingUsage))
+	perfmetrics.RecordRelaySample(relayInfo, sample)
 }

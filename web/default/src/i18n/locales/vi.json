@@ -725,6 +725,8 @@
     "By quota": "Theo hạn ngạch",
     "By requests": "Theo số yêu cầu",
     "By tokens": "Theo số token",
+    "Cache hit rate": "Tỷ lệ trúng bộ nhớ đệm",
+    "Cache read tokens divided by total input tokens": "Số token đọc từ bộ nhớ đệm chia cho tổng số token đầu vào",
     "Cache": "Bộ nhớ đệm",
     "Cache adjustment (%)": "Biến động bộ nhớ đệm (%)",
     "Cache create (1h) price": "Giá tạo cache (1 giờ)",

@@ -11,14 +11,20 @@ type Store interface {
 }
 
 type Sample struct {
-	Model        string
-	Group        string
-	LatencyMs    int64
-	TtftMs       int64
-	HasTtft      bool
-	Success      bool
-	OutputTokens int64
-	GenerationMs int64
+	Model           string
+	Group           string
+	LatencyMs       int64
+	TtftMs          int64
+	HasTtft         bool
+	Success         bool
+	InputTokens     int64
+	CacheReadTokens int64
+	OutputTokens    int64
+	GenerationMs    int64
+}
+
+func (sample Sample) hasInputUsage() bool {
+	return sample.InputTokens > 0 && sample.CacheReadTokens >= 0 && sample.CacheReadTokens <= sample.InputTokens
 }
 
 type QueryParams struct {
@@ -70,14 +76,16 @@ type bucketKey struct {
 }
 
 type counters struct {
-	requestCount   int64
-	successCount   int64
-	totalLatencyMs int64
-	ttftSumMs      int64
-	ttftCount      int64
-	ttftHistogram  [ttftHistogramBinCount]int64
-	outputTokens   int64
-	generationMs   int64
+	requestCount    int64
+	successCount    int64
+	totalLatencyMs  int64
+	ttftSumMs       int64
+	ttftCount       int64
+	ttftHistogram   [ttftHistogramBinCount]int64
+	inputTokens     int64
+	cacheReadTokens int64
+	outputTokens    int64
+	generationMs    int64
 }
 
 // Each sample must be drained as a unit, including its latency histogram.
@@ -93,6 +101,10 @@ func (b *atomicBucket) add(sample Sample) {
 	v.requestCount++
 	if sample.Success {
 		v.successCount++
+		if sample.hasInputUsage() {
+			v.inputTokens += sample.InputTokens
+			v.cacheReadTokens += sample.CacheReadTokens
+		}
 	}
 	if sample.LatencyMs > 0 {
 		v.totalLatencyMs += sample.LatencyMs
@@ -137,6 +149,8 @@ func mergeCounterValues(current *counters, value counters) {
 	current.totalLatencyMs += value.totalLatencyMs
 	current.ttftSumMs += value.ttftSumMs
 	current.ttftCount += value.ttftCount
+	current.inputTokens += value.inputTokens
+	current.cacheReadTokens += value.cacheReadTokens
 	current.outputTokens += value.outputTokens
 	current.generationMs += value.generationMs
 	for index, count := range value.ttftHistogram {

@@ -136,7 +136,7 @@ export function StatusSection({
                   </p>
                 </div>
                 {metric && (
-                  <div className='flex justify-end gap-3 text-right sm:gap-6 md:col-start-3 md:row-start-1 md:min-w-44'>
+                  <div className='flex justify-end gap-2 text-right sm:gap-6 md:col-start-3 md:row-start-1 md:min-w-64 max-[365px]:col-span-full max-[365px]:justify-between'>
                     <div>
                       <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
                         {metric.success_rate == null
@@ -145,6 +145,20 @@ export function StatusSection({
                       </div>
                       <div className='text-muted-foreground text-xs'>
                         {t('Success rate')}
+                      </div>
+                    </div>
+                    <div
+                      title={t(
+                        'Cache read tokens divided by total input tokens'
+                      )}
+                    >
+                      <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
+                        {metric.cache_hit_rate == null
+                          ? t('No data')
+                          : `${metric.cache_hit_rate.toFixed(2)}%`}
+                      </div>
+                      <div className='text-muted-foreground text-xs'>
+                        {t('Cache hit rate')}
                       </div>
                     </div>
                     <div>
