@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 )
 
 const (
@@ -44,16 +45,17 @@ type ServiceStatusMetric struct {
 }
 
 type ServiceStatusResult struct {
-	GeneratedAt     int64                 `json:"generated_at"`
-	StartTimestamp  int64                 `json:"start_timestamp"`
-	EndTimestamp    int64                 `json:"end_timestamp"`
-	Granularity     string                `json:"granularity"`
-	IsCurrentPeriod bool                  `json:"is_current_period"`
-	Periods         []ServiceStatusPeriod `json:"periods"`
-	Overall         ServiceStatusMetric   `json:"overall"`
-	Groups          []ServiceStatusMetric `json:"groups"`
-	GroupsTotal     int                   `json:"groups_total"`
-	GroupsTruncated bool                  `json:"groups_truncated"`
+	ShowCacheHitRate bool                  `json:"show_cache_hit_rate"`
+	GeneratedAt      int64                 `json:"generated_at"`
+	StartTimestamp   int64                 `json:"start_timestamp"`
+	EndTimestamp     int64                 `json:"end_timestamp"`
+	Granularity      string                `json:"granularity"`
+	IsCurrentPeriod  bool                  `json:"is_current_period"`
+	Periods          []ServiceStatusPeriod `json:"periods"`
+	Overall          ServiceStatusMetric   `json:"overall"`
+	Groups           []ServiceStatusMetric `json:"groups"`
+	GroupsTotal      int                   `json:"groups_total"`
+	GroupsTruncated  bool                  `json:"groups_truncated"`
 }
 
 type serviceStatusAccumulator struct {
@@ -141,7 +143,7 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 		groups = groups[:serviceStatusMaxGroups]
 	}
 
-	return &ServiceStatusResult{
+	result := &ServiceStatusResult{
 		GeneratedAt:     now.Unix(),
 		StartTimestamp:  start.Unix(),
 		EndTimestamp:    end.Unix(),
@@ -152,7 +154,28 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 		Groups:          groups,
 		GroupsTotal:     groupsTotal,
 		GroupsTruncated: groupsTruncated,
-	}, nil
+	}
+	result.setCacheHitRateVisibility(perf_metrics_setting.GetSetting().ShowCacheHitRate)
+	return result, nil
+}
+
+// Apply visibility only to the public snapshot. Collection and storage stay active.
+func (result *ServiceStatusResult) setCacheHitRateVisibility(show bool) {
+	result.ShowCacheHitRate = show
+	if show {
+		return
+	}
+	result.Overall.hideCacheHitRate()
+	for i := range result.Groups {
+		result.Groups[i].hideCacheHitRate()
+	}
+}
+
+func (metric *ServiceStatusMetric) hideCacheHitRate() {
+	metric.CacheHitRate = nil
+	for i := range metric.Series {
+		metric.Series[i].CacheHitRate = nil
+	}
 }
 
 func normalizeServiceStatusGranularity(granularity string) string {

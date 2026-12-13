@@ -26,6 +26,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { GalleryRow } from '@/features/iq-test'
 import type { PelicanResult } from '@/features/iq-test/api'
 import { formatCompactNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import type { ServiceStatusMetric, ServiceStatusSnapshot } from '../types'
 import { StatusTimeline } from './status-timeline'
@@ -48,6 +49,7 @@ export function StatusSection({
   failed: boolean
 }) {
   const { t } = useTranslation()
+  const showCacheHitRate = snapshot?.show_cache_hit_rate === true
   const [search, setSearch] = useState('')
   const [expanded, setExpanded] = useState(false)
   const normalizedSearch = search.trim().toLowerCase()
@@ -136,7 +138,14 @@ export function StatusSection({
                   </p>
                 </div>
                 {metric && (
-                  <div className='flex justify-end gap-2 text-right sm:gap-6 md:col-start-3 md:row-start-1 md:min-w-64 max-[365px]:col-span-full max-[365px]:justify-between'>
+                  <div
+                    className={cn(
+                      'flex justify-end gap-2 text-right sm:gap-6 md:col-start-3 md:row-start-1',
+                      showCacheHitRate
+                        ? 'md:min-w-64 max-[365px]:col-span-full max-[365px]:justify-between'
+                        : 'md:min-w-44'
+                    )}
+                  >
                     <div>
                       <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
                         {metric.success_rate == null
@@ -147,20 +156,22 @@ export function StatusSection({
                         {t('Success rate')}
                       </div>
                     </div>
-                    <div
-                      title={t(
-                        'Cache read tokens divided by total input tokens'
-                      )}
-                    >
-                      <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
-                        {metric.cache_hit_rate == null
-                          ? t('No data')
-                          : `${metric.cache_hit_rate.toFixed(2)}%`}
+                    {showCacheHitRate && (
+                      <div
+                        title={t(
+                          'Cache read tokens divided by total input tokens'
+                        )}
+                      >
+                        <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
+                          {metric.cache_hit_rate == null
+                            ? t('No data')
+                            : `${metric.cache_hit_rate.toFixed(2)}%`}
+                        </div>
+                        <div className='text-muted-foreground text-xs'>
+                          {t('Cache hit rate')}
+                        </div>
                       </div>
-                      <div className='text-muted-foreground text-xs'>
-                        {t('Cache hit rate')}
-                      </div>
-                    </div>
+                    )}
                     <div>
                       <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
                         {metric.median_ttft_ms == null
@@ -178,6 +189,7 @@ export function StatusSection({
                     <StatusTimeline
                       periods={snapshot.periods}
                       series={metric.series}
+                      showCacheHitRate={showCacheHitRate}
                       compact
                     />
                   </div>

@@ -26,6 +26,7 @@ type StatusTimelineProps = {
   periods: ServiceStatusPeriod[]
   series: ServiceStatusPoint[]
   compact?: boolean
+  showCacheHitRate: boolean
 }
 
 function getPointClass(point: ServiceStatusPoint): string {
@@ -70,7 +71,15 @@ export function StatusTimeline(props: StatusTimelineProps) {
             point.median_ttft_ms == null
               ? t('No data')
               : `${point.median_ttft_ms.toLocaleString()} ms`
-          const detail = `${period?.bucket_label ?? ''} · ${t('Requests')}: ${point.request_count.toLocaleString()} · ${t('Success rate')}: ${rateLabel} · ${t('Cache hit rate')}: ${cacheLabel} · ${t('Median first-token response')}: ${ttftLabel}`
+          const detail = [
+            period?.bucket_label,
+            `${t('Requests')}: ${point.request_count.toLocaleString()}`,
+            `${t('Success rate')}: ${rateLabel}`,
+            props.showCacheHitRate && `${t('Cache hit rate')}: ${cacheLabel}`,
+            `${t('Median first-token response')}: ${ttftLabel}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
           return (
             <div
               key={period?.bucket_start ?? index}

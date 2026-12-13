@@ -42,6 +42,7 @@ export type ServiceStatusMetric = {
 }
 
 export type ServiceStatusSnapshot = {
+  show_cache_hit_rate: boolean
   generated_at: number
   start_timestamp: number
   end_timestamp: number

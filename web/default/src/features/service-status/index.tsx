@@ -294,6 +294,7 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
       <StatusTimeline
         periods={props.snapshot.periods}
         series={props.snapshot.overall.series}
+        showCacheHitRate={props.snapshot.show_cache_hit_rate}
       />
     </section>
   )

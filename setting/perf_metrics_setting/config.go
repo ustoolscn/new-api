@@ -3,17 +3,19 @@ package perf_metrics_setting
 import "github.com/QuantumNous/new-api/setting/config"
 
 type PerfMetricsSetting struct {
-	Enabled       bool   `json:"enabled"`
-	FlushInterval int    `json:"flush_interval"`
-	BucketTime    string `json:"bucket_time"`
-	RetentionDays int    `json:"retention_days"`
+	ShowCacheHitRate bool   `json:"show_cache_hit_rate"`
+	Enabled          bool   `json:"enabled"`
+	FlushInterval    int    `json:"flush_interval"`
+	BucketTime       string `json:"bucket_time"`
+	RetentionDays    int    `json:"retention_days"`
 }
 
 var perfMetricsSetting = PerfMetricsSetting{
-	Enabled:       true,
-	FlushInterval: 5,
-	BucketTime:    "hour",
-	RetentionDays: 0,
+	ShowCacheHitRate: false,
+	Enabled:          true,
+	FlushInterval:    5,
+	BucketTime:       "hour",
+	RetentionDays:    0,
 }
 
 func init() {

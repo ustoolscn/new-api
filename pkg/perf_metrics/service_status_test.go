@@ -111,3 +111,21 @@ func TestServiceStatusCacheRateWeightsInputsAcrossBuckets(t *testing.T) {
 	require.Nil(t, m.Series[2].CacheHitRate)
 	require.Equal(t, 0.0, *serviceStatusPercentage(100, 0))
 }
+
+func TestCacheHitRateVisibility(t *testing.T) {
+	rate := 85.5
+	metric := func() ServiceStatusMetric {
+		return ServiceStatusMetric{CacheHitRate: &rate, SuccessRate: &rate, Series: []ServiceStatusPoint{{CacheHitRate: &rate, SuccessRate: &rate}}}
+	}
+	result := ServiceStatusResult{Overall: metric(), Groups: []ServiceStatusMetric{metric(), metric()}}
+	for _, show := range []bool{true, false} {
+		result.setCacheHitRateVisibility(show)
+		require.Equal(t, show, result.ShowCacheHitRate)
+		for _, m := range append(result.Groups, result.Overall) {
+			require.Equal(t, show, m.CacheHitRate != nil)
+			require.Equal(t, show, m.Series[0].CacheHitRate != nil)
+			require.Equal(t, &rate, m.SuccessRate)
+			require.Equal(t, &rate, m.Series[0].SuccessRate)
+		}
+	}
+}
