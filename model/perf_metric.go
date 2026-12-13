@@ -109,9 +109,8 @@ type PerfMetricStatusBucketCounts struct {
 }
 
 type PerfMetricStatusSeries struct {
-	ModelName string
-	Group     string
-	Buckets   []PerfMetricStatusBucketCounts
+	Group   string
+	Buckets []PerfMetricStatusBucketCounts
 }
 
 func GetPerfMetricsSummaryAll(startTs int64, endTs int64, groups []string) ([]PerfMetricSummary, error) {
@@ -157,7 +156,7 @@ func GetPerfMetricStatusSeries(startTs int64, endTs int64, buckets []PerfMetricS
 		return series, nil
 	}
 
-	selectParts := []string{"model_name", commonGroupCol}
+	selectParts := []string{commonGroupCol}
 	for _, bucket := range buckets {
 		condition := "bucket_ts >= " + strconv.FormatInt(bucket.Start, 10) + " AND bucket_ts < " + strconv.FormatInt(bucket.End, 10)
 		selectParts = append(selectParts,
@@ -171,7 +170,7 @@ func GetPerfMetricStatusSeries(startTs int64, endTs int64, buckets []PerfMetricS
 		Select(strings.Join(selectParts, ", ")).
 		Where("bucket_ts >= ? AND bucket_ts < ?", startTs, endTs).
 		Where("model_name <> '' AND " + commonGroupCol + " <> ''").
-		Group("model_name, " + commonGroupCol).
+		Group("group").
 		Rows()
 	if err != nil {
 		return nil, err
@@ -179,11 +178,10 @@ func GetPerfMetricStatusSeries(startTs int64, endTs int64, buckets []PerfMetricS
 	defer rows.Close()
 
 	for rows.Next() {
-		var modelName string
 		var group string
 		values := make([]sql.NullInt64, len(buckets)*3)
-		scanArgs := make([]any, 0, len(values)+2)
-		scanArgs = append(scanArgs, &modelName, &group)
+		scanArgs := make([]any, 0, len(values)+1)
+		scanArgs = append(scanArgs, &group)
 		for index := range values {
 			scanArgs = append(scanArgs, &values[index])
 		}
@@ -201,9 +199,8 @@ func GetPerfMetricStatusSeries(startTs int64, endTs int64, buckets []PerfMetricS
 			}
 		}
 		series = append(series, PerfMetricStatusSeries{
-			ModelName: modelName,
-			Group:     group,
-			Buckets:   bucketCounts,
+			Group:   group,
+			Buckets: bucketCounts,
 		})
 	}
 	return series, rows.Err()

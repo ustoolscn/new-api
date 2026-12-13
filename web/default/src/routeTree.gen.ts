@@ -18,6 +18,7 @@ import { Route as SetupIndexRouteImport } from './routes/setup/index'
 import { Route as ServiceStatusIndexRouteImport } from './routes/service-status/index'
 import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
 import { Route as PricingIndexRouteImport } from './routes/pricing/index'
+import { Route as IqTestIndexRouteImport } from './routes/iq-test/index'
 import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth/authorize'
 import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
@@ -119,6 +120,11 @@ const RankingsIndexRoute = RankingsIndexRouteImport.update({
 const PricingIndexRoute = PricingIndexRouteImport.update({
   id: '/pricing/',
   path: '/pricing/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const IqTestIndexRoute = IqTestIndexRouteImport.update({
+  id: '/iq-test/',
+  path: '/iq-test/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AboutIndexRoute = AboutIndexRouteImport.update({
@@ -475,6 +481,7 @@ export interface FileRoutesByFullPath {
   '/oauth/$provider': typeof OauthProviderRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/about/': typeof AboutIndexRoute
+  '/iq-test/': typeof IqTestIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
   '/service-status/': typeof ServiceStatusIndexRoute
@@ -542,6 +549,7 @@ export interface FileRoutesByTo {
   '/oauth/$provider': typeof OauthProviderRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/about': typeof AboutIndexRoute
+  '/iq-test': typeof IqTestIndexRoute
   '/pricing': typeof PricingIndexRoute
   '/rankings': typeof RankingsIndexRoute
   '/service-status': typeof ServiceStatusIndexRoute
@@ -613,6 +621,7 @@ export interface FileRoutesById {
   '/oauth/$provider': typeof OauthProviderRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
   '/about/': typeof AboutIndexRoute
+  '/iq-test/': typeof IqTestIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
   '/service-status/': typeof ServiceStatusIndexRoute
@@ -683,6 +692,7 @@ export interface FileRouteTypes {
     | '/oauth/$provider'
     | '/oauth/authorize'
     | '/about/'
+    | '/iq-test/'
     | '/pricing/'
     | '/rankings/'
     | '/service-status/'
@@ -750,6 +760,7 @@ export interface FileRouteTypes {
     | '/oauth/$provider'
     | '/oauth/authorize'
     | '/about'
+    | '/iq-test'
     | '/pricing'
     | '/rankings'
     | '/service-status'
@@ -820,6 +831,7 @@ export interface FileRouteTypes {
     | '/oauth/$provider'
     | '/oauth/authorize'
     | '/about/'
+    | '/iq-test/'
     | '/pricing/'
     | '/rankings/'
     | '/service-status/'
@@ -882,6 +894,7 @@ export interface RootRouteChildren {
   OauthProviderRoute: typeof OauthProviderRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   AboutIndexRoute: typeof AboutIndexRoute
+  IqTestIndexRoute: typeof IqTestIndexRoute
   PricingIndexRoute: typeof PricingIndexRoute
   RankingsIndexRoute: typeof RankingsIndexRoute
   ServiceStatusIndexRoute: typeof ServiceStatusIndexRoute
@@ -952,6 +965,13 @@ declare module '@tanstack/react-router' {
       path: '/pricing'
       fullPath: '/pricing/'
       preLoaderRoute: typeof PricingIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/iq-test/': {
+      id: '/iq-test/'
+      path: '/iq-test'
+      fullPath: '/iq-test/'
+      preLoaderRoute: typeof IqTestIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/about/': {
@@ -1533,6 +1553,7 @@ const rootRouteChildren: RootRouteChildren = {
   OauthProviderRoute: OauthProviderRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
   AboutIndexRoute: AboutIndexRoute,
+  IqTestIndexRoute: IqTestIndexRoute,
   PricingIndexRoute: PricingIndexRoute,
   RankingsIndexRoute: RankingsIndexRoute,
   ServiceStatusIndexRoute: ServiceStatusIndexRoute,

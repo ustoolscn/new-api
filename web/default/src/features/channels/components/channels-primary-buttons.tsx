@@ -51,6 +51,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { ScheduleDialog } from '@/features/iq-test/schedule-dialog'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -81,6 +82,7 @@ export function ChannelsPrimaryButtons() {
   } = useChannels()
   const queryClient = useQueryClient()
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  const [showIQTest, setShowIQTest] = useState(false)
   const [showConsistencyDialog, setShowConsistencyDialog] = useState(false)
   const [isRepairingConsistency, setIsRepairingConsistency] = useState(false)
   const currentUser = useAuthStore((s) => s.auth.user)
@@ -206,6 +208,15 @@ export function ChannelsPrimaryButtons() {
             </DropdownMenuCheckboxItem>
 
             <DropdownMenuSeparator className='sm:hidden' />
+            {hasPermission(
+              currentUser,
+              ADMIN_PERMISSION_RESOURCES.CHANNEL,
+              ADMIN_PERMISSION_ACTIONS.OPERATE
+            ) && (
+              <DropdownMenuItem onClick={() => setShowIQTest(true)}>
+                {t('IQ Test')}
+              </DropdownMenuItem>
+            )}
 
             <DropdownMenuItem
               onClick={() => {
@@ -285,6 +296,7 @@ export function ChannelsPrimaryButtons() {
         </DropdownMenu>
       </div>
 
+      <ScheduleDialog open={showIQTest} onOpenChange={setShowIQTest} />
       <ConfirmDialog
         open={showDeleteDialog}
         onOpenChange={setShowDeleteDialog}

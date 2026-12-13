@@ -47,11 +47,8 @@ export type ServiceStatusSnapshot = {
   is_current_period: boolean
   periods: ServiceStatusPeriod[]
   overall: ServiceStatusMetric
-  models: ServiceStatusMetric[]
   groups: ServiceStatusMetric[]
-  models_total: number
   groups_total: number
-  models_truncated: boolean
   groups_truncated: boolean
 }
 

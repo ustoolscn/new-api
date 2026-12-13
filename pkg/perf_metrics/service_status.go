@@ -17,7 +17,6 @@ const (
 
 	serviceStatusHourBucketCount = 24
 	serviceStatusDayBucketCount  = 90
-	serviceStatusMaxModels       = 200
 	serviceStatusMaxGroups       = 100
 )
 
@@ -50,11 +49,8 @@ type ServiceStatusResult struct {
 	IsCurrentPeriod bool                  `json:"is_current_period"`
 	Periods         []ServiceStatusPeriod `json:"periods"`
 	Overall         ServiceStatusMetric   `json:"overall"`
-	Models          []ServiceStatusMetric `json:"models"`
 	Groups          []ServiceStatusMetric `json:"groups"`
-	ModelsTotal     int                   `json:"models_total"`
 	GroupsTotal     int                   `json:"groups_total"`
-	ModelsTruncated bool                  `json:"models_truncated"`
 	GroupsTruncated bool                  `json:"groups_truncated"`
 }
 
@@ -90,7 +86,6 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 	}
 
 	overall := newServiceStatusAccumulator(bucketCount)
-	modelAccumulators := make(map[string]*serviceStatusAccumulator)
 	groupAccumulators := make(map[string]*serviceStatusAccumulator)
 	for _, row := range rows {
 		for index, bucket := range row.Buckets {
@@ -100,7 +95,6 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 				ttftCount:    bucket.TtftCount,
 			}
 			overall.add(index, value)
-			getServiceStatusAccumulator(modelAccumulators, row.ModelName, bucketCount).add(index, value)
 			getServiceStatusAccumulator(groupAccumulators, row.Group, bucketCount).add(index, value)
 		}
 	}
@@ -116,25 +110,16 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 			return true
 		}
 		overall.add(index, counts)
-		getServiceStatusAccumulator(modelAccumulators, bucketKey.model, bucketCount).add(index, counts)
 		getServiceStatusAccumulator(groupAccumulators, bucketKey.group, bucketCount).add(index, counts)
 		return true
 	})
 
-	models := serviceStatusMetrics(modelAccumulators, periods, displaySettings, "model")
 	groups := serviceStatusMetrics(groupAccumulators, periods, displaySettings, "group")
-	modelsTotal := len(models)
 	groupsTotal := len(groups)
-	modelsTruncated := modelsTotal > serviceStatusMaxModels
 	groupsTruncated := groupsTotal > serviceStatusMaxGroups
-	modelNames := serviceStatusMetricNames(models, serviceStatusMaxModels)
 	groupNames := serviceStatusMetricNames(groups, serviceStatusMaxGroups)
 
 	overallTtft, err := model.GetPerfMetricTtftHistogramOverallSeries(start.Unix(), end.Unix(), bucketRanges)
-	if err != nil {
-		return nil, err
-	}
-	modelTtft, err := model.GetPerfMetricTtftHistogramModelSeries(start.Unix(), end.Unix(), bucketRanges, modelNames)
 	if err != nil {
 		return nil, err
 	}
@@ -143,14 +128,9 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 		return nil, err
 	}
 	addServiceStatusHistogramSeries(overall, overallTtft)
-	addServiceStatusHistogramSeriesByName(modelAccumulators, modelTtft)
 	addServiceStatusHistogramSeriesByName(groupAccumulators, groupTtft)
 
-	models = serviceStatusMetrics(modelAccumulators, periods, displaySettings, "model")
 	groups = serviceStatusMetrics(groupAccumulators, periods, displaySettings, "group")
-	if modelsTruncated {
-		models = models[:serviceStatusMaxModels]
-	}
 	if groupsTruncated {
 		groups = groups[:serviceStatusMaxGroups]
 	}
@@ -163,11 +143,8 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 		IsCurrentPeriod: end.Equal(currentEnd),
 		Periods:         periods,
 		Overall:         serviceStatusMetric("", overall, periods, displaySettings, "overall"),
-		Models:          models,
 		Groups:          groups,
-		ModelsTotal:     modelsTotal,
 		GroupsTotal:     groupsTotal,
-		ModelsTruncated: modelsTruncated,
 		GroupsTruncated: groupsTruncated,
 	}, nil
 }

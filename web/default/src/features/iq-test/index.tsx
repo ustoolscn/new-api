@@ -1,0 +1,231 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { ChevronLeft, ChevronRight, Bike, Expand, Timer } from 'lucide-react'
+import { useRef, useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import dayjs from '@/lib/dayjs'
+
+import type { PelicanResult } from './api'
+
+function Illustration({ result }: { result: PelicanResult }) {
+  const { t } = useTranslation()
+  const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const html = reduced
+    ? result.html.replaceAll(
+        /<animateTransform\b[^>]*><\/animateTransform>/gi,
+        ''
+      )
+    : result.html
+  // The server rebuilds exactly one SVG. Image rendering keeps its viewBox
+  // independent of the browser's minimum frame viewport on mobile.
+  const svg = html.slice(html.indexOf('<svg'), html.lastIndexOf('</svg>') + 6)
+  return (
+    <img
+      className='pointer-events-none block size-full bg-white object-contain'
+      alt={`${result.model} · ${t('Pelican test')}`}
+      loading='lazy'
+      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
+    />
+  )
+}
+
+function Caption({ result }: { result: PelicanResult }) {
+  const { t } = useTranslation()
+  const time = dayjs.unix(result.tested_at)
+  return (
+    <div className='flex min-w-0 items-center justify-between gap-2 px-4 py-3.5'>
+      <div className='min-w-0 space-y-1'>
+        <div className='truncate text-sm font-semibold' title={result.model}>
+          {result.model}
+        </div>
+        <time
+          className='text-muted-foreground block text-xs tabular-nums'
+          dateTime={time.toISOString()}
+        >
+          {time.format('YYYY-MM-DD · HH:mm:ss')}
+        </time>
+      </div>
+      {!!result.duration_ms && (
+        <span
+          title={t('Duration')}
+          className='bg-muted text-muted-foreground inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs tabular-nums'
+        >
+          <Timer size={14} />
+          {(result.duration_ms / 1000).toFixed(1)} {t('Seconds')}
+        </span>
+      )}
+    </div>
+  )
+}
+
+export function GalleryRow({
+  name,
+  items,
+}: {
+  name: string
+  items: PelicanResult[]
+}) {
+  const { t } = useTranslation()
+  const track = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState({ start: true, end: true })
+  const [viewer, setViewer] = useState<{
+    list: PelicanResult[]
+    index: number
+  } | null>(null)
+  useEffect(() => {
+    const el = track.current
+    if (!el) return
+    const update = () =>
+      setEdges({
+        start: el.scrollLeft < 2,
+        end: el.scrollWidth - el.clientWidth - el.scrollLeft < 2,
+      })
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    el.addEventListener('scroll', update, { passive: true })
+    return () => {
+      observer.disconnect()
+      el.removeEventListener('scroll', update)
+    }
+  }, [items.length])
+  function slide(direction: number) {
+    const el = track.current
+    if (el) el.scrollBy({ left: direction * el.clientWidth, behavior: 'auto' })
+  }
+  function step(delta: number) {
+    if (viewer) {
+      setViewer({
+        ...viewer,
+        index: (viewer.index + delta + viewer.list.length) % viewer.list.length,
+      })
+    }
+  }
+  const selected = viewer?.list[viewer.index]
+  return (
+    <section className='min-w-0 space-y-4'>
+      <div className='flex items-center justify-between gap-3'>
+        <div className='flex min-w-0 items-center gap-2.5'>
+          <Bike className='size-5 text-teal-600 dark:text-teal-400' />
+          <h4 className='text-sm font-semibold'>
+            {t('IQ Test')} · {t('Pelican test')}
+          </h4>
+          <span className='text-muted-foreground text-xs tabular-nums'>
+            {items.length}
+          </span>
+        </div>
+        {!(edges.start && edges.end) && (
+          <div className='flex gap-1.5'>
+            <Button
+              aria-label={t('Previous')}
+              className='rounded-full'
+              size='icon-sm'
+              variant='outline'
+              disabled={edges.start}
+              onClick={() => slide(-1)}
+            >
+              <ChevronLeft />
+            </Button>
+            <Button
+              aria-label={t('Next')}
+              className='rounded-full'
+              size='icon-sm'
+              variant='outline'
+              disabled={edges.end}
+              onClick={() => slide(1)}
+            >
+              <ChevronRight />
+            </Button>
+          </div>
+        )}
+      </div>
+      <div
+        ref={track}
+        className='flex snap-x snap-mandatory [scrollbar-width:none] gap-3 overflow-x-auto overscroll-x-contain px-px pb-3 motion-safe:scroll-smooth'
+      >
+        {items.map((result, index) => (
+          <button
+            key={result.id ?? result.tested_at}
+            type='button'
+            className='group bg-card w-[80%] min-w-0 shrink-0 snap-start overflow-hidden rounded-2xl border text-left shadow-sm transition hover:border-teal-500/60 hover:shadow-md focus-visible:ring-2 focus-visible:ring-inset sm:w-[calc((100%-0.75rem)/2)] md:w-[calc((100%-1.5rem)/3)] lg:w-[calc((100%-2.25rem)/4)]'
+            onClick={() => setViewer({ list: items, index })}
+          >
+            <div className='relative aspect-[4/3] overflow-hidden border-b'>
+              <Illustration result={result} />
+              <span className='absolute right-3 bottom-3 grid size-8 place-items-center rounded-full bg-slate-950/70 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100'>
+                <Expand size={15} />
+              </span>
+            </div>
+            <Caption result={result} />
+          </button>
+        ))}
+      </div>
+      <Dialog
+        open={!!viewer}
+        onOpenChange={(open) => {
+          if (!open) setViewer(null)
+        }}
+      >
+        <DialogContent
+          className='max-h-[94dvh] grid-cols-1 gap-3 overflow-auto sm:max-w-5xl'
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowRight') step(1)
+            if (event.key === 'ArrowLeft') step(-1)
+          }}
+        >
+          <DialogTitle className='truncate pr-9'>{name}</DialogTitle>
+          {selected && viewer && (
+            <>
+              <div className='h-[min(65dvh,68vw)] overflow-hidden rounded-xl border'>
+                <Illustration result={selected} />
+              </div>
+              <div className='flex items-center justify-between gap-1 max-sm:flex-col max-sm:[&>div:first-child]:w-full'>
+                <Caption result={selected} />
+                {viewer.list.length > 1 && (
+                  <div className='flex shrink-0 items-center gap-1.5 text-xs tabular-nums'>
+                    <Button
+                      size='icon-sm'
+                      variant='outline'
+                      aria-label={t('Previous')}
+                      onClick={() => step(-1)}
+                    >
+                      <ChevronLeft />
+                    </Button>
+                    {viewer.index + 1} / {viewer.list.length}
+                    <Button
+                      size='icon-sm'
+                      variant='outline'
+                      aria-label={t('Next')}
+                      onClick={() => step(1)}
+                    >
+                      <ChevronRight />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </section>
+  )
+}

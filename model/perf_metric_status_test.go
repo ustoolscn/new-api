@@ -8,13 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGetPerfMetricStatusSeriesAggregatesByModelGroupAndBucket(t *testing.T) {
+func TestGetPerfMetricStatusSeriesAggregatesAcrossModelsByGroupAndBucket(t *testing.T) {
 	truncateTables(t)
 
 	start := time.Date(2026, 7, 20, 8, 0, 0, 0, time.Local)
 	metrics := []PerfMetric{
 		{ModelName: "model-a", Group: "default", BucketTs: start.Unix(), RequestCount: 10, SuccessCount: 9, TtftSumMs: 600, TtftCount: 3},
-		{ModelName: "model-a", Group: "default", BucketTs: start.Add(30 * time.Minute).Unix(), RequestCount: 2, SuccessCount: 2, TtftSumMs: 90, TtftCount: 2},
+		{ModelName: "model-b", Group: "default", BucketTs: start.Add(30 * time.Minute).Unix(), RequestCount: 2, SuccessCount: 2, TtftSumMs: 90, TtftCount: 2},
 		{ModelName: "model-a", Group: "premium", BucketTs: start.Add(time.Hour).Unix(), RequestCount: 5, SuccessCount: 5},
 		{ModelName: "model-b", Group: "default", BucketTs: start.Add(time.Hour).Unix(), RequestCount: 4, SuccessCount: 1},
 		{ModelName: "outside", Group: "default", BucketTs: start.Add(2 * time.Hour).Unix(), RequestCount: 20, SuccessCount: 20},
@@ -28,27 +28,24 @@ func TestGetPerfMetricStatusSeriesAggregatesByModelGroupAndBucket(t *testing.T) 
 		{Start: start.Add(time.Hour).Unix(), End: start.Add(2 * time.Hour).Unix()},
 	})
 	require.NoError(t, err)
-	require.Len(t, series, 3)
+	require.Len(t, series, 2)
 
-	byDimension := make(map[string]PerfMetricStatusSeries, len(series))
+	byGroup := make(map[string]PerfMetricStatusSeries, len(series))
 	for _, item := range series {
-		byDimension[item.ModelName+"/"+item.Group] = item
+		byGroup[item.Group] = item
 	}
 
-	defaultModel := byDimension["model-a/default"]
-	require.Len(t, defaultModel.Buckets, 2)
-	assert.Equal(t, int64(12), defaultModel.Buckets[0].RequestCount)
-	assert.Equal(t, int64(11), defaultModel.Buckets[0].SuccessCount)
-	assert.Equal(t, int64(5), defaultModel.Buckets[0].TtftCount)
-	assert.Zero(t, defaultModel.Buckets[1].RequestCount)
+	defaultGroup := byGroup["default"]
+	require.Len(t, defaultGroup.Buckets, 2)
+	assert.Equal(t, int64(12), defaultGroup.Buckets[0].RequestCount)
+	assert.Equal(t, int64(11), defaultGroup.Buckets[0].SuccessCount)
+	assert.Equal(t, int64(5), defaultGroup.Buckets[0].TtftCount)
+	premiumGroup := byGroup["premium"]
+	assert.Equal(t, int64(5), premiumGroup.Buckets[1].RequestCount)
+	assert.Equal(t, int64(5), premiumGroup.Buckets[1].SuccessCount)
 
-	premiumModel := byDimension["model-a/premium"]
-	assert.Equal(t, int64(5), premiumModel.Buckets[1].RequestCount)
-	assert.Equal(t, int64(5), premiumModel.Buckets[1].SuccessCount)
-
-	failedModel := byDimension["model-b/default"]
-	assert.Equal(t, int64(4), failedModel.Buckets[1].RequestCount)
-	assert.Equal(t, int64(1), failedModel.Buckets[1].SuccessCount)
+	assert.Equal(t, int64(4), defaultGroup.Buckets[1].RequestCount)
+	assert.Equal(t, int64(1), defaultGroup.Buckets[1].SuccessCount)
 }
 
 func TestUpsertPerfMetricWithTtftBinsMergesHistogramCounts(t *testing.T) {

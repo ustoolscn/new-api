@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
   Activity,
@@ -32,6 +33,8 @@ import { PageTransition } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { getResults } from '@/features/iq-test/api'
+import { Coast } from '@/features/iq-test/coast'
 import dayjs from '@/lib/dayjs'
 import { formatCompactNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -57,6 +60,13 @@ export function ServiceStatus() {
   const granularity: ServiceStatusGranularity =
     search.granularity === 'day' ? 'day' : 'hour'
   const statusQuery = useServiceStatus(granularity, search.end)
+  const gallery = useQuery({
+    queryKey: ['iq-test'],
+    queryFn: getResults,
+    refetchInterval: 60000,
+    retry: 1,
+  })
+  const refreshing = statusQuery.isFetching || gallery.isFetching
   const snapshot = statusQuery.data?.data
 
   const updateSearch = (next: {
@@ -94,80 +104,98 @@ export function ServiceStatus() {
 
   return (
     <PublicLayout showMainContainer={false}>
-      <PageTransition className='mx-auto w-full max-w-[1120px] space-y-8 px-4 pt-24 pb-14 sm:px-6 lg:px-8'>
-        <header className='space-y-3 text-center'>
-          <p className='text-primary text-sm font-medium'>
-            {t('Service Status')}
-          </p>
-          <h1 className='text-3xl font-semibold tracking-tight sm:text-4xl'>
-            {t('System status')}
-          </h1>
-          <p className='text-muted-foreground mx-auto max-w-2xl text-sm sm:text-base'>
-            {t(
-              'Service health based on request success rates and first-token response.'
-            )}
-          </p>
-        </header>
-
-        <div className='flex flex-col justify-between gap-3 sm:flex-row sm:items-center'>
-          <div className='bg-muted inline-flex w-fit rounded-lg p-1'>
-            {(['hour', 'day'] as const).map((value) => (
-              <Button
-                key={value}
-                type='button'
-                variant={granularity === value ? 'outline' : 'ghost'}
-                size='sm'
-                className={cn(
-                  granularity === value && 'bg-background shadow-sm'
-                )}
-                onClick={() => selectGranularity(value)}
-              >
-                {value === 'hour' ? t('Hourly') : t('Daily')}
-              </Button>
-            ))}
-          </div>
-
-          <div className='flex items-center gap-2'>
-            <Button
-              type='button'
-              variant='outline'
-              size='icon-sm'
-              aria-label={t('Previous period')}
-              onClick={() => movePeriod('previous')}
-              disabled={!snapshot}
-            >
-              <ChevronLeft />
-            </Button>
-            <div className='text-muted-foreground min-w-48 text-center text-xs tabular-nums sm:text-sm'>
-              {snapshot ? formatPeriodRange(snapshot) : '—'}
+      <main className='pt-22'>
+        <PageTransition className='mx-auto w-full max-w-[1120px] space-y-5 px-4 pb-14 sm:px-6 lg:px-8'>
+          <header className='relative isolate overflow-hidden rounded-2xl bg-linear-to-r from-[#e4f7f1] to-[#c8ebf1] px-6 py-6 text-[#103d41] sm:px-8 dark:from-teal-950 dark:to-slate-800 dark:text-teal-50'>
+            <div className='absolute inset-0 -z-10 hidden sm:block'>
+              <Coast />
             </div>
-            <Button
-              type='button'
-              variant='outline'
-              size='icon-sm'
-              aria-label={t('Next period')}
-              onClick={() => movePeriod('next')}
-              disabled={!snapshot || snapshot.is_current_period}
-            >
-              <ChevronRight />
-            </Button>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon-sm'
-              aria-label={t('Refresh')}
-              onClick={() => statusQuery.refetch()}
-              disabled={statusQuery.isFetching}
-            >
-              <RefreshCw
-                className={cn(statusQuery.isFetching && 'animate-spin')}
-              />
-            </Button>
-          </div>
-        </div>
+            <div className='space-y-2 sm:w-[54%]'>
+              <h1 className='text-3xl font-semibold tracking-tight sm:text-4xl'>
+                {t('Service Status')}
+              </h1>
+              <p className='text-sm opacity-80'>
+                {t(
+                  'Service health based on request success rates and first-token response.'
+                )}
+              </p>
+            </div>
+          </header>
 
-        {statusContent}
-      </PageTransition>
+          <div className='flex flex-col justify-between gap-3 sm:flex-row sm:items-center'>
+            <div className='bg-muted inline-flex w-fit rounded-lg p-1'>
+              {(['hour', 'day'] as const).map((value) => (
+                <Button
+                  key={value}
+                  type='button'
+                  variant={granularity === value ? 'outline' : 'ghost'}
+                  size='sm'
+                  className={cn(
+                    granularity === value && 'bg-background shadow-sm'
+                  )}
+                  onClick={() => selectGranularity(value)}
+                >
+                  {value === 'hour' ? t('Hourly') : t('Daily')}
+                </Button>
+              ))}
+            </div>
+
+            <div className='flex items-center gap-2'>
+              <Button
+                type='button'
+                variant='outline'
+                size='icon-sm'
+                aria-label={t('Previous period')}
+                onClick={() => movePeriod('previous')}
+                disabled={!snapshot}
+              >
+                <ChevronLeft />
+              </Button>
+              <div className='text-muted-foreground min-w-48 text-center text-xs tabular-nums sm:text-sm'>
+                {snapshot ? formatPeriodRange(snapshot) : '—'}
+              </div>
+              <Button
+                type='button'
+                variant='outline'
+                size='icon-sm'
+                aria-label={t('Next period')}
+                onClick={() => movePeriod('next')}
+                disabled={!snapshot || snapshot.is_current_period}
+              >
+                <ChevronRight />
+              </Button>
+              <Button
+                type='button'
+                variant='ghost'
+                size='icon-sm'
+                aria-label={t('Refresh')}
+                onClick={() => {
+                  void statusQuery.refetch()
+                  void gallery.refetch()
+                }}
+                disabled={refreshing}
+              >
+                <RefreshCw className={cn(refreshing && 'animate-spin')} />
+              </Button>
+            </div>
+          </div>
+
+          {statusContent}
+          {!statusQuery.isLoading && (
+            <StatusSection
+              snapshot={snapshot}
+              results={gallery.data}
+              failed={gallery.isError}
+            />
+          )}
+          {snapshot && (
+            <p className='text-muted-foreground text-center text-xs'>
+              {t('Updated every minute')} ·{' '}
+              {dayjs.unix(snapshot.generated_at).format('YYYY-MM-DD HH:mm:ss')}
+            </p>
+          )}
+        </PageTransition>
+      </main>
     </PublicLayout>
   )
 }
@@ -221,14 +249,14 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
   const StatusIcon = currentStatus.icon
 
   return (
-    <div className='space-y-10'>
+    <div className='space-y-4'>
       <section
         className={cn(
-          'rounded-2xl border px-5 py-6 sm:px-7',
+          'rounded-2xl border px-5 py-4 sm:px-7',
           currentStatus.panelClassName
         )}
       >
-        <div className='flex flex-col gap-6'>
+        <div className='flex flex-col gap-4'>
           <div className='flex items-start gap-3'>
             <StatusIcon
               className={cn('mt-0.5 size-6 shrink-0', currentStatus.className)}
@@ -247,7 +275,7 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
         </div>
       </section>
 
-      <section className='grid gap-4 sm:grid-cols-2 lg:grid-cols-5'>
+      <section className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
         <StatusSummaryCard
           label={t('Requests')}
           value={formatCompactNumber(props.snapshot.overall.request_count)}
@@ -268,43 +296,10 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
           )}
         />
         <StatusSummaryCard
-          label={t('Active models')}
-          value={props.snapshot.models_total.toLocaleString()}
-        />
-        <StatusSummaryCard
           label={t('Active groups')}
           value={props.snapshot.groups_total.toLocaleString()}
         />
       </section>
-
-      <StatusSection
-        title={t('Model status')}
-        description={t(
-          'Request volume, success rate, and first-token response for each model.'
-        )}
-        searchPlaceholder={t('Search models...')}
-        metrics={props.snapshot.models}
-        periods={props.snapshot.periods}
-        total={props.snapshot.models_total}
-        truncated={props.snapshot.models_truncated}
-      />
-
-      <StatusSection
-        title={t('Group status')}
-        description={t(
-          'Request volume, success rate, and first-token response for each group.'
-        )}
-        searchPlaceholder={t('Search groups...')}
-        metrics={props.snapshot.groups}
-        periods={props.snapshot.periods}
-        total={props.snapshot.groups_total}
-        truncated={props.snapshot.groups_truncated}
-      />
-
-      <p className='text-muted-foreground text-center text-xs'>
-        {t('Updated every minute')} ·{' '}
-        {dayjs.unix(props.snapshot.generated_at).format('YYYY-MM-DD HH:mm:ss')}
-      </p>
     </div>
   )
 }
@@ -326,8 +321,8 @@ function ServiceStatusLoading() {
   return (
     <div className='space-y-8'>
       <Skeleton className='h-48 rounded-2xl' />
-      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-5'>
-        {Array.from({ length: 5 }, (_, index) => (
+      <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+        {Array.from({ length: 4 }, (_, index) => (
           <Skeleton key={index} className='h-24 rounded-xl' />
         ))}
       </div>

@@ -1,0 +1,108 @@
+package controller
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+)
+
+func TestPelicanScheduleAndPublication(t *testing.T) {
+	oldDB, oldLog, options, cache, redis := model.DB, model.LOG_DB, common.OptionMap, common.MemoryCacheEnabled, common.RedisEnabled
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB, common.OptionMap, common.MemoryCacheEnabled, common.RedisEnabled = oldDB, oldLog, options, cache, redis
+	})
+	db := setupModelListControllerTestDB(t)
+	oldRatios := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios)) })
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o":1}`))
+	common.OptionMap = map[string]string{}
+	common.MemoryCacheEnabled = false
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Log{}, &model.SystemTask{}, &model.SystemTaskLock{}))
+	require.NoError(t, db.Create(&model.User{Id: 1, Username: "root", Role: common.RoleRootUser, Group: "default", Status: common.UserStatusEnabled}).Error)
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		assert.NoError(t, common.DecodeJson(r.Body, &request))
+		assert.Equal(t, "gpt-4o", request.Model)
+		if assert.Len(t, request.Messages, 1) {
+			assert.Equal(t, service.PelicanPrompt, request.Messages[0].Content)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"test","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"<html><svg viewBox='0 0 60 60'><circle cx='30' cy='30' r='20'/></svg></html>"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":50,"total_tokens":60}}`))
+	}))
+	defer upstream.Close()
+	require.NoError(t, db.Create(&model.Channel{Id: 18, Name: "private", Key: "test-only", BaseURL: &upstream.URL, Type: constant.ChannelTypeOpenAI, Models: "gpt-4o", Group: "drawing", Status: common.ChannelStatusEnabled}).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: "drawing", Model: "gpt-4o", Enabled: true, ChannelId: 18}).Error)
+	targets, err := model.PelicanTargets()
+	require.NoError(t, err)
+	require.Equal(t, []string{"gpt-4o"}, targets["drawing"])
+	handler := pelicanTestHandler{}
+	require.False(t, handler.Enabled())
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{`{"enabled":true,"group":"wrong","model":"gpt-4o","minutes":30}`, false},
+		{`{"enabled":true,"group":"drawing","model":"gpt-4o","minutes":0}`, false},
+		{`{"enabled":true,"group":"drawing","model":"gpt-4o","minutes":30}`, true},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPut, "/api/channel/iq-test", strings.NewReader(tc.body))
+		UpdatePelicanSchedule(c)
+		assert.Equal(t, tc.valid, gjson.Get(w.Body.String(), "success").Bool(), w.Body.String())
+	}
+	require.True(t, handler.Enabled())
+	require.Equal(t, 30*time.Minute, handler.Interval())
+	pending, err := model.GetActiveSystemTask(handler.Type())
+	require.NoError(t, err)
+	require.NotNil(t, pending)
+	task, claimed, err := model.ClaimSystemTask(pending.ID, handler.Type(), "worker", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	handler.Run(t.Context(), task, "worker")
+	latest, err := model.GetLatestSystemTask(handler.Type())
+	require.NoError(t, err)
+	require.Equal(t, model.SystemTaskStatusSucceeded, latest.Status, latest.Error)
+	require.NoError(t, db.Create(&model.SystemTask{Type: handler.Type(), TaskID: "failed", Status: model.SystemTaskStatusFailed, Error: "private failure"}).Error)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	GetPelicanResults(c)
+	result := gjson.Get(w.Body.String(), "data").Array()
+	require.Len(t, result, 1)
+	assert.Equal(t, "drawing", result[0].Get("group").Str)
+	assert.Equal(t, "gpt-4o", result[0].Get("model").Str)
+	assert.Contains(t, result[0].Get("html").Str, "<circle")
+	assert.NotContains(t, w.Body.String(), "private")
+	assert.NotContains(t, w.Body.String(), "test-only")
+	// A busy group should not crowd out other groups in the gallery.
+	for i := 0; i < 21; i++ {
+		row := model.SystemTask{Type: handler.Type(), TaskID: fmt.Sprintf("sample-%d", i), Status: model.SystemTaskStatusSucceeded, Result: `{"group":"other","html":"<svg/>"}`}
+		require.NoError(t, db.Create(&row).Error)
+	}
+	works, err := model.RecentPelicanResults()
+	require.NoError(t, err)
+	require.Len(t, works, 21)
+	assert.Equal(t, "drawing", works[20].Group)
+	assert.NotEqual(t, works[0].ID, works[1].ID)
+}
