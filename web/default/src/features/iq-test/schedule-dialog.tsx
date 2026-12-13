@@ -460,7 +460,7 @@ function ResultManager() {
                 <EyeOff className='size-4' aria-label={t('Hidden')} />
               )}
             </div>
-            <div className='aspect-[4/3] border-y'>
+            <div className='border-y'>
               <Illustration result={item} controls />
             </div>
             <Caption result={item} />

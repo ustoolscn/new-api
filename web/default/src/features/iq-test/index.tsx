@@ -68,6 +68,21 @@ export function Illustration({
   const container = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
 
+  // Lay out model HTML at desktop size even on phones. Resizing the iframe
+  // itself can clip fixed-size canvases and trigger mobile-only overlays.
+  useEffect(() => {
+    const element = container.current
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => {
+      element.style.setProperty(
+        '--preview-scale',
+        String(entry.contentRect.width / 960)
+      )
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
   // Unmount offscreen documents so a gallery does not run 20 scripts per group.
   useEffect(() => {
     const element = container.current
@@ -80,35 +95,40 @@ export function Illustration({
   }, [])
 
   return (
-    <div ref={container} className='relative size-full bg-white'>
-      {visible && (playing || !animated) && (
-        <iframe
-          className='pointer-events-none block size-full border-0'
-          title={`${result.model} · ${t('IQ Test')}`}
-          tabIndex={-1}
-          sandbox='allow-scripts'
-          referrerPolicy='no-referrer'
-          srcDoc={previewDocument(result.html)}
-        />
-      )}
-      {animated && !playing && (
-        <div className='absolute inset-0 grid place-items-center bg-slate-100 text-slate-600'>
-          <Play aria-label={t('Play animation')} />
-        </div>
-      )}
+    <>
+      <div
+        ref={container}
+        className='relative aspect-video w-full overflow-hidden bg-white'
+      >
+        {visible && (playing || !animated) && (
+          <iframe
+            className='pointer-events-none absolute top-0 left-0 h-[540px] w-[960px] origin-top-left scale-(--preview-scale) border-0'
+            title={`${result.model} · ${t('IQ Test')}`}
+            tabIndex={-1}
+            sandbox='allow-scripts'
+            referrerPolicy='no-referrer'
+            srcDoc={previewDocument(result.html)}
+          />
+        )}
+        {animated && !playing && (
+          <div className='absolute inset-0 grid place-items-center bg-slate-100 text-slate-600'>
+            <Play aria-label={t('Play animation')} />
+          </div>
+        )}
+      </div>
       {controls && animated && (
         <Button
           type='button'
           variant='secondary'
           size='sm'
-          className='absolute bottom-3 left-3 shadow-sm'
+          className='mt-1 ml-1'
           onClick={() => setOverride(!playing)}
         >
           {playing ? <Square /> : <Play />}
           {playing ? t('Stop animation') : t('Play animation')}
         </Button>
       )}
-    </div>
+    </>
   )
 }
 
@@ -202,13 +222,13 @@ export function GalleryRow({
           <button
             key={result.id ?? result.tested_at}
             type='button'
-            className='group bg-card w-[106px] shrink-0 snap-start overflow-hidden rounded-lg border text-left transition hover:border-teal-500/60 focus-visible:ring-2 focus-visible:ring-inset sm:w-[126px]'
+            className='group bg-card w-[196px] shrink-0 snap-start overflow-hidden rounded-lg border text-left transition hover:border-teal-500/60 focus-visible:ring-2 focus-visible:ring-inset sm:w-[226px]'
             onClick={() => setSelectedId(result.id)}
           >
-            <div className='relative h-[60px] overflow-hidden bg-white sm:h-[72px]'>
+            <div className='relative overflow-hidden bg-white'>
               <Illustration result={result} />
               {!hasMotion(result.html) && (
-                <span className='absolute inset-x-0 bottom-0 bg-slate-950/70 px-1 text-center text-[10px] text-white'>
+                <span className='absolute top-1 left-1 rounded bg-slate-950/70 px-1 text-[10px] text-white'>
                   {t('Static image')}
                 </span>
               )}
@@ -216,16 +236,16 @@ export function GalleryRow({
                 <Expand size={12} />
               </span>
             </div>
-            <div className='px-1.5 py-0.5'>
+            <div className='flex items-center gap-1.5 px-2 py-1.5 leading-4'>
               <div
-                className='truncate text-xs font-semibold'
+                className='min-w-0 flex-1 truncate text-[11px] font-medium'
                 title={result.model}
               >
                 {result.model}
               </div>
-              <div className='text-muted-foreground flex items-center justify-between gap-1 text-[11px] tabular-nums'>
+              <div className='text-muted-foreground flex shrink-0 items-center gap-1.5 text-[10px] tabular-nums'>
                 <span
-                  className='truncate font-medium text-teal-700 dark:text-teal-300'
+                  className='max-w-14 truncate font-medium text-teal-700 dark:text-teal-300'
                   title={t('Reasoning level')}
                 >
                   {result.reasoning_effort === 'default'
@@ -285,7 +305,7 @@ export function GalleryRow({
           <DialogTitle className='truncate pr-9'>{name}</DialogTitle>
           {selected && (
             <>
-              <div className='h-[min(65dvh,68vw)] overflow-hidden rounded-xl border'>
+              <div className='mx-auto w-full max-w-[115dvh] overflow-hidden rounded-xl border'>
                 <Illustration key={selected.id} result={selected} controls />
               </div>
               <div className='flex items-center justify-between gap-1 max-sm:flex-col max-sm:[&>div:first-child]:w-full'>
