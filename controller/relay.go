@@ -507,7 +507,10 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		tokenName := c.GetString("token_name")
 		modelName := c.GetString("original_model")
 		tokenId := c.GetInt("token_id")
-		userGroup := c.GetString("group")
+		userGroup := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
+		if userGroup == "" {
+			userGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+		}
 		channelId := c.GetInt("channel_id")
 		other := make(map[string]interface{})
 		if c.Request != nil && c.Request.URL != nil {
@@ -520,6 +523,12 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		other["channel_name"] = c.GetString("channel_name")
 		other["channel_type"] = c.GetInt("channel_type")
 		adminInfo := make(map[string]interface{})
+		if err.GetErrorType() == types.ErrorTypeOpenAIError {
+			adminInfo["upstream_error_type"] = err.ToOpenAIError().Type
+		}
+		if err.UpstreamErrorType != "" {
+			adminInfo["upstream_status"] = err.UpstreamErrorType
+		}
 		adminInfo["use_channel"] = c.GetStringSlice("use_channel")
 		isMultiKey := common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey)
 		if isMultiKey {

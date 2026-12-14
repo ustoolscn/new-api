@@ -28,7 +28,8 @@ func IsUpstreamAvailabilityError(err *types.NewAPIError) bool {
 		return false
 	}
 	code := strings.ToLower(string(err.GetErrorCode()))
-	errorType := strings.ToLower(err.ToOpenAIError().Type)
+	oai := err.ToOpenAIError()
+	errorType := strings.ToLower(oai.Type)
 	// AWS SDK wrappers retain typed service errors even when the envelope uses
 	// the generic aws_invoke_error code (including throttling returned as 400).
 	var providerError interface{ ErrorCode() string }
@@ -47,6 +48,18 @@ func IsUpstreamAvailabilityError(err *types.NewAPIError) bool {
 			return false
 		}
 	}
+	status := err.OriginalStatusCode
+	if status == 0 {
+		status = err.StatusCode
+	}
+	message := strings.ToLower(oai.Message)
+	// Image gateways can wrap a prompt rejection as a generic server/API error.
+	// Only override those wrappers on an original 400 with explicit rejection text.
+	if status == http.StatusBadRequest && code == "upstream_error" &&
+		(errorType == "server_error" || errorType == "api_error") && err.UpstreamErrorType == "" &&
+		strings.Contains(message, "the prompt may violate our guardrails") {
+		return false
+	}
 	// Explicit upstream failure codes take precedence over broad request types
 	// and message snippets, which can quote rejected input or policy text.
 	for _, value := range errorKinds {
@@ -63,7 +76,6 @@ func IsUpstreamAvailabilityError(err *types.NewAPIError) bool {
 	}
 	// Some compatible providers return only a message for policy rejection.
 	// Match explicit rejection phrases, never generic words such as "safety".
-	message := strings.ToLower(err.ToOpenAIError().Message)
 	for _, marker := range []string{"rejected by content management policy", "violates our content policy",
 		"rejected by moderation", "blocked by safety",
 		"因安全原因被拦截", "内容审核不通过", "内容审核未通过"} {
@@ -83,10 +95,6 @@ func IsUpstreamAvailabilityError(err *types.NewAPIError) bool {
 		default:
 			return false
 		}
-	}
-	status := err.OriginalStatusCode
-	if status == 0 {
-		status = err.StatusCode
 	}
 	// Specific validation codes remain client errors even behind a provider's
 	// nonstandard status. A generic invalid_request_error alone is not enough
