@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,36 @@ type ModerationResult struct {
 	InputTypes                []string            `json:"input_types,omitempty"`
 	Error                     string              `json:"error,omitempty"`
 	Diagnostics               map[string]any      `json:"diagnostics,omitempty"`
+}
+
+var moderationCategoryNamesZH = map[string]string{
+	"harassment":             "骚扰",
+	"harassment/threatening": "威胁性骚扰",
+	"hate":                   "仇恨言论",
+	"hate/threatening":       "威胁性仇恨言论",
+	"illicit":                "违法行为",
+	"illicit/violent":        "暴力违法行为",
+	"self-harm":              "自残或自杀",
+	"self-harm/instructions": "自残或自杀指导",
+	"self-harm/intent":       "自残或自杀意图",
+	"sexual":                 "色情内容",
+	"sexual/minors":          "涉及未成年人的色情内容",
+	"violence":               "暴力内容",
+	"violence/graphic":       "血腥暴力内容",
+}
+
+func (r *ModerationResult) BlockError() error {
+	categories := slices.Clone(r.BlockedCategories)
+	slices.Sort(categories)
+	labels := make([]string, len(categories))
+	for i, category := range categories {
+		labels[i] = moderationCategoryNamesZH[category]
+		if labels[i] == "" {
+			labels[i] = category
+		}
+	}
+	return fmt.Errorf("request content rejected by moderation: %s (内容审核未通过，命中“%s”)",
+		strings.Join(categories, ", "), strings.Join(labels, "”、“"))
 }
 
 func NewModerationErrorResult(err error) *ModerationResult {

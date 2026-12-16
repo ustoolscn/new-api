@@ -91,7 +91,7 @@ export function ScheduleDialog({
             {t('View public results')}
           </Link>
         </div>
-        {results ? <ResultManager /> : <TaskManager />}
+        {results ? <ResultManager open={open} /> : <TaskManager />}
       </DialogContent>
     </Dialog>
   )
@@ -419,7 +419,7 @@ function ScheduleForm({
   )
 }
 
-function ResultManager() {
+function ResultManager({ open }: { open: boolean }) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [cursors, setCursors] = useState<string[]>([])
@@ -461,7 +461,11 @@ function ResultManager() {
               )}
             </div>
             <div className='border-y'>
-              <Illustration result={item} controls />
+              <Illustration
+                result={item}
+                controls
+                suspended={!open || !!remove}
+              />
             </div>
             <Caption result={item} />
             <div className='flex gap-2 px-3 pb-3'>

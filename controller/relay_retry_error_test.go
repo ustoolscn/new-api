@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,14 +11,17 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-func TestChannelErrorLogUsesSelectedGroup(t *testing.T) {
+func setupRelayErrorLogDB(t *testing.T) *gorm.DB {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
@@ -27,6 +31,90 @@ func TestChannelErrorLogUsesSelectedGroup(t *testing.T) {
 	oldDB, enabled := model.LOG_DB, constant.ErrorLogEnabled
 	t.Cleanup(func() { model.LOG_DB, constant.ErrorLogEnabled = oldDB, enabled })
 	model.LOG_DB, constant.ErrorLogEnabled = db, true
+	return db
+}
+
+func TestRelayModerationRejections(t *testing.T) {
+	db := setupRelayErrorLogDB(t)
+	enabled, key, url := setting.ModerationEnabled, setting.ModerationAPIKey, setting.ModerationBaseURL
+	mode, categories := setting.ModerationFailureMode, setting.ModerationBlockCategories
+	check, prompt, words := setting.CheckSensitiveEnabled, setting.CheckSensitiveOnPromptEnabled, setting.SensitiveWords
+	t.Cleanup(func() {
+		setting.ModerationEnabled, setting.ModerationAPIKey, setting.ModerationBaseURL = enabled, key, url
+		setting.ModerationFailureMode, setting.ModerationBlockCategories = mode, categories
+		setting.CheckSensitiveEnabled, setting.CheckSensitiveOnPromptEnabled, setting.SensitiveWords = check, prompt, words
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"results":[{"flagged":true,"categories":{"sexual/minors":true,"harassment":true,"hate":true,"custom":true,"sexual":false},"category_scores":{"sexual":0.91}}]}`)
+	}))
+	t.Cleanup(server.Close)
+	setting.ModerationEnabled, setting.ModerationBaseURL, setting.ModerationFailureMode = true, server.URL, "closed"
+	setting.CheckSensitiveEnabled, setting.CheckSensitiveOnPromptEnabled = true, true
+	setting.SensitiveWords = []string{"test_sensitive", "测试关键词"}
+
+	for _, tc := range []struct {
+		name       string
+		format     types.RelayFormat
+		key        string
+		text       string
+		categories []string
+		want       string
+		code       string
+	}{
+		{
+			name: "only blocked categories in stable order", format: types.RelayFormatOpenAI, key: "test", text: "hello",
+			categories: []string{"sexual/minors", "harassment", "sexual"},
+			want:       "request content rejected by moderation: harassment, sexual/minors (内容审核未通过，命中“骚扰”、“涉及未成年人的色情内容”)",
+			code:       "invalid_request",
+		},
+		{
+			name: "custom category", format: types.RelayFormatClaude, key: "test", text: "hello",
+			categories: []string{"custom"},
+			want:       "request content rejected by moderation: custom (内容审核未通过，命中“custom”)",
+		},
+		{
+			name: "closed on service error", format: types.RelayFormatOpenAI, text: "hello",
+			want: "moderation check failed (审核服务异常，未能完成内容审核)", code: "invalid_request",
+		},
+		{
+			name: "local sensitive word", format: types.RelayFormatOpenAI, text: "这条消息包含测试关键词。",
+			want: "sensitive words detected: 测试关键词 (命中敏感词“测试关键词”，请求已拦截)", code: "sensitive_words_detected",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setting.ModerationAPIKey, setting.ModerationBlockCategories = tc.key, tc.categories
+			path := "/v1/chat/completions"
+			if tc.format == types.RelayFormatClaude {
+				path = "/v1/messages"
+			}
+			c, recorder := newAuthenticatedContext(t, http.MethodPost, path, gin.H{
+				"model": "test", "messages": []gin.H{{"role": "user", "content": tc.text}},
+			}, 1)
+			defer common.CleanupBodyStorage(c)
+			c.Set(common.RequestIdKey, "test-id")
+			Relay(c, tc.format)
+
+			require.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+			var response struct {
+				Type  string            `json:"type"`
+				Error types.OpenAIError `json:"error"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			assert.Equal(t, tc.want+" (request id: test-id)", response.Error.Message)
+			if tc.format == types.RelayFormatClaude {
+				assert.Equal(t, "error", response.Type)
+			} else {
+				assert.Equal(t, tc.code, response.Error.Code)
+			}
+			var log model.Log
+			require.NoError(t, db.Last(&log).Error)
+			assert.Equal(t, "status_code=403, "+tc.want, log.Content)
+		})
+	}
+}
+
+func TestChannelErrorLogUsesSelectedGroup(t *testing.T) {
+	db := setupRelayErrorLogDB(t)
 
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)

@@ -24,7 +24,7 @@ import {
   Play,
   Square,
 } from 'lucide-react'
-import { useMemo, useRef, useState, useEffect } from 'react'
+import { memo, useMemo, useRef, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -33,6 +33,8 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import dayjs from '@/lib/dayjs'
 
 import type { PelicanResult } from './api'
+import { escapeSvgScriptText } from './svg-script'
+import { useVisiblePreview } from './use-visible-preview'
 
 function hasMotion(html: string) {
   return /<(?:animate(?:Motion|Transform)?|set|script|canvas)\b|@(?:-webkit-)?keyframes|\bonload\s*=/i.test(
@@ -50,7 +52,7 @@ function previewDocument(html: string) {
 :where(html,body){margin:0;width:100%;height:100%;overflow:hidden}
 :where(body>svg:only-of-type){display:block;width:100%;height:100%}
 :where(canvas){max-width:100%;max-height:100%}
-</style>${html}`
+</style>${escapeSvgScriptText(html)}`
 }
 
 // Read dimensions only. Never parse model markup into the host DOM.
@@ -109,20 +111,25 @@ function ArtworkFrame({ html, title }: { html: string; title: string }) {
   )
 }
 
-export function Illustration({
+export const Illustration = memo(function Illustration({
   result,
   controls = false,
+  suspended = false,
 }: {
   result: PelicanResult
   controls?: boolean
+  suspended?: boolean
 }) {
   const { t } = useTranslation()
   const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
   const [override, setOverride] = useState<boolean>()
   const playing = override ?? !reduced
-  const animated = hasMotion(result.html)
+  const animated = useMemo(() => hasMotion(result.html), [result.html])
   const container = useRef<HTMLDivElement>(null)
-  const [visible, setVisible] = useState(false)
+  const visible = useVisiblePreview(
+    container,
+    !suspended && (playing || !animated)
+  )
 
   const { width, height } = useMemo(
     () => artworkViewport(result.html),
@@ -133,7 +140,7 @@ export function Illustration({
   // in the gallery, the dialog and the admin preview, even across resizes.
   useEffect(() => {
     const element = container.current
-    if (!element) return
+    if (!element || !visible) return
     const observer = new ResizeObserver(([{ contentRect }]) => {
       // Cover the thumbnail, but contain the entire work in detailed views.
       const fit = controls ? Math.min : Math.max
@@ -142,18 +149,7 @@ export function Illustration({
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [controls, width, height])
-
-  // Unmount offscreen documents so a gallery does not run 20 scripts per group.
-  useEffect(() => {
-    const element = container.current
-    if (!element) return
-    const observer = new IntersectionObserver(([entry]) =>
-      setVisible(entry.isIntersecting)
-    )
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
+  }, [controls, width, height, visible])
 
   return (
     <>
@@ -166,7 +162,7 @@ export function Illustration({
             : { aspectRatio: '16 / 9' }
         }
       >
-        {visible && (playing || !animated) && (
+        {visible && (
           <div
             className='absolute'
             style={{
@@ -187,6 +183,11 @@ export function Illustration({
           </div>
         )}
       </div>
+      {!controls && !animated && (
+        <span className='absolute top-1 left-1 rounded bg-slate-950/70 px-1 text-[10px] text-white'>
+          {t('Static image')}
+        </span>
+      )}
       {controls && animated && (
         <Button
           type='button'
@@ -201,7 +202,7 @@ export function Illustration({
       )}
     </>
   )
-}
+})
 
 export function Caption({ result }: { result: PelicanResult }) {
   const { t } = useTranslation()
@@ -242,24 +243,29 @@ export function Caption({ result }: { result: PelicanResult }) {
 export function GalleryRow({
   name,
   items,
+  selectedId,
+  onSelect,
 }: {
   name: string
   items: PelicanResult[]
+  selectedId?: string
+  onSelect: (id: string | undefined) => void
 }) {
   const { t } = useTranslation()
   const track = useRef<HTMLDivElement>(null)
   const [edges, setEdges] = useState({ start: true, end: true })
-  const [selectedId, setSelectedId] = useState<string>()
   const index = items.findIndex((item) => item.id === selectedId)
   const selected = items[index]
   useEffect(() => {
     const el = track.current
     if (!el) return
-    const update = () =>
-      setEdges({
-        start: el.scrollLeft < 2,
-        end: el.scrollWidth - el.clientWidth - el.scrollLeft < 2,
-      })
+    const update = () => {
+      const start = el.scrollLeft < 2
+      const end = el.scrollWidth - el.clientWidth - el.scrollLeft < 2
+      setEdges((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end }
+      )
+    }
     const observer = new ResizeObserver(update)
     observer.observe(el)
     el.addEventListener('scroll', update, { passive: true })
@@ -276,33 +282,29 @@ export function GalleryRow({
       el.children[0].getBoundingClientRect().left
     if (stride <= 0) return
     const count = Math.max(1, Math.floor(el.clientWidth / stride))
-    el.scrollBy({ left: direction * count * stride, behavior: 'auto' })
+    // Finish each page before the next click, without starting intermediate frames.
+    el.scrollBy({ left: direction * count * stride, behavior: 'instant' })
   }
   function step(delta: number) {
     if (selected) {
-      setSelectedId(items[(index + delta + items.length) % items.length].id)
+      onSelect(items[(index + delta + items.length) % items.length].id)
     }
   }
   return (
     <section className='relative min-w-0' aria-label={t('Test results')}>
       <div
         ref={track}
-        className='flex min-w-0 snap-x snap-mandatory [scrollbar-width:none] gap-2 overflow-x-auto overscroll-x-contain motion-safe:scroll-smooth'
+        className='flex min-w-0 snap-x snap-mandatory [scrollbar-width:none] gap-2 overflow-x-auto overscroll-x-contain'
       >
         {items.map((result) => (
           <button
             key={result.id ?? result.tested_at}
             type='button'
             className='group bg-card w-[196px] shrink-0 snap-start overflow-hidden rounded-lg border text-left transition hover:border-teal-500/60 focus-visible:ring-2 focus-visible:ring-inset sm:w-[226px]'
-            onClick={() => setSelectedId(result.id)}
+            onClick={() => onSelect(result.id)}
           >
             <div className='relative overflow-hidden bg-white'>
-              <Illustration result={result} />
-              {!hasMotion(result.html) && (
-                <span className='absolute top-1 left-1 rounded bg-slate-950/70 px-1 text-[10px] text-white'>
-                  {t('Static image')}
-                </span>
-              )}
+              <Illustration result={result} suspended={!!selectedId} />
               <span className='absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-slate-950/70 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100'>
                 <Expand size={12} />
               </span>
@@ -341,7 +343,7 @@ export function GalleryRow({
       {!edges.start && (
         <Button
           aria-label={t('Previous')}
-          className='absolute left-1 top-1/2 -translate-y-1/2 rounded-full shadow-md'
+          className='absolute inset-y-0 left-1 my-auto rounded-full shadow-md active:not-aria-[haspopup]:translate-y-0'
           size='icon-sm'
           variant='outline'
           onClick={() => slide(-1)}
@@ -352,7 +354,7 @@ export function GalleryRow({
       {!edges.end && (
         <Button
           aria-label={t('Next')}
-          className='absolute right-1 top-1/2 -translate-y-1/2 rounded-full shadow-md'
+          className='absolute inset-y-0 right-1 my-auto rounded-full shadow-md active:not-aria-[haspopup]:translate-y-0'
           size='icon-sm'
           variant='outline'
           onClick={() => slide(1)}
@@ -363,7 +365,7 @@ export function GalleryRow({
       <Dialog
         open={!!selected}
         onOpenChange={(open) => {
-          if (!open) setSelectedId(undefined)
+          if (!open) onSelect(undefined)
         }}
       >
         <DialogContent

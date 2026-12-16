@@ -1,12 +1,17 @@
 package service
 
 import (
-	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/setting"
 )
+
+func SensitiveWordsError(words []string) error {
+	return fmt.Errorf("sensitive words detected: %s (命中敏感词“%s”，请求已拦截)",
+		strings.Join(words, ", "), strings.Join(words, "”、“"))
+}
 
 func CheckSensitiveMessages(messages []dto.Message) ([]string, error) {
 	if len(messages) == 0 {
@@ -25,7 +30,7 @@ func CheckSensitiveMessages(messages []dto.Message) ([]string, error) {
 				continue
 			}
 			if ok, words := SensitiveWordContains(m.Text); ok {
-				return words, errors.New("sensitive words detected")
+				return words, SensitiveWordsError(words)
 			}
 		}
 	}

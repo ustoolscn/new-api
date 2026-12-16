@@ -139,7 +139,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		contains, words := service.CheckSensitiveText(meta.CombineText)
 		if contains {
 			logger.LogWarn(c, fmt.Sprintf("user sensitive words detected: %s", strings.Join(words, ", ")))
-			newAPIError = types.NewErrorWithStatusCode(fmt.Errorf("sensitive words detected: %s", strings.Join(words, ", ")), types.ErrorCodeSensitiveWordsDetected, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			newAPIError = types.NewErrorWithStatusCode(service.SensitiveWordsError(words), types.ErrorCodeSensitiveWordsDetected, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 			recordRelayPrecheckErrorLog(c, relayInfo, newAPIError, map[string]interface{}{
 				"reject_reason":   "sensitive_words_detected",
 				"sensitive_words": words,
@@ -155,14 +155,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			moderationResult = service.NewModerationErrorResultWithDiagnostics(moderationErr, diagnostics)
 			logger.LogError(c, fmt.Sprintf("moderation check failed: %s, diagnostics=%s", moderationErr.Error(), service.FormatModerationDiagnostics(diagnostics)))
 			if service.ModerationFailureModeClosed() {
-				newAPIError = types.NewErrorWithStatusCode(fmt.Errorf("moderation check failed"), types.ErrorCodeInvalidRequest, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+				newAPIError = types.NewErrorWithStatusCode(errors.New("moderation check failed (审核服务异常，未能完成内容审核)"), types.ErrorCodeInvalidRequest, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 				recordRelayModerationErrorLog(c, relayInfo, newAPIError, moderationResult, moderationErr)
 				return
 			}
 			c.Set("moderation_result", moderationResult)
 		} else if moderationResult != nil && moderationResult.Action == "block" {
 			logger.LogWarn(c, fmt.Sprintf("moderation blocked request: %s", strings.Join(moderationResult.BlockedCategories, ", ")))
-			newAPIError = types.NewErrorWithStatusCode(fmt.Errorf("request content rejected by moderation"), types.ErrorCodeInvalidRequest, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			newAPIError = types.NewErrorWithStatusCode(moderationResult.BlockError(), types.ErrorCodeInvalidRequest, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 			recordRelayModerationErrorLog(c, relayInfo, newAPIError, moderationResult, nil)
 			return
 		} else if moderationResult != nil && moderationResult.Action == "warn" {

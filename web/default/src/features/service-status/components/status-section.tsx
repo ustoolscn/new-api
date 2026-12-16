@@ -52,6 +52,7 @@ export function StatusSection({
   const showCacheHitRate = snapshot?.show_cache_hit_rate === true
   const [search, setSearch] = useState('')
   const [expanded, setExpanded] = useState(false)
+  const [previewId, setPreviewId] = useState<string>()
   const normalizedSearch = search.trim().toLowerCase()
   const groups = useMemo(() => {
     const rows = new Map<string, GroupRow>()
@@ -76,6 +77,12 @@ export function StatusSection({
       : filteredGroups.slice(0, DEFAULT_VISIBLE_ITEMS)
   const canToggle =
     !normalizedSearch && filteredGroups.length > DEFAULT_VISIBLE_ITEMS
+  // A refresh can remove the selected work while its dialog is open.
+  const selectedId =
+    previewId &&
+    visibleGroups.some((row) => row.items.some((item) => item.id === previewId))
+      ? previewId
+      : undefined
 
   let emptyGallery: React.ReactNode = <Skeleton className='h-4 w-24' />
   if (failed) emptyGallery = t('Request failed')
@@ -197,7 +204,12 @@ export function StatusSection({
               </div>
               {items.length > 0 && (
                 <div className='bg-muted/20 border-t px-3 py-2 sm:px-4'>
-                  <GalleryRow name={name} items={items} />
+                  <GalleryRow
+                    name={name}
+                    items={items}
+                    selectedId={selectedId}
+                    onSelect={setPreviewId}
+                  />
                 </div>
               )}
             </article>
