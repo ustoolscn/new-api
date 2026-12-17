@@ -244,23 +244,33 @@ export interface CopyChannelResponse {
 
 export type ChannelUsageScope = 'channel' | 'tag'
 export type ChannelUsageGranularity = 'day' | 'hour'
-export type ChannelUsageMetric = 'quota' | 'request_count' | 'token_used'
+export type ChannelUsageMetric =
+  | 'quota'
+  | 'profit'
+  | 'cost'
+  | 'request_count'
+  | 'token_used'
 
-export interface ChannelUsageBucket {
+export interface ChannelMargin {
+  costed_count: number
+  costed_quota: number
+  cost_quota: number
+}
+export interface ChannelUsageBucket extends ChannelMargin {
   timestamp: number
   quota: number
   request_count: number
   token_used: number
 }
 
-export interface ChannelModelUsage {
+export interface ChannelModelUsage extends ChannelMargin {
   model_name: string
   quota: number
   request_count: number
   token_used: number
 }
 
-export interface ChannelUsageChannelSummary {
+export interface ChannelUsageChannelSummary extends ChannelMargin {
   channel_id: number
   channel_name: string
   quota: number
@@ -268,7 +278,7 @@ export interface ChannelUsageChannelSummary {
   token_used: number
 }
 
-export interface ChannelUsageReport {
+export interface ChannelUsageReport extends ChannelMargin {
   scope: ChannelUsageScope
   channel_id?: number
   channel_name?: string

@@ -87,8 +87,8 @@ export type Health = {
   iq_success: number
   iq_bad: boolean
   iq_history?: Check[]
-  probe_history?: Check[]
-  probe_passed: number
+  history?: Check[]
+  passed: number
   iq_at: number
   iq_verdict: string
   users: number

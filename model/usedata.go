@@ -11,21 +11,23 @@ import (
 
 // QuotaData 柱状图数据
 type QuotaData struct {
-	Id        int    `json:"id"`
-	UserID    int    `json:"user_id" gorm:"index"`
-	Username  string `json:"username" gorm:"index:idx_qdt_model_user_name,priority:2;size:64;default:''"`
-	ModelName string `json:"model_name" gorm:"index:idx_qdt_model_user_name,priority:1;size:64;default:''"`
-	CreatedAt int64  `json:"created_at" gorm:"bigint;index:idx_qdt_created_at,priority:2;index:idx_qdt_channel_created,priority:2"`
-	UseGroup  string `json:"use_group" gorm:"index;size:64;default:''"`
-	TokenID   int    `json:"token_id" gorm:"index;default:0"`
-	ChannelID int    `json:"channel_id" gorm:"index;index:idx_qdt_channel_created,priority:1;default:0"`
-	NodeName  string `json:"node_name" gorm:"index;size:64;default:''"`
-	TokenUsed int    `json:"token_used" gorm:"default:0"`
-	Count     int    `json:"count" gorm:"default:0"`
-	Quota     int    `json:"quota" gorm:"default:0"`
+	ChannelMargin `gorm:"embedded" json:"-"`
+	Id            int    `json:"id"`
+	UserID        int    `json:"user_id" gorm:"index"`
+	Username      string `json:"username" gorm:"index:idx_qdt_model_user_name,priority:2;size:64;default:''"`
+	ModelName     string `json:"model_name" gorm:"index:idx_qdt_model_user_name,priority:1;size:64;default:''"`
+	CreatedAt     int64  `json:"created_at" gorm:"bigint;index:idx_qdt_created_at,priority:2;index:idx_qdt_channel_created,priority:2"`
+	UseGroup      string `json:"use_group" gorm:"index;size:64;default:''"`
+	TokenID       int    `json:"token_id" gorm:"index;default:0"`
+	ChannelID     int    `json:"channel_id" gorm:"index;index:idx_qdt_channel_created,priority:1;default:0"`
+	NodeName      string `json:"node_name" gorm:"index;size:64;default:''"`
+	TokenUsed     int    `json:"token_used" gorm:"default:0"`
+	Count         int    `json:"count" gorm:"default:0"`
+	Quota         int    `json:"quota" gorm:"default:0"`
 }
 
 type QuotaDataLogParams struct {
+	Margin    ChannelMargin
 	UserID    int
 	Username  string
 	ModelName string
@@ -67,6 +69,7 @@ func logQuotaDataCache(quotaData *QuotaData) {
 	tokenUsed := quotaData.TokenUsed
 	cachedQuotaData, ok := CacheQuotaData[key]
 	if ok {
+		cachedQuotaData.ChannelMargin.add(quotaData.ChannelMargin)
 		cachedQuotaData.Count += count
 		cachedQuotaData.Quota += quota
 		cachedQuotaData.TokenUsed += tokenUsed
@@ -79,17 +82,18 @@ func LogQuotaData(params QuotaDataLogParams) {
 	// 只精确到小时
 	createdAt := params.CreatedAt - (params.CreatedAt % 3600)
 	quotaData := &QuotaData{
-		UserID:    params.UserID,
-		Username:  params.Username,
-		ModelName: params.ModelName,
-		CreatedAt: createdAt,
-		UseGroup:  params.UseGroup,
-		TokenID:   params.TokenID,
-		ChannelID: params.ChannelID,
-		NodeName:  params.NodeName,
-		Count:     1,
-		Quota:     params.Quota,
-		TokenUsed: params.TokenUsed,
+		ChannelMargin: params.Margin,
+		UserID:        params.UserID,
+		Username:      params.Username,
+		ModelName:     params.ModelName,
+		CreatedAt:     createdAt,
+		UseGroup:      params.UseGroup,
+		TokenID:       params.TokenID,
+		ChannelID:     params.ChannelID,
+		NodeName:      params.NodeName,
+		Count:         1,
+		Quota:         params.Quota,
+		TokenUsed:     params.TokenUsed,
 	}
 
 	CacheQuotaDataLock.Lock()
@@ -129,9 +133,12 @@ func increaseQuotaData(quotaData *QuotaData) {
 		Where("user_id = ? and username = ? and model_name = ? and created_at = ? and use_group = ? and token_id = ? and channel_id = ? and node_name = ?",
 			quotaData.UserID, quotaData.Username, quotaData.ModelName, quotaData.CreatedAt, quotaData.UseGroup, quotaData.TokenID, quotaData.ChannelID, quotaData.NodeName).
 		Updates(map[string]interface{}{
-			"count":      gorm.Expr("count + ?", quotaData.Count),
-			"quota":      gorm.Expr("quota + ?", quotaData.Quota),
-			"token_used": gorm.Expr("token_used + ?", quotaData.TokenUsed),
+			"count":        gorm.Expr("count + ?", quotaData.Count),
+			"quota":        gorm.Expr("quota + ?", quotaData.Quota),
+			"token_used":   gorm.Expr("token_used + ?", quotaData.TokenUsed),
+			"costed_count": gorm.Expr("COALESCE(costed_count,0)+?", quotaData.CostedCount),
+			"costed_quota": gorm.Expr("COALESCE(costed_quota,0)+?", quotaData.CostedQuota),
+			"cost_quota":   gorm.Expr("COALESCE(cost_quota,0)+?", quotaData.CostQuota),
 		}).Error
 	if err != nil {
 		common.SysLog(fmt.Sprintf("increaseQuotaData error: %s", err))

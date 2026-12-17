@@ -1,8 +1,13 @@
 {
   "translation": {
+    "Estimated gross profit": "Валовая прибыль",
+    "Matched revenue": "Учтённый доход",
+    "Costed requests": "Учтённые запросы",
+    "Profit includes only requests with a recorded cost. Channel tests have zero revenue.": "Учитываются запросы с известной стоимостью. Доход от тестов равен нулю.",
+    "Availability": "Доступность",
     "Minimum IQ pass rate (%)": "Порог прохождения IQ (%)",
     "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "Проверки IQ независимы. Переключение при достаточной выборке и результате ниже порога.",
-    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "Одна полоска на тест, последний справа. Обновление каждые 15 с.",
+    "Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.": "Запросы и пробы объединены по времени. IQ по тестам. Новые справа.",
     "Empty response": "Пустой ответ",
     "Maximum image time (ms)": "Лимит генерации (мс)",
     "Median image time": "Медиана генерации",

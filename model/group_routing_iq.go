@@ -32,7 +32,9 @@ func (s *RouteState) HasRecentIQ(id int, now int64) (bool, error) {
 
 type RouteCheck struct {
 	At      int64  `json:"at"`
-	Verdict string `json:"verdict"`
+	Verdict string `json:"verdict,omitempty"`
+	Total   int64  `json:"total,omitempty"`
+	Passed  int64  `json:"passed,omitempty"`
 }
 
 func (s *RouteState) applyProbeHistory(now int64) error {
@@ -44,48 +46,33 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 	if threshold == 0 {
 		threshold = 80
 	}
-	window := p.Window
-	if p.IQ {
-		window = max(window, max(5, minimum+1)*p.IQInterval)
+	if !p.IQ {
+		return nil
 	}
+	window := max(p.Window, max(5, minimum+1)*p.IQInterval)
 	var rows []RouteDelta
-	if err := DB.Select("channel_id", "stamp", "probes", "passed", "image", "iq_key", "iq_at", "iq_verdict").
-		Where("revision = ? AND stamp > ? AND stamp <= ? AND probes > 0 AND (stamp > ? OR iq_verdict <> '')", s.SampleRevision, now-int64(60*window), now, now-int64(60*p.Window)).
+	if err := DB.Select("channel_id", "iq_key", "iq_at", "iq_verdict").
+		Where("revision = ? AND stamp > ? AND stamp <= ? AND iq_at > 0 AND iq_verdict <> ''", s.SampleRevision, now-int64(60*window), now).
 		Order("stamp DESC, id DESC").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
 		rule, ok := s.Rules[row.ChannelID]
-		if !ok || row.Image != rule.Image {
+		if !ok || rule.Image || row.IQKey != s.iqKey(row.ChannelID) {
 			continue
 		}
 		h := s.Health[row.ChannelID]
-		if row.Stamp > now-int64(p.Window*60) {
-			h.ProbePassed += row.Passed
-			for n := int64(0); n < row.Probes && len(h.ProbeHistory) < 30; n++ {
-				verdict := "fail"
-				if n < row.Passed {
-					verdict = "pass"
-				}
-				h.ProbeHistory = append(h.ProbeHistory, RouteCheck{row.Stamp, verdict})
-			}
+		if h.IQCount == 0 {
+			h.IQAt, h.IQVerdict = row.IQAt, row.IQVerdict
 		}
-		if p.IQ && !rule.Image && row.IQAt > 0 && row.IQVerdict != "" && row.IQKey == s.iqKey(row.ChannelID) {
-			if h.IQCount == 0 {
-				h.IQAt, h.IQVerdict = row.IQAt, row.IQVerdict
-			}
-			h.IQCount++
-			if row.IQVerdict == "pass" {
-				h.IQPassed++
-			}
-			if len(h.IQHistory) < 30 {
-				h.IQHistory = append(h.IQHistory, RouteCheck{row.IQAt, row.IQVerdict})
-			}
+		h.IQCount++
+		if row.IQVerdict == "pass" {
+			h.IQPassed++
+		}
+		if len(h.IQHistory) < 30 {
+			h.IQHistory = append(h.IQHistory, RouteCheck{At: row.IQAt, Verdict: row.IQVerdict})
 		}
 		s.Health[row.ChannelID] = h
-	}
-	if !p.IQ {
-		return nil
 	}
 	for id, h := range s.Health {
 		if s.Rules[id].Image {

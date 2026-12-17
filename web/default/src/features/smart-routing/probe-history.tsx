@@ -21,7 +21,12 @@ import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import type { Health } from './group-settings'
 
-export type Check = { at: number; verdict: string }
+export type Check = {
+  at: number
+  verdict?: string
+  total?: number
+  passed?: number
+}
 function Strip({
   label,
   history = [],
@@ -43,8 +48,14 @@ function Strip({
 }) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState<Check>()
-  const current = selected && history.includes(selected) ? selected : history[0]
+  const current =
+    selected && history.includes(selected)
+      ? selected
+      : history.find((item) => item.at)
   const verdict = (item: Check) => {
+    if (item.total) {
+      return `${item.passed ?? 0}/${item.total}`
+    }
     if (item.verdict === 'pass') {
       return t('Passed')
     }
@@ -81,10 +92,15 @@ function Strip({
       >
         {Array.from({ length: 30 }, (_, i) => {
           const item = history[29 - i]
-          if (!item) {
+          if (!item?.at) {
             return <span key={i} className='flex-1 rounded-[2px] bg-muted' />
           }
-          const description = `${label} · ${new Date(item.at * 1000).toLocaleString()} · ${verdict(item)}`
+          const percent = item.total
+            ? (100 * (item.passed ?? 0)) / item.total
+            : 0
+          const mixed = percent > 0 && percent < 100
+          const ok = item.verdict === 'pass' || percent === 100
+          const description = `${label} · ${new Date(item.at * 1000).toLocaleString()} · ${verdict(item)}${item.total ? ` · ${percent.toFixed(2)}%` : ''}`
           return (
             <button
               key={i}
@@ -94,8 +110,15 @@ function Strip({
               onMouseEnter={() => setSelected(item)}
               onFocus={() => setSelected(item)}
               onClick={() => setSelected(item)}
-              className={`flex-1 min-w-0 rounded-[2px] hover:ring-1 ring-foreground ring-offset-1 ${item.verdict === 'pass' ? 'bg-emerald-500' : 'bg-rose-500'}`}
-            />
+              className={`flex flex-col flex-1 min-w-0 rounded-[2px] hover:ring-1 ring-foreground ring-offset-1 ${ok ? 'bg-emerald-500' : 'bg-rose-500'}`}
+            >
+              {mixed && (
+                <span
+                  className='block w-full bg-emerald-500 rounded-t-[2px]'
+                  style={{ height: `${Math.max(8, Math.min(92, percent))}%` }}
+                />
+              )}
+            </button>
           )
         })}
       </div>
@@ -104,7 +127,8 @@ function Strip({
           <>
             <span
               className={
-                current.verdict === 'pass'
+                current.verdict === 'pass' ||
+                (!!current.total && current.total === current.passed)
                   ? 'text-emerald-700 dark:text-emerald-400'
                   : 'text-destructive'
               }
@@ -136,16 +160,17 @@ export function ProbeHistory({
   windowMinutes: number
 }) {
   const { t } = useTranslation()
-  if (!h.probes && !h.iq_window) {
+  if (!h.users && !h.probes && !h.iq_window) {
     return null
   }
   return (
     <div className='space-y-2'>
       <Strip
-        label={t('Probes')}
-        history={h.probe_history}
-        passed={h.probe_passed ?? 0}
-        count={h.probes}
+        label={t('Availability')}
+        history={h.history}
+        passed={h.passed ?? 0}
+        bad={h.rate_bad}
+        count={h.users + h.probes}
         minutes={windowMinutes}
       />
       {!!h.iq_window && (

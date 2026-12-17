@@ -219,32 +219,32 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
-	ProbeHistory []RouteCheck `json:"probe_history,omitempty"`
-	ProbePassed  int64        `json:"probe_passed"`
-	IQHistory    []RouteCheck `json:"iq_history,omitempty"`
-	IQCount      int          `json:"iq_count"`
-	IQPassed     int          `json:"iq_passed"`
-	IQRate       float64      `json:"iq_rate"`
-	IQBad        bool         `json:"iq_bad"`
-	IQWindow     int          `json:"iq_window"`
-	IQMinimum    int          `json:"iq_minimum"`
-	IQSuccess    float64      `json:"iq_success"`
-	TotalMS      *int64       `json:"total_ms"`
-	Balance      *float64     `json:"balance"`
-	BalanceAt    int64        `json:"balance_at"`
-	BalanceUnit  string       `json:"balance_unit"`
-	BalanceLow   bool         `json:"balance_low"`
-	RateBad      bool         `json:"rate_bad"`
-	IQAt         int64        `json:"iq_at"`
-	IQVerdict    string       `json:"iq_verdict"`
-	Users        int64        `json:"users"`
-	Probes       int64        `json:"probes"`
-	Rate         float64      `json:"rate"`
-	TTFT         *int64       `json:"ttft"`
-	LastProbe    int64        `json:"last_probe"`
-	ProbeOK      bool         `json:"probe_ok"`
-	Bad          bool         `json:"bad"`
-	Ready        bool         `json:"ready"`
+	History     []RouteCheck `json:"history,omitempty"`
+	Passed      int64        `json:"passed"`
+	IQHistory   []RouteCheck `json:"iq_history,omitempty"`
+	IQCount     int          `json:"iq_count"`
+	IQPassed    int          `json:"iq_passed"`
+	IQRate      float64      `json:"iq_rate"`
+	IQBad       bool         `json:"iq_bad"`
+	IQWindow    int          `json:"iq_window"`
+	IQMinimum   int          `json:"iq_minimum"`
+	IQSuccess   float64      `json:"iq_success"`
+	TotalMS     *int64       `json:"total_ms"`
+	Balance     *float64     `json:"balance"`
+	BalanceAt   int64        `json:"balance_at"`
+	BalanceUnit string       `json:"balance_unit"`
+	BalanceLow  bool         `json:"balance_low"`
+	RateBad     bool         `json:"rate_bad"`
+	IQAt        int64        `json:"iq_at"`
+	IQVerdict   string       `json:"iq_verdict"`
+	Users       int64        `json:"users"`
+	Probes      int64        `json:"probes"`
+	Rate        float64      `json:"rate"`
+	TTFT        *int64       `json:"ttft"`
+	LastProbe   int64        `json:"last_probe"`
+	ProbeOK     bool         `json:"probe_ok"`
+	Bad         bool         `json:"bad"`
+	Ready       bool         `json:"ready"`
 }
 
 func (d *RouteDelta) add(s RouteDelta) {
@@ -262,6 +262,7 @@ func (d *RouteDelta) add(s RouteDelta) {
 type routeTotals struct {
 	RouteDelta
 	histogram [availability.BinCount]int64
+	history   []RouteCheck
 }
 
 func (d *routeTotals) merge(row RouteDelta) {
@@ -272,7 +273,7 @@ func (d *routeTotals) merge(row RouteDelta) {
 }
 
 func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
-	h := RouteHealth{Users: d.Requests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
+	h := RouteHealth{Passed: d.Passed, History: d.history, Users: d.Requests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
 	total := d.Requests + d.Probes
 	if rate := availability.Percentage(total, d.Passed); rate != nil {
 		h.Rate = *rate
@@ -425,6 +426,7 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 		return nil, err
 	}
 	table := routeTable{}
+	costs := channelCostTable{}
 	list := []*RouteState{}
 	for _, row := range rows {
 		if row.SampleRevision == "" {
@@ -433,6 +435,14 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 		var p RoutePolicy
 		if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
 			return nil, err
+		}
+		for _, rule := range p.Rules {
+			if rule.Cost != nil {
+				if costs[row.Name] == nil {
+					costs[row.Name] = map[int]float64{}
+				}
+				costs[row.Name][rule.ID] = *rule.Cost
+			}
 		}
 		if !p.Enabled {
 			continue
@@ -445,6 +455,7 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 		list = append(list, s)
 	}
 	routes.Store(&table)
+	channelCosts.Store(&costs)
 	return list, nil
 }
 
@@ -621,13 +632,18 @@ func loadRouteTotals(groups map[string]string, window int, now int64) (map[route
 	var deltas []struct {
 		RouteDelta
 		LastSuccess int64
+		RouteSlot   int64
+		LastAt      int64
 	}
-	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, SUM(requests) AS requests,
+	// Use the same rows for timing, counts and the 30 availability bars.
+	// Modulo keeps interval boundaries identical on SQLite, MySQL and PostgreSQL.
+	width := int64(max(1, window) * 2)
+	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, MAX(stamp) AS last_at, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
  MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
- MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`).
+ MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`, now, now, width).
 		Where("revision IN ? AND stamp > ? AND stamp <= ?", revisions, now-int64(window*60), now).
-		Group("revision, channel_id, image, bin").Scan(&deltas).Error; err != nil {
+		Group("revision, channel_id, image, bin, route_slot").Scan(&deltas).Error; err != nil {
 		return nil, err
 	}
 	totals := map[routeKey]routeTotals{}
@@ -637,6 +653,13 @@ func loadRouteTotals(groups map[string]string, window int, now int64) (map[route
 		key := routeKey{image: d.Image, revision: groups[d.Revision], id: d.ChannelID}
 		t := totals[key]
 		t.merge(d.RouteDelta)
+		if t.history == nil {
+			t.history = make([]RouteCheck, 30)
+		}
+		slot := &t.history[d.RouteSlot/width]
+		slot.At = max(slot.At, d.LastAt)
+		slot.Total += d.Requests + d.Probes
+		slot.Passed += d.Passed
 		totals[key] = t
 	}
 

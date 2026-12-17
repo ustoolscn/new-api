@@ -136,3 +136,31 @@ test('builds zero-filled hourly series for short ranges and falls back to daily 
   assert.equal(fallbackDaily[0].key, '2026-05-01')
   assert.equal(fallbackDaily[0].quota, 600)
 })
+
+test('keeps legacy usage outside profit and combines losses with profitable hours', () => {
+  const timestamp = dayjs('2026-05-01').startOf('day').unix()
+  const bucket = { timestamp, quota: 150, request_count: 1, token_used: 10 }
+  const rows = [
+    bucket,
+    { ...bucket, costed_count: 1, costed_quota: 150, cost_quota: 30 },
+    {
+      ...bucket,
+      timestamp: timestamp + 3600,
+      costed_count: 1,
+      costed_quota: 150,
+      cost_quota: 180,
+    },
+  ]
+  const day = buildChannelUsageSeries(
+    rows,
+    '2026-05-01',
+    '2026-05-01',
+    'day'
+  )[0]
+  assert.equal(day.costed_count, 2)
+  assert.equal(day.quota, 450)
+  assert.equal(day.costed_quota - day.cost_quota, 90)
+  const hour = buildChannelUsageSeries(rows, '2026-05-01', '2026-05-01', 'hour')
+  assert.equal(hour[0].costed_quota - hour[0].cost_quota, 120)
+  assert.equal(hour[1].costed_quota - hour[1].cost_quota, -30)
+})

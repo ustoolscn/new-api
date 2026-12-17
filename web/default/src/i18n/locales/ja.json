@@ -1,8 +1,13 @@
 {
   "translation": {
+    "Estimated gross profit": "推定粗利益",
+    "Matched revenue": "集計対象の売上",
+    "Costed requests": "原価計算済み",
+    "Profit includes only requests with a recorded cost. Channel tests have zero revenue.": "原価のあるリクエストのみ集計します。テストの売上はゼロです。",
+    "Availability": "稼働率",
     "Minimum IQ pass rate (%)": "IQ 合格率の下限 (%)",
     "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "独立した IQ 検査。十分なサンプルで合格率が下限を下回ると切り替えます。",
-    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "棒ごとに1件。右端が最新です。15秒ごとに更新。",
+    "Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.": "リクエストとプローブを時間帯別に集計。IQ は各回の結果を表示。右端が最新です。",
     "Empty response": "空の応答",
     "Maximum image time (ms)": "画像生成の上限時間 (ms)",
     "Median image time": "画像生成時間の中央値",

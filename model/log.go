@@ -361,6 +361,7 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
+	ChannelTest            bool                   `json:"-"`
 	ChannelId              int                    `json:"channel_id"`
 	PromptTokens           int                    `json:"prompt_tokens"`
 	CompletionTokens       int                    `json:"completion_tokens"`
@@ -439,6 +440,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			Quota:     params.Quota,
 			CreatedAt: createdAt,
 			TokenUsed: tokenUsed,
+			Margin:    channelMargin(params.Group, params.ChannelId, params.Quota, params.Other, params.ChannelTest),
 			UseGroup:  params.Group,
 			TokenID:   params.TokenId,
 			ChannelID: params.ChannelId,
@@ -505,6 +507,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			TokenID:   params.TokenId,
 			ChannelID: params.ChannelId,
 			NodeName:  nodeName,
+			Margin:    channelMargin(params.Group, params.ChannelId, params.Quota, params.Other, false),
 		})
 	}
 }

@@ -1,8 +1,13 @@
 {
   "translation": {
+    "Estimated gross profit": "Marge brute estimée",
+    "Matched revenue": "Revenus associés",
+    "Costed requests": "Requêtes chiffrées",
+    "Profit includes only requests with a recorded cost. Channel tests have zero revenue.": "Seules les requêtes avec un coût sont incluses. Les tests ne génèrent aucun revenu.",
+    "Availability": "Disponibilité",
     "Minimum IQ pass rate (%)": "Seuil de réussite QI (%)",
     "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "Tests indépendants. Basculement sous le seuil après assez de tests.",
-    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "Une barre par test, le dernier à droite. Actualisation toutes les 15 s.",
+    "Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.": "Disponibilité par période, requêtes et sondes combinées. QI par test. Dernier à droite.",
     "Empty response": "Réponse vide",
     "Maximum image time (ms)": "Durée maximale par image (ms)",
     "Median image time": "Durée médiane par image",

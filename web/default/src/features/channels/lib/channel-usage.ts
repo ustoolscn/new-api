@@ -18,7 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import dayjs from '@/lib/dayjs'
 
-import type { ChannelUsageBucket, ChannelUsageGranularity } from '../types'
+import type {
+  ChannelMargin,
+  ChannelUsageBucket,
+  ChannelUsageGranularity,
+} from '../types'
 
 export const CHANNEL_USAGE_DATE_FORMAT = 'YYYY-MM-DD'
 export const MAX_CHANNEL_USAGE_DAYS = 366
@@ -47,7 +51,7 @@ export interface ResolvedChannelUsageRange {
   supportsHourly: boolean
 }
 
-export interface ChannelUsageSeriesPoint {
+export interface ChannelUsageSeriesPoint extends ChannelMargin {
   key: string
   label: string
   fullLabel: string
@@ -166,7 +170,8 @@ export function resolveChannelUsageDateRange(
 }
 
 export function buildChannelUsageSeries(
-  hourlyBuckets: ChannelUsageBucket[],
+  hourlyBuckets: (Omit<ChannelUsageBucket, keyof ChannelMargin> &
+    Partial<ChannelMargin>)[],
   startDate: string,
   endDate: string,
   granularity: ChannelUsageGranularity
@@ -181,10 +186,14 @@ export function buildChannelUsageSeries(
 
   if (effectiveGranularity === 'hour') {
     const bucketByTimestamp = new Map<number, ChannelUsageBucket>()
-    for (const bucket of hourlyBuckets) {
+    for (const raw of hourlyBuckets) {
+      const bucket = { costed_count: 0, costed_quota: 0, cost_quota: 0, ...raw }
       const existing = bucketByTimestamp.get(bucket.timestamp)
       if (existing) {
         existing.quota += bucket.quota
+        existing.costed_count += bucket.costed_count
+        existing.costed_quota += bucket.costed_quota
+        existing.cost_quota += bucket.cost_quota
         existing.request_count += bucket.request_count
         existing.token_used += bucket.token_used
       } else {
@@ -210,6 +219,9 @@ export function buildChannelUsageSeries(
         fullLabel,
         timestamp: ts,
         quota: hit?.quota ?? 0,
+        costed_count: hit?.costed_count ?? 0,
+        costed_quota: hit?.costed_quota ?? 0,
+        cost_quota: hit?.cost_quota ?? 0,
         request_count: hit?.request_count ?? 0,
         token_used: hit?.token_used ?? 0,
       })
@@ -219,24 +231,33 @@ export function buildChannelUsageSeries(
 
   const dailyTotals = new Map<
     string,
-    { quota: number; request_count: number; token_used: number }
+    ChannelMargin & { quota: number; request_count: number; token_used: number }
   >()
-  for (const bucket of hourlyBuckets) {
+  for (const raw of hourlyBuckets) {
+    const bucket = { costed_count: 0, costed_quota: 0, cost_quota: 0, ...raw }
     if (
       bucket.timestamp < range.startTimestamp ||
       bucket.timestamp >= range.endTimestamp
     ) {
       continue
     }
-    const dayKey = dayjs.unix(bucket.timestamp).format(CHANNEL_USAGE_DATE_FORMAT)
+    const dayKey = dayjs
+      .unix(bucket.timestamp)
+      .format(CHANNEL_USAGE_DATE_FORMAT)
     const current = dailyTotals.get(dayKey)
     if (current) {
       current.quota += bucket.quota
+      current.costed_count += bucket.costed_count
+      current.costed_quota += bucket.costed_quota
+      current.cost_quota += bucket.cost_quota
       current.request_count += bucket.request_count
       current.token_used += bucket.token_used
     } else {
       dailyTotals.set(dayKey, {
         quota: bucket.quota,
+        costed_count: bucket.costed_count,
+        costed_quota: bucket.costed_quota,
+        cost_quota: bucket.cost_quota,
         request_count: bucket.request_count,
         token_used: bucket.token_used,
       })
@@ -260,6 +281,9 @@ export function buildChannelUsageSeries(
       fullLabel: dayKey,
       timestamp: cursor.unix(),
       quota: hit?.quota ?? 0,
+      costed_count: hit?.costed_count ?? 0,
+      costed_quota: hit?.costed_quota ?? 0,
+      cost_quota: hit?.cost_quota ?? 0,
       request_count: hit?.request_count ?? 0,
       token_used: hit?.token_used ?? 0,
     })

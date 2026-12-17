@@ -109,7 +109,7 @@ export function SmartRouting() {
         {group
           ? t('Settings')
           : t(
-              'Each bar is one check. Newest on the right. Refreshes every 15 seconds.'
+              'Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.'
             )}
       </SectionPageLayout.Description>
       <SectionPageLayout.Actions>
@@ -312,7 +312,7 @@ function ChannelLine({ row: r }: { row: Row }) {
             {samples(r) ? `${h.rate.toFixed(2)}%` : '—'}
           </strong>
           <span>
-            {t('Requests')} {h.users}
+            {t('Requests')} {h.users} · {t('Probes')} {h.probes}
           </span>
           {h.ttft != null && (
             <span>
@@ -326,7 +326,7 @@ function ChannelLine({ row: r }: { row: Row }) {
             </span>
           )}
         </div>
-        {r.managed && <ProbeHistory health={h} windowMinutes={r.window} />}
+        <ProbeHistory health={h} windowMinutes={r.window} />
       </div>
       <div className='text-xs flex xl:flex-col gap-2 xl:border-l xl:pl-5 min-w-0 break-words'>
         <span className='text-muted-foreground'>{t('Balance')}</span>

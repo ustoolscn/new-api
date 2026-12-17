@@ -200,3 +200,36 @@ func TestChannelUsageValidationErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelUsageMarginSnapshots(t *testing.T) {
+	truncateTables(t)
+	resetQuotaDataCacheForTest(t)
+	old := channelCosts.Load()
+	t.Cleanup(func() { channelCosts.Store(old) })
+	tag := "margins"
+	require.NoError(t, DB.Create(&Channel{Id: 601, Name: "A", Key: "mock", Tag: &tag}).Error)
+	const hour = int64(1735689600)
+	record := func(cost float64, group string, quota int, test bool) {
+		channelCosts.Store(&channelCostTable{"pro": {601: cost}})
+		m := channelMargin(group, 601, quota, map[string]any{"group_ratio": 1.5}, test)
+		LogQuotaData(QuotaDataLogParams{ChannelID: 601, UseGroup: group, CreatedAt: hour, ModelName: "img", Quota: quota, Margin: m})
+	}
+	record(0.3, "pro", 150, false)
+	record(0.3, "other", 700, false)
+	SaveQuotaDataCache()
+	record(0.6, "pro", 150, true)
+	SaveQuotaDataCache()
+	record(1.8, "pro", 150, false)
+	report, err := GetTagChannelUsageReport(tag, hour, hour+3600)
+	require.NoError(t, err)
+	want := ChannelMargin{CostedCount: 3, CostedQuota: 300, CostQuota: 270}
+	require.Equal(t, int64(4), report.TotalRequests)
+	require.Equal(t, want, report.ChannelMargin)
+	require.Equal(t, want, report.Models[0].ChannelMargin)
+	require.Equal(t, want, report.Channels[0].ChannelMargin)
+	require.Equal(t, want, report.HourlyBuckets[0].ChannelMargin)
+	SaveQuotaDataCache()
+	single, err := GetChannelUsageReport(601, hour, hour+3600)
+	require.NoError(t, err)
+	require.Equal(t, want, single.ChannelMargin)
+}

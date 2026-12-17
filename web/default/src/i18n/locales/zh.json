@@ -1,8 +1,13 @@
 {
   "translation": {
+    "Estimated gross profit": "预估毛利",
+    "Matched revenue": "已核算收入",
+    "Costed requests": "已核算请求",
+    "Profit includes only requests with a recorded cost. Channel tests have zero revenue.": "仅统计有成本记录的请求。渠道测试和主动探测只计成本，收入为零。",
+    "Availability": "连通率",
     "Minimum IQ pass rate (%)": "智商通过率下限 (%)",
     "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "独立答题，不受用户流量影响。样本足够且通过率低于下限时才触发智商告警和切换。",
-    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "每格代表一次探测，最右侧为最新结果，最多显示最近 30 次。每 15 秒刷新。",
+    "Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.": "连通率按时段合并用户请求和主动探测，智商检测按次展示。最右侧为最新结果。",
     "Empty response": "空回答",
     "Maximum image time (ms)": "生图总耗时上限 (ms)",
     "Median image time": "生图总耗时中位数",

@@ -292,7 +292,7 @@ func TestIQRollingThresholdsAndHistory(t *testing.T) {
 	require.Equal(t, "fail", h.IQVerdict)
 	require.True(t, h.Ready)
 	require.False(t, h.Bad)
-	require.Len(t, h.ProbeHistory, 6)
+
 	require.Len(t, h.IQHistory, 5)
 	require.Equal(t, "fail", h.IQHistory[0].Verdict)
 	s.Policy.IQSuccess = 81
@@ -316,4 +316,38 @@ func TestIQRollingThresholdsAndHistory(t *testing.T) {
 	require.Equal(t, 37, h.IQCount)
 	now += int64(h.IQWindow * 60)
 	require.Zero(t, check().IQCount)
+}
+
+func TestMergedRouteHistory(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}))
+	now := int64(1720000000)
+	for _, row := range []RouteDelta{
+		{Revision: "users", ChannelID: 1, Stamp: now, Requests: 5, Passed: 4, Bin: 2, Timed: 4},
+		{Revision: "probe", ChannelID: 1, Stamp: now - 9, Probes: 1, Passed: 1, Bin: 4, Timed: 1},
+		{Revision: "probe", ChannelID: 1, Stamp: now - 10, Probes: 1},
+		{Revision: "users", ChannelID: 1, Stamp: now - 299, Requests: 2, Passed: 2},
+		{Revision: "users", ChannelID: 1, Stamp: now - 300, Requests: 99},
+		{Revision: "users", ChannelID: 1, Stamp: now - 9, Requests: 3, Passed: 2, Image: true},
+	} {
+		require.NoError(t, db.Create(&row).Error)
+	}
+	totals, err := loadRouteTotals(map[string]string{"users": "g", "probe": "g"}, 5, now)
+	require.NoError(t, err)
+	h := totals[routeKey{revision: "g", id: 1}].health(RoutePolicy{}, now)
+	require.Len(t, h.History, 30)
+	require.Equal(t, RouteCheck{At: now, Total: 6, Passed: 5}, h.History[0])
+	require.Equal(t, int64(1), h.History[1].Total)
+	require.Equal(t, int64(2), h.History[29].Passed)
+	require.Equal(t, 77.78, h.Rate)
+	require.Equal(t, int64(7), h.Passed)
+	require.Equal(t, int64(10), *h.TTFT)
+	passive := passiveHealth(totals, "g", 1, now)
+	require.Equal(t, int64(9), passive.History[0].Total)
+	require.Equal(t, int64(9), passive.Passed)
+	require.Equal(t, 75.0, passive.Rate)
 }

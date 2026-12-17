@@ -38,6 +38,17 @@ func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now in
 	h := text.health(RoutePolicy{}, now)
 	ih := images.health(RoutePolicy{}, now)
 	text.add(images.RouteDelta)
+	if text.history == nil {
+		text.history = images.history
+	} else if images.history != nil {
+		merged := append([]RouteCheck(nil), text.history...)
+		for i, slot := range images.history {
+			merged[i].At = max(merged[i].At, slot.At)
+			merged[i].Total += slot.Total
+			merged[i].Passed += slot.Passed
+		}
+		text.history = merged
+	}
 	combined := text.health(RoutePolicy{}, now)
 	combined.TTFT, combined.TotalMS = h.TTFT, ih.TTFT
 	combined.Bad, combined.Ready = false, false

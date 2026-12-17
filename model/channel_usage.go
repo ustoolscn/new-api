@@ -18,6 +18,7 @@ const (
 )
 
 type ChannelUsageBucket struct {
+	ChannelMargin
 	Timestamp    int64 `json:"timestamp"`
 	Quota        int64 `json:"quota"`
 	RequestCount int64 `json:"request_count"`
@@ -25,6 +26,7 @@ type ChannelUsageBucket struct {
 }
 
 type ChannelModelUsage struct {
+	ChannelMargin
 	ModelName    string `json:"model_name"`
 	Quota        int64  `json:"quota"`
 	RequestCount int64  `json:"request_count"`
@@ -32,6 +34,7 @@ type ChannelModelUsage struct {
 }
 
 type ChannelUsageChannelSummary struct {
+	ChannelMargin
 	ChannelID    int    `json:"channel_id"`
 	ChannelName  string `json:"channel_name"`
 	Quota        int64  `json:"quota"`
@@ -40,6 +43,7 @@ type ChannelUsageChannelSummary struct {
 }
 
 type ChannelUsageReport struct {
+	ChannelMargin
 	Scope                     string                       `json:"scope"`
 	ChannelID                 int                          `json:"channel_id,omitempty"`
 	ChannelName               string                       `json:"channel_name,omitempty"`
@@ -181,13 +185,14 @@ func aggregateChannelUsage(targets []channelUsageTarget, startTimestamp, endTime
 		chunk := channelIDs[start:end]
 
 		var bucketRows []struct {
+			ChannelMargin
 			CreatedAt    int64 `gorm:"column:created_at"`
 			Quota        int64 `gorm:"column:quota"`
 			RequestCount int64 `gorm:"column:request_count"`
 			TokenUsed    int64 `gorm:"column:token_used"`
 		}
 		if err := DB.Table("quota_data").
-			Select("created_at, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(count), 0) AS request_count, COALESCE(SUM(token_used), 0) AS token_used").
+			Select("created_at, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(count), 0) AS request_count, COALESCE(SUM(token_used), 0) AS token_used, COALESCE(SUM(costed_count),0) AS costed_count, COALESCE(SUM(costed_quota),0) AS costed_quota, COALESCE(SUM(cost_quota),0) AS cost_quota").
 			Where("channel_id IN ? AND created_at >= ? AND created_at < ?", chunk, startTimestamp, endTimestamp).
 			Group("created_at").
 			Scan(&bucketRows).Error; err != nil {
@@ -199,19 +204,21 @@ func aggregateChannelUsage(targets []channelUsageTarget, startTimestamp, endTime
 				bucket = &ChannelUsageBucket{Timestamp: row.CreatedAt}
 				hourlyMap[row.CreatedAt] = bucket
 			}
+			bucket.ChannelMargin.add(row.ChannelMargin)
 			bucket.Quota += row.Quota
 			bucket.RequestCount += row.RequestCount
 			bucket.TokenUsed += row.TokenUsed
 		}
 
 		var modelRows []struct {
+			ChannelMargin
 			ModelName    string `gorm:"column:model_name"`
 			Quota        int64  `gorm:"column:quota"`
 			RequestCount int64  `gorm:"column:request_count"`
 			TokenUsed    int64  `gorm:"column:token_used"`
 		}
 		if err := DB.Table("quota_data").
-			Select("model_name, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(count), 0) AS request_count, COALESCE(SUM(token_used), 0) AS token_used").
+			Select("model_name, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(count), 0) AS request_count, COALESCE(SUM(token_used), 0) AS token_used, COALESCE(SUM(costed_count),0) AS costed_count, COALESCE(SUM(costed_quota),0) AS costed_quota, COALESCE(SUM(cost_quota),0) AS cost_quota").
 			Where("channel_id IN ? AND created_at >= ? AND created_at < ?", chunk, startTimestamp, endTimestamp).
 			Group("model_name").
 			Scan(&modelRows).Error; err != nil {
@@ -223,6 +230,7 @@ func aggregateChannelUsage(targets []channelUsageTarget, startTimestamp, endTime
 				item = &ChannelModelUsage{ModelName: row.ModelName}
 				modelMap[row.ModelName] = item
 			}
+			item.ChannelMargin.add(row.ChannelMargin)
 			item.Quota += row.Quota
 			item.RequestCount += row.RequestCount
 			item.TokenUsed += row.TokenUsed
@@ -230,13 +238,14 @@ func aggregateChannelUsage(targets []channelUsageTarget, startTimestamp, endTime
 
 		if includeChannels {
 			var channelRows []struct {
+				ChannelMargin
 				ChannelID    int   `gorm:"column:channel_id"`
 				Quota        int64 `gorm:"column:quota"`
 				RequestCount int64 `gorm:"column:request_count"`
 				TokenUsed    int64 `gorm:"column:token_used"`
 			}
 			if err := DB.Table("quota_data").
-				Select("channel_id, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(count), 0) AS request_count, COALESCE(SUM(token_used), 0) AS token_used").
+				Select("channel_id, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(count), 0) AS request_count, COALESCE(SUM(token_used), 0) AS token_used, COALESCE(SUM(costed_count),0) AS costed_count, COALESCE(SUM(costed_quota),0) AS costed_quota, COALESCE(SUM(cost_quota),0) AS cost_quota").
 				Where("channel_id IN ? AND created_at >= ? AND created_at < ?", chunk, startTimestamp, endTimestamp).
 				Group("channel_id").
 				Scan(&channelRows).Error; err != nil {
@@ -244,6 +253,7 @@ func aggregateChannelUsage(targets []channelUsageTarget, startTimestamp, endTime
 			}
 			for _, row := range channelRows {
 				if summary := channelMap[row.ChannelID]; summary != nil {
+					summary.ChannelMargin.add(row.ChannelMargin)
 					summary.Quota += row.Quota
 					summary.RequestCount += row.RequestCount
 					summary.TokenUsed += row.TokenUsed
@@ -274,6 +284,7 @@ func aggregateChannelUsage(targets []channelUsageTarget, startTimestamp, endTime
 			bucket = &ChannelUsageBucket{Timestamp: cached.CreatedAt}
 			hourlyMap[cached.CreatedAt] = bucket
 		}
+		bucket.ChannelMargin.add(cached.ChannelMargin)
 		bucket.Quota += quota
 		bucket.RequestCount += count
 		bucket.TokenUsed += tokens
@@ -283,12 +294,14 @@ func aggregateChannelUsage(targets []channelUsageTarget, startTimestamp, endTime
 			modelItem = &ChannelModelUsage{ModelName: cached.ModelName}
 			modelMap[cached.ModelName] = modelItem
 		}
+		modelItem.ChannelMargin.add(cached.ChannelMargin)
 		modelItem.Quota += quota
 		modelItem.RequestCount += count
 		modelItem.TokenUsed += tokens
 
 		if includeChannels {
 			if summary := channelMap[cached.ChannelID]; summary != nil {
+				summary.ChannelMargin.add(cached.ChannelMargin)
 				summary.Quota += quota
 				summary.RequestCount += count
 				summary.TokenUsed += tokens
@@ -298,6 +311,7 @@ func aggregateChannelUsage(targets []channelUsageTarget, startTimestamp, endTime
 	CacheQuotaDataLock.Unlock()
 
 	for _, bucket := range hourlyMap {
+		report.ChannelMargin.add(bucket.ChannelMargin)
 		report.TotalQuota += bucket.Quota
 		report.TotalRequests += bucket.RequestCount
 		report.TotalTokens += bucket.TokenUsed

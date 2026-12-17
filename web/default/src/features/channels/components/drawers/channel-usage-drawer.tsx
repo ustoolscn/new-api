@@ -99,6 +99,7 @@ import {
   type ChannelUsageSeriesPoint,
 } from '../../lib/channel-usage'
 import type {
+  ChannelMargin,
   ChannelUsageGranularity,
   ChannelUsageMetric,
   ChannelUsageTarget,
@@ -123,15 +124,19 @@ const METRIC_OPTIONS: Array<{
   labelKey: string
 }> = [
   { value: 'quota', labelKey: 'Consumption' },
+  { value: 'cost', labelKey: 'Estimated cost' },
+  { value: 'profit', labelKey: 'Estimated gross profit' },
   { value: 'request_count', labelKey: 'Requests' },
   { value: 'token_used', labelKey: 'Tokens' },
 ]
 
 const METRIC_DATA_KEY: Record<
   ChannelUsageMetric,
-  'chartQuota' | 'request_count' | 'token_used'
+  'chartQuota' | 'chartCost' | 'chartProfit' | 'request_count' | 'token_used'
 > = {
   quota: 'chartQuota',
+  cost: 'chartCost',
+  profit: 'chartProfit',
   request_count: 'request_count',
   token_used: 'token_used',
 }
@@ -144,6 +149,8 @@ const RANGE_ERROR_KEYS = {
 
 type UsageChartPoint = ChannelUsageSeriesPoint & {
   chartQuota: number
+  chartCost: number | null
+  chartProfit: number | null
 }
 
 interface ChannelUsageDrawerProps {
@@ -153,13 +160,7 @@ interface ChannelUsageDrawerProps {
   onSelectTarget?: (target: ChannelUsageTarget) => void
 }
 
-function ShareBar({
-  ratio,
-  label,
-}: {
-  ratio: number
-  label: string
-}) {
+function ShareBar({ ratio, label }: { ratio: number; label: string }) {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0))
   return (
     <div className='flex items-center justify-end gap-2'>
@@ -192,12 +193,11 @@ export function ChannelUsageDrawer({
   const [endDate, setEndDate] = useState(initialRange.endDate)
   const [activePreset, setActivePreset] =
     useState<ChannelUsageRangePreset | null>('last_30_days')
-  const [granularity, setGranularity] =
-    useState<ChannelUsageGranularity>('day')
+  const [granularity, setGranularity] = useState<ChannelUsageGranularity>('day')
   const [metric, setMetric] = useState<ChannelUsageMetric>('quota')
-  const [activeTab, setActiveTab] = useState<'timeline' | 'models' | 'channels'>(
-    'timeline'
-  )
+  const [activeTab, setActiveTab] = useState<
+    'timeline' | 'models' | 'channels'
+  >('timeline')
   const [hideZeroPeriods, setHideZeroPeriods] = useState(false)
   const [parentTagTarget, setParentTagTarget] =
     useState<ChannelUsageTarget | null>(null)
@@ -297,6 +297,35 @@ export function ChannelUsageDrawer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locale, currencyConfig])
 
+  const marginValue = (row: ChannelMargin, profit = false) => {
+    if (!row.costed_count) {
+      return '—'
+    }
+    const amount = profit ? row.costed_quota - row.cost_quota : row.cost_quota
+    return (amount < 0 ? '−' : '') + formatQuotaExact(Math.abs(amount))
+  }
+  const marginCells = (row: ChannelMargin & { request_count: number }) => (
+    <>
+      <TableCell className='text-right font-mono text-xs tabular-nums'>
+        {marginValue(row)}
+      </TableCell>
+      <TableCell className='text-right text-xs tabular-nums'>
+        <span
+          className={cn(
+            'font-mono font-medium',
+            row.costed_quota < row.cost_quota && 'text-destructive'
+          )}
+        >
+          {marginValue(row, true)}
+        </span>
+        {row.costed_count > 0 && row.costed_count < row.request_count && (
+          <small className='block text-muted-foreground'>
+            {t('Costed requests')} {row.costed_count}/{row.request_count}
+          </small>
+        )}
+      </TableCell>
+    </>
+  )
   const series = useMemo(
     () =>
       buildChannelUsageSeries(
@@ -310,6 +339,8 @@ export function ChannelUsageDrawer({
 
   const chartSeries = useMemo<UsageChartPoint[]>(() => {
     const { config, meta } = getCurrencyDisplay()
+    const factor =
+      meta.kind === 'tokens' ? 1 : meta.exchangeRate / config.quotaPerUnit
     return series.map((point) => {
       const chartQuota =
         meta.kind === 'tokens'
@@ -318,6 +349,10 @@ export function ChannelUsageDrawer({
       return {
         ...point,
         chartQuota,
+        chartCost: point.costed_count ? point.cost_quota * factor : null,
+        chartProfit: point.costed_count
+          ? (point.costed_quota - point.cost_quota) * factor
+          : null,
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -325,6 +360,11 @@ export function ChannelUsageDrawer({
 
   const chartConfig = useMemo<ChartConfig>(
     () => ({
+      chartCost: { label: t('Estimated cost'), color: 'var(--chart-4)' },
+      chartProfit: {
+        label: t('Estimated gross profit'),
+        color: 'var(--chart-2)',
+      },
       chartQuota: {
         label: t('Consumption'),
         color: 'var(--chart-1)',
@@ -346,7 +386,7 @@ export function ChannelUsageDrawer({
   const formatYAxisTick = useMemo(() => {
     const { meta } = getCurrencyDisplay()
     return (value: number) => {
-      if (metric !== 'quota') {
+      if (metric === 'request_count' || metric === 'token_used') {
         return compactNumberFormat.format(value)
       }
       if (meta.kind === 'tokens') {
@@ -367,8 +407,7 @@ export function ChannelUsageDrawer({
       return reversed
     }
     return reversed.filter(
-      (item) =>
-        item.quota > 0 || item.request_count > 0 || item.token_used > 0
+      (item) => item.quota > 0 || item.request_count > 0 || item.token_used > 0
     )
   }, [series, hideZeroPeriods])
 
@@ -425,9 +464,7 @@ export function ChannelUsageDrawer({
   const rawTitleName = isTagScope
     ? report?.tag || target?.tag || ''
     : report?.channel_name || target?.channelName || ''
-  const displayTitleName = sensitiveVisible
-    ? rawTitleName
-    : SENSITIVE_MASK
+  const displayTitleName = sensitiveVisible ? rawTitleName : SENSITIVE_MASK
   const displayChannelId = sensitiveVisible
     ? String(report?.channel_id ?? target?.channelId ?? '')
     : SENSITIVE_MASK
@@ -437,7 +474,11 @@ export function ChannelUsageDrawer({
     ? t(RANGE_ERROR_KEYS[resolvedRange.errorReason])
     : null
 
-  const hasChartData = chartSeries.some((item) => item[activeDataKey] > 0)
+  const hasChartData = chartSeries.some((item) =>
+    metric === 'cost' || metric === 'profit'
+      ? item.costed_count > 0
+      : (item[activeDataKey] ?? 0) > 0
+  )
 
   let chartContent: ReactNode
   if (!resolvedRange.valid) {
@@ -515,6 +556,14 @@ export function ChannelUsageDrawer({
                         {formatQuotaExact(point.quota)}
                       </span>
                     </div>
+                    <div className='flex justify-between gap-4'>
+                      <span>{t('Estimated cost')}</span>
+                      <span>{marginValue(point)}</span>
+                    </div>
+                    <div className='flex justify-between gap-4'>
+                      <span>{t('Estimated gross profit')}</span>
+                      <span>{marginValue(point, true)}</span>
+                    </div>
                     <div className='flex items-center justify-between gap-4'>
                       <span className='text-muted-foreground'>
                         {t('Requests')}
@@ -563,9 +612,7 @@ export function ChannelUsageDrawer({
                 >
                   <ArrowLeft className='size-3.5' />
                   {t('Back to Tag')}:{' '}
-                  {sensitiveVisible
-                    ? parentTagTarget.tag
-                    : SENSITIVE_MASK}
+                  {sensitiveVisible ? parentTagTarget.tag : SENSITIVE_MASK}
                 </Button>
               )}
               <div className='flex flex-wrap items-center gap-2'>
@@ -831,6 +878,50 @@ export function ChannelUsageDrawer({
             </Card>
           </div>
 
+          {report && (
+            <div className='space-y-2 rounded-xl border p-4 text-xs'>
+              <div className='grid grid-cols-2 gap-3 sm:grid-cols-4 tabular-nums'>
+                <div>
+                  {t('Costed requests')}
+                  <strong className='block mt-1 text-base'>
+                    {numberFormat.format(report.costed_count ?? 0)} /{' '}
+                    {numberFormat.format(totalRequests)}
+                  </strong>
+                </div>
+                <div>
+                  {t('Matched revenue')}
+                  <strong className='block mt-1 text-base'>
+                    {report.costed_count
+                      ? formatQuotaExact(report.costed_quota)
+                      : '—'}
+                  </strong>
+                </div>
+                <div>
+                  {t('Estimated cost')}
+                  <strong className='block mt-1 text-base'>
+                    {marginValue(report)}
+                  </strong>
+                </div>
+                <div>
+                  {t('Estimated gross profit')}
+                  <strong
+                    className={cn(
+                      'block mt-1 text-base',
+                      report.costed_quota < report.cost_quota &&
+                        'text-destructive'
+                    )}
+                  >
+                    {marginValue(report, true)}
+                  </strong>
+                </div>
+              </div>
+              <p className='text-muted-foreground'>
+                {t(
+                  'Profit includes only requests with a recorded cost. Channel tests have zero revenue.'
+                )}
+              </p>
+            </div>
+          )}
           {/* Trend Chart */}
           <Card size='sm' data-card-hover='false' className='shrink-0'>
             <CardHeader className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
@@ -846,7 +937,7 @@ export function ChannelUsageDrawer({
                   {effectiveGranularity === 'hour' ? t('Hourly') : t('Daily')}
                 </CardDescription>
               </div>
-              <div className='bg-muted/60 inline-flex h-8 w-fit items-center rounded-lg border p-0.5'>
+              <div className='bg-muted/60 inline-flex flex-wrap min-h-8 w-fit items-center rounded-lg border p-0.5'>
                 {METRIC_OPTIONS.map((option) => (
                   <button
                     key={option.value}
@@ -926,6 +1017,12 @@ export function ChannelUsageDrawer({
                         {t('Consumption')}
                       </TableHead>
                       <TableHead className='text-right'>
+                        {t('Estimated cost')}
+                      </TableHead>
+                      <TableHead className='text-right'>
+                        {t('Estimated gross profit')}
+                      </TableHead>
+                      <TableHead className='text-right'>
                         {t('Consumption share')}
                       </TableHead>
                       <TableHead className='text-right'>
@@ -940,7 +1037,7 @@ export function ChannelUsageDrawer({
                     {usageQuery.isLoading
                       ? Array.from({ length: 5 }, (_, index) => (
                           <TableRow key={index}>
-                            <TableCell colSpan={5}>
+                            <TableCell colSpan={7}>
                               <Skeleton className='h-5 w-full' />
                             </TableCell>
                           </TableRow>
@@ -956,6 +1053,7 @@ export function ChannelUsageDrawer({
                               <TableCell className='text-right font-mono text-xs font-medium tabular-nums'>
                                 {formatQuotaExact(row.quota)}
                               </TableCell>
+                              {marginCells(row)}
                               <TableCell className='text-right'>
                                 <ShareBar
                                   ratio={share}
@@ -995,6 +1093,12 @@ export function ChannelUsageDrawer({
                         {t('Consumption')}
                       </TableHead>
                       <TableHead className='text-right'>
+                        {t('Estimated cost')}
+                      </TableHead>
+                      <TableHead className='text-right'>
+                        {t('Estimated gross profit')}
+                      </TableHead>
+                      <TableHead className='text-right'>
                         {t('Consumption share')}
                       </TableHead>
                       <TableHead className='text-right'>
@@ -1009,7 +1113,7 @@ export function ChannelUsageDrawer({
                     {usageQuery.isLoading
                       ? Array.from({ length: 4 }, (_, index) => (
                           <TableRow key={index}>
-                            <TableCell colSpan={5}>
+                            <TableCell colSpan={7}>
                               <Skeleton className='h-5 w-full' />
                             </TableCell>
                           </TableRow>
@@ -1028,6 +1132,7 @@ export function ChannelUsageDrawer({
                               <TableCell className='text-right font-mono text-xs font-medium tabular-nums'>
                                 {formatQuotaExact(item.quota)}
                               </TableCell>
+                              {marginCells(item)}
                               <TableCell className='text-right'>
                                 <ShareBar
                                   ratio={share}
@@ -1045,15 +1150,16 @@ export function ChannelUsageDrawer({
                         })}
                   </TableBody>
                 </Table>
-                {!usageQuery.isLoading && (report?.models.length ?? 0) === 0 && (
-                  <Empty className='py-8'>
-                    <EmptyHeader>
-                      <EmptyTitle>
-                        {t('No consumption in this period')}
-                      </EmptyTitle>
-                    </EmptyHeader>
-                  </Empty>
-                )}
+                {!usageQuery.isLoading &&
+                  (report?.models.length ?? 0) === 0 && (
+                    <Empty className='py-8'>
+                      <EmptyHeader>
+                        <EmptyTitle>
+                          {t('No consumption in this period')}
+                        </EmptyTitle>
+                      </EmptyHeader>
+                    </Empty>
+                  )}
               </div>
             </TabsContent>
 
@@ -1066,6 +1172,12 @@ export function ChannelUsageDrawer({
                         <TableHead>{t('Channel')}</TableHead>
                         <TableHead className='text-right'>
                           {t('Consumption')}
+                        </TableHead>
+                        <TableHead className='text-right'>
+                          {t('Estimated cost')}
+                        </TableHead>
+                        <TableHead className='text-right'>
+                          {t('Estimated gross profit')}
                         </TableHead>
                         <TableHead className='text-right'>
                           {t('Consumption share')}
@@ -1082,7 +1194,7 @@ export function ChannelUsageDrawer({
                       {usageQuery.isLoading
                         ? Array.from({ length: 4 }, (_, index) => (
                             <TableRow key={index}>
-                              <TableCell colSpan={5}>
+                              <TableCell colSpan={7}>
                                 <Skeleton className='h-5 w-full' />
                               </TableCell>
                             </TableRow>
@@ -1128,6 +1240,7 @@ export function ChannelUsageDrawer({
                                 <TableCell className='text-right font-mono text-xs font-medium tabular-nums'>
                                   {formatQuotaExact(item.quota)}
                                 </TableCell>
+                                {marginCells(item)}
                                 <TableCell className='text-right'>
                                   <ShareBar
                                     ratio={share}
