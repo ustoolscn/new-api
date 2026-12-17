@@ -18,32 +18,61 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useRef } from 'react'
 
+function hardwareContext(canvas: HTMLCanvasElement) {
+  const gl = canvas.getContext('webgl2', {
+    alpha: false,
+    antialias: true,
+    failIfMajorPerformanceCaveat: true,
+  })
+  if (!gl) return null
+  // A remote desktop can explicitly enable a software adapter, overriding
+  // failIfMajorPerformanceCaveat. Avoid running the full sea shaders on CPU.
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  if (info) {
+    const renderer = String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+    if (
+      /swiftshader|llvmpipe|softpipe|microsoft basic render/i.test(renderer)
+    ) {
+      return null
+    }
+  }
+  return gl
+}
+
 export function OceanScene() {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const canvas = ref.current
-    const home = canvas?.parentElement?.parentElement
-    if (!canvas || !home) return
+    const stage = canvas?.parentElement
+    const home = stage?.parentElement
+    if (!canvas || !stage || !home) return
     let cancelled = false
     let dispose: (() => void) | undefined
-    const context = canvas.getContext('webgl2', {
-      alpha: false,
-      antialias: true,
-    })
-    if (!context) {
-      canvas.hidden = true
-      return
-    }
-    void import('./ocean-renderer')
-      .then(({ mountOcean }) => {
-        if (!cancelled) {
+
+    const mount = async (): Promise<void> => {
+      try {
+        const context = hardwareContext(canvas)
+        if (context) {
+          const { mountOcean } = await import('./ocean-renderer')
+          if (cancelled) return
           canvas.hidden = false
           dispose = mountOcean(canvas, home, context)
+          return
         }
-      })
-      .catch(() => {
-        if (!cancelled) canvas.hidden = true
-      })
+      } catch {
+        // Some browser policies reject context creation instead of returning null.
+        if (cancelled) return
+        canvas.hidden = true
+      }
+      const { mountFallback } = await import('./ocean-fallback')
+      if (!cancelled) dispose = mountFallback(stage, home)
+    }
+
+    void mount().catch(() => {
+      if (cancelled) return
+      canvas.hidden = true
+      home.dataset.diveReady = ''
+    })
     return () => {
       cancelled = true
       dispose?.()

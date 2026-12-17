@@ -153,6 +153,16 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		}
 	}
 	passive := map[int]map[string]string{}
+	display := map[string]map[int]RouteHealth{}
+	for group, s := range states {
+		if s != nil {
+			health, err := s.DisplayHealth()
+			if err != nil {
+				return nil, err
+			}
+			display[group] = health
+		}
+	}
 	rows := make([]RouteOverviewRow, 0, len(bindings))
 	for _, b := range bindings {
 		c := byID[b.ChannelID]
@@ -173,7 +183,7 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 				row.Minimum, row.ProbeMinimum = s.Policy.Minimum, s.Policy.ProbeMinimum
 				row.WindowEnd = s.refreshed
 				row.Priority, row.Weight, row.Window = rule.Priority, rule.Weight, s.Policy.Window
-				row.Health = s.Health[c.Id]
+				row.Health = display[b.RouteGroup][c.Id]
 			}
 		}
 		if !row.Managed {
@@ -201,6 +211,7 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 				continue
 			}
 			row.Health = passiveHealth(totals, row.Group, row.ID, now)
+			row.Health.HistoryMinutes = max(routeHistorySize, minutes)
 		}
 	}
 	// Dispatch includes in-flight requests and retries. Final user samples also
@@ -232,7 +243,9 @@ func PassiveRouteHealth(group string, window int, members []RouteMember) (map[in
 	}
 	health := map[int]RouteHealth{}
 	for _, m := range members {
-		health[m.ID] = passiveHealth(totals, group, m.ID, now)
+		h := passiveHealth(totals, group, m.ID, now)
+		h.HistoryMinutes = max(routeHistorySize, window)
+		health[m.ID] = h
 	}
 	return health, nil
 }

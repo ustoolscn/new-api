@@ -18,13 +18,14 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { Activity, Brain, Layers, SlidersHorizontal, Eye } from 'lucide-react'
 import { useState } from 'react'
 import { useForm, type UseFormRegister } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
-import { Activity, Brain, Layers, SlidersHorizontal, Eye } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogHeader,
@@ -32,14 +33,12 @@ import {
   DialogDescription,
   DialogContent,
 } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
-import { RouteUsageButton } from './route-usage'
 import { alarm, ProbeHistory, type Check } from './probe-history'
-
 import { rankings } from './rankings'
+import { RouteUsageButton } from './route-usage'
 
 const strategy = z.object({
   ranking: z.enum(['cost', 'latency', 'success', 'priority']),
@@ -126,6 +125,7 @@ export type Health = {
   iq_bad: boolean
   iq_history?: Check[]
   history?: Check[]
+  history_minutes?: number
   passed: number
   iq_at: number
   iq_verdict: string
@@ -440,7 +440,7 @@ function RouteEditor({
   return (
     <form
       noValidate
-      className='space-y-4 text-sm max-w-6xl mx-auto'
+      className='mx-auto max-w-6xl space-y-4 text-sm'
       onSubmit={(e) => {
         e.stopPropagation()
         void save(e)
@@ -449,7 +449,7 @@ function RouteEditor({
       <div
         role='group'
         aria-label={t('Settings')}
-        className='flex flex-wrap gap-1 rounded-xl bg-muted/60 p-1.5'
+        className='bg-muted/60 flex flex-wrap gap-1 rounded-xl p-1.5'
       >
         {tabs.map(({ key, label, icon: Icon }) => (
           <button
@@ -457,7 +457,7 @@ function RouteEditor({
             type='button'
             aria-pressed={tab === key}
             onClick={() => setTab(key)}
-            className='flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:font-semibold aria-pressed:shadow-sm'
+            className='text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm aria-pressed:font-semibold aria-pressed:shadow-sm'
           >
             <Icon className='size-4' />
             {label}
@@ -466,7 +466,7 @@ function RouteEditor({
       </div>
       <div hidden={tab !== 'strategy'}>
         <section className='space-y-5 rounded-xl border p-5'>
-          <div className='grid sm:grid-cols-2 gap-4'>
+          <div className='grid gap-4 sm:grid-cols-2'>
             <label className='space-y-1.5 text-sm font-medium'>
               {t('Saved strategies')}
               <select
@@ -495,7 +495,7 @@ function RouteEditor({
             </label>
           </div>
           <div className='space-y-2 border-b pb-4'>
-            <div className='flex gap-2 flex-wrap items-center'>
+            <div className='flex flex-wrap items-center gap-2'>
               <Input
                 className='max-w-52'
                 aria-label={t('Strategy name')}
@@ -541,7 +541,7 @@ function RouteEditor({
                 </>
               )}
             </div>
-            <p className='text-xs text-muted-foreground'>
+            <p className='text-muted-foreground text-xs'>
               {t(
                 'Save changes to store strategies and apply the selected settings. Channel bindings and costs stay separate.'
               )}
@@ -563,7 +563,7 @@ function RouteEditor({
             ))}
           </div>
           {auto && ranking === 'cost' && (
-            <p className='text-xs text-muted-foreground'>
+            <p className='text-muted-foreground text-xs'>
               {t(
                 'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
               )}
@@ -571,7 +571,7 @@ function RouteEditor({
           )}
           <div className='space-y-4 border-t pt-4'>
             <div className='flex flex-wrap items-center gap-4'>
-              <label className='flex gap-2 items-center font-medium'>
+              <label className='flex items-center gap-2 font-medium'>
                 <input type='checkbox' {...register('parallel')} />
                 {t('Share traffic after failover')}
               </label>
@@ -609,7 +609,7 @@ function RouteEditor({
               </label>
             ))}
           </div>
-          <div className='flex flex-wrap gap-3 items-center'>
+          <div className='flex flex-wrap items-center gap-3'>
             <label className='flex items-center gap-2 text-xs'>
               {t('Minimum active probes')}
               <Input
@@ -621,7 +621,7 @@ function RouteEditor({
                 {...register('probe_minimum', { valueAsNumber: true })}
               />
             </label>
-            <span className='text-xs text-muted-foreground'>
+            <span className='text-muted-foreground text-xs'>
               {t(
                 'Either total samples or active probes can qualify a channel.'
               )}
@@ -635,7 +635,7 @@ function RouteEditor({
             )}
           </div>
           {auto && (
-            <p className='text-xs text-muted-foreground'>
+            <p className='text-muted-foreground text-xs'>
               {t(
                 'Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.'
               )}
@@ -644,7 +644,7 @@ function RouteEditor({
         </section>
         <section className='space-y-4 rounded-xl border p-5'>
           <div className='flex flex-wrap items-center gap-4'>
-            <label className='flex gap-2 items-center font-medium'>
+            <label className='flex items-center gap-2 font-medium'>
               <input
                 type='checkbox'
                 checked={!slowOff}
@@ -657,7 +657,7 @@ function RouteEditor({
               {t('Slow first tokens')}
             </label>
             {!slowOff && (
-              <span className='text-xs text-muted-foreground'>
+              <span className='text-muted-foreground text-xs'>
                 {t(
                   'Both the slow count and percentage must reach their limits.'
                 )}
@@ -665,7 +665,7 @@ function RouteEditor({
             )}
           </div>
           {!slowOff && (
-            <div className='grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs'>
+            <div className='grid grid-cols-2 gap-3 text-xs sm:grid-cols-4'>
               <label className='space-y-1'>
                 {t('Window (min)')}
                 <Input
@@ -725,7 +725,7 @@ function RouteEditor({
       <div hidden={tab !== 'iq'}>
         <section className='space-y-4 rounded-xl border p-5'>
           <div className='flex flex-wrap items-center gap-4'>
-            <label className='flex gap-2 items-center font-medium'>
+            <label className='flex items-center gap-2 font-medium'>
               <input type='checkbox' {...register('iq')} />
               {t('IQ checks')}
             </label>
@@ -772,7 +772,7 @@ function RouteEditor({
           </div>
           {iq && (
             <>
-              <p className='text-xs text-muted-foreground'>
+              <p className='text-muted-foreground text-xs'>
                 {t('Window (min)')} ·{' '}
                 {Math.max(
                   windowMinutes || 0,
@@ -783,11 +783,11 @@ function RouteEditor({
                   'IQ checks run independently. Promotion requires a recent result and a passing rate.'
                 )}
               </p>
-              <label className='flex gap-2 items-center'>
+              <label className='flex items-center gap-2'>
                 <input type='checkbox' {...register('require_latest_iq')} />
                 {t('Require the latest IQ check to pass')}
               </label>
-              <div className='grid sm:grid-cols-2 gap-4'>
+              <div className='grid gap-4 sm:grid-cols-2'>
                 <label className='block space-y-2'>
                   {t('Question')}
                   <textarea
@@ -809,7 +809,7 @@ function RouteEditor({
       <div hidden={tab !== 'preview'} className='space-y-4'>
         <h3 className='font-semibold'>
           {t('Channels')} · {channels.length}{' '}
-          <span className='font-normal text-muted-foreground ml-3'>
+          <span className='text-muted-foreground ml-3 font-normal'>
             {t('Group Ratio')} ×{snapshot.group_ratio}
           </span>
         </h3>
@@ -852,7 +852,7 @@ function RouteEditor({
               key={c.id}
               aria-pressed={i === channelIndex}
               onClick={() => setChannelIndex(i)}
-              className='rounded-full border px-3 py-1.5 text-sm cursor-pointer hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground'
+              className='hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground cursor-pointer rounded-full border px-3 py-1.5 text-sm'
             >
               #{c.id} {c.name}
             </button>
@@ -872,17 +872,17 @@ function RouteEditor({
               />
             )
         )}
-        <div className='text-sm space-y-2'>
+        <div className='space-y-2 text-sm'>
           <p>
             {t(
               'Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.'
             )}
           </p>
-          <details className='text-xs text-muted-foreground space-y-3'>
+          <details className='text-muted-foreground space-y-3 text-xs'>
             <summary className='cursor-pointer'>
               {t('Priority')} · {t('Cost multiplier')} · {t('Balance')}
             </summary>
-            <p className='text-sm text-muted-foreground'>
+            <p className='text-muted-foreground text-sm'>
               {t(
                 'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
               )}
@@ -948,7 +948,7 @@ export function BalanceReading({ health: h }: { health?: Health }) {
         <small
           className={
             h.balance_seconds < 1800
-              ? 'block text-red-700 dark:text-red-400 !font-bold'
+              ? 'block !font-bold text-red-700 dark:text-red-400'
               : 'block'
           }
         >
@@ -961,7 +961,7 @@ export function BalanceReading({ health: h }: { health?: Health }) {
       )}
       {h?.balance_low && <small className='block'>{t('Low balance')}</small>}
       {h?.balance_at ? (
-        <small className='block text-muted-foreground'>
+        <small className='text-muted-foreground block'>
           {new Date(h.balance_at * 1000).toLocaleTimeString()}
         </small>
       ) : null}
@@ -1004,9 +1004,9 @@ function ChannelFields({
   const h = snapshot.health?.[c.id]
   const cost = rule?.cost
   return (
-    <section key={c.id} className='space-y-4 rounded-xl border bg-card p-4'>
+    <section key={c.id} className='bg-card space-y-4 rounded-xl border p-4'>
       <div className='grid grid-cols-2 items-end gap-3 sm:grid-cols-3'>
-        <div className='col-span-full min-w-0 self-center font-semibold break-words flex flex-wrap items-center justify-between gap-2'>
+        <div className='col-span-full flex min-w-0 flex-wrap items-center justify-between gap-2 self-center font-semibold break-words'>
           #{c.id} {c.name} {!c.enabled && t('Disabled')}
           {!compact && (
             <div>
@@ -1058,7 +1058,7 @@ function ChannelFields({
         </label>
       </div>
       <div className='flex flex-wrap items-center gap-3'>
-        <label className='inline-flex gap-2 items-center text-sm font-medium'>
+        <label className='inline-flex items-center gap-2 text-sm font-medium'>
           <input type='checkbox' {...register(`rules.${i}.image`)} />
           {t('Image generation')}
         </label>
@@ -1070,8 +1070,8 @@ function ChannelFields({
           </small>
         )}
       </div>
-      <div className='grid grid-cols-1 sm:grid-cols-3 gap-4'>
-        <label className='text-xs space-y-1'>
+      <div className='grid grid-cols-1 gap-4 sm:grid-cols-3'>
+        <label className='space-y-1 text-xs'>
           {t('Balance source')}
           <select
             className={selectClass}
@@ -1087,7 +1087,7 @@ function ChannelFields({
         </label>
         {rule?.balance_source && (
           <>
-            <label className='text-xs space-y-1'>
+            <label className='space-y-1 text-xs'>
               {t('Low balance threshold')}
               <Input
                 type='number'

@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Fastest response first": "По скорости",
     "Highest success rate first": "По доле успеха",
     "Configured priority first": "По приоритету",
@@ -36,7 +39,7 @@
     "Estimated time left": "Осталось примерно",
     "Billed usage": "Списано с пользователей (учтено)",
     "Administrators start with no management access. Only selected permissions are granted.": "По умолчанию администратор не имеет прав управления. Предоставляются только выбранные права.",
-    "User traffic \u00b7 last 60s": "Запросы пользователей за 60 с",
+    "User traffic · last 60s": "Запросы пользователей за 60 с",
     "No user traffic": "Нет запросов пользователей",
     "User traffic": "Трафик пользователей",
     "First choice for models": "Приоритетные модели",
@@ -99,9 +102,6 @@
     "Join QQ group": "Вступить в группу QQ",
     "Fast and reliable": "Быстро и надёжно",
     "API aggregation": "Агрегация API",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_копировать",
     "，": ", ",
     ", and": ", и",
@@ -5807,6 +5807,14 @@
     "Zero retention": "Без хранения данных",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Scroll down": "Прокрутите вниз",
+    "Dive deeper": "Глубже",
+    "Resurface": "На поверхность",
+    "{{minutes}} min": "{{minutes}} мин",
+    "Last {{minutes}} min": "За {{minutes}} мин",
+    "Last {{count}} checks": "Последние {{count}} проверок",
+    "Outside the current window": "Вне текущего периода расчёта",
+    "No samples in window": "Нет данных за период"
   }
 }

@@ -35,6 +35,7 @@ import {
   BufferGeometry,
   Float32BufferAttribute,
 } from 'three'
+
 import {
   atmosphere,
   bubbleFragment,
@@ -42,6 +43,7 @@ import {
   surfaceFragment,
   surfaceVertex,
 } from './ocean-water'
+import { createWhale } from './ocean-whale'
 
 function createNoise() {
   const bytes = new Uint8Array(256 * 256 * 4)
@@ -147,7 +149,10 @@ export function mountOcean(
   const camera = new PerspectiveCamera(63, 1, 0.48, 400)
   const noise = createNoise()
   const ripples = windRipples()
+  const whale = createWhale(camera, home, noise)
+  scene.add(whale.mesh)
   const uniforms = {
+    ...whale.uniforms,
     ripples: { value: ripples },
     lensDistance: { value: camera.near },
     grain: { value: noise },
@@ -217,6 +222,11 @@ export function mountOcean(
       0.008 * Math.sin(0.63 * t)
     )
     bubbles.visible = depth < 0.24
+    // Give the first sky and water draws time to finish before starting the
+    // video clock. The step is bounded even if the driver stalls at startup.
+    if (t >= 0.22 || still || progress > 0.035) {
+      whale.update(now, t, height, progress, still)
+    }
     renderer.render(scene, camera)
     if (!still) frame = requestAnimationFrame(draw)
   }
@@ -251,6 +261,9 @@ export function mountOcean(
   resize()
   progress = target
   cancelAnimationFrame(frame)
+  // Include the initially invisible breach and bubble materials. Compiling
+  // the first time a video frame arrives can skip the start of the leap.
+  if (!reduced.matches && progress < 0.16) renderer.compile(scene, camera)
   draw(performance.now())
   window.addEventListener('resize', resize)
   window.addEventListener('scroll', scroll, { passive: true })
@@ -268,6 +281,7 @@ export function mountOcean(
       object.geometry.dispose()
       object.material.dispose()
     }
+    whale.dispose()
     ripples.dispose()
     noise.dispose()
     renderer.dispose()

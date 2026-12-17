@@ -64,3 +64,22 @@ func TestFrontendCacheAcrossDeployments(t *testing.T) {
 		}
 	}
 }
+
+func TestFrontendVideoRange(t *testing.T) {
+	engine := gin.New()
+	setWebRouterWithBuildPath(engine, ThemeAssets{DefaultBuildFS: defaultFrontendTestFS}, "testdata/default-dist")
+	path := "/static/media/breach.1234abcd.mp4"
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	request.Header.Set("Range", "bytes=2-5")
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+
+	require.Equal(t, http.StatusPartialContent, recorder.Code)
+	assert.Empty(t, recorder.Header().Get("Content-Encoding"))
+	assert.Equal(t, "video/mp4", recorder.Header().Get("Content-Type"))
+	assert.Equal(t, "bytes 2-5/10", recorder.Header().Get("Content-Range"))
+	assert.Equal(t, "public, max-age=31536000, immutable", recorder.Header().Get("Cache-Control"))
+	assert.Equal(t, "4", recorder.Header().Get("Content-Length"))
+	assert.Equal(t, "2345", recorder.Body.String())
+}

@@ -76,7 +76,12 @@ func GetGroupRouting(c *gin.Context) {
 	}
 	data := gin.H{"revision": revision, "group_ratio": ratio_setting.GetGroupRatio(group), "policy": p, "channels": members}
 	if s := model.CurrentRoute(group); s != nil {
-		data["health"] = s.Health
+		health, err := s.DisplayHealth()
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		data["health"] = health
 		data["overall"] = s.Overall
 		data["levels"] = s.Preview(members, c.Query("model"))
 	} else {
@@ -155,7 +160,7 @@ func refreshGroupRouting() {
 		if err := model.DB.Where("stamp < ?", now-30*86400).Delete(&model.RouteSwitch{}).Error; err != nil {
 			common.SysError(err.Error())
 		}
-		if err := model.DB.Where("stamp < ? AND (stamp < ? OR iq_verdict = ? OR iq_verdict IS NULL)", now-7200, now-31*3600, "").Delete(&model.RouteDelta{}).Error; err != nil {
+		if err := model.DB.Where("stamp < ? AND (stamp < ? OR iq_verdict = ? OR iq_verdict IS NULL)", now-7200, now-model.RouteIQRetentionSeconds, "").Delete(&model.RouteDelta{}).Error; err != nil {
 			common.SysError(err.Error())
 		}
 	}

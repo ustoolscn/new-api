@@ -356,6 +356,7 @@ type RouteHealth struct {
 	IQLatestBad    bool         `json:"iq_latest_bad"`
 	Enough         bool         `json:"enough"`
 	History        []RouteCheck `json:"history,omitempty"`
+	HistoryMinutes int          `json:"history_minutes,omitempty"`
 	Passed         int64        `json:"passed"`
 	IQHistory      []RouteCheck `json:"iq_history,omitempty"`
 	IQCount        int          `json:"iq_count"`
@@ -893,7 +894,20 @@ func (s *RouteState) pick(items []Ability, retry int, excluded map[int]bool) int
 }
 
 func loadRouteTotals(groups map[string]string, window int, now int64) (map[routeKey]routeTotals, error) {
-	return loadTimedRouteTotals(groups, RoutePolicy{Window: window, DisableSlow: true}, now)
+	totals, err := loadTimedRouteTotals(groups, RoutePolicy{Window: window, DisableSlow: true}, now)
+	if err != nil {
+		return nil, err
+	}
+	earlier, err := earlierRouteHistory(groups, window, now)
+	if err != nil {
+		return nil, err
+	}
+	for key, bars := range earlier {
+		t := totals[key]
+		t.history = mergeRouteHistory(t.history, bars, window)
+		totals[key] = t
+	}
+	return totals, nil
 }
 
 func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int64) (map[routeKey]routeTotals, error) {
@@ -917,9 +931,10 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 		RouteSlot   int64
 		LastAt      int64
 	}
-	// Use the same rows for timing, counts and the 30 availability bars.
+	// The selection query only sees the policy window. Short windows use
+	// minute-wide bars so the dashboard can prepend whole minutes of history.
 	// Modulo keeps interval boundaries identical on SQLite, MySQL and PostgreSQL.
-	width := int64(max(1, window) * 2)
+	width := int64(max(routeHistorySize, window) * 60 / routeHistorySize)
 	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, MAX(CASE WHEN requests > 0 THEN stamp ELSE 0 END) AS last_user_at, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
  MAX(CASE WHEN requests + probes > passed OR (probes > 0 AND bin = 0) THEN stamp ELSE 0 END) AS last_failure, MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
@@ -953,7 +968,7 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 			}
 		}
 		if t.history == nil {
-			t.history = make([]RouteCheck, 30)
+			t.history = make([]RouteCheck, routeHistorySize)
 		}
 		slot := &t.history[d.RouteSlot/width]
 		slot.Until = now - d.RouteSlot

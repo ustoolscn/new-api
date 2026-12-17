@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Fastest response first": "Fastest response first",
     "Highest success rate first": "Highest success rate first",
     "Configured priority first": "Configured priority first",
@@ -36,7 +39,7 @@
     "Estimated time left": "Estimated time left",
     "Billed usage": "Billed usage",
     "Administrators start with no management access. Only selected permissions are granted.": "Administrators start with no management access. Only selected permissions are granted.",
-    "User traffic \u00b7 last 60s": "User traffic · last 60s",
+    "User traffic · last 60s": "User traffic · last 60s",
     "No user traffic": "No user traffic",
     "User traffic": "User traffic",
     "First choice for models": "First choice for models",
@@ -99,9 +102,6 @@
     "Join QQ group": "Join QQ group",
     "Fast and reliable": "Fast and reliable",
     "API aggregation": "API aggregation",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_copy",
     "，": ", ",
     ", and": ", and",
@@ -5807,6 +5807,14 @@
     "Zero retention": "Zero retention",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Scroll down": "Scroll down",
+    "Dive deeper": "Dive deeper",
+    "Resurface": "Resurface",
+    "{{minutes}} min": "{{minutes}} min",
+    "Last {{minutes}} min": "Last {{minutes}} min",
+    "Last {{count}} checks": "Last {{count}} checks",
+    "Outside the current window": "Outside the current window",
+    "No samples in window": "No samples in window"
   }
 }

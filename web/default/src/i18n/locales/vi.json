@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Fastest response first": "Ưu tiên tốc độ",
     "Highest success rate first": "Ưu tiên tỷ lệ thành công",
     "Configured priority first": "Theo ưu tiên đã đặt",
@@ -36,7 +39,7 @@
     "Estimated time left": "Thời gian còn lại dự kiến",
     "Billed usage": "Đã tính phí (đã đối soát)",
     "Administrators start with no management access. Only selected permissions are granted.": "Quản trị viên mặc định không có quyền quản lý. Chỉ cấp các quyền được chọn.",
-    "User traffic \u00b7 last 60s": "Lưu lượng người dùng trong 60 giây",
+    "User traffic · last 60s": "Lưu lượng người dùng trong 60 giây",
     "No user traffic": "Không có yêu cầu người dùng",
     "User traffic": "Lưu lượng người dùng",
     "First choice for models": "Mô hình ưu tiên",
@@ -99,9 +102,6 @@
     "Join QQ group": "Tham gia nhóm QQ",
     "Fast and reliable": "Nhanh và ổn định",
     "API aggregation": "Tổng hợp API",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_bản sao",
     "，": ", ",
     ", and": ", và",
@@ -5807,6 +5807,14 @@
     "Zero retention": "Không lưu dữ liệu",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Scroll down": "Cuộn xuống",
+    "Dive deeper": "Lặn sâu hơn",
+    "Resurface": "Lên mặt nước",
+    "{{minutes}} min": "{{minutes}} phút",
+    "Last {{minutes}} min": "{{minutes}} phút qua",
+    "Last {{count}} checks": "{{count}} lần gần nhất",
+    "Outside the current window": "Ngoài khoảng thống kê hiện tại",
+    "No samples in window": "Không có mẫu trong khoảng này"
   }
 }

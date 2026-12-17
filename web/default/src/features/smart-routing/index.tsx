@@ -36,20 +36,20 @@ import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { hasPermission } from '@/lib/admin-permissions'
-import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
-
-import { rankings } from './rankings'
 import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
-import { alarm, ProbeHistory } from './probe-history'
-import { RouteUsageButton, RouteUsageProvider } from './route-usage'
-import { SwitchHistory } from './switch-history'
+import { useAuthStore } from '@/stores/auth-store'
+
 import {
   ChannelEditor,
   BalanceReading,
   GroupSettings,
   type Health,
 } from './group-settings'
+import { alarm, ProbeHistory } from './probe-history'
+import { rankings } from './rankings'
+import { RouteUsageButton, RouteUsageProvider } from './route-usage'
+import { SwitchHistory } from './switch-history'
 
 type Row = {
   traffic_at?: number
@@ -81,7 +81,11 @@ type Row = {
 const route = getRouteApi('/_authenticated/smart-routing/')
 const samples = (row: Row) => row.health.users + row.health.probes
 const hasResult = (row: Row) =>
-  samples(row) > 0 || !!row.health.iq_at || row.health.balance != null
+  samples(row) > 0 ||
+  !!row.health.iq_at ||
+  !!row.health.history?.length ||
+  !!row.health.iq_history?.length ||
+  row.health.balance != null
 
 export function SmartRouting() {
   const { t } = useTranslation()
@@ -208,19 +212,19 @@ export function SmartRouting() {
                     type='button'
                     aria-pressed={history === tab}
                     onClick={() => setHistory(tab)}
-                    className={`pb-3 text-sm font-medium border-b-2 cursor-pointer ${tab === history ? 'border-foreground' : 'border-transparent text-muted-foreground'}`}
+                    className={`cursor-pointer border-b-2 pb-3 text-sm font-medium ${tab === history ? 'border-foreground' : 'text-muted-foreground border-transparent'}`}
                   >
                     {tab ? t('Switch history') : t('Overview')}
                   </button>
                 ))}
                 {!history && (
-                  <div className='ml-auto hidden sm:flex gap-4 pb-3 text-xs text-muted-foreground'>
+                  <div className='text-muted-foreground ml-auto hidden gap-4 pb-3 text-xs sm:flex'>
                     <span>
-                      <i className='inline-block rounded-full size-2 bg-emerald-500 mr-1' />
+                      <i className='mr-1 inline-block size-2 rounded-full bg-emerald-500' />
                       {t('Passed')}
                     </span>
                     <span>
-                      <i className='inline-block rounded-full size-2 bg-rose-500 mr-1' />
+                      <i className='mr-1 inline-block size-2 rounded-full bg-rose-500' />
                       {t('Failed')}
                     </span>
                   </div>
@@ -237,7 +241,7 @@ export function SmartRouting() {
                     type='button'
                     aria-pressed={filter === name}
                     onClick={() => setFilter(name)}
-                    className='max-w-full break-all rounded-full border px-4 py-1.5 text-sm font-medium hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground cursor-pointer'
+                    className='hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-w-full cursor-pointer rounded-full border px-4 py-1.5 text-sm font-medium break-all'
                   >
                     {name || t('All Groups')}
                     <span className='ml-2 text-xs opacity-75'>
@@ -250,7 +254,7 @@ export function SmartRouting() {
                   </button>
                 ))}
               </div>
-              <div className='flex flex-wrap gap-3 items-center'>
+              <div className='flex flex-wrap items-center gap-3'>
                 {!history && (
                   <Input
                     className='w-full sm:w-72'
@@ -289,12 +293,12 @@ export function SmartRouting() {
                     .map(([name, list]) => (
                       <section
                         key={name}
-                        className='rounded-xl border bg-card divide-y'
+                        className='bg-card divide-y rounded-xl border'
                       >
-                        <div className='flex flex-wrap gap-3 items-center px-5 py-3 bg-muted/40 rounded-t-xl'>
+                        <div className='bg-muted/40 flex flex-wrap items-center gap-3 rounded-t-xl px-5 py-3'>
                           <h3 className='font-semibold break-all'>{name}</h3>
                           {list[0].auto && (
-                            <span className='text-xs font-medium text-primary'>
+                            <span className='text-primary text-xs font-medium'>
                               {list[0].active_preset ||
                                 t(rankings[list[0].ranking || 'cost'])}
                             </span>
@@ -336,7 +340,7 @@ export function SmartRouting() {
                           {traffic.get(name)?.map((r) => (
                             <span
                               key={r.id}
-                              className='rounded-md bg-blue-500/10 text-blue-700 dark:text-blue-300 px-2 py-1 font-semibold break-all'
+                              className='rounded-md bg-blue-500/10 px-2 py-1 font-semibold break-all text-blue-700 dark:text-blue-300'
                             >
                               #{r.id} {r.name}
                             </span>
@@ -349,7 +353,7 @@ export function SmartRouting() {
                         {blockedGroups.has(name) && (
                           <div
                             role='status'
-                            className='flex gap-2 items-center px-4 py-2 text-sm bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                            className='flex items-center gap-2 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300'
                           >
                             <AlertTriangle className='size-4 shrink-0' />
                             {t(
@@ -425,26 +429,26 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
     color = 'text-emerald-600 dark:text-emerald-400'
   }
   return (
-    <article className='grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-3 p-3 sm:p-4 sm:gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:grid-cols-[minmax(9rem,1fr)_minmax(20rem,2fr)_minmax(7rem,.7fr)_minmax(15rem,1.5fr)] items-center tabular-nums hover:bg-muted/10'>
+    <article className='hover:bg-muted/10 grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-3 p-3 tabular-nums sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:gap-4 sm:p-4 xl:grid-cols-[minmax(9rem,1fr)_minmax(20rem,2fr)_minmax(7rem,.7fr)_minmax(15rem,1.5fr)]'>
       <div className='min-w-0 space-y-2'>
-        <div className='flex items-center flex-wrap gap-2'>
+        <div className='flex flex-wrap items-center gap-2'>
           <strong className='break-all'>{r.name}</strong>
-          <span className='text-xs text-muted-foreground'>#{r.id}</span>
+          <span className='text-muted-foreground text-xs'>#{r.id}</span>
           {canEdit && (
             <button
               type='button'
               onClick={edit}
               aria-label={`${r.id} ${t('Edit channel routing')}`}
-              className='inline-flex items-center gap-1 cursor-pointer text-xs text-primary hover:underline'
+              className='text-primary inline-flex cursor-pointer items-center gap-1 text-xs hover:underline'
             >
               <Settings2 className='size-3.5' />
               {t('Edit')}
             </button>
           )}
         </div>
-        <div className='flex flex-wrap gap-1.5 items-center'>
+        <div className='flex flex-wrap items-center gap-1.5'>
           {r.traffic_at && (
-            <span className='inline-flex items-center gap-1.5 rounded-full bg-blue-600 text-white px-2 py-1 text-xs font-semibold'>
+            <span className='inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-2 py-1 text-xs font-semibold text-white'>
               <Radio className='size-3.5' />
               {t('User traffic')}{' '}
               {new Date(r.traffic_at * 1000).toLocaleTimeString()}
@@ -459,14 +463,14 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
         </div>
         {r.preferred_models?.length ? (
           <details className='text-xs'>
-            <summary className='font-medium cursor-pointer text-primary'>
+            <summary className='text-primary cursor-pointer font-medium'>
               {t('First choice for models')} · {r.preferred_models.length}
             </summary>
             <div className='mt-1 flex flex-wrap gap-1'>
               {r.preferred_models.map((model) => (
                 <span
                   key={model}
-                  className='rounded bg-muted px-1 py-0.5 break-all'
+                  className='bg-muted rounded px-1 py-0.5 break-all'
                 >
                   {model}
                 </span>
@@ -474,7 +478,7 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
             </div>
           </details>
         ) : null}
-        <div className='text-xs text-muted-foreground flex flex-wrap gap-x-3'>
+        <div className='text-muted-foreground flex flex-wrap gap-x-3 text-xs'>
           <span>
             {t('Priority')} {r.priority}
           </span>
@@ -483,7 +487,7 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
           </span>
         </div>
       </div>
-      <div className='min-w-0 col-span-2 sm:col-span-1 sm:row-start-2 xl:row-auto'>
+      <div className='col-span-2 min-w-0 sm:col-span-1 sm:row-start-2 xl:row-auto'>
         <ProbeHistory
           target={{ group: r.group, id: r.id }}
           health={h}
@@ -498,11 +502,11 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
               {r.minimum} {t('or')} {t('Probes')} {h.probes}/{r.probe_minimum}
             </div>
           )}
-        {!samples(r) && !h.iq_window && (
+        {!samples(r) && !h.iq_window && !h.history?.length && (
           <span className='text-muted-foreground text-sm'>{t('No data')}</span>
         )}
       </div>
-      <div className='flex col-span-2 sm:col-span-1 sm:col-start-2 sm:row-start-2 sm:place-self-center xl:col-auto xl:row-auto xl:place-self-auto xl:flex-col gap-4 xl:border-l xl:pl-4 text-xs text-muted-foreground'>
+      <div className='text-muted-foreground col-span-2 flex gap-4 text-xs sm:col-span-1 sm:col-start-2 sm:row-start-2 sm:place-self-center xl:col-auto xl:row-auto xl:flex-col xl:place-self-auto xl:border-l xl:pl-4'>
         <div>
           <div className='flex items-center gap-1'>
             <Timer className='size-3.5' />
@@ -521,20 +525,20 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
         </div>
         <div>
           {t('Cost multiplier')}
-          <strong className='block text-lg text-foreground'>
+          <strong className='text-foreground block text-lg'>
             {r.cost != null ? `×${r.cost}` : '—'}
           </strong>
         </div>
       </div>
-      <div className='row-start-1 col-start-2 xl:row-auto xl:col-auto grid min-w-0 gap-1.5 xl:grid-cols-2'>
+      <div className='col-start-2 row-start-1 grid min-w-0 gap-1.5 xl:col-auto xl:row-auto xl:grid-cols-2'>
         <div
-          className={`min-w-0 break-words rounded-xl p-2.5 space-y-1.5 ${h.balance_low ? 'bg-rose-500/10 text-destructive' : balanceBg}`}
+          className={`min-w-0 space-y-1.5 rounded-xl p-2.5 break-words ${h.balance_low ? 'text-destructive bg-rose-500/10' : balanceBg}`}
         >
           <div className='flex items-center gap-2 text-xs font-medium'>
             <Wallet className='size-4' />
             {t('Balance')}
           </div>
-          <div className='text-lg sm:text-xl font-bold tracking-tight [&>span]:font-bold [&_small]:text-xs [&_small]:font-normal [&_small]:tracking-normal'>
+          <div className='text-lg font-bold tracking-tight sm:text-xl [&_small]:text-xs [&_small]:font-normal [&_small]:tracking-normal [&>span]:font-bold'>
             {r.balance_source ? <BalanceReading health={h} /> : '—'}
           </div>
           {h.balance_low && (
@@ -545,20 +549,20 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
           )}
         </div>
         <div
-          className={`min-w-0 break-words rounded-xl p-2.5 space-y-1.5 ${negative ? 'bg-red-500/10 text-red-700 dark:text-red-400' : 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'}`}
+          className={`min-w-0 space-y-1.5 rounded-xl p-2.5 break-words ${negative ? 'bg-red-500/10 text-red-700 dark:text-red-400' : 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'}`}
         >
-          <div className='flex gap-1 items-center text-xs font-medium'>
+          <div className='flex items-center gap-1 text-xs font-medium'>
             <TrendingUp className='size-4 shrink-0' />
             {t('Estimated gross profit')}
           </div>
-          <div className='text-lg sm:text-xl font-bold tracking-tight'>
+          <div className='text-lg font-bold tracking-tight sm:text-xl'>
             {profit == null
               ? '—'
               : `${negative ? '−' : ''}${formatQuotaWithCurrency(Math.abs(profit), { digitsLarge: 2, digitsSmall: 4, abbreviate: false })}${getCurrencyLabel() === 'Tokens' ? ' Tokens' : ''}`}
           </div>
           <div className='text-xs'>
             {t('Today')} · {r.group}
-            <div className='mt-1 text-foreground/80'>
+            <div className='text-foreground/80 mt-1'>
               {t('Estimated cost')} {amount(r.today_cost)}
             </div>
             <div className='text-foreground/80'>

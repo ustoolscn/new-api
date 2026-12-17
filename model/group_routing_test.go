@@ -113,6 +113,7 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	}
 	ObserveRouteUser("a", 1, true, 100, true)
 	ObserveRouteUser("b", 1, false, 0, false)
+	require.NoError(t, db.Create(&RouteDelta{Revision: viewRevision("a"), ChannelID: 2, Stamp: time.Now().Unix() - 735, Requests: 11, Passed: 9}).Error)
 	require.NoError(t, FlushRoutes())
 	rows, err := RouteOverview()
 	require.NoError(t, err)
@@ -124,6 +125,9 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	assert.Equal(t, float64(100), rows[0].Health.Rate)
 	assert.NotNil(t, rows[0].Health.TTFT)
 	assert.Zero(t, rows[1].Health.Users)
+	require.Len(t, rows[1].Health.History, 30)
+	assert.Equal(t, int64(11), rows[1].Health.History[12].Total)
+	assert.Equal(t, 30, rows[1].Health.HistoryMinutes)
 	assert.Equal(t, int64(1), rows[2].Health.Users)
 	assert.Zero(t, rows[2].Health.Rate)
 	assert.Nil(t, CurrentRoute("a"))
@@ -159,6 +163,8 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	assert.Equal(t, &cost, rows[0].Cost)
 	assert.Equal(t, int64(2), rows[0].Health.Users)
 	assert.Equal(t, int64(1), rows[1].Health.Probes)
+	assert.Equal(t, int64(9), rows[1].Health.History[12].Passed)
+	assert.Zero(t, rows[1].Health.Users)
 	assert.False(t, rows[2].Managed)
 	assert.Zero(t, rows[1].TrafficAt, "probe alone is not traffic")
 	stamp := time.Now().Unix()
@@ -384,16 +390,125 @@ func TestMergedRouteHistory(t *testing.T) {
 	require.NoError(t, err)
 	h := totals[routeKey{revision: "g", id: 1}].health(RoutePolicy{}, now)
 	require.Len(t, h.History, 30)
-	require.Equal(t, RouteCheck{From: now - 10, Until: now, At: now, Total: 6, Passed: 5}, h.History[0])
-	require.Equal(t, int64(1), h.History[1].Total)
-	require.Equal(t, int64(2), h.History[29].Passed)
+	require.Equal(t, RouteCheck{From: now - 60, Until: now, At: now, Total: 7, Passed: 5}, h.History[0])
+	require.Equal(t, int64(2), h.History[4].Passed)
+	require.Equal(t, int64(99), h.History[5].Total, "the left boundary is history only")
 	require.Equal(t, 77.78, h.Rate)
 	require.Equal(t, int64(7), h.Passed)
 	require.Equal(t, int64(10), *h.TTFT)
 	passive := passiveHealth(totals, "g", 1, now)
-	require.Equal(t, int64(9), passive.History[0].Total)
+	require.Equal(t, int64(10), passive.History[0].Total)
+	require.Equal(t, int64(99), passive.History[5].Total)
 	require.Equal(t, int64(9), passive.Passed)
 	require.Equal(t, 75.0, passive.Rate)
+}
+
+func TestRoutingDisplaySeparatesHistoryFromEligibility(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}))
+	now := time.Now().Unix()
+	row := GroupRoute{Name: "display", SampleRevision: "persistent"}
+	require.NoError(t, db.Create(&row).Error)
+	p := RoutePolicy{Window: 10, Minimum: 3, Success: 95, Interval: 1, Latency: 10000, IQ: true, IQInterval: 1, Question: "q", Keywords: "yes",
+		Rules: []RouteRule{{ID: 1, Model: "m"}, {ID: 2, Model: "m"}, {ID: 3, Image: true}}}
+	seed := RouteState{Policy: p, Rules: map[int]RouteRule{1: p.Rules[0], 2: p.Rules[1]}}
+	for i := 0; i < 32; i++ {
+		at := now - int64(i)*60
+		verdict := "pass"
+		if i == 10 || i == 29 {
+			verdict = "fail"
+		}
+		ms := int64(345)
+		d := RouteDelta{Revision: row.SampleRevision, ChannelID: 1, Stamp: at, Probes: 1, Passed: 1, Timed: 1, Bin: availability.BinIndex(ms) + 1, LastProbe: at, ProbeOK: true, IQAt: at, IQKey: seed.iqKey(1), IQVerdict: verdict}
+		d.samples = []RouteSample{{At: at, Model: "m", Probe: true, Stream: true, OK: true, TTFT: &ms, Verdict: verdict}}
+		d.encodeSamples()
+		require.NoError(t, db.Create(&d).Error)
+	}
+	// A burst at exactly the left boundary, an older inactive channel with
+	// gaps and a changed question, and an image-only result.
+	for _, d := range []RouteDelta{
+		{Revision: viewRevision(row.Name), ChannelID: 1, Stamp: now - 600, Requests: 200},
+		{Revision: row.SampleRevision, ChannelID: 2, Stamp: now - 701, IQAt: now - 701, IQKey: "different", IQVerdict: "fail", Probes: 1, Passed: 1},
+		{Revision: row.SampleRevision, ChannelID: 2, Stamp: now - 800, IQAt: now - 800, IQKey: seed.iqKey(2), IQVerdict: "fail", Probes: 1},
+		{Revision: row.SampleRevision, ChannelID: 2, Stamp: now - 3600, IQAt: now - 3600, IQKey: seed.iqKey(2), IQVerdict: "pass", Probes: 1, Passed: 1},
+		{Revision: row.SampleRevision, ChannelID: 2, Stamp: now - RouteIQRetentionSeconds, IQAt: now - RouteIQRetentionSeconds, IQKey: seed.iqKey(2), IQVerdict: "pass"},
+		{Revision: row.SampleRevision, ChannelID: 3, Image: true, Stamp: now - 1799, Probes: 1, Passed: 1},
+		{Revision: viewRevision(row.Name), ChannelID: 3, Stamp: now - 1799, Requests: 20},
+	} {
+		require.NoError(t, db.Create(&d).Error)
+	}
+	s, err := evaluateRoute(row, p, now)
+	require.NoError(t, err)
+	display, err := s.DisplayHealth()
+	require.NoError(t, err)
+	h := display[1]
+	require.Len(t, h.IQHistory, 30)
+	require.Equal(t, "fail", h.IQHistory[10].Verdict)
+	require.Equal(t, now-29*60, h.IQHistory[29].At)
+	require.NotNil(t, h.IQHistory[29].Sample)
+	require.Equal(t, int64(345), *h.IQHistory[29].Sample.TTFT)
+	older := h.History[29]
+	page, err := RouteSamples(row.Name, 1, older.From, older.Until, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, h.IQHistory[29].At, page.Items[0].At)
+	require.Equal(t, "fail", page.Items[0].Verdict)
+	require.Equal(t, 10, h.IQCount)
+	require.Equal(t, 10, h.IQPassed)
+	require.Equal(t, 100.0, h.IQRate)
+	require.Equal(t, 100.0, h.Rate)
+	require.Equal(t, 30, h.HistoryMinutes)
+	require.True(t, h.Ready)
+	require.False(t, h.Bad)
+	require.Zero(t, h.Users)
+	require.Equal(t, int64(10), h.Probes)
+	require.Len(t, h.History, 30)
+	require.Equal(t, RouteCheck{From: now - 660, Until: now - 600, At: now - 600, Total: 201, Passed: 1}, h.History[10])
+	require.Equal(t, int64(1), h.History[29].Total)
+	require.Len(t, s.Health[1].IQHistory, 10)
+	require.Zero(t, s.Health[1].History[10].Total)
+	again, err := s.DisplayHealth()
+	require.NoError(t, err)
+	require.Equal(t, display, again)
+	idle := display[2]
+	require.Len(t, idle.IQHistory, 2)
+	require.Equal(t, "fail", idle.IQHistory[0].Verdict)
+	require.Zero(t, idle.IQCount)
+	require.Zero(t, idle.IQAt)
+	require.Empty(t, idle.IQVerdict)
+	require.False(t, idle.IQBad)
+	require.False(t, idle.Ready)
+	require.Zero(t, idle.Probes)
+	require.Equal(t, int64(1), idle.History[11].Passed, "a different question still measures availability")
+	require.Equal(t, int64(1), idle.History[13].Total)
+	require.Equal(t, int64(1), display[3].History[29].Total)
+	require.Empty(t, display[3].IQHistory)
+	require.Zero(t, display[3].Probes)
+	// Changing the window recomputes the threshold without clearing history.
+	p.Window = 20
+	s, err = evaluateRoute(row, p, now)
+	require.NoError(t, err)
+	display, err = s.DisplayHealth()
+	require.NoError(t, err)
+	require.Equal(t, 20, display[1].IQCount)
+	require.Equal(t, 19, display[1].IQPassed)
+	require.Equal(t, int64(200), display[1].Users)
+	require.True(t, display[1].RateBad)
+	require.Equal(t, h.IQHistory, display[1].IQHistory)
+	require.Equal(t, h.History, display[1].History)
+	p.Window = 60
+	s, err = evaluateRoute(row, p, now)
+	require.NoError(t, err)
+	display, err = s.DisplayHealth()
+	require.NoError(t, err)
+	require.Equal(t, 60, display[1].HistoryMinutes)
+	require.Equal(t, now-120, display[1].History[0].From)
+	require.Equal(t, 32, display[1].IQCount)
+	require.Len(t, display[1].IQHistory, 30)
 }
 
 func TestCostFirstAndSlowTail(t *testing.T) {

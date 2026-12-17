@@ -31,12 +31,56 @@ float swell(vec2 p) {
        + .009*sin(dot(p,vec2(3.75,2.41))+2.62*t);
 }
 `
+// Each frame carries colour in the upper 80% and a filtered opacity matte
+// in two side-by-side tiles below. The clear strip below the spray stores
+// overhead height and foam fields. All three passes share one video clock.
+// breach = waterline, visibility, normalized time, edge feathering.
+// breachPlane = horizontal centre, depth, width and height in world units.
+const breachField = /* glsl */ `
+uniform sampler2D breachMap;
+uniform vec4 breachPlane;
+uniform vec4 breach;
+vec3 wakeField(vec2 p) {
+  // Both tanks sample from 1.5 m behind the whale to 7.5 m in front.
+  vec2 uv=vec2(.5+(p.x-breachPlane.x)/breachPlane.z,
+               (1.5+(p.y-breachPlane.y)*16.2/breachPlane.w)/9.);
+  float mask=smoothstep(0.,.095,uv.y)*(1.-smoothstep(.52,.99,uv.y))
+            *smoothstep(0.,.085,min(uv.x,1.-uv.x))
+            *breach.y*(1.-smoothstep(.76,1.,breach.z));
+  return vec3(vec2(0.,.736)+vec2(.25,.054)*clamp(uv,.025,.975),mask);
+}
+float surfaceHeight(vec2 p){
+  float y=swell(p);
+  if(breach.y>0.){
+    vec3 field=wakeField(p);
+    if(field.z>0.) y+=.168*(texture2D(breachMap,field.xy).r-.502)*field.z;
+  }
+  return y;
+}
+`
+
+export const breachSampling = /* glsl */ `${breachField}
+vec4 readBreach(vec2 film) {
+  if (any(lessThan(film, vec2(0.))) || any(greaterThan(film, vec2(1.,.909)))) return vec4(0.);
+  vec2 p=vec2(film.x,clamp(film.y,.003,.997)*.8);
+  vec3 color=texture2D(breachMap,p).rgb;
+  vec2 tile=vec2((clamp(film.x,.002,.998)+step(.5,film.y))*.5,
+                 .8+.2*clamp(fract(2.*film.y),.003,.997));
+  float matte=texture2D(breachMap,tile).r;
+  vec3 backing=vec3(111.,157.,192.)/255.;
+  vec3 rgb=clamp(color-backing*(1.-matte),vec3(0.),vec3(matte));
+  float edge=smoothstep(.0,mix(.017,.085,breach.w),min(film.x,1.-film.x));
+  return vec4(rgb,matte)*(breach.y*edge*smoothstep(.003,.022,matte));
+}
+`
+
 export const surfaceVertex = /* glsl */ `${ocean}
+${breachField}
 varying vec2 gradient;
 void main(){
   world=position+vec3(cameraPosition.x,0.,cameraPosition.z);
-  world.y=swell(world.xz);
-  gradient=(vec2(swell(world.xz+vec2(.02,0.)),swell(world.xz+vec2(0.,.02)))-world.y)/.02;
+  world.y=surfaceHeight(world.xz);
+  gradient=(vec2(surfaceHeight(world.xz+vec2(.02,0.)),surfaceHeight(world.xz+vec2(0.,.02)))-world.y)/.02;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`
 
@@ -126,6 +170,7 @@ void main(){
 
 export const surfaceFragment = /* glsl */ `${light}
 uniform sampler2D ripples;
+${breachSampling}
 vec2 windSlope(vec2 p){
   return texture2D(ripples,p).rg-vec2(128./255.);
 }
@@ -146,6 +191,41 @@ vec3 oceanSurface(vec3 ray,float dist,vec2 gradient){
   float crest=clamp(.36+world.y*.95-dot(n.xz,sun.xz)*.85,0.,1.);
   vec3 body=mix(vec3(.012,.072,.164),vec3(.026,.366,.516),crest);
   vec3 reflected=mix(vec3(.035,.186,.305),daylight(r,true),skyView);
+  // Intersect a reflected ray with the same plane as the visible animal.
+  // Individual water facets break up the reflection at grazing angles.
+  if(breach.y>0. && world.z>breachPlane.y && r.z<-.05) {
+    float distanceToFilm=breachPlane.y-world.z;
+    vec2 hit=world.xy+r.xy*(distanceToFilm/r.z);
+    vec2 uv=vec2(.5+(hit.x-breachPlane.x)/breachPlane.z,breach.x-hit.y/breachPlane.w);
+    vec4 image=readBreach(uv);
+    reflected=reflected*(1.-.78*image.a)+.78*image.rgb;
+    vec2 lit=world.xy+sun.xy*(distanceToFilm/sun.z);
+    uv=vec2(.5+(lit.x-breachPlane.x)/breachPlane.z,breach.x-lit.y/breachPlane.w);
+    float shade=readBreach(uv).a;
+    body*=1.-.22*shade;
+    reflected*=1.-.15*shade;
+  }
+  if(breach.y>0.) {
+    // The larger streaks advect with the foam field. Break their edges into
+    // rough filaments, fine bubbles and subsurface patches of entrained air.
+    vec2 q=world.xz+.069*longWave+.14*smallWave;
+    vec3 field=wakeField(q);
+    if(field.z>0.){
+      float air=texture2D(breachMap,field.xy+vec2(.25,0.)).r;
+      vec2 wind=vec2(.03,.081)*t;
+      vec2 eddy=texture2D(grain,(q+wind)*.039).gb-.5;
+      vec2 patchUV=q+wind*.54+.068*eddy+.22*capillary;
+      vec3 bubbles=texture2D(grain,patchUV*.155).rgb;
+      float speck=texture2D(grain,(q+wind*.31)*.51).r;
+      float foam=air+.57*(bubbles.x-.5)+.33*(speck-.5)+.22*eddy.x;
+      float white=smoothstep(.33,.85,foam)*(.69+.39*(bubbles.y-.5)+.38*(speck-.5));
+      float coverage=field.z*clamp(white+.16*air,.0,.97);
+      body=mix(body,vec3(.12,.54,.64),field.z*air*.67);
+      vec3 froth=vec3(.82,.92,.97)*(.83+.21*skyView+.31*(bubbles.b-.5));
+      body=mix(body,froth,coverage);
+      reflected=mix(reflected,froth,.79*coverage);
+    }
+  }
   vec3 color=mix(body*body,reflected*reflected,fresnel);
   // Broaden the sun reflection only where the wind waves become subpixel.
   float spread=.024+.055*smoothstep(9.,70.,dist);

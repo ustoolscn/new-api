@@ -50,6 +50,15 @@ type RouteCheck struct {
 	Passed  int64        `json:"passed,omitempty"`
 }
 
+func (row *RouteDelta) iqCheck() RouteCheck {
+	check := RouteCheck{At: row.IQAt, Verdict: row.IQVerdict}
+	var samples []RouteSample
+	if row.SampleData != "" && common.UnmarshalJsonStr(row.SampleData, &samples) == nil && len(samples) > 0 {
+		check.Sample = &samples[0]
+	}
+	return check
+}
+
 func (s *RouteState) applyProbeHistory(now int64) error {
 	p := s.Policy
 	minimum, threshold := p.IQMinimum, p.IQSuccess
@@ -82,13 +91,8 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 		if row.IQVerdict == "pass" {
 			h.IQPassed++
 		}
-		if len(h.IQHistory) < 30 {
-			check := RouteCheck{At: row.IQAt, Verdict: row.IQVerdict}
-			var samples []RouteSample
-			if row.SampleData != "" && common.UnmarshalJsonStr(row.SampleData, &samples) == nil && len(samples) > 0 {
-				check.Sample = &samples[0]
-			}
-			h.IQHistory = append(h.IQHistory, check)
+		if len(h.IQHistory) < routeHistorySize {
+			h.IQHistory = append(h.IQHistory, row.iqCheck())
 		}
 		s.Health[row.ChannelID] = h
 	}

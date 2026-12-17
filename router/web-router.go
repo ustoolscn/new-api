@@ -26,7 +26,14 @@ func SetWebRouter(router *gin.Engine, assets ThemeAssets) {
 func setWebRouterWithBuildPath(router *gin.Engine, assets ThemeAssets, buildPath string) {
 	defaultFS := common.EmbedFolder(assets.DefaultBuildFS, buildPath)
 
-	router.Use(gzip.Gzip(gzip.DefaultCompression))
+	compress := gzip.Gzip(gzip.DefaultCompression)
+	router.Use(func(c *gin.Context) {
+		// The browser seeks by byte offset. Recompressing a partial MP4
+		// would change its length after FileServer has computed Content-Range.
+		if !strings.HasSuffix(c.Request.URL.Path, ".mp4") {
+			compress(c)
+		}
+	})
 	router.Use(middleware.GlobalWebRateLimit())
 	router.Use(middleware.Cache())
 	router.Use(static.Serve("/", defaultFS))

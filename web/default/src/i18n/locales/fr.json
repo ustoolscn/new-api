@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Fastest response first": "Réponse la plus rapide",
     "Highest success rate first": "Taux de réussite maximal",
     "Configured priority first": "Priorité configurée",
@@ -36,7 +39,7 @@
     "Estimated time left": "Autonomie estimée",
     "Billed usage": "Usage facturé comptabilisé",
     "Administrators start with no management access. Only selected permissions are granted.": "Les administrateurs ne disposent par défaut d’aucun droit de gestion. Seuls les droits sélectionnés sont accordés.",
-    "User traffic \u00b7 last 60s": "Trafic utilisateur sur 60 s",
+    "User traffic · last 60s": "Trafic utilisateur sur 60 s",
     "No user traffic": "Aucune requête utilisateur",
     "User traffic": "Trafic utilisateur",
     "First choice for models": "Modèles prioritaires",
@@ -99,9 +102,6 @@
     "Join QQ group": "Rejoindre le groupe QQ",
     "Fast and reliable": "Rapide et fiable",
     "API aggregation": "Agrégation d’API",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_copie",
     "，": ", ",
     ", and": ", et",
@@ -5807,6 +5807,14 @@
     "Zero retention": "Aucune rétention",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Scroll down": "Défiler",
+    "Dive deeper": "Plonger",
+    "Resurface": "Remonter",
+    "{{minutes}} min": "{{minutes}} min",
+    "Last {{minutes}} min": "Sur {{minutes}} min",
+    "Last {{count}} checks": "{{count}} derniers tests",
+    "Outside the current window": "Hors de la période de calcul",
+    "No samples in window": "Aucun échantillon sur la période"
   }
 }

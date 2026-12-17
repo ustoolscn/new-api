@@ -1,0 +1,7 @@
+Humpback Whale by Grab3D
+https://grab3d.com/models/animals/humpback-whale/
+CC0 1.0 Universal https://creativecommons.org/publicdomain/zero/1.0/
+The homepage uses two rendered adaptations of this model. The original
+sculpt and textures were reposed, animated, detailed and lit in Blender.
+Water, foam and spray were simulated for each shot. The browser composites
+these layers with its own live ocean. No model download is needed at runtime.

@@ -17,18 +17,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { useTranslation } from 'react-i18next'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { Activity, Brain, TriangleAlert } from 'lucide-react'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { useInfiniteQuery } from '@tanstack/react-query'
-import { api } from '@/lib/api'
+import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
+import { api } from '@/lib/api'
+
 import type { Health } from './group-settings'
 
 type Sample = {
@@ -122,10 +124,10 @@ function SampleDetails({
       )}
       {rows.slice(0, expanded ? rows.length : 1).map((row) => (
         <div
-          className='space-y-1 border-b pb-2 last:border-0 break-all'
+          className='space-y-1 border-b pb-2 break-all last:border-0'
           key={row.key ?? row.at}
         >
-          <div className='flex flex-wrap gap-x-3 gap-y-1 items-center'>
+          <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
             <b>{new Date(row.at * 1000).toLocaleTimeString()}</b>
             <span>{row.probe ? t('Probes') : t('User')}</span>
             <span>{row.model}</span>
@@ -142,7 +144,7 @@ function SampleDetails({
               </strong>
             )}
           </div>
-          <div className='flex flex-wrap gap-x-3 items-center'>
+          <div className='flex flex-wrap items-center gap-x-3'>
             {row.stream && (
               <b>TTFT {row.ttft == null ? '—' : `${row.ttft} ms`}</b>
             )}
@@ -195,6 +197,7 @@ function Strip({
   passed,
   count,
   minutes,
+  historyMinutes,
   bad,
   minimum,
   threshold,
@@ -205,6 +208,7 @@ function Strip({
   passed: number
   count: number
   minutes: number
+  historyMinutes?: number
   bad?: boolean
   minimum?: number
   threshold?: number
@@ -237,12 +241,19 @@ function Strip({
       window.removeEventListener('resize', align)
     }
   }, [])
-  const [opened, setOpened] = useState<Check>()
+  const [opened, setOpened] = useState<Check & { historical: boolean }>()
   const [selected, setSelected] = useState<Check>()
+  const hovered = selected && history.includes(selected) ? selected : undefined
   const current =
-    selected && history.includes(selected)
-      ? selected
-      : history.find((item) => item.at)
+    hovered ?? (count ? history.find((item) => item.at) : undefined)
+  const range =
+    minimum != null
+      ? t('Last {{count}} checks', { count: 30 })
+      : t('Last {{minutes}} min', { minutes: historyMinutes ?? minutes })
+  // IQ bars are individual checks. Availability has one bar per minute
+  // whenever the chart spans more time than the policy window.
+  const activeSlots = (historyMinutes ?? minutes) > minutes ? minutes : 30
+  const activeBars = minimum != null ? count : activeSlots
   const verdict = (item: Check) => {
     if (item.total) {
       return `${item.passed ?? 0}/${item.total}`
@@ -266,71 +277,99 @@ function Strip({
       : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
   const Icon = minimum != null ? Brain : Activity
   return (
-    <div className='relative grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1 items-center text-xs tabular-nums'>
-      <div className='flex items-center gap-2 row-span-2'>
+    <div className='relative grid grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 text-xs tabular-nums'>
+      <div className='row-span-2 flex items-center gap-2'>
         <span
-          className={`grid place-items-center size-8 rounded-full ${bad ? 'bg-rose-500/10 text-destructive' : iconColor}`}
+          className={`grid size-8 place-items-center rounded-full ${bad ? 'text-destructive bg-rose-500/10' : iconColor}`}
         >
           <Icon className='size-4' />
         </span>
         <div className='min-w-20'>
-          <div className='text-muted-foreground'>{label}</div>
+          <div className='text-muted-foreground flex flex-wrap items-center gap-x-1'>
+            {label}
+            <span className='text-[11px]'>
+              {t('{{minutes}} min', { minutes })}
+            </span>
+          </div>
           <strong className={`text-lg tracking-tight ${bad ? alarm : ''}`}>
             {rate}
           </strong>
         </div>
       </div>
-      <div
-        ref={strip}
-        className='grid grid-cols-[repeat(30,minmax(0,1fr))] gap-x-[2px] h-[14px] w-[178px] max-w-full min-w-0'
-        onMouseLeave={() => setSelected(undefined)}
-        onBlur={() => setSelected(undefined)}
-      >
-        {Array.from({ length: 30 }, (_, i) => {
-          const item = history[29 - i]
-          if (!item?.at) {
-            return <span key={i} className='min-w-0 rounded-[1px] bg-muted' />
-          }
-          const percent = item.total
-            ? (100 * (item.passed ?? 0)) / item.total
-            : 0
-          const mixed = percent > 0 && percent < 100
-          const ok = item.verdict === 'pass' || percent === 100
-          const description = `${label} · ${new Date(item.at * 1000).toLocaleString()} · ${verdict(item)}${item.total ? ` · ${percent.toFixed(2)}%` : ''}`
-          return (
-            <button
-              key={i}
-              type='button'
-              aria-label={description}
-              onMouseEnter={() => setSelected(item)}
-              onFocus={() => setSelected(item)}
-              onClick={() => {
-                setOpened(item)
-                setSelected(undefined)
-              }}
-              className={`flex w-full flex-col p-0 border-0 min-w-0 rounded-[1px] hover:ring-1 ring-foreground ring-offset-1 ${ok ? 'bg-emerald-500' : 'bg-rose-500'}`}
-            >
-              {mixed && (
-                <span
-                  className='block w-full bg-emerald-500 rounded-t-[1px]'
-                  style={{ height: `${Math.max(8, Math.min(92, percent))}%` }}
-                />
-              )}
-            </button>
-          )
-        })}
+      <div className='w-[178px] max-w-full min-w-0 space-y-1'>
+        <div className='text-muted-foreground flex flex-wrap justify-between gap-x-1 text-[11px]'>
+          <span>{range}</span>
+          {current && <span>{time(current.at)}</span>}
+        </div>
+        <div
+          ref={strip}
+          role='group'
+          aria-label={`${label} · ${range}`}
+          className='grid h-[14px] w-[178px] max-w-full min-w-0 grid-cols-[repeat(30,minmax(0,1fr))] gap-x-[2px]'
+          onMouseLeave={() => setSelected(undefined)}
+          onBlur={() => setSelected(undefined)}
+        >
+          {Array.from({ length: 30 }, (_, i) => {
+            const index = 29 - i
+            const item = history[index]
+            if (!item?.at) {
+              return <span key={i} className='bg-muted min-w-0 rounded-[1px]' />
+            }
+            const percent = item.total
+              ? (100 * (item.passed ?? 0)) / item.total
+              : 0
+            const mixed = percent > 0 && percent < 100
+            const ok = item.verdict === 'pass' || percent === 100
+            const description = [
+              label,
+              new Date(item.at * 1000).toLocaleString(),
+              verdict(item),
+              item.total ? `${percent.toFixed(2)}%` : '',
+              index >= activeBars ? t('Outside the current window') : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+            return (
+              <button
+                key={i}
+                type='button'
+                aria-label={description}
+                onMouseEnter={() => setSelected(item)}
+                onFocus={() => setSelected(item)}
+                onClick={() => {
+                  setOpened({ ...item, historical: index >= activeBars })
+                  setSelected(undefined)
+                }}
+                className={`ring-foreground flex w-full min-w-0 flex-col rounded-[1px] border-0 p-0 ring-offset-1 hover:ring-1 ${ok ? 'bg-emerald-500' : 'bg-rose-500'}`}
+              >
+                {mixed && (
+                  <span
+                    className='block w-full rounded-t-[1px] bg-emerald-500'
+                    style={{ height: `${Math.max(8, Math.min(92, percent))}%` }}
+                  />
+                )}
+              </button>
+            )
+          })}
+        </div>
       </div>
-      {selected && !opened && (
+      {hovered && !opened && (
         <div
           role='tooltip'
-          className='pointer-events-none absolute bottom-full left-0 z-30 mb-1 w-full rounded-xl border bg-popover text-popover-foreground shadow-lg p-3'
+          className='bg-popover text-popover-foreground pointer-events-none absolute bottom-full left-0 z-30 mb-1 w-full rounded-xl border p-3 shadow-lg'
         >
           <div className='mb-1 font-medium'>
-            {label} · {verdict(selected)} · {t('Details')}
+            {label} · {verdict(hovered)} ·{' '}
+            {new Date(hovered.at * 1000).toLocaleString()}
+            {history.indexOf(hovered) >= activeBars && (
+              <div className='text-muted-foreground'>
+                {t('Outside the current window')}
+              </div>
+            )}
           </div>
           <SampleDetails
-            key={selected.at}
-            item={selected}
+            key={hovered.at}
+            item={hovered}
             target={target}
             expanded={false}
           />
@@ -343,7 +382,7 @@ function Strip({
             if (!open) setOpened(undefined)
           }}
         >
-          <DialogContent className='sm:max-w-xl max-h-[80dvh] overflow-y-auto'>
+          <DialogContent className='max-h-[80dvh] overflow-y-auto sm:max-w-xl'>
             <DialogTitle>
               {label} · {target.group} #{target.id}
             </DialogTitle>
@@ -353,34 +392,34 @@ function Strip({
                 ? `${time(opened.from)} – ${time(opened.until)}`
                 : time(opened.at)}{' '}
               · {verdict(opened)}
+              {opened.historical && ` · ${t('Outside the current window')}`}
             </DialogDescription>
             <SampleDetails item={opened} target={target} expanded />
           </DialogContent>
         </Dialog>
       )}
-      <div className='flex items-center flex-wrap text-muted-foreground gap-x-2 gap-y-0.5'>
+      <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5'>
         <span
           title={`${minutes} ${t('Minutes')}`}
-          className='font-medium text-foreground border-r pr-2'
+          className='text-foreground border-r pr-2 font-medium'
         >
           {passed}/{count}
         </span>
         {current ? (
-          <>
-            <span
-              className={
-                current.verdict === 'pass' ||
-                (!!current.total && current.total === current.passed)
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-destructive'
-              }
-            >
-              {verdict(current)}
-            </span>{' '}
-            <span className='text-muted-foreground'>{time(current.at)}</span>
-          </>
+          <span
+            className={
+              current.verdict === 'pass' ||
+              (!!current.total && current.total === current.passed)
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : 'text-destructive'
+            }
+          >
+            {verdict(current)}
+          </span>
         ) : (
-          <span className='text-muted-foreground'>{t('No data')}</span>
+          <span className='text-muted-foreground'>
+            {t('No samples in window')}
+          </span>
         )}
         {bad && !minimum && !!threshold && (
           <span className={alarm}>&lt; {threshold}%</span>
@@ -407,7 +446,7 @@ export function ProbeHistory({
   windowMinutes: number
 }) {
   const { t } = useTranslation()
-  if (!h.users && !h.probes && !h.iq_window) {
+  if (!h.users && !h.probes && !h.iq_window && !h.history?.length) {
     return null
   }
   return (
@@ -421,6 +460,7 @@ export function ProbeHistory({
         threshold={h.success_limit}
         count={h.users + h.probes}
         minutes={windowMinutes}
+        historyMinutes={h.history_minutes}
       />
       {!!h.iq_window && (
         <Strip
@@ -435,7 +475,7 @@ export function ProbeHistory({
           bad={h.iq_bad}
         />
       )}
-      <div className='flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground'>
+      <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs'>
         <span>
           {t('Requests')} {h.users} · {t('Probes')} {h.probes}
         </span>
@@ -452,8 +492,8 @@ export function ProbeHistory({
           </span>
         )}
         {h.slow_timed > 0 && (
-          <div className={h.slow_bad ? alarm : 'text-xs text-muted-foreground'}>
-            {h.slow_bad && <TriangleAlert className='inline size-3 mr-1' />}
+          <div className={h.slow_bad ? alarm : 'text-muted-foreground text-xs'}>
+            {h.slow_bad && <TriangleAlert className='mr-1 inline size-3' />}
             {t('Slow first tokens')} · {h.slow_window} {t('Minutes')} · &gt;{' '}
             {h.slow_ms / 1000} s · {h.slow_count}/{h.slow_timed} (
             {h.slow_rate.toFixed(2)}%){' '}

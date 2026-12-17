@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Fastest response first": "応答速度優先",
     "Highest success rate first": "成功率優先",
     "Configured priority first": "設定優先度順",
@@ -36,7 +39,7 @@
     "Estimated time left": "推定残り時間",
     "Billed usage": "課金済み（集計対象）",
     "Administrators start with no management access. Only selected permissions are granted.": "管理者の初期権限はありません。選択した権限のみを付与します。",
-    "User traffic \u00b7 last 60s": "直近60秒のユーザー通信",
+    "User traffic · last 60s": "直近60秒のユーザー通信",
     "No user traffic": "ユーザーリクエストなし",
     "User traffic": "ユーザー通信",
     "First choice for models": "優先モデル",
@@ -99,9 +102,6 @@
     "Join QQ group": "QQ グループに参加",
     "Fast and reliable": "高速・安定",
     "API aggregation": "API 集約",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_copy",
     "，": "、",
     ", and": "、および",
@@ -5807,6 +5807,14 @@
     "Zero retention": "データ保持なし",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "Scroll down": "下にスクロール",
+    "Dive deeper": "さらに潜る",
+    "Resurface": "水面に戻る",
+    "{{minutes}} min": "{{minutes}} 分",
+    "Last {{minutes}} min": "直近 {{minutes}} 分",
+    "Last {{count}} checks": "直近 {{count}} 回",
+    "Outside the current window": "現在の集計期間外",
+    "No samples in window": "集計期間内にデータなし"
   }
 }

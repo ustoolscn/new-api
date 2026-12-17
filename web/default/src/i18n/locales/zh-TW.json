@@ -1,5 +1,8 @@
 {
   "translation": {
+    "360": "360",
+    "1000": "1000",
+    "10000": "10000",
     "Fastest response first": "回應速度優先",
     "Highest success rate first": "成功率優先",
     "Configured priority first": "設定優先級優先",
@@ -36,7 +39,7 @@
     "Estimated time left": "預計可用",
     "Billed usage": "用戶實扣（已核算）",
     "Administrators start with no management access. Only selected permissions are granted.": "管理員預設無管理權限，僅開放勾選的功能。",
-    "User traffic \u00b7 last 60s": "近 60 秒使用者流量",
+    "User traffic · last 60s": "近 60 秒使用者流量",
     "No user traffic": "暫無使用者請求",
     "User traffic": "使用者流量",
     "First choice for models": "目前首選模型",
@@ -99,9 +102,6 @@
     "Join QQ group": "加入 QQ 群",
     "Fast and reliable": "高速 · 穩定",
     "API aggregation": "API 聚合",
-    "360": "360",
-    "1000": "1000",
-    "10000": "10000",
     "_copy": "_複製",
     "，": "，",
     ", and": "，和",
@@ -5807,6 +5807,14 @@
     "Zero retention": "零數據保留",
     "Zhipu": "智譜",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放"
+    "Zoom": "縮放",
+    "Scroll down": "向下捲動",
+    "Dive deeper": "繼續下潛",
+    "Resurface": "返回海面",
+    "{{minutes}} min": "{{minutes}} 分鐘",
+    "Last {{minutes}} min": "近 {{minutes}} 分鐘",
+    "Last {{count}} checks": "最近 {{count}} 次",
+    "Outside the current window": "歷史紀錄，不計入目前統計",
+    "No samples in window": "視窗內無樣本"
   }
 }

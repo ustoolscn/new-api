@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowDown, ArrowRight, Check, Copy, Download } from 'lucide-react'
+import { ArrowRight, Check, Copy, Download } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -35,6 +35,7 @@ import codex from './assets/codex.svg'
 import deepseek from './assets/deepseek.svg'
 import launcher from './assets/hi-ai.webp'
 import workbuddy from './assets/workbuddy.png'
+import { OceanGuide } from './ocean-guide'
 import { OceanScene } from './ocean-scene'
 
 import '@fontsource/cormorant-garamond/latin-500.css'
@@ -125,7 +126,7 @@ function Launcher() {
     else toast.error(t('Copy failed'))
   }
   return (
-    <section className='ocean-launch' id='hi-ai'>
+    <section className='ocean-launch' id='hi-ai' tabIndex={-1}>
       <div className='ocean-kit'>
         <div className='ocean-tool-title'>
           <p className='ocean-kicker'>
@@ -227,17 +228,10 @@ export function OceanHome({ isAuthenticated }: { isAuthenticated: boolean }) {
   })
   const [selected, setSelected] = useState<number>()
   const active = vendors.find((v) => v.id === selected) ?? vendors[0]
-  function dive(id: string) {
-    document.querySelector(`#${id}`)?.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        ? 'instant'
-        : 'smooth',
-    })
-  }
   return (
     <main className='ocean-home'>
       <OceanScene />
-      <section className='ocean-hero'>
+      <section className='ocean-hero' id='ocean-surface' tabIndex={-1}>
         <div className='ocean-heading'>
           <p className='ocean-kicker'>
             <Chapter number='01' />
@@ -254,16 +248,9 @@ export function OceanHome({ isAuthenticated }: { isAuthenticated: boolean }) {
             </Link>
           </div>
         </div>
-        <button
-          className='ocean-scroll'
-          type='button'
-          onClick={() => dive('ocean-models')}
-        >
-          <span>{t('Dive into the models')}</span>
-          <ArrowDown size={17} />
-        </button>
       </section>
-      <section className='ocean-catalog' id='ocean-models'>
+      <OceanGuide />
+      <section className='ocean-catalog' id='ocean-models' tabIndex={-1}>
         <div className='ocean-panel'>
           <h2 className='ocean-kicker'>
             <Chapter number='02' />
@@ -309,13 +296,6 @@ export function OceanHome({ isAuthenticated }: { isAuthenticated: boolean }) {
             <ArrowRight size={17} />
           </Link>
         </div>
-        <button
-          type='button'
-          className='ocean-scroll'
-          onClick={() => dive('hi-ai')}
-        >
-          Hi AI <ArrowDown size={17} />
-        </button>
       </section>
       <Launcher />
     </main>
