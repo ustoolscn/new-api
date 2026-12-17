@@ -28,27 +28,41 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
+import { RouteUsageButton } from './route-usage'
 import { ProbeHistory, type Check } from './probe-history'
 
-const schema = z
-  .object({
+import { rankings } from './rankings'
+
+const strategy = z.object({
+  ranking: z.enum(['cost', 'latency', 'success', 'priority']),
+  require_latest_iq: z.boolean(),
+  probe_minimum: z.number().int().min(1).max(100000),
+  disable_slow: z.boolean(),
+  slow_ms: z.number().int().positive(),
+  slow_minimum: z.number().int().min(1).max(100000),
+  slow_percent: z.number().min(0.01).max(100),
+  slow_window: z.number().int().min(1).max(120),
+  parallel: z.boolean(),
+  parallel_limit: z.number().int().min(2).max(100),
+  iq: z.boolean(),
+  iq_minimum: z.number().int().min(1).max(30),
+  iq_success: z.number().min(0.01).max(100),
+  iq_interval: z.number().int().min(1).max(60),
+  question: z.string(),
+  keywords: z.string(),
+  interval: z.number().int().min(1).max(60),
+  window: z.number().int().min(1).max(120),
+  minimum: z.number().int().min(1).max(100000),
+  success: z.number().positive().max(100),
+  image_latency: z.number().int().min(1).max(600000),
+  latency: z.number().int().min(1).max(120000),
+})
+type Preset = { name: string; settings: z.infer<typeof strategy> }
+const schema = strategy
+  .extend({
     enabled: z.boolean(),
     auto: z.boolean(),
-    parallel: z.boolean(),
-    parallel_limit: z.number().int().min(2).max(100),
-    iq: z.boolean(),
-    iq_minimum: z.number().int().min(1).max(30),
-    iq_success: z.number().min(0.01).max(100),
-    iq_interval: z.number().int().min(1).max(60),
-    question: z.string(),
-    keywords: z.string(),
     email: z.boolean(),
-    interval: z.number().int().min(1).max(60),
-    window: z.number().int().min(1).max(120),
-    minimum: z.number().int().min(1).max(100000),
-    success: z.number().positive().max(100),
-    image_latency: z.number().int().min(1).max(600000),
-    latency: z.number().int().min(1).max(120000),
     rules: z.array(
       z.object({
         id: z.number(),
@@ -80,6 +94,14 @@ type Member = {
   weight: number
 }
 export type Health = {
+  slow_count: number
+  slow_timed: number
+  slow_rate: number
+  slow_ms: number
+  slow_window: number
+  slow_bad: boolean
+  iq_latest_bad: boolean
+  enough: boolean
   iq_window: number
   iq_count: number
   iq_passed: number
@@ -109,7 +131,7 @@ export type Health = {
 type Snapshot = {
   group_ratio: number
   channels: Member[]
-  policy: Policy
+  policy: Policy & { presets?: Preset[]; active_preset?: string }
   health?: Record<number, Health>
   overall?: Health
   levels?: Record<number, number>
@@ -218,7 +240,15 @@ function RouteEditor({
       parallel_limit: policy.parallel_limit || 2,
       iq: !!policy.iq,
       iq_minimum: policy.iq_minimum || 3,
-      iq_success: policy.iq_success || 80,
+      iq_success: policy.iq_success || 95,
+      ranking: policy.ranking || 'cost',
+      require_latest_iq: policy.require_latest_iq ?? true,
+      probe_minimum: policy.probe_minimum || Math.min(5, policy.minimum),
+      disable_slow: !!policy.disable_slow,
+      slow_ms: policy.slow_ms || 10000,
+      slow_minimum: policy.slow_minimum || 3,
+      slow_percent: policy.slow_percent || 20,
+      slow_window: policy.slow_window || Math.min(3, policy.window),
       iq_interval: policy.iq_interval || 5,
       question:
         policy.question ||
@@ -245,6 +275,48 @@ function RouteEditor({
     register,
     formState: { isSubmitting },
   } = form
+  const [presets, setPresets] = useState<Preset[]>(() =>
+    (policy.presets ?? []).map((p) => ({
+      name: p.name,
+      settings: strategy.parse(p.settings),
+    }))
+  )
+  const [selected, setSelected] = useState(policy.active_preset ?? '')
+  const [name, setName] = useState('')
+  const chosen = presets.find((p) => p.name === selected)
+  const current = strategy.safeParse(form.watch())
+  const matches =
+    chosen &&
+    current.success &&
+    JSON.stringify(current.data) === JSON.stringify(chosen.settings)
+  function choose(value: string) {
+    const preset = presets.find((p) => p.name === value)
+    if (preset) {
+      form.reset({ ...form.getValues(), ...preset.settings })
+    }
+    setSelected(value)
+  }
+  function capture(update: boolean) {
+    const key = update ? selected : name.trim()
+    if (!key || (!update && presets.some((p) => p.name === key))) {
+      toast.error(t('Choose a unique strategy name'))
+      return
+    }
+    if (!current.success || current.data.window < current.data.interval) {
+      toast.error(
+        t('Check values. The window must cover at least one probe interval.')
+      )
+      return
+    }
+    const item = { name: key, settings: current.data }
+    setPresets(
+      update
+        ? presets.map((p) => (p.name === key ? item : p))
+        : [...presets, item]
+    )
+    setSelected(key)
+    setName('')
+  }
   const rules = form.watch('rules')
   const [parallel, iq] = form.watch(['parallel', 'iq'])
   const [iqInterval, iqMinimum, windowMinutes] = form.watch([
@@ -252,6 +324,16 @@ function RouteEditor({
     'iq_minimum',
     'window',
   ])
+  const [slowOff, slowWindow, interval, probeMinimum, minimum, auto, ranking] =
+    form.watch([
+      'disable_slow',
+      'slow_window',
+      'interval',
+      'probe_minimum',
+      'minimum',
+      'auto',
+      'ranking',
+    ])
   const fields = [
     ['interval', t('Probe interval (min)'), 1, 60],
     ['window', t('Window (min)'), 1, 120],
@@ -278,7 +360,7 @@ function RouteEditor({
       try {
         if (
           p.iq &&
-          (!p.rules.some((r) => r.model) ||
+          (!p.rules.some((r) => r.model && !r.image) ||
             !p.question.trim() ||
             !p.keywords.split(/[,，\n]/).some((k) => k.trim()))
         ) {
@@ -287,7 +369,12 @@ function RouteEditor({
           )
           return
         }
-        const { data } = await api.put(url, p, { params: { group } })
+        const active = matches && p.iq === chosen?.settings.iq ? selected : ''
+        const { data } = await api.put(
+          url,
+          { ...p, presets, active_preset: active },
+          { params: { group } }
+        )
         if (!data.success) {
           toast.error(data.message || t('Failed'))
           return
@@ -312,9 +399,94 @@ function RouteEditor({
       }}
     >
       <section className='space-y-5 rounded-xl border p-5'>
-        <h3 className='font-semibold'>
-          {t('Smart routing')} · {t('Settings')}
-        </h3>
+        <div className='grid sm:grid-cols-2 gap-4'>
+          <label className='space-y-1.5 text-sm font-medium'>
+            {t('Saved strategies')}
+            <select
+              aria-label={t('Saved strategies')}
+              className={selectClass}
+              value={selected}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value=''>{t('Custom')}</option>
+              {presets.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className='space-y-1.5 text-sm font-medium'>
+            {t('Ranking')}
+            <select className={selectClass} {...register('ranking')}>
+              {Object.entries(rankings).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {t(label)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className='space-y-2 border-b pb-4'>
+          <div className='flex gap-2 flex-wrap items-center'>
+            <Input
+              className='max-w-52'
+              aria-label={t('Strategy name')}
+              placeholder={t('Strategy name')}
+              maxLength={40}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  capture(false)
+                }
+              }}
+            />
+            <Button
+              type='button'
+              variant='outline'
+              disabled={!name.trim()}
+              onClick={() => capture(false)}
+            >
+              {t('Save as strategy')}
+            </Button>
+            {chosen && (
+              <>
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={!!matches}
+                  onClick={() => capture(true)}
+                >
+                  {t('Update strategy')}
+                </Button>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  onClick={() => {
+                    setPresets(presets.filter((p) => p.name !== selected))
+                    setSelected('')
+                  }}
+                >
+                  {t('Delete')}
+                </Button>
+              </>
+            )}
+          </div>
+          <p className='text-xs text-muted-foreground'>
+            {t(
+              'Save changes to store strategies and apply the selected settings. Channel bindings and costs stay separate.'
+            )}
+          </p>
+          {chosen && !matches && (
+            <p className='text-xs text-amber-600'>
+              {t(
+                'Edited settings will be saved as custom unless you update the strategy.'
+              )}
+            </p>
+          )}
+        </div>
         <div className='flex flex-wrap gap-4'>
           {toggles.map(([key, label]) => (
             <label key={key} className='flex items-center gap-2'>
@@ -338,6 +510,36 @@ function RouteEditor({
             </label>
           ))}
         </div>
+        <div className='flex flex-wrap gap-3 items-center'>
+          <label className='flex items-center gap-2 text-xs'>
+            {t('Minimum active probes')}
+            <Input
+              className='w-24'
+              type='number'
+              min={1}
+              max={100000}
+              required
+              {...register('probe_minimum', { valueAsNumber: true })}
+            />
+          </label>
+          <span className='text-xs text-muted-foreground'>
+            {t('Either total samples or active probes can qualify a channel.')}
+          </span>
+          {Math.min(minimum, probeMinimum) * interval > windowMinutes && (
+            <span className='text-xs text-amber-600'>
+              {t(
+                'Idle channels may never collect enough probes in this window.'
+              )}
+            </span>
+          )}
+        </div>
+        {auto && ranking === 'cost' && (
+          <p className='text-xs text-muted-foreground'>
+            {t(
+              'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
+            )}
+          </p>
+        )}
         <div className='space-y-4 border-t pt-4'>
           <div className='flex flex-wrap items-center gap-4'>
             <label className='flex gap-2 items-center font-medium'>
@@ -359,6 +561,83 @@ function RouteEditor({
             )}
           </div>
         </div>
+      </section>
+      <section className='space-y-4 rounded-xl border p-5'>
+        <div className='flex flex-wrap items-center gap-4'>
+          <label className='flex gap-2 items-center font-medium'>
+            <input
+              type='checkbox'
+              checked={!slowOff}
+              onChange={(e) =>
+                form.setValue('disable_slow', !e.target.checked, {
+                  shouldDirty: true,
+                })
+              }
+            />
+            {t('Slow first tokens')}
+          </label>
+          {!slowOff && (
+            <span className='text-xs text-muted-foreground'>
+              {t('Both the slow count and percentage must reach their limits.')}
+            </span>
+          )}
+        </div>
+        {!slowOff && (
+          <div className='grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs'>
+            <label className='space-y-1'>
+              {t('Window (min)')}
+              <Input
+                type='number'
+                min={1}
+                max={120}
+                required
+                {...register('slow_window', { valueAsNumber: true })}
+              />
+              {slowWindow > windowMinutes && (
+                <small>
+                  {t('Window (min)')} ≤ {windowMinutes}
+                </small>
+              )}
+            </label>
+            <label className='space-y-1'>
+              {t('First token slower than')}
+              <select
+                className={selectClass}
+                {...register('slow_ms', { valueAsNumber: true })}
+              >
+                {[
+                  1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000,
+                  20000, 30000, 45000, 60000, 90000, 120000,
+                ].map((ms) => (
+                  <option key={ms} value={ms}>
+                    {ms / 1000} s
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className='space-y-1'>
+              {t('Minimum slow count')}
+              <Input
+                type='number'
+                min={1}
+                max={100000}
+                required
+                {...register('slow_minimum', { valueAsNumber: true })}
+              />
+            </label>
+            <label className='space-y-1'>
+              {t('Slow share (%)')}
+              <Input
+                type='number'
+                min={0.01}
+                max={100}
+                step={0.01}
+                required
+                {...register('slow_percent', { valueAsNumber: true })}
+              />
+            </label>
+          </div>
+        )}
       </section>
       <section className='space-y-4 rounded-xl border p-5'>
         <div className='flex flex-wrap items-center gap-4'>
@@ -417,9 +696,13 @@ function RouteEditor({
               )}{' '}
               ·{' '}
               {t(
-                'IQ checks run independently. Failover requires enough samples below the pass rate threshold.'
+                'IQ checks run independently. Promotion requires a recent result and a passing rate.'
               )}
             </p>
+            <label className='flex gap-2 items-center'>
+              <input type='checkbox' {...register('require_latest_iq')} />
+              {t('Require the latest IQ check to pass')}
+            </label>
             <div className='grid sm:grid-cols-2 gap-4'>
               <label className='block space-y-2'>
                 {t('Question')}
@@ -496,7 +779,7 @@ function RouteEditor({
           </p>
           <p>
             {t(
-              'Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.'
+              'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
             )}
           </p>
           <p className='text-muted-foreground'>
@@ -515,6 +798,9 @@ function RouteEditor({
             <div className='grid grid-cols-2 items-end gap-3 lg:grid-cols-[2fr_1fr_1fr_1fr_2fr]'>
               <div className='col-span-2 min-w-0 self-center font-medium break-words lg:col-span-1'>
                 #{c.id} {c.name} {!c.enabled && t('Disabled')}
+                <div className='mt-2'>
+                  <RouteUsageButton channel={c} />
+                </div>
               </div>
               <label className='text-xs'>
                 {t('Priority')}
@@ -634,6 +920,11 @@ function RouteEditor({
               ) : null}
             </div>
             {h && <ProbeHistory health={h} windowMinutes={policy.window} />}
+            {h?.enough === false && (
+              <span className='text-xs text-amber-600'>
+                {t('Insufficient samples')}
+              </span>
+            )}
           </section>
         )
       })}

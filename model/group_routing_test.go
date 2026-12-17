@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/availability"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -164,8 +165,16 @@ func TestRoutingCostRanking(t *testing.T) {
 		Health: map[int]RouteHealth{1: {Ready: true, Rate: 100, TTFT: &fast}, 2: {Ready: true, Rate: 98, TTFT: &slow}}}
 	levels := func() map[int]int { return s.priorities([]Ability{{ChannelId: 1}, {ChannelId: 2}}) }
 	assert.Greater(t, levels()[2], levels()[1])
+	for _, mode := range []string{"success", "latency"} {
+		s.Policy.Ranking = mode
+		assert.Greater(t, levels()[1], levels()[2])
+	}
+	s.Policy.Ranking = "cost"
 	cheap = 1.19
+	assert.Greater(t, levels()[2], levels()[1])
+	s.Policy.Ranking = "priority"
 	assert.Greater(t, levels()[1], levels()[2])
+	s.Policy.Ranking = ""
 	cheap = 0.3
 	s.Policy.Auto = false
 	assert.Equal(t, 10, levels()[1])
@@ -174,7 +183,7 @@ func TestRoutingCostRanking(t *testing.T) {
 	assert.Greater(t, levels()[1], levels()[2])
 	s.Health[2] = RouteHealth{Ready: true, Rate: 98, TTFT: &slow}
 	s.Rules[2] = RouteRule{Priority: 5}
-	assert.Equal(t, 5, levels()[2])
+	assert.Greater(t, levels()[1], levels()[2], "unknown cost ranks behind a known cost")
 }
 
 func TestRollingRoutingIQAndHistory(t *testing.T) {
@@ -241,7 +250,7 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 	history, err := RouteHistory(group)
 	require.NoError(t, err)
 	require.Len(t, history, 1)
-	assert.Equal(t, "iq", history[0].Reason)
+	assert.Equal(t, "iq_latest", history[0].Reason)
 	assert.Equal(t, "#2 demo", history[0].Selected)
 	p.Parallel, p.ParallelLimit = true, 2
 	require.NoError(t, SaveGroupPolicy(group, p))
@@ -290,6 +299,12 @@ func TestIQRollingThresholdsAndHistory(t *testing.T) {
 	require.Equal(t, 4, h.IQPassed)
 	require.Equal(t, 80.0, h.IQRate)
 	require.Equal(t, "fail", h.IQVerdict)
+	s.Policy.IQSuccess = 80
+	require.True(t, check().IQLatestBad)
+	require.False(t, check().Ready)
+	requireLatest := false
+	s.Policy.RequireLatestIQ = &requireLatest
+	h = check()
 	require.True(t, h.Ready)
 	require.False(t, h.Bad)
 
@@ -350,4 +365,115 @@ func TestMergedRouteHistory(t *testing.T) {
 	require.Equal(t, int64(9), passive.History[0].Total)
 	require.Equal(t, int64(9), passive.Passed)
 	require.Equal(t, 75.0, passive.Rate)
+}
+
+func TestCostFirstAndSlowTail(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}))
+	now := time.Now().Unix()
+	row := GroupRoute{Name: "tail", SampleRevision: "testtail"}
+	cheap, next, expensive := 0.11, 0.12, 1.5
+	p := RoutePolicy{Auto: true, Parallel: true, ParallelLimit: 3, Interval: 1, Window: 10, Minimum: 20, Success: 95, Latency: 10000, Rules: []RouteRule{
+		{ID: 1, Cost: &cheap, Priority: 200}, {ID: 2, Cost: &next, Priority: 50}, {ID: 3, Cost: &expensive, Priority: 100}, {ID: 4, Priority: 500}}}
+	members := []Ability{{ChannelId: 1}, {ChannelId: 2}, {ChannelId: 3}, {ChannelId: 4}}
+	add := func(id int, probe bool, n, ms, age int) {
+		d := RouteDelta{Revision: viewRevision(row.Name), ChannelID: id, Stamp: now - int64(age), Passed: int64(n), Timed: int64(n), Bin: availability.BinIndex(int64(ms)) + 1}
+		if probe {
+			d.Revision = row.SampleRevision
+			d.LastProbe = d.Stamp
+			d.Probes = int64(n)
+			d.ProbeOK = true
+		} else {
+			d.Requests = int64(n)
+			d.LastStream = d.Stamp
+		}
+		require.NoError(t, db.Create(&d).Error)
+	}
+	add(1, false, 16, 1000, 5)
+	add(1, false, 2, 11000, 30)
+	add(1, true, 2, 20000, 60)
+	add(1, false, 2, 20000, 180)
+	add(2, true, 5, 8000, 10)
+	add(3, true, 10, 100, 4)
+	add(4, true, 10, 50, 3)
+	get := func() *RouteState { state, err := evaluateRoute(row, p, now); require.NoError(t, err); return state }
+	s := get()
+	require.Equal(t, int64(1000), *s.Health[1].TTFT)
+	require.Equal(t, int64(4), s.Health[1].SlowCount)
+	require.Equal(t, 20.0, s.Health[1].SlowRate)
+	require.True(t, s.Health[1].SlowBad)
+	require.True(t, s.Health[2].Ready)
+	require.Equal(t, []int{2}, s.firstTier(members, s.priorities(members)))
+	require.Equal(t, 3, s.pick(members, 1, map[int]bool{2: true}))
+	p.SlowMinimum = 5
+	require.Equal(t, 1, get().pick(members, 0, nil))
+	p.SlowMinimum = 3
+	p.ProbeMinimum = 6
+	require.Equal(t, 3, get().pick(members, 0, nil))
+	p.ProbeMinimum = 5
+	p.SlowPercent = 21
+	require.Equal(t, 1, get().pick(members, 0, nil))
+	p.SlowWindow = 4
+	require.Equal(t, 2, get().pick(members, 0, nil))
+	p.SlowMS = 20000
+	require.Equal(t, 1, get().pick(members, 0, nil))
+	p.SlowMS = 10000
+	p.DisableSlow = true
+	require.Equal(t, 1, get().pick(members, 0, nil))
+	p.DisableSlow = false
+	p.Rules[2].Cost = &next
+	s = get()
+	require.Equal(t, []int{2, 3}, s.firstTier(members, s.priorities(members)))
+}
+
+func TestSavedRouteStrategies(t *testing.T) {
+	oldDB, oldCol, oldTable, oldCosts := DB, commonGroupCol, routes.Load(), channelCosts.Load()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteDelta{}))
+	DB, commonGroupCol = db, "`group`"
+	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol; routes.Store(oldTable); channelCosts.Store(oldCosts) })
+	require.NoError(t, db.Create(&Channel{Id: 1, Name: "A", Status: common.ChannelStatusEnabled}).Error)
+	require.NoError(t, db.Create(&Ability{Group: "saved", Model: "text", ChannelId: 1, Enabled: true}).Error)
+	price := 0.12
+	p, err := LoadGroupPolicy("saved")
+	require.NoError(t, err)
+	cost, fast := p, p
+	cost.Ranking = "cost"
+	fast.Ranking, fast.Window, fast.SlowPercent = "latency", 30, 10
+	p.Enabled, p.Auto, p.Email = true, true, true
+	p.Rules = []RouteRule{{ID: 1, Model: "text", Cost: &price, Weight: 10}}
+	p.Presets = []RoutePreset{{"economy", cost}, {"fast", fast}}
+	p.ActivePreset = "economy"
+	require.NoError(t, SaveGroupPolicy("saved", p))
+	_, err = RefreshRoutes()
+	require.NoError(t, err)
+	route := CurrentRoute("saved")
+	route.Observe(1, true, true, 100, true)
+	p, err = LoadGroupPolicy("saved")
+	require.NoError(t, err)
+	require.Equal(t, "cost", p.Ranking)
+	p.ActivePreset = "fast"
+	require.NoError(t, SaveGroupPolicy("saved", p))
+	_, err = RefreshRoutes()
+	require.NoError(t, err)
+	next := CurrentRoute("saved")
+	require.Equal(t, route.SampleRevision, next.SampleRevision)
+	require.Equal(t, int64(1), next.Health[1].Probes)
+	require.Equal(t, 30, next.Policy.Window)
+	require.Equal(t, "latency", next.Policy.Ranking)
+	require.True(t, next.Policy.Enabled && next.Policy.Auto && next.Policy.Email)
+	require.Equal(t, price, *next.Rules[1].Cost)
+	p.ActivePreset = "missing"
+	require.Error(t, SaveGroupPolicy("saved", p))
+	p.ActivePreset = "fast"
+	p.Presets[0].Settings.Auto = true
+	require.Error(t, SaveGroupPolicy("saved", p))
+	p.Presets[0].Settings.Auto = false
+	p.Presets[0].Name = "fast"
+	require.Error(t, SaveGroupPolicy("saved", p))
 }

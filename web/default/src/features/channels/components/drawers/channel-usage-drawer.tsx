@@ -104,7 +104,6 @@ import type {
   ChannelUsageMetric,
   ChannelUsageTarget,
 } from '../../types'
-import { useChannels } from '../channels-provider'
 
 const SENSITIVE_MASK = '••••'
 
@@ -154,6 +153,7 @@ type UsageChartPoint = ChannelUsageSeriesPoint & {
 }
 
 interface ChannelUsageDrawerProps {
+  sensitiveVisible: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   target: ChannelUsageTarget | null
@@ -176,13 +176,13 @@ function ShareBar({ ratio, label }: { ratio: number; label: string }) {
 }
 
 export function ChannelUsageDrawer({
+  sensitiveVisible,
   open,
   onOpenChange,
   target,
   onSelectTarget,
 }: ChannelUsageDrawerProps) {
   const { t, i18n } = useTranslation()
-  const { sensitiveVisible } = useChannels()
   const currencyConfig = useSystemConfigStore((s) => s.config?.currency)
 
   const initialRange = useMemo(

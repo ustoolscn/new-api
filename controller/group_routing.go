@@ -171,7 +171,12 @@ func healthLine(label string, h model.RouteHealth) string {
 	if h.TTFT != nil {
 		latency = fmt.Sprintf("%d ms", *h.TTFT)
 	}
-	if h.IQBad {
+	if h.SlowBad {
+		label += fmt.Sprintf("（近 %d 分钟首字超过 %d ms 的请求 %d/%d，%.2f%%）", h.SlowWindow, h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate)
+	}
+	if h.IQLatestBad {
+		label += "（最近一次智商检测未通过）"
+	} else if h.IQBad {
 		label += fmt.Sprintf("（智商检测通过 %d/%d，%.2f%%，低于 %.2f%%）", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess)
 	}
 	timing := "首字响应中位数 " + latency

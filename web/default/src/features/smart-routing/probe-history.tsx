@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { useTranslation } from 'react-i18next'
+import { Activity, Brain, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import type { Health } from './group-settings'
 
@@ -69,24 +70,30 @@ function Strip({
   }
   const time = (at: number) => new Date(at * 1000).toLocaleTimeString()
   const rate = count ? `${((100 * passed) / count).toFixed(2)}%` : '—'
+  const iconColor =
+    minimum != null
+      ? 'bg-violet-500/10 text-violet-600 dark:text-violet-300'
+      : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+  const Icon = minimum != null ? Brain : Activity
   return (
-    <div className='grid gap-1.5 sm:gap-3 sm:grid-cols-[9.25rem_minmax(0,1fr)_7.5rem] items-center text-xs tabular-nums'>
-      <div>
-        <div className='flex items-baseline justify-between gap-1'>
-          <span className='font-medium'>{label}</span>
-          <strong className={bad ? 'text-destructive' : ''}>{rate}</strong>
-        </div>
-        <div className='flex justify-between gap-1 text-muted-foreground mt-0.5'>
-          <span>
-            {minutes} {t('Minutes')}
-          </span>
-          <span>
-            {passed} / {count}
-          </span>
+    <div className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 items-center text-xs tabular-nums'>
+      <div className='flex items-center gap-2 row-span-2'>
+        <span
+          className={`grid place-items-center size-8 rounded-full ${bad ? 'bg-rose-500/10 text-destructive' : iconColor}`}
+        >
+          <Icon className='size-4' />
+        </span>
+        <div className='w-20'>
+          <div className='text-muted-foreground'>{label}</div>
+          <strong
+            className={`text-lg tracking-tight ${bad ? 'text-destructive' : ''}`}
+          >
+            {rate}
+          </strong>
         </div>
       </div>
       <div
-        className='flex gap-0.5 h-7 min-w-0'
+        className='flex gap-[2px] h-3.5 max-w-44 min-w-0'
         onMouseLeave={() => setSelected(undefined)}
         onBlur={() => setSelected(undefined)}
       >
@@ -122,7 +129,13 @@ function Strip({
           )
         })}
       </div>
-      <div className='flex sm:block gap-1 text-right'>
+      <div className='flex items-center flex-wrap text-muted-foreground gap-x-2 gap-y-0.5'>
+        <span
+          title={`${minutes} ${t('Minutes')}`}
+          className='font-medium text-foreground border-r pr-2'
+        >
+          {passed}/{count}
+        </span>
         {current ? (
           <>
             <span
@@ -166,7 +179,7 @@ export function ProbeHistory({
   return (
     <div className='space-y-2'>
       <Strip
-        label={t('Availability')}
+        label={t('Success rate')}
         history={h.history}
         passed={h.passed ?? 0}
         bad={h.rate_bad}
@@ -185,6 +198,30 @@ export function ProbeHistory({
           bad={h.iq_bad}
         />
       )}
+      <div className='flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground'>
+        <span>
+          {t('Requests')} {h.users} · {t('Probes')} {h.probes}
+        </span>
+        {h.slow_timed > 0 && (
+          <div
+            className={
+              h.slow_bad
+                ? 'text-xs font-medium text-destructive'
+                : 'text-xs text-muted-foreground'
+            }
+          >
+            {h.slow_bad && <TriangleAlert className='inline size-3 mr-1' />}
+            {t('Slow first tokens')} · {h.slow_window} {t('Minutes')} · &gt;{' '}
+            {h.slow_ms / 1000} s · {h.slow_count}/{h.slow_timed} (
+            {h.slow_rate.toFixed(2)}%)
+          </div>
+        )}
+        {h.iq_latest_bad && (
+          <div className='text-xs text-destructive'>
+            {t('Latest IQ check failed')}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

@@ -39,25 +39,41 @@ type RouteRule struct {
 	Model         string   `json:"model"`
 }
 
+// Presets contain only decision settings. Group switches and channel bindings stay live.
+type RoutePreset struct {
+	Name     string      `json:"name"`
+	Settings RoutePolicy `json:"settings"`
+}
+
 type RoutePolicy struct {
-	IQMinimum     int         `json:"iq_minimum"`
-	IQSuccess     float64     `json:"iq_success"`
-	ImageLatency  int         `json:"image_latency"`
-	Parallel      bool        `json:"parallel"`
-	ParallelLimit int         `json:"parallel_limit"`
-	IQ            bool        `json:"iq"`
-	IQInterval    int         `json:"iq_interval"`
-	Question      string      `json:"question"`
-	Keywords      string      `json:"keywords"`
-	Enabled       bool        `json:"enabled"`
-	Auto          bool        `json:"auto"`
-	Email         bool        `json:"email"`
-	Interval      int         `json:"interval"`
-	Window        int         `json:"window"`
-	Minimum       int         `json:"minimum"`
-	Success       float64     `json:"success"`
-	Latency       int         `json:"latency"`
-	Rules         []RouteRule `json:"rules"`
+	Presets         []RoutePreset `json:"presets,omitempty"`
+	ActivePreset    string        `json:"active_preset,omitempty"`
+	ProbeMinimum    int           `json:"probe_minimum"`
+	SlowWindow      int           `json:"slow_window"`
+	SlowMS          int           `json:"slow_ms"`
+	SlowPercent     float64       `json:"slow_percent"`
+	SlowMinimum     int           `json:"slow_minimum"`
+	DisableSlow     bool          `json:"disable_slow"`
+	Ranking         string        `json:"ranking"`
+	RequireLatestIQ *bool         `json:"require_latest_iq"`
+	IQMinimum       int           `json:"iq_minimum"`
+	IQSuccess       float64       `json:"iq_success"`
+	ImageLatency    int           `json:"image_latency"`
+	Parallel        bool          `json:"parallel"`
+	ParallelLimit   int           `json:"parallel_limit"`
+	IQ              bool          `json:"iq"`
+	IQInterval      int           `json:"iq_interval"`
+	Question        string        `json:"question"`
+	Keywords        string        `json:"keywords"`
+	Enabled         bool          `json:"enabled"`
+	Auto            bool          `json:"auto"`
+	Email           bool          `json:"email"`
+	Interval        int           `json:"interval"`
+	Window          int           `json:"window"`
+	Minimum         int           `json:"minimum"`
+	Success         float64       `json:"success"`
+	Latency         int           `json:"latency"`
+	Rules           []RouteRule   `json:"rules"`
 }
 
 type RouteMember struct {
@@ -123,18 +139,65 @@ func LoadGroupPolicy(group string) (RoutePolicy, error) {
 	return p, err
 }
 
-func SaveGroupPolicy(group string, p RoutePolicy) error {
+func validateRouteThresholds(p RoutePolicy) error {
+	switch p.Ranking {
+	case "", "cost", "latency", "success", "priority":
+	default:
+		return errors.New("invalid channel ranking")
+	}
+	if p.ProbeMinimum < 0 || p.ProbeMinimum > 100000 || p.SlowWindow < 0 || p.SlowWindow > 120 || p.SlowMinimum < 0 || p.SlowMinimum > 100000 || p.SlowPercent < 0 || p.SlowPercent > 100 || (p.SlowMS != 0 && !slices.Contains([]int{1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 30000, 45000, 60000, 90000, 120000}, p.SlowMS)) {
+		return errors.New("invalid slow-response or probe thresholds")
+	}
 	if p.IQMinimum < 0 || p.IQMinimum > 30 || p.IQSuccess < 0 || p.IQSuccess > 100 {
 		return errors.New("invalid IQ thresholds")
 	}
-	if p.ImageLatency < 0 || p.ImageLatency > 600000 || group == "" || p.Interval < 1 || p.Interval > 60 || p.Window < p.Interval || p.Window > 120 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
+	if p.ImageLatency < 0 || p.ImageLatency > 600000 || p.Interval < 1 || p.Interval > 60 || p.Window < p.Interval || p.Window > 120 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
 		return errors.New("invalid group routing thresholds")
 	}
 	if p.Parallel && (p.ParallelLimit < 2 || p.ParallelLimit > 100) {
 		return errors.New("parallel channel limit must be 2–100")
 	}
-	if len(p.Question) > 4096 || len(p.Keywords) > 1024 || (p.IQ && (p.IQInterval < 1 || p.IQInterval > 60 || strings.TrimSpace(p.Question) == "" || strings.Trim(p.Keywords, " ,，\r\n\t") == "" || !slices.ContainsFunc(p.Rules, func(r RouteRule) bool { return r.Model != "" }))) {
+	if len(p.Question) > 4096 || len(p.Keywords) > 1024 || (p.IQ && (p.IQInterval < 1 || p.IQInterval > 60 || strings.TrimSpace(p.Question) == "" || strings.Trim(p.Keywords, " ,，\r\n\t") == "")) {
 		return errors.New("IQ checks require a probe model, question, keywords and an interval of 1–60 minutes")
+	}
+	return nil
+}
+
+func (p *RoutePolicy) resolvePreset() error {
+	seen := map[string]bool{}
+	for _, preset := range p.Presets {
+		name, settings := preset.Name, preset.Settings
+		if name == "" || len(name) > 160 || name != strings.TrimSpace(name) || seen[name] {
+			return errors.New("invalid or duplicate strategy name")
+		}
+		seen[name] = true
+		if len(settings.Presets) > 0 || settings.ActivePreset != "" || len(settings.Rules) > 0 || settings.Enabled || settings.Auto || settings.Email {
+			return errors.New("strategies may only contain decision settings")
+		}
+		if err := validateRouteThresholds(settings); err != nil {
+			return err
+		}
+		if name == p.ActivePreset {
+			settings.Enabled, settings.Auto, settings.Email = p.Enabled, p.Auto, p.Email
+			settings.Rules, settings.Presets, settings.ActivePreset = p.Rules, p.Presets, name
+			*p = settings
+		}
+	}
+	if p.ActivePreset != "" && !seen[p.ActivePreset] {
+		return errors.New("unknown strategy")
+	}
+	return validateRouteThresholds(*p)
+}
+
+func SaveGroupPolicy(group string, p RoutePolicy) error {
+	if group == "" {
+		return errors.New("group required")
+	}
+	if err := p.resolvePreset(); err != nil {
+		return err
+	}
+	if p.IQ && !slices.ContainsFunc(p.Rules, func(r RouteRule) bool { return !r.Image && r.Model != "" }) {
+		return errors.New("IQ checks require a text probe model")
 	}
 	members, err := RouteMembers(group)
 	if err != nil {
@@ -165,6 +228,9 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 	raw, err := common.Marshal(p)
 	if err != nil {
 		return err
+	}
+	if len(raw) > 65535 {
+		return errors.New("group policy exceeds 65535 bytes")
 	}
 	row := GroupRoute{Name: group, Config: string(raw), Revision: common.GetUUID()}
 	var prior GroupRoute
@@ -219,6 +285,14 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
+	SlowCount   int64        `json:"slow_count"`
+	SlowTimed   int64        `json:"slow_timed"`
+	SlowRate    float64      `json:"slow_rate"`
+	SlowWindow  int          `json:"slow_window"`
+	SlowMS      int          `json:"slow_ms"`
+	SlowBad     bool         `json:"slow_bad"`
+	IQLatestBad bool         `json:"iq_latest_bad"`
+	Enough      bool         `json:"enough"`
 	History     []RouteCheck `json:"history,omitempty"`
 	Passed      int64        `json:"passed"`
 	IQHistory   []RouteCheck `json:"iq_history,omitempty"`
@@ -260,6 +334,7 @@ func (d *RouteDelta) add(s RouteDelta) {
 }
 
 type routeTotals struct {
+	slowCount, slowTimed int64
 	RouteDelta
 	histogram [availability.BinCount]int64
 	history   []RouteCheck
@@ -272,6 +347,26 @@ func (d *routeTotals) merge(row RouteDelta) {
 	}
 }
 
+func (p RoutePolicy) thresholds() RoutePolicy {
+	if p.ProbeMinimum == 0 {
+		p.ProbeMinimum = min(5, p.Minimum)
+	}
+	if p.SlowWindow == 0 {
+		p.SlowWindow = 3
+	}
+	p.SlowWindow = min(p.Window, p.SlowWindow)
+	if p.SlowMS == 0 {
+		p.SlowMS = 10000
+	}
+	if p.SlowMinimum == 0 {
+		p.SlowMinimum = 3
+	}
+	if p.SlowPercent == 0 {
+		p.SlowPercent = 20
+	}
+	return p
+}
+
 func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	h := RouteHealth{Passed: d.Passed, History: d.history, Users: d.Requests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
 	total := d.Requests + d.Probes
@@ -279,9 +374,19 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 		h.Rate = *rate
 	}
 	h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)
-	enough := total >= int64(p.Minimum)
+	p = p.thresholds()
+	enough := total >= int64(p.Minimum) || (p.ProbeMinimum > 0 && d.Probes >= int64(p.ProbeMinimum))
+	h.Enough = enough
+	if !p.DisableSlow && p.SlowWindow > 0 {
+		h.SlowWindow, h.SlowMS = p.SlowWindow, p.SlowMS
+		h.SlowCount, h.SlowTimed = d.slowCount, d.slowTimed
+		if rate := availability.Percentage(d.slowTimed, d.slowCount); rate != nil {
+			h.SlowRate = *rate
+			h.SlowBad = d.slowCount >= int64(p.SlowMinimum) && float64(d.slowCount)*100 >= float64(d.slowTimed)*p.SlowPercent
+		}
+	}
 	h.RateBad = enough && h.Rate < p.Success
-	h.Bad = h.RateBad || (enough && h.TTFT != nil && *h.TTFT > int64(p.Latency))
+	h.Bad = h.SlowBad || h.RateBad || (enough && h.TTFT != nil && *h.TTFT > int64(p.Latency))
 	recent := now - int64(p.Interval*120)
 	h.Ready = enough && !h.Bad && h.TTFT != nil && ((h.ProbeOK && h.LastProbe >= recent) || (d.LastStream > h.LastProbe && d.LastStream >= recent))
 	return h
@@ -459,8 +564,6 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 	return list, nil
 }
 
-// Expected revenue less cost per unit of base price. Latency at the limit
-// carries a penalty of 10% of the group price.
 func (p RoutePolicy) ImageLimit() int {
 	if p.ImageLatency > 0 {
 		return p.ImageLatency
@@ -476,10 +579,7 @@ func (s *RouteState) latencyRatio(id int) float64 {
 	return float64(*h.TTFT) / float64(s.Policy.Latency)
 }
 
-func (s *RouteState) costScore(id int) float64 {
-	h := s.Health[id]
-	return s.GroupRatio*(h.Rate/100-0.1*s.latencyRatio(id)) - *s.Rules[id].Cost
-}
+func (p RoutePolicy) cheapestFirst() bool { return p.Ranking == "" || p.Ranking == "cost" }
 
 // Without a viable alternative all original priorities remain available.
 func (s *RouteState) priorities(items []Ability) map[int]int {
@@ -501,45 +601,44 @@ func (s *RouteState) priorities(items []Ability) map[int]int {
 	if !s.Policy.Auto || time.Now().Unix()-s.refreshed > 30 {
 		return levels
 	}
-	impaired := false
 	var healthy []int
-	for id, v := range levels {
+	priced := false
+	impaired := false
+	for id, level := range levels {
 		h := s.Health[id]
-		if v == top && h.Bad {
+		if level == top && (h.Bad || (s.Policy.IQ && !h.Ready)) {
 			impaired = true
 		}
-		if h.Ready {
+		if h.Ready && !h.Bad {
 			healthy = append(healthy, id)
+			priced = priced || s.Rules[id].Cost != nil
 		}
 	}
-	// Never assume a missing cost means free. Retain the configured split
-	// unless all comparable candidates have prices and at least two differ.
-	priced, different, topReady := len(healthy) > 1, false, false
-	var base *float64
-	for _, id := range healthy {
-		cost := s.Rules[id].Cost
-		if cost == nil {
-			priced = false
-			break
-		}
-		if base != nil && *cost != *base {
-			different = true
-		}
-		base = cost
-		topReady = topReady || levels[id] == top
-	}
-	compareCosts := priced && different && s.Policy.Latency > 0
-	if len(healthy) == 0 || (!impaired && !(compareCosts && topReady)) {
+	compareCosts := priced && s.Policy.cheapestFirst()
+	performance := s.Policy.Ranking == "latency" || s.Policy.Ranking == "success"
+	if len(healthy) == 0 || (!compareCosts && !performance && !impaired) {
 		return levels
 	}
-	// Preserve weighted sharing among healthy peers in the first tier.
-	// Within backups prefer higher success, then lower latency.
+	// Health is a gate, never a premium that can outweigh a cheaper qualified channel.
 	better := func(a, b int) bool {
 		if compareCosts {
-			return s.costScore(a) > s.costScore(b)
+			x, y := s.Rules[a].Cost, s.Rules[b].Cost
+			if x == nil || y == nil {
+				if x != y {
+					return x != nil
+				}
+			} else if *x != *y {
+				return *x < *y
+			}
 		}
-		if levels[a] == top || levels[b] == top {
-			return levels[a] == top && levels[b] != top
+		if s.Policy.Ranking == "latency" && s.latencyRatio(a) != s.latencyRatio(b) {
+			return s.latencyRatio(a) < s.latencyRatio(b)
+		}
+		if s.Policy.Ranking == "success" && s.Health[a].Rate != s.Health[b].Rate {
+			return s.Health[a].Rate > s.Health[b].Rate
+		}
+		if levels[a] != levels[b] {
+			return levels[a] > levels[b]
 		}
 		x, y := s.Health[a], s.Health[b]
 		if x.Rate != y.Rate {
@@ -559,7 +658,16 @@ func (s *RouteState) priorities(items []Ability) map[int]int {
 	})
 	limit := 1
 	if s.Policy.Parallel {
-		limit = max(2, s.Policy.ParallelLimit)
+		limit = min(len(healthy), max(2, s.Policy.ParallelLimit))
+		if compareCosts {
+			cheapest := *s.Rules[healthy[0]].Cost
+			for i, id := range healthy[:limit] {
+				if c := s.Rules[id].Cost; c == nil || *c != cheapest {
+					limit = i
+					break
+				}
+			}
+		}
 	}
 	rank := top + 1
 	for i := len(healthy) - 1; i >= 0; i-- {
@@ -624,6 +732,16 @@ func (s *RouteState) pick(items []Ability, retry int, excluded map[int]bool) int
 }
 
 func loadRouteTotals(groups map[string]string, window int, now int64) (map[routeKey]routeTotals, error) {
+	return loadTimedRouteTotals(groups, RoutePolicy{Window: window, DisableSlow: true}, now)
+}
+
+func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int64) (map[routeKey]routeTotals, error) {
+	policy = policy.thresholds()
+	window := policy.Window
+	cutoff := now - int64(policy.SlowWindow)*60
+	if policy.DisableSlow {
+		cutoff = now
+	}
 	revisions := make([]string, 0, len(groups))
 	for revision := range groups {
 		revisions = append(revisions, revision)
@@ -632,16 +750,17 @@ func loadRouteTotals(groups map[string]string, window int, now int64) (map[route
 	var deltas []struct {
 		RouteDelta
 		LastSuccess int64
+		RecentTimed int64
 		RouteSlot   int64
 		LastAt      int64
 	}
 	// Use the same rows for timing, counts and the 30 availability bars.
 	// Modulo keeps interval boundaries identical on SQLite, MySQL and PostgreSQL.
 	width := int64(max(1, window) * 2)
-	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, MAX(stamp) AS last_at, SUM(requests) AS requests,
+	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
  MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
- MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`, now, now, width).
+ MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`, now, now, width, cutoff).
 		Where("revision IN ? AND stamp > ? AND stamp <= ?", revisions, now-int64(window*60), now).
 		Group("revision, channel_id, image, bin, route_slot").Scan(&deltas).Error; err != nil {
 		return nil, err
@@ -653,6 +772,12 @@ func loadRouteTotals(groups map[string]string, window int, now int64) (map[route
 		key := routeKey{image: d.Image, revision: groups[d.Revision], id: d.ChannelID}
 		t := totals[key]
 		t.merge(d.RouteDelta)
+		if !d.Image {
+			t.slowTimed += d.RecentTimed
+			if d.Bin > availability.BinIndex(int64(policy.SlowMS))+1 {
+				t.slowCount += d.RecentTimed
+			}
+		}
 		if t.history == nil {
 			t.history = make([]RouteCheck, 30)
 		}
@@ -669,7 +794,7 @@ func loadRouteTotals(groups map[string]string, window int, now int64) (map[route
 func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error) {
 	prev := CurrentRoute(row.Name)
 	s := &RouteState{GroupRatio: ratio_setting.GetGroupRatio(row.Name), activity: map[int]*atomic.Int64{}, refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
-	totals, err := loadRouteTotals(map[string]string{row.SampleRevision: row.Name, viewRevision(row.Name): row.Name}, p.Window, now)
+	totals, err := loadTimedRouteTotals(map[string]string{row.SampleRevision: row.Name, viewRevision(row.Name): row.Name}, p, now)
 	if err != nil {
 		return nil, err
 	}
@@ -686,10 +811,13 @@ func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error
 		total := totals[routeKey{image: r.Image, revision: row.Name, id: r.ID}]
 		cfg, agg := p, &all
 		if r.Image {
+			cfg.DisableSlow = true
 			cfg.Latency = p.ImageLimit()
 			agg = &images
 		}
 		agg.add(total.RouteDelta)
+		agg.slowTimed += total.slowTimed
+		agg.slowCount += total.slowCount
 		for j, count := range total.histogram {
 			agg.histogram[j] += count
 		}
@@ -707,6 +835,7 @@ func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error
 	}
 	text := all.health(p, now)
 	imagePolicy := p
+	imagePolicy.DisableSlow = true
 	imagePolicy.Latency = p.ImageLimit()
 	image := images.health(imagePolicy, now)
 	all.add(images.RouteDelta)

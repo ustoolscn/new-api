@@ -16,6 +16,11 @@ func viewRevision(group string) string {
 }
 
 type RouteOverviewRow struct {
+	Minimum       int         `json:"minimum,omitempty"`
+	ProbeMinimum  int         `json:"probe_minimum,omitempty"`
+	ActivePreset  string      `json:"active_preset,omitempty"`
+	Ranking       string      `json:"ranking,omitempty"`
+	Auto          bool        `json:"auto"`
 	BalanceSource string      `json:"balance_source"`
 	BalanceFloor  float64     `json:"balance_floor"`
 	WindowEnd     int64       `json:"window_end"`
@@ -110,9 +115,11 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		}
 		row := RouteOverviewRow{WindowEnd: now, GroupRatio: ratio, Cost: saved[b.RouteGroup][c.Id], Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: b.Active != 0 && c.Status == common.ChannelStatusEnabled, Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
 		if s := CurrentRoute(b.RouteGroup); s != nil {
+			row.ActivePreset, row.Ranking, row.Auto = s.Policy.ActivePreset, s.Policy.Ranking, s.Policy.Auto
 			if rule, ok := s.Rules[c.Id]; ok {
 				row.BalanceSource, row.BalanceFloor = rule.BalanceSource, rule.BalanceFloor
 				row.Managed = true
+				row.Minimum, row.ProbeMinimum = s.Policy.Minimum, s.Policy.ProbeMinimum
 				row.WindowEnd = s.refreshed
 				row.Priority, row.Weight, row.Window = rule.Priority, rule.Weight, s.Policy.Window
 				row.Health = s.Health[c.Id]

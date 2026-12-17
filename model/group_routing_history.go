@@ -113,10 +113,19 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			continue
 		}
 		reason := "ranking"
+		if s.Policy.Ranking == "latency" || s.Policy.Ranking == "success" {
+			reason = "prefer_" + s.Policy.Ranking
+		}
+		if s.Policy.cheapestFirst() && slices.ContainsFunc(next, func(id int) bool { return s.Rules[id].Cost != nil }) {
+			reason = "cost"
+		}
 		if slices.Equal(base, next) {
 			reason = "restore"
 		}
 		var detail []string
+		if s.Policy.ActivePreset != "" {
+			detail = append(detail, s.Policy.ActivePreset)
+		}
 		for _, id := range prev {
 			if slices.Contains(next, id) {
 				continue
@@ -124,8 +133,12 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			h := s.Health[id]
 			if h.BalanceLow {
 				reason = "balance"
+			} else if h.IQLatestBad {
+				reason = "iq_latest"
 			} else if h.IQBad {
 				reason = "iq"
+			} else if h.SlowBad {
+				reason = "slow"
 			} else if h.Bad && h.Rate < s.Policy.Success {
 				reason = "rate"
 			} else if h.Bad {
@@ -145,6 +158,9 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			if h.Users+h.Probes > 0 {
 				str += fmt.Sprintf(" %.2f%%", h.Rate)
 			}
+			if h.SlowTimed > 0 {
+				str += fmt.Sprintf(" >%dms %d/%d (%.2f%%, %dmin)", h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate, h.SlowWindow)
+			}
 			if h.TotalMS != nil {
 				str += fmt.Sprintf(" total %dms", *h.TotalMS)
 			}
@@ -158,7 +174,7 @@ func (s *RouteState) RecordSwitches(now int64) error {
 				str += fmt.Sprintf(" · %g %s / %g", *h.Balance, h.BalanceUnit, s.Rules[id].BalanceFloor)
 			}
 			if h.IQVerdict != "" {
-				str += fmt.Sprintf(" IQ %d/%d %.2f%% / %.2f%%", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess)
+				str += fmt.Sprintf(" IQ %d/%d %.2f%% / %.2f%%", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess) + " " + h.IQVerdict
 			}
 			detail = append(detail, str)
 		}

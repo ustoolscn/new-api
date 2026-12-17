@@ -47,6 +47,11 @@ export function SwitchHistory({ group }: { group: string }) {
     },
   })
   const reasons: Record<string, string> = {
+    prefer_success: t('Highest success rate first'),
+    prefer_latency: t('Fastest response first'),
+    cost: t('Lowest qualifying cost first'),
+    slow: t('Slow first tokens'),
+    iq_latest: t('Latest IQ check failed'),
     iq: t('Minimum IQ pass rate (%)'),
     balance: t('Low balance'),
     reenabled: t('Re-enabled site-wide after successful probe'),

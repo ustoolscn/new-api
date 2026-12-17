@@ -44,7 +44,7 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 		minimum = 3
 	}
 	if threshold == 0 {
-		threshold = 80
+		threshold = 95
 	}
 	if !p.IQ {
 		return nil
@@ -82,7 +82,8 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 		if rate := availability.Percentage(int64(h.IQCount), int64(h.IQPassed)); rate != nil {
 			h.IQRate = *rate
 		}
-		h.IQBad = h.IQCount >= minimum && float64(h.IQPassed)*100 < float64(h.IQCount)*threshold
+		h.IQLatestBad = (p.RequireLatestIQ == nil || *p.RequireLatestIQ) && h.IQCount > 0 && h.IQVerdict != "pass"
+		h.IQBad = h.IQLatestBad || h.IQCount >= minimum && float64(h.IQPassed)*100 < float64(h.IQCount)*threshold
 		h.Bad = h.Bad || h.IQBad
 		h.Ready = h.Ready && !h.IQBad && h.IQCount >= minimum && h.IQAt >= now-int64(120*p.IQInterval)
 		s.Health[id] = h

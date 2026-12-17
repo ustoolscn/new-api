@@ -30,8 +30,15 @@ import { ChannelMutateDrawer } from './drawers/channel-mutate-drawer'
 import { ChannelUsageDrawer } from './drawers/channel-usage-drawer'
 
 export function ChannelsDialogs() {
-  const { open, setOpen, currentRow, usageTarget, setUsageTarget, upstream } =
-    useChannels()
+  const {
+    open,
+    setOpen,
+    currentRow,
+    usageTarget,
+    setUsageTarget,
+    upstream,
+    sensitiveVisible,
+  } = useChannels()
 
   return (
     <>
@@ -44,6 +51,7 @@ export function ChannelsDialogs() {
 
       {/* Channel / Tag Usage Statistics Drawer */}
       <ChannelUsageDrawer
+        sensitiveVisible={sensitiveVisible}
         open={open === 'channel-usage'}
         onOpenChange={(v) => !v && setOpen(null)}
         target={usageTarget}
