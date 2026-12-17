@@ -16,18 +16,32 @@ func viewRevision(group string) string {
 }
 
 type RouteOverviewRow struct {
-	WindowEnd  int64       `json:"window_end"`
-	Cost       *float64    `json:"cost"`
-	GroupRatio float64     `json:"group_ratio"`
-	Group      string      `json:"group"`
-	ID         int         `json:"id"`
-	Name       string      `json:"name"`
-	Enabled    bool        `json:"enabled"`
-	Managed    bool        `json:"managed"`
-	Priority   int         `json:"priority"`
-	Weight     int         `json:"weight"`
-	Window     int         `json:"window"`
-	Health     RouteHealth `json:"health"`
+	BalanceSource string      `json:"balance_source"`
+	BalanceFloor  float64     `json:"balance_floor"`
+	WindowEnd     int64       `json:"window_end"`
+	Cost          *float64    `json:"cost"`
+	GroupRatio    float64     `json:"group_ratio"`
+	Group         string      `json:"group"`
+	ID            int         `json:"id"`
+	Name          string      `json:"name"`
+	Enabled       bool        `json:"enabled"`
+	Managed       bool        `json:"managed"`
+	Priority      int         `json:"priority"`
+	Weight        int         `json:"weight"`
+	Window        int         `json:"window"`
+	Health        RouteHealth `json:"health"`
+}
+
+func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now int64) RouteHealth {
+	text := totals[routeKey{revision: group, id: id}]
+	images := totals[routeKey{revision: group, id: id, image: true}]
+	h := text.health(RoutePolicy{}, now)
+	ih := images.health(RoutePolicy{}, now)
+	text.add(images.RouteDelta)
+	combined := text.health(RoutePolicy{}, now)
+	combined.TTFT, combined.TotalMS = h.TTFT, ih.TTFT
+	combined.Bad, combined.Ready = false, false
+	return combined
 }
 
 func RouteOverview() ([]RouteOverviewRow, error) {
@@ -86,6 +100,7 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		row := RouteOverviewRow{WindowEnd: now, GroupRatio: ratio, Cost: saved[b.RouteGroup][c.Id], Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: b.Active != 0 && c.Status == common.ChannelStatusEnabled, Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
 		if s := CurrentRoute(b.RouteGroup); s != nil {
 			if rule, ok := s.Rules[c.Id]; ok {
+				row.BalanceSource, row.BalanceFloor = rule.BalanceSource, rule.BalanceFloor
 				row.Managed = true
 				row.WindowEnd = s.refreshed
 				row.Priority, row.Weight, row.Window = rule.Priority, rule.Weight, s.Policy.Window
@@ -116,9 +131,7 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 			if row.Managed || row.Window != minutes {
 				continue
 			}
-			total := totals[routeKey{revision: row.Group, id: row.ID}]
-			row.Health = total.health(RoutePolicy{}, now)
-			row.Health.Bad, row.Health.Ready = false, false
+			row.Health = passiveHealth(totals, row.Group, row.ID, now)
 		}
 	}
 	return rows, nil
@@ -142,10 +155,7 @@ func PassiveRouteHealth(group string, window int, members []RouteMember) (map[in
 	}
 	health := map[int]RouteHealth{}
 	for _, m := range members {
-		total := totals[routeKey{revision: group, id: m.ID}]
-		h := total.health(RoutePolicy{}, now)
-		h.Bad, h.Ready = false, false
-		health[m.ID] = h
+		health[m.ID] = passiveHealth(totals, group, m.ID, now)
 	}
 	return health, nil
 }

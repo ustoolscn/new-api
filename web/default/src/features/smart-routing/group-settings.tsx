@@ -43,10 +43,21 @@ const schema = z
     window: z.number().int().min(1).max(120),
     minimum: z.number().int().min(1).max(100000),
     success: z.number().positive().max(100),
+    image_latency: z.number().int().min(1).max(600000),
     latency: z.number().int().min(1).max(120000),
     rules: z.array(
       z.object({
         id: z.number(),
+        image: z.boolean(),
+        balance_source: z.enum([
+          '',
+          'newapi',
+          'billing',
+          'sub2api',
+          'apikeyfan',
+          'change2pro',
+        ]),
+        balance_floor: z.number().min(0).max(1e12),
         cost: z.number().min(0).max(1000000).nullable(),
         weight: z.number().int().min(0).max(1000000),
         priority: z.number().int().min(-1000000).max(1000000),
@@ -69,8 +80,13 @@ export type Health = {
   iq_verdict: string
   users: number
   probes: number
+  total_ms: number | null
   ttft: number | null
   rate: number
+  balance: number | null
+  balance_low: boolean
+  balance_at: number
+  balance_unit: string
   rate_bad: boolean
   bad: boolean
   ready: boolean
@@ -158,10 +174,17 @@ function Metrics({ health: h }: { health?: Health }) {
       <span>
         {t('Success rate')} <strong>{h.rate.toFixed(2)}%</strong>
       </span>
-      <span>
-        {t('Median first-token response')}{' '}
-        <strong>{h.ttft !== null ? `${Math.round(h.ttft)} ms` : '—'}</strong>
-      </span>
+      {(h.ttft != null || h.total_ms == null) && (
+        <span>
+          {t('Median first-token response')}{' '}
+          <strong>{h.ttft !== null ? `${Math.round(h.ttft)} ms` : '—'}</strong>
+        </span>
+      )}
+      {h.total_ms != null && (
+        <span>
+          {t('Median image time')} <strong>{h.total_ms} ms</strong>
+        </span>
+      )}
       {h.bad && <strong className='text-destructive'>{t('Warning')}</strong>}{' '}
       {h.ready && <strong className='text-emerald-600'>{t('Healthy')}</strong>}
     </div>
@@ -187,6 +210,7 @@ function RouteEditor({
     resolver: zodResolver(schema),
     defaultValues: {
       ...policy,
+      image_latency: policy.image_latency || 120000,
       parallel: !!policy.parallel,
       parallel_limit: policy.parallel_limit || 2,
       iq: !!policy.iq,
@@ -202,6 +226,9 @@ function RouteEditor({
         return {
           id: c.id,
           cost: rule?.cost ?? null,
+          image: !!rule?.image,
+          balance_source: rule?.balance_source ?? '',
+          balance_floor: rule?.balance_floor ?? 0,
           priority: rule?.priority ?? c.priority,
           weight: rule?.weight ?? c.weight,
           model: rule && c.models.includes(rule.model) ? rule.model : '',
@@ -220,6 +247,7 @@ function RouteEditor({
     ['window', t('Window (min)'), 1, 120],
     ['minimum', t('Minimum samples'), 1, 100000],
     ['success', t('Minimum success (%)'), 0.01, 100],
+    ['image_latency', t('Maximum image time (ms)'), 1, 600000],
     ['latency', t('Maximum TTFT (ms)'), 1, 120000],
   ] as const
   const toggles = [
@@ -231,6 +259,12 @@ function RouteEditor({
   const preview = Object.entries(levels ?? {}).sort((a, b) => b[1] - a[1])
   const save = form.handleSubmit(
     async (p) => {
+      if (
+        p.rules.every((r) => !r.model || r.image) &&
+        p.rules.some((r) => r.image)
+      ) {
+        p.iq = false
+      }
       try {
         if (
           p.iq &&
@@ -275,7 +309,7 @@ function RouteEditor({
           </label>
         ))}
       </div>
-      <div className='grid grid-cols-2 gap-3 sm:grid-cols-5'>
+      <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6'>
         {fields.map(([key, label, min, max]) => (
           <label key={key} className='space-y-1 text-xs'>
             {label}
@@ -396,6 +430,18 @@ function RouteEditor({
           'Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.'
         )}
       </p>
+      <div className='rounded-lg border p-4 text-sm space-y-2'>
+        <p>
+          {t(
+            'Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.'
+          )}
+        </p>
+        <p className='text-muted-foreground'>
+          {t(
+            'Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.'
+          )}
+        </p>
+      </div>
       {channels.length === 0 && <p>{t('No data')}</p>}
       {channels.map((c, i) => {
         const h = health?.[c.id]
@@ -453,9 +499,63 @@ function RouteEditor({
                 </select>
               </label>
             </div>
+            <div className='flex flex-wrap items-center gap-3'>
+              <label className='inline-flex gap-2 items-center text-sm font-medium'>
+                <input type='checkbox' {...register(`rules.${i}.image`)} />
+                {t('Image generation')}
+              </label>
+              {rules[i]?.image && (
+                <small className='text-muted-foreground'>
+                  {t(
+                    'One paid image per idle interval. Uses total time and skips IQ checks.'
+                  )}
+                </small>
+              )}
+            </div>
+            <div className='grid grid-cols-1 sm:grid-cols-3 gap-4'>
+              <label className='text-xs space-y-1'>
+                {t('Balance source')}
+                <select
+                  className={selectClass}
+                  {...register(`rules.${i}.balance_source`)}
+                >
+                  <option value=''>{t('Disabled')}</option>
+                  <option value='newapi'>New API · USD</option>
+                  <option value='billing'>
+                    New API · {t('Upstream units')}
+                  </option>
+                  <option value='sub2api'>Sub2API · USD</option>
+                  <option value='change2pro'>Change2Pro · USD</option>
+                  <option value='apikeyfan'>APIKEY.FAN · USD</option>
+                </select>
+              </label>
+              {rules[i]?.balance_source && (
+                <>
+                  <label className='text-xs space-y-1'>
+                    {t('Low balance threshold')}
+                    <Input
+                      type='number'
+                      required
+                      step='any'
+                      min={0}
+                      max={1e12}
+                      {...register(`rules.${i}.balance_floor`, {
+                        valueAsNumber: true,
+                      })}
+                    />
+                  </label>
+                  <div className='self-center text-sm'>
+                    <span className='text-muted-foreground'>
+                      {t('Balance')}
+                    </span>{' '}
+                    <BalanceReading health={h} />
+                  </div>
+                </>
+              )}
+            </div>
             <div className='flex flex-wrap justify-between gap-2'>
               <Metrics health={h} />
-              {h?.iq_verdict && (
+              {!rules[i]?.image && h?.iq_verdict && (
                 <span>
                   {t('IQ checks')} ·{' '}
                   {h.iq_verdict === 'pass' ? t('Passed') : t('Degraded')} ·{' '}
@@ -494,5 +594,33 @@ function RouteEditor({
         </Button>
       </div>
     </form>
+  )
+}
+
+export function BalanceReading({ health: h }: { health?: Health }) {
+  const { t } = useTranslation()
+  let display = t('Unknown')
+  if (h?.balance != null) {
+    const unit =
+      h.balance_unit === 'upstream' ? t('Upstream units') : h.balance_unit
+    display =
+      h.balance_unit === 'unlimited'
+        ? t('Unlimited')
+        : `${h.balance.toLocaleString(undefined, { maximumFractionDigits: 6 })} ${unit}`
+  }
+  return (
+    <span
+      className={
+        h?.balance_low ? 'text-destructive font-medium' : 'tabular-nums'
+      }
+    >
+      {display}
+      {h?.balance_low && <small className='block'>{t('Low balance')}</small>}
+      {h?.balance_at ? (
+        <small className='block text-muted-foreground'>
+          {new Date(h.balance_at * 1000).toLocaleTimeString()}
+        </small>
+      ) : null}
+    </span>
   )
 }

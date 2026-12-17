@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Maximum image time (ms)": "Maximum image time (ms)",
+    "Median image time": "Median image time",
+    "Image generation": "Image generation",
+    "One paid image per idle interval. Uses total time and skips IQ checks.": "One paid image per idle interval. Uses total time and skips IQ checks.",
+    "Median response time": "Median response time",
+    "Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.": "Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.",
+    "Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.": "Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.",
+    "Balance source": "Balance source",
+    "Upstream units": "Upstream units",
+    "Low balance threshold": "Low balance threshold",
+    "Re-enabled site-wide after successful probe": "Re-enabled site-wide after successful probe",
     "When saving more than 100 announcements, the oldest existing announcements are removed automatically.": "When saving more than 100 announcements, the oldest existing announcements are removed automatically.",
     "There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.": "There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.",
     "Choose a probe model and enter a question and keywords.": "Choose a probe model and enter a question and keywords.",

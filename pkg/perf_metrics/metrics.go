@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
@@ -53,7 +54,11 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 		if group == "" {
 			group = "default"
 		}
-		model.ObserveRouteUser(group, info.ChannelId, sample.Success, sample.TtftMs, sample.HasTtft)
+		if info.RelayMode == relayconstant.RelayModeImagesGenerations && !info.IsStream {
+			model.ObserveRouteImage(group, info.ChannelId, sample.Success, latencyMs)
+		} else {
+			model.ObserveRouteUser(group, info.ChannelId, sample.Success, sample.TtftMs, sample.HasTtft)
+		}
 	}
 	Record(sample)
 }

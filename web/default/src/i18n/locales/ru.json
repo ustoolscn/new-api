@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Maximum image time (ms)": "Лимит генерации (мс)",
+    "Median image time": "Медиана генерации",
+    "Image generation": "Генерация изображений",
+    "One paid image per idle interval. Uses total time and skips IQ checks.": "Одно платное изображение за интервал простоя. Учитывается полное время без теста IQ.",
+    "Median response time": "Медиана отклика",
+    "Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.": "Отключённые каналы с моделью проверки тестируются. Автопереключение включает выбранные каналы для всего сайта, даже отключённые вручную.",
+    "Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.": "Баланс проверяется каждые 5 минут. При низком балансе администратору приходит письмо. Низкий или неизвестный баланс блокирует повышение и восстановление.",
+    "Balance source": "Источник баланса",
+    "Upstream units": "Единицы поставщика",
+    "Low balance threshold": "Порог баланса",
+    "Re-enabled site-wide after successful probe": "Включено для всего сайта после проверки",
     "When saving more than 100 announcements, the oldest existing announcements are removed automatically.": "Если объявлений больше 100, при сохранении автоматически удаляются самые старые.",
     "There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.": "Из 12 конфет отдали 5 и получили 2. Ответьте только числом оставшихся конфет со знаком # в конце.",
     "Choose a probe model and enter a question and keywords.": "Выберите модель, укажите вопрос и ключевые слова.",

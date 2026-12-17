@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Maximum image time (ms)": "Durée maximale par image (ms)",
+    "Median image time": "Durée médiane par image",
+    "Image generation": "Génération d’images",
+    "One paid image per idle interval. Uses total time and skips IQ checks.": "Une image payante par intervalle inactif. Durée totale sans test de QI.",
+    "Median response time": "Temps de réponse médian",
+    "Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.": "Les canaux désactivés avec modèle de sonde sont testés. La bascule automatique réactive les canaux sélectionnés sur tout le site, même ceux désactivés manuellement.",
+    "Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.": "Solde vérifié toutes les 5 minutes. Un solde faible déclenche un e-mail à l’administrateur. Un solde faible ou inconnu bloque la promotion et la réactivation.",
+    "Balance source": "Source du solde",
+    "Upstream units": "Unités du fournisseur",
+    "Low balance threshold": "Seuil de solde faible",
+    "Re-enabled site-wide after successful probe": "Réactivé sur tout le site après vérification",
     "When saving more than 100 announcements, the oldest existing announcements are removed automatically.": "Au-delà de 100 annonces, les plus anciennes sont automatiquement retirées à l’enregistrement.",
     "There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.": "Sur 12 bonbons, donnez-en 5 et recevez-en 2. Répondez uniquement par le nombre restant suivi de #.",
     "Choose a probe model and enter a question and keywords.": "Choisissez un modèle et saisissez question et mots-clés.",

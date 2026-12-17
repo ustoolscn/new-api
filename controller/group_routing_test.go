@@ -62,6 +62,30 @@ data: [DONE]
 	success, count := probeOutcome(result, nil)
 	assert.True(t, success)
 	assert.True(t, count)
+	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/images/generations", r.URL.Path)
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.NotContains(t, string(body), `"stream":true`)
+		assert.Contains(t, string(body), `"gpt-image-1"`)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"url":"https://example.org/cat.png"}]}`)
+	}))
+	t.Cleanup(images.Close)
+	channel.BaseURL = &images.URL
+	channel.Status = common.ChannelStatusManuallyDisabled
+	imageResult := runChannelTest(context.Background(), channel, user.Id, "gpt-image-1", string(constant.EndpointTypeImageGeneration), false, "default", nil)
+	require.NoError(t, imageResult.localErr)
+	success, count = imageProbeOutcome(imageResult, nil)
+	require.True(t, success && count)
+	require.False(t, imageResult.hasTTFT)
+	for _, body := range []string{`{"data":[]}`, `{"task_id":"pending"}`, `{"status":"failed","data":[{"url":"https://example.org/x"}]}`, `{"data":[{"url":"x"}]}`, `{"data":[{"b64_json":"Zm9v"}]}`} {
+		success, count = imageProbeOutcome(testResult{responseBody: []byte(body)}, nil)
+		require.True(t, count)
+		require.False(t, success)
+	}
+	success, count = imageProbeOutcome(testResult{responseBody: []byte(`{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+sL7sAAAAASUVORK5CYII="}]}`)}, nil)
+	require.True(t, success && count)
 	for _, tc := range []struct {
 		status int
 		body   string

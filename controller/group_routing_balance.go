@@ -1,0 +1,248 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+)
+
+var balanceSlots = make(chan struct{}, 8)
+var errBalanceUnavailable = errors.New("upstream balance unavailable")
+
+// Only the scheduler claims work. Active groups can share a balance even when
+// each has its own low-balance threshold.
+func scheduleRouteBalances(states []*model.RouteState, now int64) {
+	type key struct {
+		id     int
+		source string
+	}
+	seen := map[key]bool{}
+	for _, s := range states {
+		for _, r := range s.Policy.Rules {
+			if r.BalanceSource == "" {
+				continue
+			}
+			k := key{r.ID, r.BalanceSource}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			if now-s.Health[r.ID].BalanceAt < model.RouteBalanceInterval {
+				continue
+			}
+			select {
+			case balanceSlots <- struct{}{}:
+			default:
+				return
+			}
+			claimed, err := model.ClaimRouteBalance(r.ID, r.BalanceSource, now)
+			if err != nil {
+				common.SysError(err.Error())
+			}
+			if !claimed {
+				<-balanceSlots
+				continue
+			}
+			go func() {
+				defer func() {
+					<-balanceSlots
+					if recover() != nil {
+						common.SysError("route balance probe failed")
+					}
+				}()
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				amount, unit, err := channelRouteBalance(ctx, r.ID, r.BalanceSource)
+				if saveErr := model.StoreRouteBalance(r.ID, r.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
+					common.SysError(saveErr.Error())
+				}
+			}()
+		}
+	}
+}
+
+func channelRouteBalance(ctx context.Context, id int, source string) (float64, string, error) {
+	ch, err := model.GetChannelById(id, true)
+	if err != nil {
+		return 0, "", err
+	}
+	base := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(ch.GetBaseURL()), "/"), "/v1")
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return 0, "", errBalanceUnavailable
+	}
+	if source == "apikeyfan" {
+		if u.Host != "api.apikey.fan" {
+			return 0, "", errBalanceUnavailable
+		}
+		base = "https://api.apikey.fan"
+	}
+	client := *service.GetSSRFProtectedHTTPClient()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	keys := []string{ch.Key}
+	if ch.ChannelInfo.IsMultiKey {
+		keys = nil
+		var automatic []string
+		for i, key := range ch.GetKeys() {
+			status, ok := ch.ChannelInfo.MultiKeyStatusList[i]
+			if !ok || status == common.ChannelStatusEnabled {
+				keys = append(keys, key)
+			} else if status == common.ChannelStatusAutoDisabled {
+				automatic = append(automatic, key)
+			}
+		}
+		if len(keys) == 0 && ch.Status != common.ChannelStatusEnabled {
+			keys = automatic
+		}
+	}
+	// Do not add balances: several keys may share the same wallet.
+	minAmount, unit := 0.0, ""
+	for _, key := range keys {
+		if strings.TrimSpace(key) == "" {
+			return 0, "", errBalanceUnavailable
+		}
+		amount, currency, err := readRouteBalance(ctx, &client, source, base, key)
+		if err != nil {
+			return 0, "", err
+		}
+		if unit == "" || unit == "unlimited" {
+			minAmount, unit = amount, currency
+			continue
+		}
+		if currency == "unlimited" {
+			continue
+		}
+		if currency != unit {
+			return 0, "", errBalanceUnavailable
+		}
+		minAmount = min(minAmount, amount)
+	}
+	if unit == "" {
+		return 0, "", errBalanceUnavailable
+	}
+	return minAmount, unit, nil
+}
+
+func readRouteBalance(ctx context.Context, client *http.Client, source, base, key string) (float64, string, error) {
+	get := func(path string, dst any) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+		if err != nil {
+			return errBalanceUnavailable
+		}
+		if path != "/api/status" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		req.Header.Set("Accept", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			return errBalanceUnavailable
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return errBalanceUnavailable
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+		if err != nil || len(body) > 1<<20 || common.Unmarshal(body, dst) != nil {
+			return errBalanceUnavailable
+		}
+		return nil
+	}
+	switch source {
+	case "newapi":
+		var token struct {
+			Code bool `json:"code"`
+			Data struct {
+				Object    string   `json:"object"`
+				Remaining *float64 `json:"total_available"`
+				Unlimited bool     `json:"unlimited_quota"`
+				User      struct {
+					Remaining *float64 `json:"total_available"`
+				} `json:"user_quota"`
+			} `json:"data"`
+		}
+		var status struct {
+			Data struct {
+				Rate float64 `json:"quota_per_unit"`
+			} `json:"data"`
+		}
+		if get("/api/usage/token/", &token) != nil || !token.Code || token.Data.Object != "token_usage" {
+			return 0, "", errBalanceUnavailable
+		}
+		remaining := token.Data.Remaining
+		if token.Data.Unlimited {
+			remaining = nil
+		}
+		if user := token.Data.User.Remaining; user != nil && (remaining == nil || *user < *remaining) {
+			remaining = user
+		}
+		if remaining == nil || get("/api/status", &status) != nil || status.Data.Rate <= 0 {
+			return 0, "", errBalanceUnavailable
+		}
+		amount := *remaining / status.Data.Rate
+		if math.IsInf(amount, 0) {
+			return 0, "", errBalanceUnavailable
+		}
+		return amount, "USD", nil
+	case "billing":
+		var sub struct {
+			Limit *float64 `json:"hard_limit_usd"`
+		}
+		var usage struct {
+			Total *float64 `json:"total_usage"`
+		}
+		if get("/v1/dashboard/billing/subscription", &sub) != nil || sub.Limit == nil || get("/v1/dashboard/billing/usage", &usage) != nil || usage.Total == nil || *usage.Total < 0 {
+			return 0, "", errBalanceUnavailable
+		}
+		if *sub.Limit == 100000000 {
+			return 0, "", errBalanceUnavailable
+		}
+		amount := *sub.Limit - *usage.Total/100
+		if math.IsInf(amount, 0) {
+			return 0, "", errBalanceUnavailable
+		}
+		return amount, "upstream", nil
+	case "sub2api", "apikeyfan", "change2pro":
+		var resp struct {
+			Valid        *bool          `json:"isValid"`
+			Active       *bool          `json:"is_active"`
+			Remaining    *float64       `json:"remaining"`
+			Balance      *float64       `json:"balance"`
+			Subscription map[string]any `json:"subscription"`
+			Quota        struct {
+				Remaining *float64 `json:"remaining"`
+			} `json:"quota"`
+			Unit string `json:"unit"`
+		}
+		if get("/v1/usage", &resp) != nil || (resp.Unit != "" && resp.Unit != "USD") {
+			return 0, "", errBalanceUnavailable
+		}
+		if (resp.Valid != nil && !*resp.Valid) || (resp.Active != nil && !*resp.Active) {
+			return 0, "", errBalanceUnavailable
+		}
+		// Change2Pro already deducts holds and applies both wallet and key caps.
+		if source == "change2pro" {
+			if resp.Active == nil || !*resp.Active || resp.Unit != "USD" || resp.Remaining == nil || *resp.Remaining < 0 {
+				return 0, "", errBalanceUnavailable
+			}
+			return *resp.Remaining, "USD", nil
+		}
+		if resp.Subscription != nil && resp.Remaining != nil && *resp.Remaining == -1 {
+			return 0, "unlimited", nil
+		}
+		for _, v := range []*float64{resp.Remaining, resp.Quota.Remaining, resp.Balance} {
+			if v != nil {
+				return *v, "USD", nil
+			}
+		}
+	}
+	return 0, "", errBalanceUnavailable
+}

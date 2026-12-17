@@ -122,12 +122,17 @@ func (s *RouteState) RecordSwitches(now int64) error {
 				continue
 			}
 			h := s.Health[id]
-			if h.IQVerdict == "fail" {
+			if h.BalanceLow {
+				reason = "balance"
+			} else if h.IQVerdict == "fail" {
 				reason = "iq"
 			} else if h.Bad && h.Rate < s.Policy.Success {
 				reason = "rate"
 			} else if h.Bad {
 				reason = "latency"
+				if s.Rules[id].Image {
+					reason = "duration"
+				}
 			} else if !h.Ready && !slices.Equal(base, next) {
 				reason = "samples"
 			}
@@ -140,11 +145,17 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			if h.Users+h.Probes > 0 {
 				str += fmt.Sprintf(" %.2f%%", h.Rate)
 			}
+			if h.TotalMS != nil {
+				str += fmt.Sprintf(" total %dms", *h.TotalMS)
+			}
 			if h.TTFT != nil {
 				str += fmt.Sprintf(" %dms", *h.TTFT)
 			}
 			if cost := s.Rules[id].Cost; cost != nil {
 				str += fmt.Sprintf(" ×%g", *cost)
+			}
+			if h.Balance != nil {
+				str += fmt.Sprintf(" · %g %s / %g", *h.Balance, h.BalanceUnit, s.Rules[id].BalanceFloor)
 			}
 			if h.IQVerdict != "" {
 				str += " IQ " + h.IQVerdict

@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Maximum image time (ms)": "画像生成の上限時間 (ms)",
+    "Median image time": "画像生成時間の中央値",
+    "Image generation": "画像生成",
+    "One paid image per idle interval. Uses total time and skips IQ checks.": "未使用の間隔ごとに有料で1枚生成します。合計時間を計測し、IQ検査を省略します。",
+    "Median response time": "応答時間の中央値",
+    "Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.": "プローブモデルを設定した無効なチャネルも検査します。自動切替では手動で無効にしたものも含め、選択されたチャネルをサイト全体で再度有効にします。",
+    "Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.": "残高を5分ごとに確認し、不足時は管理者にメールします。残高不足または不明の場合は昇格・復旧しません。",
+    "Balance source": "残高の取得元",
+    "Upstream units": "提供元の単位",
+    "Low balance threshold": "残高の下限",
+    "Re-enabled site-wide after successful probe": "検査合格後にサイト全体で再有効化",
     "When saving more than 100 announcements, the oldest existing announcements are removed automatically.": "保存時に100件を超えると、公開日時の古いお知らせから自動的に削除します。",
     "There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.": "あめが12個あります。5個渡して2個もらいました。残りの数字と末尾の # だけを答えてください。",
     "Choose a probe model and enter a question and keywords.": "モデルを選び、質問とキーワードを入力してください。",

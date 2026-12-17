@@ -16,26 +16,31 @@ import (
 )
 
 type GroupRoute struct {
-	Name            string `gorm:"primaryKey;size:64"`
-	SampleRevision  string `gorm:"size:40"`
-	Revision        string `gorm:"size:40"`
-	Config          string `gorm:"type:text"`
-	NextProbe       int64
-	NextAlert       int64
-	NextIQ          int64  `gorm:"default:0"`
-	Decisions       string `gorm:"type:text"`
-	DecisionVersion int64  `gorm:"default:0"`
+	Name             string `gorm:"primaryKey;size:64"`
+	SampleRevision   string `gorm:"size:40"`
+	Revision         string `gorm:"size:40"`
+	Config           string `gorm:"type:text"`
+	NextProbe        int64
+	NextAlert        int64
+	NextBalanceAlert int64  `gorm:"default:0"`
+	NextIQ           int64  `gorm:"default:0"`
+	Decisions        string `gorm:"type:text"`
+	DecisionVersion  int64  `gorm:"default:0"`
 }
 
 type RouteRule struct {
-	Cost     *float64 `json:"cost"`
-	ID       int      `json:"id"`
-	Priority int      `json:"priority"`
-	Weight   int      `json:"weight"`
-	Model    string   `json:"model"`
+	Image         bool     `json:"image"`
+	BalanceSource string   `json:"balance_source"`
+	BalanceFloor  float64  `json:"balance_floor"`
+	Cost          *float64 `json:"cost"`
+	ID            int      `json:"id"`
+	Priority      int      `json:"priority"`
+	Weight        int      `json:"weight"`
+	Model         string   `json:"model"`
 }
 
 type RoutePolicy struct {
+	ImageLatency  int         `json:"image_latency"`
 	Parallel      bool        `json:"parallel"`
 	ParallelLimit int         `json:"parallel_limit"`
 	IQ            bool        `json:"iq"`
@@ -117,7 +122,7 @@ func LoadGroupPolicy(group string) (RoutePolicy, error) {
 }
 
 func SaveGroupPolicy(group string, p RoutePolicy) error {
-	if group == "" || p.Interval < 1 || p.Interval > 60 || p.Window < p.Interval || p.Window > 120 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
+	if p.ImageLatency < 0 || p.ImageLatency > 600000 || group == "" || p.Interval < 1 || p.Interval > 60 || p.Window < p.Interval || p.Window > 120 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
 		return errors.New("invalid group routing thresholds")
 	}
 	if p.Parallel && (p.ParallelLimit < 2 || p.ParallelLimit > 100) {
@@ -138,6 +143,9 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 		}
 	}
 	for _, r := range p.Rules {
+		if !validBalanceSource(r.BalanceSource) || r.BalanceFloor < 0 || r.BalanceFloor > 1e12 {
+			return errors.New("invalid balance source or threshold")
+		}
 		if r.Cost != nil && (*r.Cost < 0 || *r.Cost > 1000000) {
 			return errors.New("invalid channel cost multiplier")
 		}
@@ -191,6 +199,7 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 
 // One delta per group/channel/TTFT bin per second, shared by all nodes.
 type RouteDelta struct {
+	Image                           bool   `gorm:"default:false"`
 	ID                              int64  `gorm:"primaryKey"`
 	Revision                        string `gorm:"size:40;index:idx_route_window,priority:1"`
 	ChannelID                       int
@@ -205,17 +214,22 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
-	RateBad   bool    `json:"rate_bad"`
-	IQAt      int64   `json:"iq_at"`
-	IQVerdict string  `json:"iq_verdict"`
-	Users     int64   `json:"users"`
-	Probes    int64   `json:"probes"`
-	Rate      float64 `json:"rate"`
-	TTFT      *int64  `json:"ttft"`
-	LastProbe int64   `json:"last_probe"`
-	ProbeOK   bool    `json:"probe_ok"`
-	Bad       bool    `json:"bad"`
-	Ready     bool    `json:"ready"`
+	TotalMS     *int64   `json:"total_ms"`
+	Balance     *float64 `json:"balance"`
+	BalanceAt   int64    `json:"balance_at"`
+	BalanceUnit string   `json:"balance_unit"`
+	BalanceLow  bool     `json:"balance_low"`
+	RateBad     bool     `json:"rate_bad"`
+	IQAt        int64    `json:"iq_at"`
+	IQVerdict   string   `json:"iq_verdict"`
+	Users       int64    `json:"users"`
+	Probes      int64    `json:"probes"`
+	Rate        float64  `json:"rate"`
+	TTFT        *int64   `json:"ttft"`
+	LastProbe   int64    `json:"last_probe"`
+	ProbeOK     bool     `json:"probe_ok"`
+	Bad         bool     `json:"bad"`
+	Ready       bool     `json:"ready"`
 }
 
 func (d *RouteDelta) add(s RouteDelta) {
@@ -280,6 +294,7 @@ func CurrentRoute(group string) *RouteState {
 }
 
 type routeKey struct {
+	image    bool
 	revision string
 	id       int
 	bin      int
@@ -300,26 +315,33 @@ func (s *RouteState) Observe(id int, probe, ok bool, ms int64, hasTTFT bool) {
 	if !probe {
 		revision = viewRevision(s.Name)
 	}
-	observeRouteDelta(revision, id, probe, ok, ms, hasTTFT)
+	observeRouteDelta(revision, id, probe, ok, ms, hasTTFT, s.Rules[id].Image)
 }
 
 func ObserveRouteUser(group string, id int, ok bool, ms int64, hasTTFT bool) {
 	if id <= 0 {
 		return
 	}
-	observeRouteDelta(viewRevision(group), id, false, ok, ms, hasTTFT)
+	observeRouteDelta(viewRevision(group), id, false, ok, ms, hasTTFT, false)
 }
 
-func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTFT bool) {
+func ObserveRouteImage(group string, id int, ok bool, ms int64) {
+	if id > 0 {
+		observeRouteDelta(viewRevision(group), id, false, ok, ms, ok, true)
+	}
+}
+
+func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTFT, image bool) {
 	now := time.Now().Unix()
 	bin := 0
 	if hasTTFT && ms >= 0 {
 		bin = availability.BinIndex(ms) + 1
 	}
-	k := routeKey{revision, id, bin, now}
+	k := routeKey{image, revision, id, bin, now}
 	deltaMu.Lock()
 	defer deltaMu.Unlock()
 	d := pendingRoutes[k]
+	d.Image = image
 	d.Stamp = now
 	d.Revision = revision
 	d.ChannelID = id
@@ -400,36 +422,10 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 		if !p.Enabled {
 			continue
 		}
-		prev := CurrentRoute(row.Name)
-		s := &RouteState{GroupRatio: ratio_setting.GetGroupRatio(row.Name), activity: map[int]*atomic.Int64{}, refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
-		totals, err := loadRouteTotals(map[string]string{row.SampleRevision: row.Name, viewRevision(row.Name): row.Name}, p.Window, now)
+		s, err := evaluateRoute(row, p, now)
 		if err != nil {
 			return nil, err
 		}
-		var all routeTotals
-		for _, r := range p.Rules {
-			s.Rules[r.ID] = r
-			if r.Model != "" {
-				a := new(atomic.Int64)
-				if prev != nil && prev.activity[r.ID] != nil {
-					a = prev.activity[r.ID]
-				}
-				s.activity[r.ID] = a
-			}
-			total := totals[routeKey{revision: row.Name, id: r.ID}]
-			all.add(total.RouteDelta)
-			for j, count := range total.histogram {
-				all.histogram[j] += count
-			}
-			h := total.health(p, now)
-			s.Health[r.ID] = h
-		}
-		if p.IQ {
-			if err := s.applyIQ(now); err != nil {
-				return nil, err
-			}
-		}
-		s.Overall = all.health(p, now)
 		table[row.Name] = s
 		list = append(list, s)
 	}
@@ -439,9 +435,24 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 
 // Expected revenue less cost per unit of base price. Latency at the limit
 // carries a penalty of 10% of the group price.
+func (p RoutePolicy) ImageLimit() int {
+	if p.ImageLatency > 0 {
+		return p.ImageLatency
+	}
+	return 120000
+}
+
+func (s *RouteState) latencyRatio(id int) float64 {
+	h := s.Health[id]
+	if h.TotalMS != nil {
+		return float64(*h.TotalMS) / float64(s.Policy.ImageLimit())
+	}
+	return float64(*h.TTFT) / float64(s.Policy.Latency)
+}
+
 func (s *RouteState) costScore(id int) float64 {
 	h := s.Health[id]
-	return s.GroupRatio*(h.Rate/100-0.1*float64(*h.TTFT)/float64(s.Policy.Latency)) - *s.Rules[id].Cost
+	return s.GroupRatio*(h.Rate/100-0.1*s.latencyRatio(id)) - *s.Rules[id].Cost
 }
 
 // Without a viable alternative all original priorities remain available.
@@ -508,7 +519,7 @@ func (s *RouteState) priorities(items []Ability) map[int]int {
 		if x.Rate != y.Rate {
 			return x.Rate > y.Rate
 		}
-		return *x.TTFT < *y.TTFT
+		return s.latencyRatio(a) < s.latencyRatio(b)
 	}
 	sort.Slice(healthy, func(i, j int) bool {
 		a, b := healthy[i], healthy[j]
@@ -596,23 +607,77 @@ func loadRouteTotals(groups map[string]string, window int, now int64) (map[route
 		RouteDelta
 		LastSuccess int64
 	}
-	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, bin, SUM(requests) AS requests,
+	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
  MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
  MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`).
 		Where("revision IN ? AND stamp > ? AND stamp <= ?", revisions, now-int64(window*60), now).
-		Group("revision, channel_id, bin").Scan(&deltas).Error; err != nil {
+		Group("revision, channel_id, image, bin").Scan(&deltas).Error; err != nil {
 		return nil, err
 	}
 	totals := map[routeKey]routeTotals{}
 
 	for _, d := range deltas {
 		d.ProbeOK = d.LastProbe > 0 && d.LastSuccess == d.LastProbe
-		key := routeKey{revision: groups[d.Revision], id: d.ChannelID}
+		key := routeKey{image: d.Image, revision: groups[d.Revision], id: d.ChannelID}
 		t := totals[key]
 		t.merge(d.RouteDelta)
 		totals[key] = t
 	}
 
 	return totals, nil
+}
+
+func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error) {
+	prev := CurrentRoute(row.Name)
+	s := &RouteState{GroupRatio: ratio_setting.GetGroupRatio(row.Name), activity: map[int]*atomic.Int64{}, refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
+	totals, err := loadRouteTotals(map[string]string{row.SampleRevision: row.Name, viewRevision(row.Name): row.Name}, p.Window, now)
+	if err != nil {
+		return nil, err
+	}
+	var all, images routeTotals
+	for _, r := range p.Rules {
+		s.Rules[r.ID] = r
+		if r.Model != "" {
+			a := new(atomic.Int64)
+			if prev != nil && prev.activity[r.ID] != nil {
+				a = prev.activity[r.ID]
+			}
+			s.activity[r.ID] = a
+		}
+		total := totals[routeKey{image: r.Image, revision: row.Name, id: r.ID}]
+		cfg, agg := p, &all
+		if r.Image {
+			cfg.Latency = p.ImageLimit()
+			agg = &images
+		}
+		agg.add(total.RouteDelta)
+		for j, count := range total.histogram {
+			agg.histogram[j] += count
+		}
+		h := total.health(cfg, now)
+		if r.Image {
+			h.TotalMS, h.TTFT = h.TTFT, nil
+		}
+		s.Health[r.ID] = h
+	}
+	if p.IQ {
+		if err := s.applyIQ(now); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.applyBalances(now); err != nil {
+		return nil, err
+	}
+	text := all.health(p, now)
+	imagePolicy := p
+	imagePolicy.Latency = p.ImageLimit()
+	image := images.health(imagePolicy, now)
+	all.add(images.RouteDelta)
+	s.Overall = all.health(p, now)
+	s.Overall.TTFT, s.Overall.TotalMS = text.TTFT, image.TTFT
+	s.Overall.Bad = s.Overall.RateBad || text.Bad || image.Bad
+	s.Overall.Ready = !s.Overall.Bad && (text.Ready || image.Ready)
+
+	return s, nil
 }

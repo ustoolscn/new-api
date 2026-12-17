@@ -29,7 +29,7 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	p, err := LoadGroupPolicy(group)
 	require.NoError(t, err)
 	p.Enabled, p.Auto, p.Minimum = true, true, 2
-	p.Rules = []RouteRule{{nil, 1, 10, 100, name}, {nil, 2, 10, 0, name}, {nil, 3, 1, 10, name}, {nil, 4, 1, 10, name}}
+	p.Rules = []RouteRule{{ID: 1, Priority: 10, Weight: 100, Model: name}, {ID: 2, Priority: 10, Model: name}, {ID: 3, Priority: 1, Weight: 10, Model: name}, {ID: 4, Priority: 1, Weight: 10, Model: name}}
 	require.Error(t, SaveGroupPolicy("other", p))
 	require.NoError(t, SaveGroupPolicy(group, p))
 	stored, err := LoadGroupPolicy(group)

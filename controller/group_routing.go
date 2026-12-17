@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -70,6 +72,10 @@ func SaveGroupRouting(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if p.Enabled && slices.ContainsFunc(p.Rules, func(r model.RouteRule) bool { return (p.Auto && r.Model != "") || r.BalanceSource != "" }) && !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Channel operation permission required for automatic recovery"})
+		return
+	}
 	if err := model.SaveGroupPolicy(c.Query("group"), p); err != nil {
 		common.ApiError(c, err)
 		return
@@ -109,21 +115,29 @@ func refreshGroupRouting() {
 			common.SysError(err.Error())
 		}
 	}
+	scheduleRouteBalances(states, now)
 	for _, s := range states {
 		if s.Policy.Auto {
 			if err := s.RecordSwitches(now); err != nil {
 				common.SysError("routing history: " + err.Error())
 			}
 		}
-		if s.Policy.IQ && s.NextIQ <= now {
-			if claimRouteAction(s, "next_iq", now, int64(s.Policy.IQInterval*60)) {
-				if s.NextProbe <= now {
-					claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60))
+		iq := s.Policy.IQ && s.NextIQ <= now && claimRouteAction(s, "next_iq", now, int64(s.Policy.IQInterval*60))
+		ordinary := s.NextProbe <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Model != "" }) && claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60))
+		if iq || ordinary {
+			go probeGroup(s, iq, ordinary)
+		}
+		if s.NextBalanceAlert <= now {
+			var low []string
+			for _, r := range s.Policy.Rules {
+				h := s.Health[r.ID]
+				if h.BalanceLow && h.Balance != nil {
+					low = append(low, fmt.Sprintf("渠道 #%d 余额 %g %s，预警下限 %g", r.ID, *h.Balance, html.EscapeString(h.BalanceUnit), r.BalanceFloor))
 				}
-				go probeGroup(s, true)
 			}
-		} else if s.NextProbe <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Model != "" }) && claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60)) {
-			go probeGroup(s, false)
+			if len(low) > 0 && claimRouteAction(s, "next_balance_alert", now, 1800) {
+				go sendRouteAlert(s, low)
+			}
 		}
 		if s.Policy.Email && s.NextAlert <= now {
 			var details []string
@@ -131,7 +145,7 @@ func refreshGroupRouting() {
 				details = append(details, healthLine("分组整体", s.Overall))
 			}
 			for _, r := range s.Policy.Rules {
-				if h := s.Health[r.ID]; h.Bad {
+				if h := s.Health[r.ID]; h.Bad && !h.BalanceLow {
 					details = append(details, healthLine(fmt.Sprintf("渠道 #%d", r.ID), h))
 				}
 			}
@@ -160,7 +174,16 @@ func healthLine(label string, h model.RouteHealth) string {
 	if h.IQVerdict == "fail" {
 		label += "（智商检测未通过）"
 	}
-	return fmt.Sprintf("%s：成功率 %.2f%%，首字响应中位数 %s，用户请求 %d 次，主动探测 %d 次", label, h.Rate, latency, h.Users, h.Probes)
+	timing := "首字响应中位数 " + latency
+	if h.TotalMS != nil {
+		if h.TTFT == nil {
+			timing = ""
+		} else {
+			timing += "，"
+		}
+		timing += fmt.Sprintf("生图总耗时中位数 %d ms", *h.TotalMS)
+	}
+	return fmt.Sprintf("%s：成功率 %.2f%%，%s，用户请求 %d 次，主动探测 %d 次", label, h.Rate, timing, h.Users, h.Probes)
 }
 
 func sendRouteAlert(s *model.RouteState, details []string) {
@@ -169,7 +192,7 @@ func sendRouteAlert(s *model.RouteState, details []string) {
 		common.SysError("group routing: missing root email")
 		return
 	}
-	body := fmt.Sprintf("分组 %s 最近 %d 分钟出现波动。成功率下限 %.2f%%，首字响应中位数上限 %d ms。<br>%s", html.EscapeString(s.Name), s.Policy.Window, s.Policy.Success, s.Policy.Latency, strings.Join(details, "<br>"))
+	body := fmt.Sprintf("分组 %s 最近 %d 分钟出现波动。成功率下限 %.2f%%，首字响应中位数上限 %d ms，生图总耗时中位数上限 %d ms。<br>%s", html.EscapeString(s.Name), s.Policy.Window, s.Policy.Success, s.Policy.Latency, s.Policy.ImageLimit(), strings.Join(details, "<br>"))
 	if err := common.SendEmail("分组路由健康告警", root.Email, body); err != nil {
 		common.SysError("group routing email: " + err.Error())
 	}
@@ -195,18 +218,57 @@ func probeOutcome(result testResult, ctxErr error) (success, count bool) {
 
 var probeSlots = make(chan struct{}, 16)
 
-func probeGroup(s *model.RouteState, iq bool) {
+var runningImageGroups sync.Map
+
+func probeGroup(s *model.RouteState, iqRound, ordinary bool) {
+	if ordinary && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Image && r.Model != "" }) {
+		if _, busy := runningImageGroups.LoadOrStore(s.Name, true); !busy {
+			go func() { defer runningImageGroups.Delete(s.Name); probeBatch(s, false, true) }()
+		}
+	}
+	probeBatch(s, iqRound, false)
+}
+
+func probeBatch(s *model.RouteState, iq, image bool) {
+	if !slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Image == image && r.Model != "" }) {
+		return
+	}
 	uid, err := resolveChannelTestUserID(nil)
 	if err != nil {
 		common.SysError(err.Error())
 		return
 	}
-	deadline, stop := context.WithTimeout(context.Background(), time.Duration(s.Policy.Interval)*time.Minute)
+	budget := time.Duration(s.Policy.Interval) * time.Minute
+	timeout := 45 * time.Second
+	if image {
+		timeout = time.Duration(s.Policy.ImageLimit())*time.Millisecond + 30*time.Second
+		budget = max(budget, timeout+10*time.Second)
+	}
+	deadline, stop := context.WithTimeout(context.Background(), budget)
 	defer stop()
 	var done sync.WaitGroup
-	defer done.Wait()
+	recovery := make(chan *model.RouteProbe, len(s.Policy.Rules))
+	defer func() {
+		done.Wait()
+		close(recovery)
+		if len(recovery) == 0 || deadline.Err() != nil {
+			return
+		}
+		candidates := map[int]*model.RouteProbe{}
+		for target := range recovery {
+			candidates[target.Channel.Id] = target
+		}
+		changed, err := s.RecoverProbes(candidates)
+		if err != nil {
+			common.SysError("group routing recovery: " + err.Error())
+		}
+		if changed {
+			model.InitChannelCache()
+			service.ResetProxyClientCache()
+		}
+	}()
 	for _, r := range s.Policy.Rules {
-		if r.Model == "" {
+		if r.Model == "" || image != r.Image {
 			continue
 		}
 		select {
@@ -227,10 +289,15 @@ func probeGroup(s *model.RouteState, iq bool) {
 			if cur := model.CurrentRoute(s.Name); cur == nil || cur.Revision != s.Revision {
 				return
 			}
-			ch, err := model.GetChannelById(r.ID, true)
-			if err != nil || ch.Status != common.ChannelStatusEnabled || !model.IsChannelEnabledForGroupModel(s.Name, r.Model, r.ID) {
+			target, err := s.ProbeTarget(r.ID)
+			if err != nil {
+				common.SysError("group routing probe: " + err.Error())
 				return
 			}
+			if target == nil {
+				return
+			}
+			ch := target.Channel
 			if !iq {
 				busy, err := s.HasRouteActivity(r.ID, time.Now().Unix())
 				if err != nil {
@@ -245,11 +312,11 @@ func probeGroup(s *model.RouteState, iq bool) {
 					common.SysError(err.Error())
 					return
 				}
-				if recent {
+				if recent && !image {
 					return
 				}
 			}
-			ctx, cancel := context.WithTimeout(deadline, 45*time.Second)
+			ctx, cancel := context.WithTimeout(deadline, timeout)
 			defer cancel()
 			endpoint := constant.EndpointTypeOpenAI
 			if ch.Type == constant.ChannelTypeCodex || strings.Contains(strings.ToLower(r.Model), "codex") {
@@ -263,7 +330,22 @@ func probeGroup(s *model.RouteState, iq bool) {
 					return
 				}
 			}
-			result := runChannelTest(ctx, ch, uid, r.Model, string(endpoint), true, s.Name, request)
+			if image {
+				endpoint = constant.EndpointTypeImageGeneration
+			}
+			start := time.Now()
+			result := runChannelTest(ctx, ch, uid, r.Model, string(endpoint), !image, s.Name, request)
+			elapsed := time.Since(start).Milliseconds()
+			if image {
+				ok, count := imageProbeOutcome(result, ctx.Err())
+				if count {
+					s.Observe(r.ID, true, ok, elapsed, ok)
+				}
+				if s.Policy.Auto && ch.Status != common.ChannelStatusEnabled && ok && elapsed <= int64(s.Policy.ImageLimit()) {
+					recovery <- target
+				}
+				return
+			}
 			if ok, count := probeOutcome(result, ctx.Err()); count {
 				if iq {
 					verdict := ""
@@ -272,9 +354,16 @@ func probeGroup(s *model.RouteState, iq bool) {
 					}
 					if err := s.ObserveIQ(r.ID, ok, result.ttft, result.hasTTFT, verdict); err != nil {
 						common.SysError(err.Error())
+						return
+					}
+					if verdict != "pass" {
+						return
 					}
 				} else {
 					s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT)
+				}
+				if s.Policy.Auto && ch.Status != common.ChannelStatusEnabled && ok && result.ttft <= int64(s.Policy.Latency) {
+					recovery <- target
 				}
 			}
 		}()

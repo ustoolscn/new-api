@@ -9,7 +9,7 @@ import (
 // An IQ request is exactly one transport sample. Incorrect answers are
 // recorded separately so they never distort the availability percentage.
 func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict string) error {
-	if _, exists := s.Rules[id]; !exists {
+	if rule, exists := s.Rules[id]; !exists || rule.Image {
 		return nil
 	}
 	now := time.Now().Unix()
@@ -36,7 +36,7 @@ func (s *RouteState) applyIQ(now int64) error {
 		return err
 	}
 	for _, row := range rows {
-		if row.IQKey != s.iqKey(row.ChannelID) {
+		if s.Rules[row.ChannelID].Image || row.IQKey != s.iqKey(row.ChannelID) {
 			continue
 		}
 		h := s.Health[row.ChannelID]
@@ -44,6 +44,9 @@ func (s *RouteState) applyIQ(now int64) error {
 		s.Health[row.ChannelID] = h
 	}
 	for id, h := range s.Health {
+		if s.Rules[id].Image {
+			continue
+		}
 		if h.IQVerdict == "fail" {
 			h.Bad = true
 			h.Ready = false

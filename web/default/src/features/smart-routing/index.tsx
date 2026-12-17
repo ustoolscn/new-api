@@ -29,7 +29,7 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
 import { SwitchHistory } from './switch-history'
-import { GroupSettings, type Health } from './group-settings'
+import { BalanceReading, GroupSettings, type Health } from './group-settings'
 
 type Row = {
   group: string
@@ -41,6 +41,7 @@ type Row = {
   priority: number
   weight: number
   cost: number | null
+  balance_source: string
   window_end: number
   window: number
   health: Health
@@ -48,9 +49,10 @@ type Row = {
 
 const route = getRouteApi('/_authenticated/smart-routing/')
 const grid =
-  'grid grid-cols-2 gap-4 px-5 py-4 sm:grid-cols-3 xl:grid-cols-[1.6fr_1.2fr_1fr_1fr_1fr_0.85fr_1fr_1.1fr] items-center'
+  'grid grid-cols-2 gap-4 px-5 py-4 sm:grid-cols-3 xl:grid-cols-[1.6fr_1.2fr_1fr_1fr_1fr_0.8fr_1.15fr_1fr_1.1fr] items-center'
 const samples = (row: Row) => row.health.users + row.health.probes
-const hasResult = (row: Row) => samples(row) > 0 || !!row.health.iq_at
+const hasResult = (row: Row) =>
+  samples(row) > 0 || !!row.health.iq_at || row.health.balance != null
 
 export function SmartRouting() {
   const { t } = useTranslation()
@@ -101,10 +103,11 @@ export function SmartRouting() {
   const labels = [
     t('Channel'),
     t('Success rate'),
-    t('Median first-token response'),
+    t('Median response time'),
     `${t('Requests')} / ${t('Probes')}`,
     `${t('Priority')} / ${t('Weight')}`,
     t('Cost multiplier'),
+    t('Balance'),
     t('IQ checks'),
     t('Last probe'),
   ]
@@ -304,10 +307,23 @@ export function SmartRouting() {
                                 {t('No data')}
                               </span>
                             ),
-                            h.ttft == null ? '—' : `${h.ttft} ms`,
+                            <div key='timing'>
+                              {h.ttft != null && <div>TTFT · {h.ttft} ms</div>}
+                              {h.total_ms != null && (
+                                <div>
+                                  {t('Image generation')} · {h.total_ms} ms
+                                </div>
+                              )}
+                              {h.ttft == null && h.total_ms == null && '—'}
+                            </div>,
                             `${h.users} / ${h.probes}`,
                             `${r.priority} / ${r.weight}`,
                             r.cost == null ? '—' : `×${r.cost}`,
+                            r.balance_source ? (
+                              <BalanceReading key='balance' health={h} />
+                            ) : (
+                              '—'
+                            ),
                             h.iq_at ? (
                               <div
                                 key='iq'

@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Maximum image time (ms)": "生图总耗时上限 (ms)",
+    "Median image time": "生图总耗时中位数",
+    "Image generation": "图片生成",
+    "One paid image per idle interval. Uses total time and skips IQ checks.": "空闲时每个探测周期生成一张图片，产生上游费用。按总耗时判断，跳过智商检测。",
+    "Median response time": "响应时间中位数",
+    "Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.": "已配置探测模型的禁用渠道仍会被探测。开启自动切换后，达标且入选的渠道会在全站重新启用，包括手动禁用的渠道。",
+    "Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.": "每 5 分钟查询一次余额。低于下限或余额耗尽时，系统会发邮件提醒管理员。余额不足或未知时，渠道不会被提升或自动恢复。",
+    "Balance source": "余额查询方式",
+    "Upstream units": "上游计价单位",
+    "Low balance threshold": "余额预警下限",
+    "Re-enabled site-wide after successful probe": "探测达标并入选，已全站启用",
     "When saving more than 100 announcements, the oldest existing announcements are removed automatically.": "保存时若超过 100 条，系统会自动移除发布时间最早的旧公告。",
     "There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.": "有 12 颗糖，送出 5 颗，又收到 2 颗。只回复剩余的数字并在数字后加 #。",
     "Choose a probe model and enter a question and keywords.": "请选择探测模型并填写题目和关键词。",

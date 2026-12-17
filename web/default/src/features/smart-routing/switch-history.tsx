@@ -48,7 +48,10 @@ export function SwitchHistory({ group }: { group: string }) {
   })
   const reasons: Record<string, string> = {
     iq: t('Degraded'),
+    balance: t('Low balance'),
+    reenabled: t('Re-enabled site-wide after successful probe'),
     rate: t('Success rate'),
+    duration: t('Median image time'),
     latency: t('Median first-token response'),
     ranking: t('Cost and health ranking'),
     restore: t('Configured priority restored'),

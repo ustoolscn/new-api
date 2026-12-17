@@ -1,5 +1,16 @@
 {
   "translation": {
+    "Maximum image time (ms)": "Giới hạn tạo ảnh (ms)",
+    "Median image time": "Trung vị thời gian tạo ảnh",
+    "Image generation": "Tạo ảnh",
+    "One paid image per idle interval. Uses total time and skips IQ checks.": "Một ảnh có phí mỗi chu kỳ rảnh. Đo tổng thời gian và bỏ qua IQ.",
+    "Median response time": "Trung vị thời gian phản hồi",
+    "Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.": "Kênh bị tắt có mô hình thăm dò vẫn được kiểm tra. Tự chuyển sẽ bật lại kênh được chọn trên toàn trang, kể cả kênh tắt thủ công.",
+    "Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.": "Kiểm tra số dư mỗi 5 phút. Số dư thấp sẽ gửi email cho quản trị viên. Không nâng hạng hay khôi phục khi số dư thấp hoặc chưa rõ.",
+    "Balance source": "Nguồn số dư",
+    "Upstream units": "Đơn vị nhà cung cấp",
+    "Low balance threshold": "Ngưỡng số dư thấp",
+    "Re-enabled site-wide after successful probe": "Bật lại toàn trang sau khi kiểm tra thành công",
     "When saving more than 100 announcements, the oldest existing announcements are removed automatically.": "Khi lưu hơn 100 thông báo, hệ thống sẽ tự động xóa các thông báo cũ nhất.",
     "There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.": "Có 12 viên kẹo, cho đi 5 rồi nhận 2. Chỉ trả lời số còn lại kèm # ở cuối.",
     "Choose a probe model and enter a question and keywords.": "Chọn mô hình, nhập câu hỏi và từ khóa.",
