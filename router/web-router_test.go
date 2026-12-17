@@ -41,3 +41,26 @@ func TestSetWebRouterAlwaysServesDefaultFrontend(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, asset, recorder.Body.Bytes())
 }
+
+func TestFrontendCacheAcrossDeployments(t *testing.T) {
+	engine := gin.New()
+	setWebRouterWithBuildPath(engine, ThemeAssets{DefaultBuildFS: defaultFrontendTestFS, DefaultIndexPage: []byte("shell")}, "testdata/default-dist")
+	for _, tc := range []struct {
+		path   string
+		status int
+		cache  string
+	}{
+		{"/?aff=welcome", 200, "no-store"}, {"/pricing", 200, "no-store"},
+		{"/asset.txt", 200, "no-cache"},
+		{"/static/js/async/123.abcdef1234.js", 404, "no-store"},
+		{"/static/css/index.abcdef1234.css?v=2", 404, "no-store"},
+	} {
+		r := httptest.NewRecorder()
+		engine.ServeHTTP(r, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		assert.Equal(t, tc.status, r.Code, tc.path)
+		assert.Equal(t, tc.cache, r.Header().Get("Cache-Control"), tc.path)
+		if tc.status == 404 {
+			assert.NotContains(t, r.Body.String(), "shell")
+		}
+	}
+}

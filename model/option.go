@@ -112,6 +112,9 @@ func InitOptionMap(loadFromDatabase ...bool) {
 	common.OptionMap["Notice"] = ""
 	common.OptionMap["About"] = ""
 	common.OptionMap["HomePageContent"] = ""
+	common.OptionMap["HomeDownloadURL"] = "https://share.weiyun.com/OXAD77z2"
+	common.OptionMap["HomeQQGroup"] = "746094136"
+	common.OptionMap["HomeQQInviteURL"] = ""
 	common.OptionMap["Footer"] = common.Footer
 	common.OptionMap["SystemName"] = common.SystemName
 	common.OptionMap["Logo"] = common.Logo

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate, useRouter } from '@tanstack/react-router'
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -47,6 +48,18 @@ export function GeneralError({
   const { history } = useRouter()
   const status = getHttpStatus(error)
   const isRateLimited = status === 429
+  // TanStack already retries native import failures. Rspack reports ChunkLoadError instead.
+  const missingBundle =
+    error instanceof Error &&
+    /ChunkLoadError|Loading (?:CSS )?chunk .* failed|CSS_CHUNK_LOAD_FAILED/i.test(
+      `${error.name} ${error.message}`
+    )
+  useEffect(() => {
+    if (missingBundle) {
+      const browser = window as Window & { recoverMissingBundle?: () => void }
+      browser.recoverMissingBundle?.()
+    }
+  }, [missingBundle])
   const title = isRateLimited
     ? t('Too many requests')
     : `${t('Oops! Something went wrong')} ${`:')`}`
@@ -57,7 +70,7 @@ export function GeneralError({
   return (
     <div className={cn('h-svh w-full', className)}>
       <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
-        {!minimal && (
+        {!minimal && (status || error == null) && (
           <h1 className='text-[7rem] leading-tight font-bold'>
             {status ?? 500}
           </h1>
@@ -73,6 +86,9 @@ export function GeneralError({
         )}
         {!minimal && (
           <div className='mt-6 flex flex-wrap justify-center gap-4'>
+            <Button onClick={() => window.location.reload()}>
+              {t('Refresh')}
+            </Button>
             <Button variant='outline' onClick={() => history.go(-1)}>
               {t('Go Back')}
             </Button>

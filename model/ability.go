@@ -112,7 +112,16 @@ func GetChannel(group string, model string, retry int, requestPath string) (*Cha
 func GetChannelExcluding(group string, model string, retry int, requestPath string, excludeChannelIds map[int]bool) (*Channel, error) {
 	var abilities []Ability
 
-	var err error = nil
+	if route := CurrentRoute(group); route != nil {
+		if err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Find(&abilities).Error; err != nil {
+			return nil, err
+		}
+		id := route.pick(filterAbilitiesByRequestPathAndModel(abilities, requestPath, model), retry, excludeChannelIds)
+		if id == 0 {
+			return nil, nil
+		}
+		return GetChannelById(id, true)
+	}
 	channelQuery, err := getChannelQuery(group, model, retry)
 	if err != nil {
 		return nil, err

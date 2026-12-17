@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useState, useMemo, useEffect, useRef } from 'react'
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 import { getNotice } from '@/lib/api'
@@ -64,7 +64,7 @@ const autoOpenedNotificationSignatures = new Set<string>()
  * Hook to manage notifications (Notice + Announcements)
  * Provides unread counts and read status management
  */
-export function useNotifications() {
+export function useNotifications(autoOpen = true) {
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'notice' | 'announcements'>(
     'notice'
@@ -85,85 +85,79 @@ export function useNotifications() {
   // Fetch Announcements from status
   const { status, loading: statusLoading } = useStatus()
   const announcementsEnabled = status?.announcements_enabled ?? false
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const announcements: Record<string, unknown>[] = announcementsEnabled
-    ? ((status?.announcements || []) as Record<string, unknown>[]).slice(0, 20)
-    : []
+  const announcements = useMemo<Record<string, unknown>[]>(
+    () =>
+      announcementsEnabled && Array.isArray(status?.announcements)
+        ? status.announcements
+            .filter((item) => item && typeof item === 'object')
+            .slice(0, 20)
+        : [],
+    [announcementsEnabled, status?.announcements]
+  )
 
   // Notification store
   const {
     lastReadNotice,
     markNoticeRead,
     markAnnouncementsRead,
-    isAnnouncementRead,
+    readAnnouncementKeys,
     isNoticeClosed,
   } = useNotificationStore()
 
   // Extract notice content
-  const noticeContent = noticeResponse?.success
-    ? (noticeResponse.data || '').trim()
-    : ''
+  const noticeContent =
+    noticeResponse?.success && typeof noticeResponse.data === 'string'
+      ? noticeResponse.data.trim()
+      : ''
 
-  // Calculate unread counts
-  const unreadCounts = useMemo(() => {
-    const noticeUnread =
-      noticeContent && noticeContent !== lastReadNotice ? 1 : 0
+  const unreadAnnouncementKeys = useMemo(() => {
+    const read = new Set(readAnnouncementKeys)
+    return announcements
+      .map(getAnnouncementKey)
+      .filter((key) => key && !read.has(key))
+  }, [announcements, readAnnouncementKeys])
+  const noticeUnread = noticeContent && noticeContent !== lastReadNotice ? 1 : 0
+  const unreadCounts = {
+    notice: noticeUnread,
+    announcements: unreadAnnouncementKeys.length,
+    total: noticeUnread + unreadAnnouncementKeys.length,
+  }
 
-    const announcementsUnread = announcements.filter(
-      (item: Record<string, unknown>) => {
-        const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
-      }
-    ).length
+  const autoOpenSignature =
+    !autoOpen || unreadCounts.total === 0
+      ? ''
+      : JSON.stringify({
+          notice: unreadCounts.notice > 0 ? noticeContent : '',
+          announcements: unreadAnnouncementKeys,
+        })
 
-    return {
-      notice: noticeUnread,
-      announcements: announcementsUnread,
-      total: noticeUnread + announcementsUnread,
-    }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
-
-  const unreadAnnouncementKeys = useMemo(
-    () =>
-      announcements
-        .map((item: Record<string, unknown>) => getAnnouncementKey(item))
-        .filter((key) => key && !isAnnouncementRead(key)),
-    [announcements, isAnnouncementRead]
-  )
-
-  const autoOpenSignature = useMemo(() => {
-    if (unreadCounts.total === 0) return ''
-
-    return JSON.stringify({
-      notice: unreadCounts.notice > 0 ? noticeContent : '',
-      announcements: unreadAnnouncementKeys,
-    })
-  }, [noticeContent, unreadAnnouncementKeys, unreadCounts])
-
-  const markAnnouncementsAsRead = () => {
+  const markAnnouncementsAsRead = useCallback(() => {
     if (announcements.length > 0) {
       const allKeys = announcements.map((item: Record<string, unknown>) =>
         getAnnouncementKey(item)
       )
       markAnnouncementsRead(allKeys)
     }
-  }
+  }, [announcements, markAnnouncementsRead])
 
   // Handle popover open
-  const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
-    const nextTab = tab || activeTab
+  const handleOpenPopover = useCallback(
+    (tab?: 'notice' | 'announcements') => {
+      const nextTab = tab || activeTab
 
-    // Mark currently visible content as read when opening the notification center
-    if (noticeContent) {
-      markNoticeRead(noticeContent)
-    }
-    if (nextTab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
+      // Mark currently visible content as read when opening the notification center
+      if (noticeContent) {
+        markNoticeRead(noticeContent)
+      }
+      if (nextTab === 'announcements') {
+        markAnnouncementsAsRead()
+      }
 
-    setActiveTab(nextTab)
-    setPopoverOpen(true)
-  }
+      setActiveTab(nextTab)
+      setPopoverOpen(true)
+    },
+    [activeTab, noticeContent, markNoticeRead, markAnnouncementsAsRead]
+  )
 
   useEffect(() => {
     if (
@@ -182,6 +176,7 @@ export function useNotifications() {
     autoOpenedNotificationSignatures.add(autoOpenSignature)
     handleOpenPopover(unreadCounts.notice > 0 ? 'notice' : 'announcements')
   }, [
+    handleOpenPopover,
     autoOpenSignature,
     isNoticeClosed,
     noticeLoading,

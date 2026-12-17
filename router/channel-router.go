@@ -37,6 +37,8 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 }
 
 var channelPermissionRoutes = []permissionRoute{
+	{method: http.MethodGet, path: "/group-routing", permission: authz.ChannelRead, handler: controller.GetGroupRouting},
+	{method: http.MethodPut, path: "/group-routing", permission: authz.ChannelWrite, handler: controller.SaveGroupRouting},
 	{method: http.MethodGet, path: "/iq-test", permission: authz.ChannelOperate, handler: controller.GetPelicanSchedule},
 	{method: http.MethodPut, path: "/iq-test", permission: authz.ChannelOperate, handler: controller.UpdatePelicanSchedule},
 	{method: http.MethodPost, path: "/iq-test/run", permission: authz.ChannelOperate, handler: controller.RunPelicanNow},

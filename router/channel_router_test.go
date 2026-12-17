@@ -12,6 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestGroupRoutingPermissions(t *testing.T) {
+	assertChannelRoutePermission(t, http.MethodGet, "/group-routing", authz.ChannelRead, controller.GetGroupRouting)
+	assertChannelRoutePermission(t, http.MethodPut, "/group-routing", authz.ChannelWrite, controller.SaveGroupRouting)
+}
+
 func TestChannelStatusRoutesUseOperatePermission(t *testing.T) {
 	assertChannelRoutePermission(t, http.MethodGet, "/iq-test", authz.ChannelOperate, controller.GetPelicanSchedule)
 	assertChannelRoutePermission(t, http.MethodPut, "/iq-test", authz.ChannelOperate, controller.UpdatePelicanSchedule)

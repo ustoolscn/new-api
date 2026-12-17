@@ -40,7 +40,12 @@ export function useHomePageContent(): HomePageContentResult {
 
     const loadContent = async () => {
       // Load from localStorage first for immediate display
-      const cached = localStorage.getItem(STORAGE_KEY)
+      let cached: string | null = null
+      try {
+        cached = localStorage.getItem(STORAGE_KEY)
+      } catch {
+        /* Storage is optional. */
+      }
       if (cached && mounted) {
         setContent(cached)
       }
@@ -53,11 +58,19 @@ export function useHomePageContent(): HomePageContentResult {
 
         if (success && data) {
           setContent(data)
-          localStorage.setItem(STORAGE_KEY, data)
+          try {
+            localStorage.setItem(STORAGE_KEY, data)
+          } catch {
+            /* The network response remains usable. */
+          }
         } else {
           // Clear content if API returns empty
           setContent('')
-          localStorage.removeItem(STORAGE_KEY)
+          try {
+            localStorage.removeItem(STORAGE_KEY)
+          } catch {
+            /* Storage is optional. */
+          }
         }
       } catch (error) {
         if (!mounted) return

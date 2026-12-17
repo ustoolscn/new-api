@@ -52,6 +52,10 @@ const _systemInfoSchema = z.object({
   Footer: z.string().optional(),
   About: z.string().optional(),
   HomePageContent: z.string().optional(),
+  HomeDownloadURL: z.string().optional(),
+  HomeQQGroup: z.string().optional(),
+  HomeQQInviteURL: z.string().optional(),
+
   legal: z.object({
     user_agreement: z.string().optional(),
     privacy_policy: z.string().optional(),
@@ -80,12 +84,35 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     Footer: normalizeValue(defaultValues.Footer),
     About: normalizeValue(defaultValues.About),
     HomePageContent: normalizeValue(defaultValues.HomePageContent),
+    HomeDownloadURL: normalizeValue(defaultValues.HomeDownloadURL),
+    HomeQQGroup: normalizeValue(defaultValues.HomeQQGroup),
+    HomeQQInviteURL: normalizeValue(defaultValues.HomeQQInviteURL),
     legal: {
       user_agreement: normalizeValue(defaultValues.legal?.user_agreement),
       privacy_policy: normalizeValue(defaultValues.legal?.privacy_policy),
     },
   }
 
+  const homeLink = z
+    .string()
+    .trim()
+    .refine((value) => {
+      if (!value) return true
+      if (
+        value.length > 2048 ||
+        !/^https?:\/\/[^/]/i.test(value) ||
+        /[\s\\]/.test(value)
+      ) {
+        return false
+      }
+      try {
+        const url = new URL(value)
+        return !url.username && !url.password
+      } catch {
+        return false
+      }
+    }, t('Provide a valid URL starting with http:// or https://'))
+    .optional()
   const systemInfoSchemaWithI18n = z.object({
     SystemName: z.string().min(1, {
       error: () => t('System name is required'),
@@ -95,6 +122,13 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     Footer: z.string().optional(),
     About: z.string().optional(),
     HomePageContent: z.string().optional(),
+    HomeDownloadURL: homeLink,
+    HomeQQGroup: z
+      .string()
+      .trim()
+      .regex(/^[0-9]{0,20}$/, t('Enter up to 20 digits'))
+      .optional(),
+    HomeQQInviteURL: homeLink,
     legal: z.object({
       user_agreement: z.string().optional(),
       privacy_policy: z.string().optional(),
@@ -194,6 +228,36 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                 )}
               />
 
+              {(
+                [
+                  ['HomeDownloadURL', t('Hi AI download URL')],
+                  ['HomeQQGroup', t('QQ group number')],
+                  ['HomeQQInviteURL', t('QQ group invite URL')],
+                ] as const
+              ).map(([name, label]) => (
+                <FormField
+                  key={name}
+                  control={form.control}
+                  name={name}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{label}</FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          inputMode={name === 'HomeQQGroup' ? 'numeric' : 'url'}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Leave blank to hide this action on the built-in homepage.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              ))}
               <FormField
                 control={form.control}
                 name='Footer'

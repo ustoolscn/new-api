@@ -78,6 +78,25 @@ export const useNotificationStore = create<NotificationState>()(
     }),
     {
       name: 'notification-storage',
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<NotificationState> | null
+        return {
+          ...current,
+          lastReadNotice:
+            typeof saved?.lastReadNotice === 'string'
+              ? saved.lastReadNotice
+              : '',
+          closedUntilDate:
+            typeof saved?.closedUntilDate === 'string'
+              ? saved.closedUntilDate
+              : null,
+          readAnnouncementKeys: Array.isArray(saved?.readAnnouncementKeys)
+            ? saved.readAnnouncementKeys.filter(
+                (key) => typeof key === 'string'
+              )
+            : [],
+        }
+      },
       partialize: (state) => ({
         lastReadNotice: state.lastReadNotice,
         readAnnouncementKeys: state.readAnnouncementKeys,

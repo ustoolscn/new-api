@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/availability"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 )
 
@@ -349,10 +350,7 @@ func serviceStatusMetric(name string, accumulator *serviceStatusAccumulator, per
 }
 
 func serviceStatusMedianTtft(value counters) *int64 {
-	if value.ttftCount <= 0 || ttftHistogramSampleCount(value.ttftHistogram) != value.ttftCount {
-		return nil
-	}
-	return ttftHistogramMedian(value.ttftHistogram)
+	return availability.MedianTTFT(value.ttftHistogram, value.ttftCount)
 }
 
 func serviceStatusDisplayedSuccessCount(requestCount int64, successCount int64, displayedRequestCount int64) int64 {
@@ -382,11 +380,6 @@ func serviceStatusSaturatingAdd(total int64, value int64) int64 {
 	return total + value
 }
 
-func serviceStatusPercentage(total int64, part int64) *float64 {
-	if total <= 0 {
-		return nil
-	}
-	rate := float64(part) / float64(total) * 100
-	rate = math.Round(rate*100) / 100
-	return &rate
+func serviceStatusPercentage(total, part int64) *float64 {
+	return availability.Percentage(total, part)
 }

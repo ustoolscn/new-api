@@ -67,13 +67,19 @@ export const useAuthStore = create<AuthState>()((set) => {
     try {
       if (typeof window !== 'undefined') {
         const saved = window.localStorage.getItem('user')
-        return saved ? JSON.parse(saved) : null
+        const user = saved ? JSON.parse(saved) : null
+        if (
+          user &&
+          typeof user.id === 'number' &&
+          typeof user.username === 'string' &&
+          typeof user.role === 'number'
+        ) {
+          return user
+        }
+        return null
       }
     } catch {
-      // Clear dirty data when parsing fails
-      if (typeof window !== 'undefined') {
-        window.localStorage.removeItem('user')
-      }
+      // Blocked storage or an invalid legacy entry must not break application startup.
     }
     return null
   })()

@@ -36,6 +36,10 @@ import (
 )
 
 type testResult struct {
+	ttft         int64
+	hasTTFT      bool
+	streamOK     bool
+	probeError   *types.NewAPIError
 	responseBody []byte
 	context      *gin.Context
 	localErr     error
@@ -77,7 +81,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	return runChannelTest(ctx, channel, testUserID, testModel, endpointType, isStream, "", nil)
 }
 
-func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool, group string, request dto.Request) testResult {
+func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool, group string, request dto.Request) (out testResult) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -466,11 +470,16 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 			return testResult{
 				context:     c,
 				localErr:    err,
+				probeError:  err,
 				newAPIError: types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError),
 			}
 		}
 	}
 	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
+	defer func() {
+		out.ttft, out.hasTTFT = info.StreamTTFT()
+		out.streamOK = info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors()
+	}()
 	if respErr != nil {
 		return testResult{
 			context:     c,

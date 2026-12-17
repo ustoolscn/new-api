@@ -95,10 +95,8 @@ const queryClient = new QueryClient({
             search: redirect ? { redirect } : undefined,
           })
         }
-        if (error.response?.status === 500) {
-          toast.error(i18next.t('Internal Server Error!'))
-          router.navigate({ to: '/500' })
-        }
+        // Let the requesting view keep cached data and handle transient
+        // server failures. Axios already reports HTTP errors.
       }
     },
   }),
@@ -120,7 +118,7 @@ declare module '@tanstack/react-router' {
 }
 
 // Render the app
-const rootElement = document.getElementById('root')
+const rootElement = document.querySelector('#root')
 if (!rootElement) {
   throw new Error('Root element not found')
 }

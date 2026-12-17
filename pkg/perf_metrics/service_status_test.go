@@ -1,7 +1,12 @@
 package perfmetrics
 
 import (
+	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
@@ -128,4 +133,70 @@ func TestCacheHitRateVisibility(t *testing.T) {
 			require.Equal(t, &rate, m.Series[0].SuccessRate)
 		}
 	}
+}
+
+func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.GroupRoute{}, &model.RouteDelta{}))
+	previous := model.DB
+	model.DB = db
+	group := t.Name()
+	t.Cleanup(func() {
+		db.Where("name = ?", group).Delete(&model.GroupRoute{})
+		_, _ = model.RefreshRoutes()
+		model.DB = previous
+		hotBuckets.Range(func(k, v any) bool {
+			if k.(bucketKey).group == group {
+				hotBuckets.Delete(k)
+			}
+			return true
+		})
+	})
+	raw, err := common.Marshal(model.RoutePolicy{Enabled: true, Window: 5, Minimum: 3, Latency: 500, Success: 65, Rules: []model.RouteRule{{ID: 7}}})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.GroupRoute{Name: group, Config: string(raw), Revision: "revision"}).Error)
+	_, err = model.RefreshRoutes()
+	require.NoError(t, err)
+	start := time.Unix(123, 0)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: start, IsStream: true, RetryIndex: 2}
+	for _, sample := range []struct {
+		ms int64
+		ok bool
+	}{{0, true}, {101, false}, {30000, true}} {
+		info.FirstResponseTime = start.Add(time.Duration(sample.ms)*time.Millisecond + time.Microsecond)
+		RecordRelaySample(info, Sample{Success: sample.ok})
+	}
+	_, err = model.RefreshRoutes()
+	require.NoError(t, err)
+	acc := newServiceStatusAccumulator(1)
+	hotBuckets.Range(func(k, v any) bool {
+		if k.(bucketKey).group == group {
+			acc.add(0, v.(*atomicBucket).snapshot())
+		}
+		return true
+	})
+	metric := serviceStatusMetric(group, acc, []ServiceStatusPeriod{{BucketStart: 123}}, common.PublicDisplaySettings{Multiplier: 1}, "group")
+	require.NotNil(t, metric.SuccessRate)
+	require.NotNil(t, metric.MedianTtftMs)
+	assert.Equal(t, 66.67, *metric.SuccessRate)
+	assert.Equal(t, int64(125), *metric.MedianTtftMs)
+	route := model.CurrentRoute(group)
+	require.NotNil(t, route)
+	for _, health := range []model.RouteHealth{route.Overall, route.Health[7]} {
+		assert.Equal(t, int64(3), health.Users)
+		assert.Equal(t, *metric.SuccessRate, health.Rate)
+		assert.Equal(t, metric.MedianTtftMs, health.TTFT)
+		assert.False(t, health.Bad)
+	}
+	// A non-streaming success contributes only to availability.
+	info.IsStream = false
+	RecordRelaySample(info, Sample{Success: true})
+	route.Observe(7, true, true, 450, true)
+	_, err = model.RefreshRoutes()
+	require.NoError(t, err)
+	mixed := model.CurrentRoute(group).Health[7]
+	assert.Equal(t, 80.0, mixed.Rate)
+	require.NotNil(t, mixed.TTFT)
+	assert.Equal(t, int64(312), *mixed.TTFT)
 }

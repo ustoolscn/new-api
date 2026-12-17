@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/availability"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,7 +32,7 @@ func TestFlushPersistsCurrentBucketExactlyOnce(t *testing.T) {
 	// Missing histogram table forces a rollback after the counter upsert.
 	Flush()
 	require.Equal(t, int64(1), b.snapshot().requestCount)
-	require.Equal(t, int64(1), ttftHistogramSampleCount(b.snapshot().ttftHistogram))
+	require.Equal(t, int64(1), availability.SampleCount(b.snapshot().ttftHistogram))
 	require.NoError(t, db.AutoMigrate(&model.PerfMetricTtftBin{}))
 	Flush()
 	require.Zero(t, b.snapshot().requestCount)
@@ -66,7 +67,7 @@ func TestConcurrentDrainKeepsSamplesWhole(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		v := b.drain()
 		assert.Equal(t, v.requestCount, v.successCount)
-		assert.Equal(t, v.requestCount, ttftHistogramSampleCount(v.ttftHistogram))
+		assert.Equal(t, v.requestCount, availability.SampleCount(v.ttftHistogram))
 		mergeCounterValues(&total, v)
 	}
 	wg.Wait()

@@ -29,6 +29,7 @@ import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
+import { Dialog } from '@/components/dialog'
 import {
   sideDrawerContentClassName,
   sideDrawerFormClassName,
@@ -49,7 +50,6 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
-import { Dialog } from '@/components/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -69,6 +69,7 @@ import {
 } from '@/components/ui/sheet'
 
 import { safeJsonParse } from '../utils/json-parser'
+import { GroupRoutingDialog } from './GroupRoutingDialog'
 
 type GroupRatioVisualEditorProps = {
   groupRatio: string
@@ -432,6 +433,7 @@ function GroupPricingTable({
   onShowDetail,
 }: GroupPricingTableProps) {
   const { t } = useTranslation()
+  const [routing, setRouting] = useState('')
   const [rows, setRows] = useState<GroupPricingRow[]>(() =>
     buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
   )
@@ -634,6 +636,15 @@ function GroupPricingTable({
                 cell: (row) => (
                   <div className='flex justify-end gap-1'>
                     <Button
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      disabled={!row.name.trim()}
+                      onClick={() => setRouting(row.name.trim())}
+                    >
+                      {t('Smart routing')}
+                    </Button>
+                    <Button
                       variant='ghost'
                       size='sm'
                       onClick={() => onShowDetail(row.name.trim())}
@@ -656,6 +667,9 @@ function GroupPricingTable({
             ]}
           />
 
+          {routing && (
+            <GroupRoutingDialog group={routing} close={() => setRouting('')} />
+          )}
           {duplicateNames.length > 0 && (
             <p className='text-destructive text-sm'>
               {t('Duplicate group names: {{names}}', {
@@ -1100,10 +1114,13 @@ function GroupOverrideDialog({
           <p className='text-muted-foreground text-xs'>
             {baseRatio !== undefined
               ? t('(instead of {{ratio}})', { ratio: baseRatio })
-              : t('Multiplier applied when {{userGroup}} uses {{targetGroup}}', {
-                  userGroup: userGroup || t('this user group'),
-                  targetGroup: targetGroup || t('this token group'),
-                })}
+              : t(
+                  'Multiplier applied when {{userGroup}} uses {{targetGroup}}',
+                  {
+                    userGroup: userGroup || t('this user group'),
+                    targetGroup: targetGroup || t('this token group'),
+                  }
+                )}
           </p>
         </div>
       </div>

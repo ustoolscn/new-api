@@ -135,6 +135,9 @@ export interface SystemStatus {
     custom_oauth_providers?: CustomOAuthProviderInfo[]
     [key: string]: unknown
   }
+  home_download_url?: string
+  home_qq_group?: string
+  home_qq_invite_url?: string
   // Allow direct access to common properties
   version?: string
   system_name?: string

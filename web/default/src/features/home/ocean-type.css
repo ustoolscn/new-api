@@ -1,0 +1,84 @@
+/* Match Latin capitals to the optical height of the Chinese display face. */
+@font-face {
+  font-family: 'Cormorant Garamond';
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  size-adjust: 114%;
+  src: url('@fontsource/cormorant-garamond/files/cormorant-garamond-latin-500-italic.woff2')
+    format('woff2');
+}
+
+/* ZCOOL XiaoWei — original Fontsource ranges restricted to homepage display titles. */
+
+@font-face {
+  font-family: 'ZCOOL XiaoWei';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-30-400-normal.woff2')
+    format('woff2');
+  unicode-range: U+9375;
+}
+
+@font-face {
+  font-family: 'ZCOOL XiaoWei';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-36-400-normal.woff2')
+    format('woff2');
+  unicode-range: U+8A2D;
+}
+
+@font-face {
+  font-family: 'ZCOOL XiaoWei';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-46-400-normal.woff2')
+    format('woff2');
+  unicode-range: U+7D04;
+}
+
+@font-face {
+  font-family: 'ZCOOL XiaoWei';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-114-400-normal.woff2')
+    format('woff2');
+  unicode-range: U+805A;
+}
+
+@font-face {
+  font-family: 'ZCOOL XiaoWei';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-116-400-normal.woff2')
+    format('woff2');
+  unicode-range: U+914D, U+952E;
+}
+
+@font-face {
+  font-family: 'ZCOOL XiaoWei';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-117-400-normal.woff2')
+    format('woff2');
+  unicode-range: U+7F6E, U+96C6;
+}
+
+@font-face {
+  font-family: 'ZCOOL XiaoWei';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-118-400-normal.woff2')
+    format('woff2');
+  unicode-range: U+5408, U+5B9A;
+}
+
+@font-face {
+  font-family: 'ZCOOL XiaoWei';
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-119-400-normal.woff2')
+    format('woff2');
+  unicode-range: U+4E00;
+}

@@ -670,6 +670,14 @@ func (info *RelayInfo) SetFirstResponseTime() {
 	}
 }
 
+// StreamTTFT measures elapsed time from the original request start, including retries.
+func (info *RelayInfo) StreamTTFT() (int64, bool) {
+	if !info.IsStream || !info.HasSendResponse() {
+		return 0, false
+	}
+	return info.FirstResponseTime.Sub(info.StartTime).Milliseconds(), true
+}
+
 func (info *RelayInfo) HasSendResponse() bool {
 	return info.FirstResponseTime.After(info.StartTime)
 }

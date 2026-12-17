@@ -1,0 +1,104 @@
+package controller
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func TestGroupRoutingStreamProbe(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.GroupRoute{}))
+	redis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = redis })
+	oldDB, logs, timeout := model.DB, common.LogConsumeEnabled, constant.StreamingTimeout
+	t.Cleanup(func() { model.DB, common.LogConsumeEnabled, constant.StreamingTimeout = oldDB, logs, timeout })
+	model.DB, common.LogConsumeEnabled, constant.StreamingTimeout = db, false, 10
+	user := model.User{Username: "root", Role: common.RoleRootUser, Group: "default"}
+	require.NoError(t, db.Create(&user).Error)
+	service.InitHttpClient()
+	ratio_setting.InitRatioSettings()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		var req struct {
+			Stream bool   `json:"stream"`
+			Model  string `json:"model"`
+		}
+		assert.NoError(t, common.Unmarshal(body, &req))
+		assert.True(t, req.Stream)
+		assert.Equal(t, "gpt-4o-mini", req.Model)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"id":"test","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"ok"}}]}
+
+data: {"id":"test","model":"gpt-4o-mini","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}
+
+data: [DONE]
+
+`)
+	}))
+	t.Cleanup(server.Close)
+	channel := &model.Channel{Id: 1, Type: constant.ChannelTypeOpenAI, BaseURL: &server.URL, Key: "mock", Status: common.ChannelStatusEnabled}
+	result := runChannelTest(context.Background(), channel, user.Id, "gpt-4o-mini", string(constant.EndpointTypeOpenAI), true, "default", nil)
+	require.NoError(t, result.localErr)
+	require.Nil(t, result.newAPIError)
+	assert.True(t, result.hasTTFT)
+	assert.GreaterOrEqual(t, result.ttft, int64(0))
+	success, count := probeOutcome(result, nil)
+	assert.True(t, success)
+	assert.True(t, count)
+	for _, tc := range []struct {
+		status int
+		body   string
+		count  bool
+	}{
+		{400, `{"error":{"type":"invalid_request_error","code":"invalid_parameter","message":"invalid temperature"}}`, false},
+		{429, `{"error":{"type":"rate_limit_error","message":"too many requests"}}`, true},
+		{503, `{"error":{"type":"server_error","message":"unavailable"}}`, true},
+	} {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		t.Cleanup(upstream.Close)
+		channel.BaseURL = &upstream.URL
+		result = runChannelTest(context.Background(), channel, user.Id, "gpt-4o-mini", string(constant.EndpointTypeOpenAI), true, "default", nil)
+		require.NotNil(t, result.probeError)
+		success, count = probeOutcome(result, nil)
+		assert.False(t, success)
+		assert.Equal(t, tc.count, count, "status %d", tc.status)
+	}
+}
+
+func TestGroupRoutingMasterClaims(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.GroupRoute{}))
+	old := model.DB
+	t.Cleanup(func() { model.DB = old })
+	model.DB = db
+	s := &model.RouteState{GroupRoute: model.GroupRoute{Name: "g", Revision: "r1"}}
+	require.NoError(t, db.Create(&s.GroupRoute).Error)
+	assert.True(t, claimRouteAction(s, "next_probe", 100, 60))
+	assert.False(t, claimRouteAction(s, "next_probe", 159, 60))
+	assert.True(t, claimRouteAction(s, "next_alert", 101, 1800))
+	assert.True(t, claimRouteAction(s, "next_probe", 160, 60))
+	assert.False(t, claimRouteAction(s, "next_alert", 161, 1800))
+	s.Revision = "old"
+	assert.False(t, claimRouteAction(s, "next_probe", 250, 60))
+}

@@ -1,0 +1,365 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { z } from 'zod'
+
+import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { api } from '@/lib/api'
+
+const schema = z
+  .object({
+    enabled: z.boolean(),
+    auto: z.boolean(),
+    email: z.boolean(),
+    interval: z.number().int().min(1).max(60),
+    window: z.number().int().min(1).max(120),
+    minimum: z.number().int().min(1).max(100000),
+    success: z.number().positive().max(100),
+    latency: z.number().int().min(1).max(120000),
+    rules: z.array(
+      z.object({
+        id: z.number(),
+        weight: z.number().int().min(0).max(1000000),
+        priority: z.number().int().min(-1000000).max(1000000),
+        model: z.string(),
+      })
+    ),
+  })
+  .refine((p) => p.window >= p.interval)
+type Policy = z.infer<typeof schema>
+type Member = {
+  id: number
+  name: string
+  models: string[]
+  enabled: boolean
+  priority: number
+  weight: number
+}
+type Health = {
+  users: number
+  probes: number
+  ttft: number | null
+  rate: number
+  bad: boolean
+  ready: boolean
+  last_probe: number
+  probe_ok: boolean
+}
+type Snapshot = {
+  channels: Member[]
+  policy: Policy
+  health?: Record<number, Health>
+  overall?: Health
+  levels?: Record<number, number>
+}
+const url = '/api/channel/group-routing'
+const selectClass = 'bg-background h-9 w-full rounded-md border px-2 text-sm'
+
+export function GroupRoutingDialog({
+  group,
+  close,
+}: {
+  group: string
+  close: () => void
+}) {
+  const { t } = useTranslation()
+  const [model, setModel] = useState('')
+  const query = useQuery({
+    queryKey: ['group-routing', group, model],
+    queryFn: async () => {
+      const { data } = await api.get<{
+        success: boolean
+        message: string
+        data: Snapshot
+      }>(url, { params: { group, model } })
+      if (!data.success) throw new Error(data.message)
+      return data.data
+    },
+    placeholderData: keepPreviousData,
+    gcTime: 0,
+    refetchInterval: 15000,
+  })
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close()
+      }}
+      title={`${t('Smart routing')} · ${group}`}
+      description={t(
+        'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
+      )}
+      contentClassName='sm:max-w-5xl'
+    >
+      {!query.data && (query.isError ? t('Failed to load') : t('Loading'))}
+      {query.data && (
+        <RouteEditor
+          key={JSON.stringify([
+            query.data.policy,
+            query.data.channels.map((c) => c.id),
+          ])}
+          group={group}
+          snapshot={query.data}
+          model={model}
+          setModel={setModel}
+          close={close}
+        />
+      )}
+    </Dialog>
+  )
+}
+
+function Metrics({ health: h }: { health?: Health }) {
+  const { t } = useTranslation()
+  if (!h || (!h.users && !h.probes)) {
+    return <span className='text-muted-foreground'>{t('No data')}</span>
+  }
+  return (
+    <div className='flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums'>
+      <span>
+        {t('Requests')} {h.users}
+      </span>
+      <span>
+        {t('Probes')} {h.probes}
+      </span>
+      <span>
+        {t('Success rate')} <strong>{h.rate.toFixed(2)}%</strong>
+      </span>
+      <span>
+        {t('Median first-token response')}{' '}
+        <strong>{h.ttft !== null ? `${Math.round(h.ttft)} ms` : '—'}</strong>
+      </span>
+      {h.bad && <strong className='text-destructive'>{t('Warning')}</strong>}{' '}
+      {h.ready && <strong className='text-emerald-600'>{t('Healthy')}</strong>}
+    </div>
+  )
+}
+
+function RouteEditor({
+  group,
+  snapshot,
+  model,
+  setModel,
+  close,
+}: {
+  group: string
+  snapshot: Snapshot
+  model: string
+  setModel: (model: string) => void
+  close: () => void
+}) {
+  const { t } = useTranslation()
+  const { channels, policy, overall, health, levels } = snapshot
+  const form = useForm<Policy>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      ...policy,
+      rules: channels.map((c) => {
+        const rule = policy.rules?.find((r) => r.id === c.id)
+        return {
+          id: c.id,
+          priority: rule?.priority ?? c.priority,
+          weight: rule?.weight ?? c.weight,
+          model: rule && c.models.includes(rule.model) ? rule.model : '',
+        }
+      }),
+    },
+  })
+  const {
+    register,
+    formState: { isSubmitting },
+  } = form
+  const fields = [
+    ['interval', t('Probe interval (min)'), 1, 60],
+    ['window', t('Window (min)'), 1, 120],
+    ['minimum', t('Minimum samples'), 1, 100000],
+    ['success', t('Minimum success (%)'), 0.01, 100],
+    ['latency', t('Maximum TTFT (ms)'), 1, 120000],
+  ] as const
+  const toggles = [
+    ['enabled', t('Enabled')],
+    ['auto', t('Automatic failover')],
+    ['email', t('Email root administrator')],
+  ] as const
+  const models = [...new Set(channels.flatMap((c) => c.models))].sort()
+  const preview = Object.entries(levels ?? {}).sort((a, b) => b[1] - a[1])
+  const save = form.handleSubmit(
+    async (p) => {
+      try {
+        const { data } = await api.put(url, p, { params: { group } })
+        if (!data.success) {
+          toast.error(data.message || t('Failed'))
+          return
+        }
+        toast.success(t('Saved successfully'))
+        close()
+      } catch {
+        toast.error(t('Failed'))
+      }
+    },
+    () =>
+      toast.error(
+        t('Check values. The window must cover at least one probe interval.')
+      )
+  )
+  return (
+    <form
+      className='space-y-4 text-sm'
+      onSubmit={(e) => {
+        e.stopPropagation()
+        void save(e)
+      }}
+    >
+      <div className='flex flex-wrap gap-4'>
+        {toggles.map(([key, label]) => (
+          <label key={key} className='flex items-center gap-2'>
+            <input type='checkbox' {...register(key)} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <div className='grid grid-cols-2 gap-3 sm:grid-cols-5'>
+        {fields.map(([key, label, min, max]) => (
+          <label key={key} className='space-y-1 text-xs'>
+            {label}
+            <Input
+              type='number'
+              required
+              min={min}
+              max={max}
+              step={key === 'success' ? 0.01 : 1}
+              {...register(key, { valueAsNumber: true })}
+            />
+          </label>
+        ))}
+      </div>
+      <div className='bg-muted space-y-3 rounded-lg p-3'>
+        <Metrics health={overall} />
+        <label className='flex flex-wrap items-center gap-2'>
+          {t('Live priority by model')}
+          <select
+            className={`${selectClass} sm:w-56`}
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+          >
+            <option value=''>—</option>
+            {models.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+        {model && (
+          <div className='flex flex-wrap gap-2'>
+            {preview.length
+              ? preview.map(([id, level]) => (
+                  <span
+                    key={id}
+                    className='bg-background rounded border px-2 py-1'
+                  >
+                    #{id} · {level}
+                  </span>
+                ))
+              : t('No data')}
+          </div>
+        )}
+      </div>
+      <p className='text-muted-foreground text-xs'>
+        {t(
+          'Choose a streaming text model for each backup. Only healthy channels with a recent successful probe can move up.'
+        )}
+      </p>
+      {channels.length === 0 && <p>{t('No data')}</p>}
+      {channels.map((c, i) => {
+        const h = health?.[c.id]
+        return (
+          <section key={c.id} className='space-y-3 rounded-lg border p-3'>
+            <div className='grid grid-cols-2 items-end gap-3 sm:grid-cols-[2fr_1fr_1fr_2fr]'>
+              <div className='col-span-2 min-w-0 self-center font-medium break-words sm:col-span-1'>
+                #{c.id} {c.name} {!c.enabled && t('Disabled')}
+              </div>
+              <label className='text-xs'>
+                {t('Priority')}
+                <Input
+                  type='number'
+                  required
+                  min={-1000000}
+                  max={1000000}
+                  {...register(`rules.${i}.priority`, { valueAsNumber: true })}
+                />
+              </label>
+              <label className='text-xs'>
+                {t('Weight')}
+                <Input
+                  type='number'
+                  required
+                  min={0}
+                  max={1000000}
+                  {...register(`rules.${i}.weight`, { valueAsNumber: true })}
+                />
+              </label>
+              <label className='col-span-2 text-xs sm:col-span-1'>
+                {t('Probe model')}
+                <select
+                  className={selectClass}
+                  {...register(`rules.${i}.model`)}
+                >
+                  <option value=''>{t('Disabled')}</option>
+                  {c.models.map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className='flex flex-wrap justify-between gap-2'>
+              <Metrics health={h} />
+              {h?.last_probe ? (
+                <span className='text-xs'>
+                  {t('Last probe')}{' '}
+                  {new Date(h.last_probe * 1000).toLocaleTimeString()} ·{' '}
+                  {h.probe_ok ? t('Success') : t('Failed')}
+                </span>
+              ) : null}
+            </div>
+          </section>
+        )
+      })}
+      <div className='bg-background sticky bottom-0 flex items-center justify-end gap-2 border-t py-3'>
+        <span className='text-muted-foreground mr-auto text-xs'>
+          {t('Saving restarts the sampling window.')}
+        </span>
+        <Button type='button' variant='outline' onClick={close}>
+          {t('Cancel')}
+        </Button>
+        <Button
+          type='submit'
+          disabled={isSubmitting || (!channels.length && !policy.enabled)}
+        >
+          {t('Save changes')}
+        </Button>
+      </div>
+    </form>
+  )
+}

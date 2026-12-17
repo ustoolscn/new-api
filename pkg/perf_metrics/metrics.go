@@ -31,11 +31,7 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 		return
 	}
 	now := time.Now()
-	hasTtft := info.IsStream && info.HasSendResponse()
-	ttftMs := int64(0)
-	if hasTtft {
-		ttftMs = info.FirstResponseTime.Sub(info.StartTime).Milliseconds()
-	}
+	ttftMs, hasTtft := info.StreamTTFT()
 	latencyMs := now.Sub(info.StartTime).Milliseconds()
 	generationMs := latencyMs
 	if hasTtft {
@@ -50,6 +46,17 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 	sample.TtftMs = ttftMs
 	sample.HasTtft = hasTtft
 	sample.GenerationMs = generationMs
+	// Feed routing only from the same final outcomes as the public status page.
+	// Its own rolling window remains available if public collection is disabled.
+	if !info.IsChannelTest && info.ChannelMeta != nil && sample.Model != "" {
+		group := sample.Group
+		if group == "" {
+			group = "default"
+		}
+		if route := model.CurrentRoute(group); route != nil {
+			route.Observe(info.ChannelId, false, sample.Success, sample.TtftMs, sample.HasTtft)
+		}
+	}
 	Record(sample)
 }
 

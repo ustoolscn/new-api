@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -162,6 +163,23 @@ func UpdateOption(c *gin.Context) {
 		return
 	}
 	switch option.Key {
+	case "HomeDownloadURL", "HomeQQInviteURL":
+		value := strings.TrimSpace(option.Value.(string))
+		if value != "" {
+			u, err := url.Parse(value)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || len(value) > 2048 || strings.ContainsAny(value, " \\\t\r\n") {
+				common.ApiErrorMsg(c, "请输入有效的 HTTP 或 HTTPS 链接")
+				return
+			}
+		}
+		option.Value = value
+	case "HomeQQGroup":
+		value := strings.TrimSpace(option.Value.(string))
+		if len(value) > 20 || strings.Trim(value, "0123456789") != "" {
+			common.ApiErrorMsg(c, "QQ 群号只能包含数字，最多 20 位")
+			return
+		}
+		option.Value = value
 	case "QuotaForInviter", "QuotaForInvitee":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)

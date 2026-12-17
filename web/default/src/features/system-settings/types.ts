@@ -154,6 +154,9 @@ export type SiteSettings = {
   Footer: string
   About: string
   HomePageContent: string
+  HomeDownloadURL: string
+  HomeQQGroup: string
+  HomeQQInviteURL: string
   ServerAddress: string
   'legal.user_agreement': string
   'legal.privacy_policy': string

@@ -137,6 +137,15 @@ func GetRandomSatisfiedChannelExcluding(group string, model string, retry int, r
 		return nil, nil
 	}
 
+	if route := CurrentRoute(group); route != nil {
+		items := make([]Ability, 0, len(channels))
+		for _, id := range channels {
+			if ch := channelsIDM[id]; ch != nil {
+				items = append(items, Ability{ChannelId: id, Priority: ch.Priority, Weight: uint(ch.GetWeight())})
+			}
+		}
+		return channelsIDM[route.pick(items, retry, excludeChannelIds)], nil
+	}
 	availableChannels := make([]int, 0, len(channels))
 	for _, channelId := range channels {
 		if excludeChannelIds != nil && excludeChannelIds[channelId] {

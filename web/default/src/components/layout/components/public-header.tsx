@@ -59,6 +59,7 @@ export interface PublicHeaderProps {
   showNavigation?: boolean
   showAuthButtons?: boolean
   showNotifications?: boolean
+  quiet?: boolean
   className?: string
 }
 
@@ -90,7 +91,7 @@ export function PublicHeader(props: PublicHeaderProps) {
     logoLoaded,
   } = useSystemConfig()
   const dynamicLinks = useTopNavLinks()
-  const notifications = useNotifications()
+  const notifications = useNotifications(!props.quiet)
   const routerState = useRouterState()
   const pathname = routerState.location.pathname
 
@@ -209,7 +210,13 @@ export function PublicHeader(props: PublicHeaderProps) {
 
   return (
     <>
-      <header className='pointer-events-none fixed inset-x-0 top-0 z-50'>
+      <header
+        className={cn(
+          'pointer-events-none fixed inset-x-0 top-0 z-50',
+          props.className
+        )}
+        data-scrolled={scrolled}
+      >
         <div
           className={cn(
             'pointer-events-auto mx-auto transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
@@ -287,7 +294,9 @@ export function PublicHeader(props: PublicHeaderProps) {
               )}
 
               {showLanguageSwitcher && (
-                <LanguageSwitcher regionalPrompt='desktop' />
+                <LanguageSwitcher
+                  regionalPrompt={props.quiet ? 'never' : 'desktop'}
+                />
               )}
               {showThemeSwitch && <ThemeSwitch />}
               {showNotifications && (
@@ -314,7 +323,9 @@ export function PublicHeader(props: PublicHeaderProps) {
             {/* Mobile: compact actions + hamburger */}
             <div className='flex shrink-0 items-center gap-1 sm:hidden'>
               {showLanguageSwitcher && (
-                <LanguageSwitcher regionalPrompt='mobile' />
+                <LanguageSwitcher
+                  regionalPrompt={props.quiet ? 'never' : 'mobile'}
+                />
               )}
               {showThemeSwitch && <ThemeSwitch />}
               {showAuthButtons && !loading && isAuthenticated && (

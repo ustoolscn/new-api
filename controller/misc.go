@@ -44,6 +44,9 @@ func TestStatus(c *gin.Context) {
 func buildStatusResponse() gin.H {
 	cs := console_setting.GetConsoleSetting()
 	common.OptionMapRWMutex.RLock()
+	homeDownload := common.OptionMap["HomeDownloadURL"]
+	homeGroup := common.OptionMap["HomeQQGroup"]
+	homeInvite := common.OptionMap["HomeQQInviteURL"]
 	headerNavModules := common.OptionMap["HeaderNavModules"]
 	sidebarModulesAdmin := common.OptionMap["SidebarModulesAdmin"]
 	common.OptionMapRWMutex.RUnlock()
@@ -69,6 +72,9 @@ func buildStatusResponse() gin.H {
 		"theme":              "default",
 		"system_name":        common.SystemName,
 		"logo":               common.Logo,
+		"home_download_url":  homeDownload,
+		"home_qq_group":      homeGroup,
+		"home_qq_invite_url": homeInvite,
 		"footer_html":        common.Footer,
 		"wechat_qrcode":      common.WeChatAccountQRCodeImageURL,
 		"wechat_login":       common.WeChatAuthEnabled,
