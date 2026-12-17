@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Minimum IQ pass rate (%)": "Minimum IQ pass rate (%)",
+    "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "IQ checks run independently. Failover requires enough samples below the pass rate threshold.",
+    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "Each bar is one check. Newest on the right. Refreshes every 15 seconds.",
+    "Empty response": "Empty response",
     "Maximum image time (ms)": "Maximum image time (ms)",
     "Median image time": "Median image time",
     "Image generation": "Image generation",

@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Minimum IQ pass rate (%)": "Tỷ lệ IQ tối thiểu (%)",
+    "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "Kiểm tra IQ độc lập. Chuyển khi đủ mẫu và tỷ lệ dưới ngưỡng.",
+    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "Mỗi thanh là một lần kiểm tra, mới nhất ở bên phải. Làm mới mỗi 15 giây.",
+    "Empty response": "Phản hồi trống",
     "Maximum image time (ms)": "Giới hạn tạo ảnh (ms)",
     "Median image time": "Trung vị thời gian tạo ảnh",
     "Image generation": "Tạo ảnh",

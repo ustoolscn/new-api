@@ -111,7 +111,7 @@ func refreshGroupRouting() {
 		if err := model.DB.Where("stamp < ?", now-30*86400).Delete(&model.RouteSwitch{}).Error; err != nil {
 			common.SysError(err.Error())
 		}
-		if err := model.DB.Where("stamp < ?", now-7200).Delete(&model.RouteDelta{}).Error; err != nil {
+		if err := model.DB.Where("stamp < ? AND (stamp < ? OR iq_verdict = ? OR iq_verdict IS NULL)", now-7200, now-31*3600, "").Delete(&model.RouteDelta{}).Error; err != nil {
 			common.SysError(err.Error())
 		}
 	}
@@ -171,8 +171,8 @@ func healthLine(label string, h model.RouteHealth) string {
 	if h.TTFT != nil {
 		latency = fmt.Sprintf("%d ms", *h.TTFT)
 	}
-	if h.IQVerdict == "fail" {
-		label += "（智商检测未通过）"
+	if h.IQBad {
+		label += fmt.Sprintf("（智商检测通过 %d/%d，%.2f%%，低于 %.2f%%）", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess)
 	}
 	timing := "首字响应中位数 " + latency
 	if h.TotalMS != nil {
@@ -348,17 +348,18 @@ func probeBatch(s *model.RouteState, iq, image bool) {
 			}
 			if ok, count := probeOutcome(result, ctx.Err()); count {
 				if iq {
-					verdict := ""
+					verdict := "error"
 					if ok {
 						verdict = iqVerdict(result.responseBody, s.Policy.Keywords)
+						if verdict == "" {
+							verdict = "empty"
+						}
 					}
 					if err := s.ObserveIQ(r.ID, ok, result.ttft, result.hasTTFT, verdict); err != nil {
 						common.SysError(err.Error())
 						return
 					}
-					if verdict != "pass" {
-						return
-					}
+
 				} else {
 					s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT)
 				}

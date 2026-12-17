@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Minimum IQ pass rate (%)": "Порог прохождения IQ (%)",
+    "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "Проверки IQ независимы. Переключение при достаточной выборке и результате ниже порога.",
+    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "Одна полоска на тест, последний справа. Обновление каждые 15 с.",
+    "Empty response": "Пустой ответ",
     "Maximum image time (ms)": "Лимит генерации (мс)",
     "Median image time": "Медиана генерации",
     "Image generation": "Генерация изображений",

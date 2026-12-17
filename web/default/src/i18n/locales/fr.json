@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Minimum IQ pass rate (%)": "Seuil de réussite QI (%)",
+    "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "Tests indépendants. Basculement sous le seuil après assez de tests.",
+    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "Une barre par test, le dernier à droite. Actualisation toutes les 15 s.",
+    "Empty response": "Réponse vide",
     "Maximum image time (ms)": "Durée maximale par image (ms)",
     "Median image time": "Durée médiane par image",
     "Image generation": "Génération d’images",

@@ -124,7 +124,7 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			h := s.Health[id]
 			if h.BalanceLow {
 				reason = "balance"
-			} else if h.IQVerdict == "fail" {
+			} else if h.IQBad {
 				reason = "iq"
 			} else if h.Bad && h.Rate < s.Policy.Success {
 				reason = "rate"
@@ -158,7 +158,7 @@ func (s *RouteState) RecordSwitches(now int64) error {
 				str += fmt.Sprintf(" · %g %s / %g", *h.Balance, h.BalanceUnit, s.Rules[id].BalanceFloor)
 			}
 			if h.IQVerdict != "" {
-				str += " IQ " + h.IQVerdict
+				str += fmt.Sprintf(" IQ %d/%d %.2f%% / %.2f%%", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess)
 			}
 			detail = append(detail, str)
 		}

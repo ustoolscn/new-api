@@ -217,6 +217,7 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 	assert.Equal(t, int64(4), s.Health[1].Users)
 	assert.Equal(t, int64(1), s.Health[1].Probes)
 	assert.Zero(t, s.Health[2].Users)
+	p.IQMinimum, p.IQSuccess = 1, 50
 	p.IQ, p.IQInterval, p.Question, p.Keywords = true, 5, "test", "9#"
 	require.NoError(t, SaveGroupPolicy(group, p))
 	now := time.Now().Unix()
@@ -262,4 +263,57 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 	require.Len(t, history, 3)
 	assert.Equal(t, "restore", history[0].Reason)
 	assert.Equal(t, "#1 demo", history[0].Selected)
+}
+
+func TestIQRollingThresholdsAndHistory(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}))
+	s := RouteState{GroupRoute: GroupRoute{SampleRevision: "group-iq"}, Policy: RoutePolicy{Window: 5, IQ: true, IQInterval: 5, Question: "q", Keywords: "yes"}, Rules: map[int]RouteRule{1: {Model: "m"}}}
+	now := time.Now().Unix()
+	check := func() RouteHealth {
+		s.Health = map[int]RouteHealth{1: {Ready: true}}
+		require.NoError(t, s.applyProbeHistory(now))
+		return s.Health[1]
+	}
+	for i := 0; i < 4; i++ {
+		require.NoError(t, s.ObserveIQ(1, true, 10, true, "pass"))
+	}
+	require.NoError(t, s.ObserveIQ(1, true, 10, true, "fail"))
+	require.NoError(t, s.ObserveIQ(1, true, 10, true, ""))
+	now = time.Now().Unix()
+	h := check()
+	require.Equal(t, 5, h.IQCount)
+	require.Equal(t, 4, h.IQPassed)
+	require.Equal(t, 80.0, h.IQRate)
+	require.Equal(t, "fail", h.IQVerdict)
+	require.True(t, h.Ready)
+	require.False(t, h.Bad)
+	require.Len(t, h.ProbeHistory, 6)
+	require.Len(t, h.IQHistory, 5)
+	require.Equal(t, "fail", h.IQHistory[0].Verdict)
+	s.Policy.IQSuccess = 81
+	require.True(t, check().IQBad)
+	s.Policy.IQMinimum = 6
+	h = check()
+	require.False(t, h.Bad)
+	require.False(t, h.Ready)
+	require.NoError(t, s.ObserveIQ(1, false, 0, false, "error"))
+	now = time.Now().Unix()
+	require.True(t, check().IQBad)
+	s.Policy.Keywords = "other"
+	require.Zero(t, check().IQCount)
+	s.Policy.Keywords = "yes"
+	for i := 0; i < 31; i++ {
+		require.NoError(t, s.ObserveIQ(1, true, 10, true, "pass"))
+	}
+	now = time.Now().Unix()
+	h = check()
+	require.Len(t, h.IQHistory, 30)
+	require.Equal(t, 37, h.IQCount)
+	now += int64(h.IQWindow * 60)
+	require.Zero(t, check().IQCount)
 }

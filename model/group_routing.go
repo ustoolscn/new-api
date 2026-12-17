@@ -40,6 +40,8 @@ type RouteRule struct {
 }
 
 type RoutePolicy struct {
+	IQMinimum     int         `json:"iq_minimum"`
+	IQSuccess     float64     `json:"iq_success"`
 	ImageLatency  int         `json:"image_latency"`
 	Parallel      bool        `json:"parallel"`
 	ParallelLimit int         `json:"parallel_limit"`
@@ -122,6 +124,9 @@ func LoadGroupPolicy(group string) (RoutePolicy, error) {
 }
 
 func SaveGroupPolicy(group string, p RoutePolicy) error {
+	if p.IQMinimum < 0 || p.IQMinimum > 30 || p.IQSuccess < 0 || p.IQSuccess > 100 {
+		return errors.New("invalid IQ thresholds")
+	}
 	if p.ImageLatency < 0 || p.ImageLatency > 600000 || group == "" || p.Interval < 1 || p.Interval > 60 || p.Window < p.Interval || p.Window > 120 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
 		return errors.New("invalid group routing thresholds")
 	}
@@ -214,22 +219,32 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
-	TotalMS     *int64   `json:"total_ms"`
-	Balance     *float64 `json:"balance"`
-	BalanceAt   int64    `json:"balance_at"`
-	BalanceUnit string   `json:"balance_unit"`
-	BalanceLow  bool     `json:"balance_low"`
-	RateBad     bool     `json:"rate_bad"`
-	IQAt        int64    `json:"iq_at"`
-	IQVerdict   string   `json:"iq_verdict"`
-	Users       int64    `json:"users"`
-	Probes      int64    `json:"probes"`
-	Rate        float64  `json:"rate"`
-	TTFT        *int64   `json:"ttft"`
-	LastProbe   int64    `json:"last_probe"`
-	ProbeOK     bool     `json:"probe_ok"`
-	Bad         bool     `json:"bad"`
-	Ready       bool     `json:"ready"`
+	ProbeHistory []RouteCheck `json:"probe_history,omitempty"`
+	ProbePassed  int64        `json:"probe_passed"`
+	IQHistory    []RouteCheck `json:"iq_history,omitempty"`
+	IQCount      int          `json:"iq_count"`
+	IQPassed     int          `json:"iq_passed"`
+	IQRate       float64      `json:"iq_rate"`
+	IQBad        bool         `json:"iq_bad"`
+	IQWindow     int          `json:"iq_window"`
+	IQMinimum    int          `json:"iq_minimum"`
+	IQSuccess    float64      `json:"iq_success"`
+	TotalMS      *int64       `json:"total_ms"`
+	Balance      *float64     `json:"balance"`
+	BalanceAt    int64        `json:"balance_at"`
+	BalanceUnit  string       `json:"balance_unit"`
+	BalanceLow   bool         `json:"balance_low"`
+	RateBad      bool         `json:"rate_bad"`
+	IQAt         int64        `json:"iq_at"`
+	IQVerdict    string       `json:"iq_verdict"`
+	Users        int64        `json:"users"`
+	Probes       int64        `json:"probes"`
+	Rate         float64      `json:"rate"`
+	TTFT         *int64       `json:"ttft"`
+	LastProbe    int64        `json:"last_probe"`
+	ProbeOK      bool         `json:"probe_ok"`
+	Bad          bool         `json:"bad"`
+	Ready        bool         `json:"ready"`
 }
 
 func (d *RouteDelta) add(s RouteDelta) {
@@ -661,10 +676,8 @@ func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error
 		}
 		s.Health[r.ID] = h
 	}
-	if p.IQ {
-		if err := s.applyIQ(now); err != nil {
-			return nil, err
-		}
+	if err := s.applyProbeHistory(now); err != nil {
+		return nil, err
 	}
 	if err := s.applyBalances(now); err != nil {
 		return nil, err

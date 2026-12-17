@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Minimum IQ pass rate (%)": "智商通過率下限 (%)",
+    "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "獨立答題。樣本足夠且通過率低於下限才觸發切換。",
+    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "每格一次探測，最新在右，最多 30 次。每 15 秒更新。",
+    "Empty response": "空回答",
     "Maximum image time (ms)": "生圖總耗時上限 (ms)",
     "Median image time": "生圖總耗時中位數",
     "Image generation": "圖片生成",

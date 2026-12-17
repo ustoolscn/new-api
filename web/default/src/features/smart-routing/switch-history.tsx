@@ -47,7 +47,7 @@ export function SwitchHistory({ group }: { group: string }) {
     },
   })
   const reasons: Record<string, string> = {
-    iq: t('Degraded'),
+    iq: t('Minimum IQ pass rate (%)'),
     balance: t('Low balance'),
     reenabled: t('Re-enabled site-wide after successful probe'),
     rate: t('Success rate'),

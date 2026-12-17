@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
+import { ProbeHistory } from './probe-history'
 import { SwitchHistory } from './switch-history'
 import { BalanceReading, GroupSettings, type Health } from './group-settings'
 
@@ -48,8 +49,6 @@ type Row = {
 }
 
 const route = getRouteApi('/_authenticated/smart-routing/')
-const grid =
-  'grid grid-cols-2 gap-4 px-5 py-4 sm:grid-cols-3 xl:grid-cols-[1.6fr_1.2fr_1fr_1fr_1fr_0.8fr_1.15fr_1fr_1.1fr] items-center'
 const samples = (row: Row) => row.health.users + row.health.probes
 const hasResult = (row: Row) =>
   samples(row) > 0 || !!row.health.iq_at || row.health.balance != null
@@ -100,17 +99,6 @@ export function SmartRouting() {
     void client.invalidateQueries({ queryKey: ['route-overview'] })
     void navigate({ search: { group: undefined } })
   }
-  const labels = [
-    t('Channel'),
-    t('Success rate'),
-    t('Median response time'),
-    `${t('Requests')} / ${t('Probes')}`,
-    `${t('Priority')} / ${t('Weight')}`,
-    t('Cost multiplier'),
-    t('Balance'),
-    t('IQ checks'),
-    t('Last probe'),
-  ]
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>
@@ -121,7 +109,7 @@ export function SmartRouting() {
         {group
           ? t('Settings')
           : t(
-              'User requests and streaming probes by group. Refreshes every 15 seconds.'
+              'Each bar is one check. Newest on the right. Refreshes every 15 seconds.'
             )}
       </SectionPageLayout.Description>
       <SectionPageLayout.Actions>
@@ -151,7 +139,32 @@ export function SmartRouting() {
         {group ? (
           <GroupSettings key={group} group={group} close={close} />
         ) : (
-          <div className='space-y-5'>
+          <div className='space-y-4'>
+            <div className='flex items-center gap-5 border-b'>
+              {[false, true].map((tab) => (
+                <button
+                  key={String(tab)}
+                  type='button'
+                  aria-pressed={history === tab}
+                  onClick={() => setHistory(tab)}
+                  className={`pb-3 text-sm font-medium border-b-2 cursor-pointer ${tab === history ? 'border-foreground' : 'border-transparent text-muted-foreground'}`}
+                >
+                  {tab ? t('Switch history') : t('Overview')}
+                </button>
+              ))}
+              {!history && (
+                <div className='ml-auto hidden sm:flex gap-4 pb-3 text-xs text-muted-foreground'>
+                  <span>
+                    <i className='inline-block rounded-full size-2 bg-emerald-500 mr-1' />
+                    {t('Passed')}
+                  </span>
+                  <span>
+                    <i className='inline-block rounded-full size-2 bg-rose-500 mr-1' />
+                    {t('Failed')}
+                  </span>
+                </div>
+              )}
+            </div>
             <div className='flex flex-wrap gap-3 items-center'>
               {!history && (
                 <Input
@@ -184,13 +197,6 @@ export function SmartRouting() {
                   {t('Warning')} · {rows.filter((r) => r.health.bad).length}
                 </Button>
               )}
-              <Button
-                variant={history ? 'default' : 'outline'}
-                aria-pressed={history}
-                onClick={() => setHistory(!history)}
-              >
-                {history ? t('Overview') : t('Switch history')}
-              </Button>
             </div>
             {history && <SwitchHistory group={filter} />}
             {!history && (
@@ -208,9 +214,9 @@ export function SmartRouting() {
                   .map(([name, list]) => (
                     <section
                       key={name}
-                      className='rounded-xl border bg-card overflow-hidden'
+                      className='rounded-xl border bg-card divide-y'
                     >
-                      <div className='flex flex-wrap gap-3 items-center px-5 py-4 border-b'>
+                      <div className='flex flex-wrap gap-3 items-center px-5 py-3 bg-muted/40 rounded-t-xl'>
                         <h3 className='font-semibold break-all'>{name}</h3>
                         <span className='text-muted-foreground text-sm'>
                           {t('Group Ratio')} ×{list[0].group_ratio}
@@ -239,15 +245,6 @@ export function SmartRouting() {
                           {t('Settings')}
                         </Button>
                       </div>
-                      <div
-                        className={`${
-                          grid
-                        } hidden xl:grid bg-muted/50 text-muted-foreground text-xs`}
-                      >
-                        {labels.map((l) => (
-                          <span key={l}>{l}</span>
-                        ))}
-                      </div>
                       {list
                         .sort(
                           (a, b) =>
@@ -256,129 +253,9 @@ export function SmartRouting() {
                             b.priority - a.priority ||
                             a.id - b.id
                         )
-                        .map((r) => {
-                          const h = r.health
-                          let status: React.ReactNode = r.managed
-                            ? t('Enabled')
-                            : t('Passive only')
-                          if (!r.enabled) {
-                            status = t('Disabled')
-                          } else if (h.bad) {
-                            status = (
-                              <strong className='text-destructive'>
-                                {t('Warning')}
-                              </strong>
-                            )
-                          } else if (h.ready) {
-                            status = (
-                              <span className='text-emerald-600'>
-                                {t('Healthy')}
-                              </span>
-                            )
-                          }
-                          const values = [
-                            <div key='channel' className='break-words'>
-                              <strong>{r.name}</strong>
-                              <div className='text-xs mt-1 text-muted-foreground'>
-                                #{r.id} · {r.window} {t('Minutes')} · {status}
-                              </div>
-                            </div>,
-                            samples(r) ? (
-                              <div key='rate'>
-                                <strong className='text-lg'>
-                                  {h.rate.toFixed(2)}%
-                                </strong>
-                                <div className='h-1.5 mt-1 max-w-28 rounded-full overflow-hidden bg-muted'>
-                                  <div
-                                    className={
-                                      h.rate_bad || !h.rate
-                                        ? 'bg-destructive h-full'
-                                        : 'bg-emerald-500 h-full'
-                                    }
-                                    style={{ width: `${h.rate}%` }}
-                                  />
-                                </div>
-                              </div>
-                            ) : (
-                              <span
-                                key='empty'
-                                className='text-muted-foreground'
-                              >
-                                {t('No data')}
-                              </span>
-                            ),
-                            <div key='timing'>
-                              {h.ttft != null && <div>TTFT · {h.ttft} ms</div>}
-                              {h.total_ms != null && (
-                                <div>
-                                  {t('Image generation')} · {h.total_ms} ms
-                                </div>
-                              )}
-                              {h.ttft == null && h.total_ms == null && '—'}
-                            </div>,
-                            `${h.users} / ${h.probes}`,
-                            `${r.priority} / ${r.weight}`,
-                            r.cost == null ? '—' : `×${r.cost}`,
-                            r.balance_source ? (
-                              <BalanceReading key='balance' health={h} />
-                            ) : (
-                              '—'
-                            ),
-                            h.iq_at ? (
-                              <div
-                                key='iq'
-                                className={
-                                  h.iq_verdict === 'pass'
-                                    ? 'text-emerald-600'
-                                    : 'text-destructive'
-                                }
-                              >
-                                {h.iq_verdict === 'pass'
-                                  ? t('Passed')
-                                  : t('Degraded')}
-                                <small className='block text-muted-foreground'>
-                                  {new Date(
-                                    h.iq_at * 1000
-                                  ).toLocaleTimeString()}
-                                </small>
-                              </div>
-                            ) : (
-                              '—'
-                            ),
-                            h.last_probe ? (
-                              <span key='last'>
-                                {new Date(
-                                  h.last_probe * 1000
-                                ).toLocaleTimeString()}
-                                <small className='block text-muted-foreground'>
-                                  {h.probe_ok ? t('Success') : t('Failed')}
-                                </small>
-                              </span>
-                            ) : (
-                              '—'
-                            ),
-                          ]
-                          return (
-                            <div
-                              key={r.id}
-                              className={`${
-                                grid
-                              } border-t text-sm tabular-nums hover:bg-muted/30`}
-                            >
-                              {values.map((value, i) => (
-                                <div
-                                  key={labels[i]}
-                                  className='min-w-0 break-words'
-                                >
-                                  <div className='text-xs text-muted-foreground mb-1 xl:hidden'>
-                                    {labels[i]}
-                                  </div>
-                                  {value}
-                                </div>
-                              ))}
-                            </div>
-                          )
-                        })}
+                        .map((r) => (
+                          <ChannelLine key={r.id} row={r} />
+                        ))}
                     </section>
                   ))}
               </>
@@ -387,5 +264,76 @@ export function SmartRouting() {
         )}
       </SectionPageLayout.Content>
     </SectionPageLayout>
+  )
+}
+
+function ChannelLine({ row: r }: { row: Row }) {
+  const { t } = useTranslation()
+  const h = r.health
+  let status = r.managed ? t('Enabled') : t('Passive only')
+  let color = 'text-muted-foreground'
+  if (!r.enabled) {
+    status = t('Disabled')
+  } else if (h.bad) {
+    status = t('Warning')
+    color = 'text-destructive'
+  } else if (h.ready) {
+    status = t('Healthy')
+    color = 'text-emerald-600 dark:text-emerald-400'
+  }
+  return (
+    <article className='grid grid-cols-1 gap-4 px-4 py-5 sm:px-5 xl:grid-cols-[minmax(12rem,1fr)_minmax(26rem,2.6fr)_minmax(9rem,0.85fr)] items-center tabular-nums hover:bg-muted/20'>
+      <div className='min-w-0 space-y-2'>
+        <div className='flex flex-wrap items-center gap-2'>
+          <strong className='break-all text-sm'>{r.name}</strong>
+          <span className='text-xs text-muted-foreground'>#{r.id}</span>
+          <span className={`text-xs font-medium ${color}`}>{status}</span>
+        </div>
+        <div className='flex flex-wrap gap-x-3 text-xs text-muted-foreground'>
+          <span>
+            {t('Priority')} {r.priority}
+          </span>
+          <span>
+            {t('Weight')} {r.weight}
+          </span>
+          {r.cost != null && (
+            <span>
+              {t('Cost multiplier')} ×{r.cost}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className='min-w-0 space-y-3'>
+        <div className='flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground'>
+          <span>{t('Success rate')}</span>
+          <strong
+            className={`text-xl tracking-tight ${h.rate_bad ? 'text-destructive' : 'text-foreground'}`}
+          >
+            {samples(r) ? `${h.rate.toFixed(2)}%` : '—'}
+          </strong>
+          <span>
+            {t('Requests')} {h.users}
+          </span>
+          {h.ttft != null && (
+            <span>
+              TTFT <b className='font-medium text-foreground'>{h.ttft} ms</b>
+            </span>
+          )}
+          {h.total_ms != null && (
+            <span>
+              {t('Median image time')}{' '}
+              <b className='font-medium text-foreground'>{h.total_ms} ms</b>
+            </span>
+          )}
+        </div>
+        {r.managed && <ProbeHistory health={h} windowMinutes={r.window} />}
+      </div>
+      <div className='text-xs flex xl:flex-col gap-2 xl:border-l xl:pl-5 min-w-0 break-words'>
+        <span className='text-muted-foreground'>{t('Balance')}</span>
+        <div className='text-sm'>
+          {r.balance_source ? <BalanceReading health={h} /> : '—'}
+        </div>
+      </div>
+    </article>
   )
 }

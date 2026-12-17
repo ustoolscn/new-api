@@ -28,6 +28,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
+import { ProbeHistory, type Check } from './probe-history'
+
 const schema = z
   .object({
     enabled: z.boolean(),
@@ -35,6 +37,8 @@ const schema = z
     parallel: z.boolean(),
     parallel_limit: z.number().int().min(2).max(100),
     iq: z.boolean(),
+    iq_minimum: z.number().int().min(1).max(30),
+    iq_success: z.number().min(0.01).max(100),
     iq_interval: z.number().int().min(1).max(60),
     question: z.string(),
     keywords: z.string(),
@@ -76,6 +80,15 @@ type Member = {
   weight: number
 }
 export type Health = {
+  iq_window: number
+  iq_count: number
+  iq_passed: number
+  iq_minimum: number
+  iq_success: number
+  iq_bad: boolean
+  iq_history?: Check[]
+  probe_history?: Check[]
+  probe_passed: number
   iq_at: number
   iq_verdict: string
   users: number
@@ -130,16 +143,6 @@ export function GroupSettings({
   })
   return (
     <div className='space-y-5'>
-      <p className='text-sm text-muted-foreground'>
-        {t(
-          'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
-        )}
-      </p>
-      <p className='bg-muted rounded-lg p-4 text-sm'>
-        {t(
-          'Skip a probe if this channel received a user request in this group during the last interval.'
-        )}
-      </p>
       {!query.data && (query.isError ? t('Failed to load') : t('Loading'))}
       {query.data && (
         <RouteEditor
@@ -214,6 +217,8 @@ function RouteEditor({
       parallel: !!policy.parallel,
       parallel_limit: policy.parallel_limit || 2,
       iq: !!policy.iq,
+      iq_minimum: policy.iq_minimum || 3,
+      iq_success: policy.iq_success || 80,
       iq_interval: policy.iq_interval || 5,
       question:
         policy.question ||
@@ -242,6 +247,11 @@ function RouteEditor({
   } = form
   const rules = form.watch('rules')
   const [parallel, iq] = form.watch(['parallel', 'iq'])
+  const [iqInterval, iqMinimum, windowMinutes] = form.watch([
+    'iq_interval',
+    'iq_minimum',
+    'window',
+  ])
   const fields = [
     ['interval', t('Probe interval (min)'), 1, 60],
     ['window', t('Window (min)'), 1, 120],
@@ -301,49 +311,56 @@ function RouteEditor({
         void save(e)
       }}
     >
-      <div className='flex flex-wrap gap-4'>
-        {toggles.map(([key, label]) => (
-          <label key={key} className='flex items-center gap-2'>
-            <input type='checkbox' {...register(key)} />
-            {label}
-          </label>
-        ))}
-      </div>
-      <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6'>
-        {fields.map(([key, label, min, max]) => (
-          <label key={key} className='space-y-1 text-xs'>
-            {label}
-            <Input
-              type='number'
-              required
-              min={min}
-              max={max}
-              step={key === 'success' ? 0.01 : 1}
-              {...register(key, { valueAsNumber: true })}
-            />
-          </label>
-        ))}
-      </div>
-      <section className='space-y-4 rounded-xl border p-5'>
-        <div className='flex flex-wrap items-center gap-4'>
-          <label className='flex gap-2 items-center font-medium'>
-            <input type='checkbox' {...register('parallel')} />
-            {t('Share traffic after failover')}
-          </label>
-          {parallel && (
-            <label className='flex items-center gap-3'>
-              {t('Maximum channels')}
+      <section className='space-y-5 rounded-xl border p-5'>
+        <h3 className='font-semibold'>
+          {t('Smart routing')} · {t('Settings')}
+        </h3>
+        <div className='flex flex-wrap gap-4'>
+          {toggles.map(([key, label]) => (
+            <label key={key} className='flex items-center gap-2'>
+              <input type='checkbox' {...register(key)} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6'>
+          {fields.map(([key, label, min, max]) => (
+            <label key={key} className='space-y-1 text-xs'>
+              {label}
               <Input
-                className='w-24'
                 type='number'
-                min={2}
-                max={100}
                 required
-                {...register('parallel_limit', { valueAsNumber: true })}
+                min={min}
+                max={max}
+                step={key === 'success' ? 0.01 : 1}
+                {...register(key, { valueAsNumber: true })}
               />
             </label>
-          )}
+          ))}
         </div>
+        <div className='space-y-4 border-t pt-4'>
+          <div className='flex flex-wrap items-center gap-4'>
+            <label className='flex gap-2 items-center font-medium'>
+              <input type='checkbox' {...register('parallel')} />
+              {t('Share traffic after failover')}
+            </label>
+            {parallel && (
+              <label className='flex items-center gap-3'>
+                {t('Maximum channels')}
+                <Input
+                  className='w-24'
+                  type='number'
+                  min={2}
+                  max={100}
+                  required
+                  {...register('parallel_limit', { valueAsNumber: true })}
+                />
+              </label>
+            )}
+          </div>
+        </div>
+      </section>
+      <section className='space-y-4 rounded-xl border p-5'>
         <div className='flex flex-wrap items-center gap-4'>
           <label className='flex gap-2 items-center font-medium'>
             <input type='checkbox' {...register('iq')} />
@@ -362,30 +379,71 @@ function RouteEditor({
               />
             </label>
           )}
+          {iq && (
+            <>
+              <label className='flex items-center gap-2'>
+                {t('Minimum IQ pass rate (%)')}
+                <Input
+                  className='w-24'
+                  type='number'
+                  min={0.01}
+                  max={100}
+                  step={0.01}
+                  required
+                  {...register('iq_success', { valueAsNumber: true })}
+                />
+              </label>
+              <label className='flex items-center gap-2'>
+                {t('Minimum samples')}
+                <Input
+                  className='w-20'
+                  type='number'
+                  min={1}
+                  max={30}
+                  required
+                  {...register('iq_minimum', { valueAsNumber: true })}
+                />
+              </label>
+            </>
+          )}
         </div>
         {iq && (
           <>
-            <p className='text-muted-foreground'>
+            <p className='text-xs text-muted-foreground'>
+              {t('Window (min)')} ·{' '}
+              {Math.max(
+                windowMinutes || 0,
+                (iqInterval || 0) * Math.max(5, (iqMinimum || 0) + 1)
+              )}{' '}
+              ·{' '}
               {t(
-                'IQ checks run even with user traffic and replace ordinary probes. Only channels with a recent pass can move up.'
+                'IQ checks run independently. Failover requires enough samples below the pass rate threshold.'
               )}
             </p>
-            <label className='block space-y-2'>
-              {t('Question')}
-              <textarea
-                required
-                maxLength={1024}
-                className='block w-full rounded-lg border p-3'
-                {...register('question')}
-              />
-            </label>
-            <label className='block space-y-2'>
-              {t('Accept any keyword (comma-separated)')}
-              <Input required maxLength={256} {...register('keywords')} />
-            </label>
+            <div className='grid sm:grid-cols-2 gap-4'>
+              <label className='block space-y-2'>
+                {t('Question')}
+                <textarea
+                  required
+                  maxLength={1024}
+                  className='block w-full rounded-lg border p-3'
+                  {...register('question')}
+                />
+              </label>
+              <label className='block space-y-2'>
+                {t('Accept any keyword (comma-separated)')}
+                <Input required maxLength={256} {...register('keywords')} />
+              </label>
+            </div>
           </>
         )}
       </section>
+      <h3 className='font-semibold'>
+        {t('Channels')} · {channels.length}{' '}
+        <span className='font-normal text-muted-foreground ml-3'>
+          {t('Group Ratio')} ×{snapshot.group_ratio}
+        </span>
+      </h3>
       <div className='bg-muted space-y-3 rounded-lg p-3'>
         <Metrics health={overall} />
         <label className='flex flex-wrap items-center gap-2'>
@@ -416,31 +474,37 @@ function RouteEditor({
           </div>
         )}
       </div>
-      <p className='text-muted-foreground text-xs'>
-        {t(
-          'A recent successful stream from a user or probe can qualify a healthy channel.'
-        )}
-      </p>
-      <p className='text-sm'>
-        <strong>
-          {t('Group Ratio')} ×{snapshot.group_ratio}
-        </strong>{' '}
-        ·{' '}
-        {t(
-          'Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.'
-        )}
-      </p>
-      <div className='rounded-lg border p-4 text-sm space-y-2'>
+      <div className='text-sm space-y-2'>
         <p>
           {t(
             'Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.'
           )}
         </p>
-        <p className='text-muted-foreground'>
-          {t(
-            'Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.'
-          )}
-        </p>
+        <details className='text-xs text-muted-foreground space-y-3'>
+          <summary className='cursor-pointer'>
+            {t('Priority')} · {t('Cost multiplier')} · {t('Balance')}
+          </summary>
+          <p className='text-sm text-muted-foreground'>
+            {t(
+              'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
+            )}
+          </p>
+          <p className='bg-muted rounded-lg p-4 text-sm'>
+            {t(
+              'Skip a probe if this channel received a user request in this group during the last interval.'
+            )}
+          </p>
+          <p>
+            {t(
+              'Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.'
+            )}
+          </p>
+          <p className='text-muted-foreground'>
+            {t(
+              'Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.'
+            )}
+          </p>
+        </details>
       </div>
       {channels.length === 0 && <p>{t('No data')}</p>}
       {channels.map((c, i) => {
@@ -555,13 +619,6 @@ function RouteEditor({
             </div>
             <div className='flex flex-wrap justify-between gap-2'>
               <Metrics health={h} />
-              {!rules[i]?.image && h?.iq_verdict && (
-                <span>
-                  {t('IQ checks')} ·{' '}
-                  {h.iq_verdict === 'pass' ? t('Passed') : t('Degraded')} ·{' '}
-                  {new Date(h.iq_at * 1000).toLocaleTimeString()}
-                </span>
-              )}
               {cost != null && (
                 <span className='text-sm tabular-nums'>
                   {t('Gross profit per unit')} ×
@@ -576,6 +633,7 @@ function RouteEditor({
                 </span>
               ) : null}
             </div>
+            {h && <ProbeHistory health={h} windowMinutes={policy.window} />}
           </section>
         )
       })}

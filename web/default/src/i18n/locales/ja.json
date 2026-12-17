@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Minimum IQ pass rate (%)": "IQ 合格率の下限 (%)",
+    "IQ checks run independently. Failover requires enough samples below the pass rate threshold.": "独立した IQ 検査。十分なサンプルで合格率が下限を下回ると切り替えます。",
+    "Each bar is one check. Newest on the right. Refreshes every 15 seconds.": "棒ごとに1件。右端が最新です。15秒ごとに更新。",
+    "Empty response": "空の応答",
     "Maximum image time (ms)": "画像生成の上限時間 (ms)",
     "Median image time": "画像生成時間の中央値",
     "Image generation": "画像生成",
