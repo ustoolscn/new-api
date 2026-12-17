@@ -19,7 +19,7 @@ const IllustrationInstructions = "Return only one self-contained HTML document, 
 	"Inline SVG, CSS, JavaScript and canvas are supported. Embed all assets directly. Network resources are unavailable."
 
 // Read only visible assistant output, never reasoning, tool arguments or upstream errors.
-func PelicanHTML(response []byte) (string, error) {
+func VisibleTestText(response []byte) string {
 	var text strings.Builder
 	if gjson.ValidBytes(response) {
 		root := gjson.ParseBytes(response)
@@ -46,15 +46,22 @@ func PelicanHTML(response []byte) (string, error) {
 			event := gjson.ParseBytes(bytes.TrimSpace(data))
 			if event.Get("type").Str == "response.output_text.delta" {
 				text.WriteString(event.Get("delta").Str)
+			} else {
+				text.WriteString(event.Get("choices.0.delta.content").Str)
 			}
 		}
 	}
-	if text.Len() == 0 || text.Len() > 256<<10 {
+	return text.String()
+}
+
+func PelicanHTML(response []byte) (string, error) {
+	result := VisibleTestText(response)
+	if len(result) == 0 || len(result) > 256<<10 {
 		return "", errors.New("missing or oversized pelican output")
 	}
 	// Strip only an enclosing Markdown fence. Do not parse or rewrite the
 	// document: the browser renders it in a separate sandboxed frame.
-	result := text.String()
+
 	trimmed := strings.TrimSpace(result)
 	if strings.HasPrefix(trimmed, "```") && strings.HasSuffix(trimmed, "```") {
 		if _, body, ok := strings.Cut(trimmed, "\n"); ok {

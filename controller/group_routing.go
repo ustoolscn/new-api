@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -28,6 +29,15 @@ func GetGroupRouting(c *gin.Context) {
 		return
 	}
 	group := c.Query("group")
+	if c.Query("history") == "true" {
+		events, err := model.RouteHistory(group)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, events)
+		return
+	}
 	p, err := model.LoadGroupPolicy(group)
 	if err != nil {
 		common.ApiError(c, err)
@@ -43,6 +53,13 @@ func GetGroupRouting(c *gin.Context) {
 		data["health"] = s.Health
 		data["overall"] = s.Overall
 		data["levels"] = s.Preview(members, c.Query("model"))
+	} else {
+		health, err := model.PassiveRouteHealth(group, p.Window, members)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		data["health"] = health
 	}
 	common.ApiSuccess(c, data)
 }
@@ -85,13 +102,28 @@ func refreshGroupRouting() {
 	}
 	now := time.Now().Unix()
 	if now%600 < 10 {
+		if err := model.DB.Where("stamp < ?", now-30*86400).Delete(&model.RouteSwitch{}).Error; err != nil {
+			common.SysError(err.Error())
+		}
 		if err := model.DB.Where("stamp < ?", now-7200).Delete(&model.RouteDelta{}).Error; err != nil {
 			common.SysError(err.Error())
 		}
 	}
 	for _, s := range states {
-		if s.NextProbe <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Model != "" }) && claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60)) {
-			go probeGroup(s)
+		if s.Policy.Auto {
+			if err := s.RecordSwitches(now); err != nil {
+				common.SysError("routing history: " + err.Error())
+			}
+		}
+		if s.Policy.IQ && s.NextIQ <= now {
+			if claimRouteAction(s, "next_iq", now, int64(s.Policy.IQInterval*60)) {
+				if s.NextProbe <= now {
+					claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60))
+				}
+				go probeGroup(s, true)
+			}
+		} else if s.NextProbe <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Model != "" }) && claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60)) {
+			go probeGroup(s, false)
 		}
 		if s.Policy.Email && s.NextAlert <= now {
 			var details []string
@@ -124,6 +156,9 @@ func healthLine(label string, h model.RouteHealth) string {
 	latency := "无数据"
 	if h.TTFT != nil {
 		latency = fmt.Sprintf("%d ms", *h.TTFT)
+	}
+	if h.IQVerdict == "fail" {
+		label += "（智商检测未通过）"
 	}
 	return fmt.Sprintf("%s：成功率 %.2f%%，首字响应中位数 %s，用户请求 %d 次，主动探测 %d 次", label, h.Rate, latency, h.Users, h.Probes)
 }
@@ -160,7 +195,7 @@ func probeOutcome(result testResult, ctxErr error) (success, count bool) {
 
 var probeSlots = make(chan struct{}, 16)
 
-func probeGroup(s *model.RouteState) {
+func probeGroup(s *model.RouteState, iq bool) {
 	uid, err := resolveChannelTestUserID(nil)
 	if err != nil {
 		common.SysError(err.Error())
@@ -196,13 +231,23 @@ func probeGroup(s *model.RouteState) {
 			if err != nil || ch.Status != common.ChannelStatusEnabled || !model.IsChannelEnabledForGroupModel(s.Name, r.Model, r.ID) {
 				return
 			}
-			busy, err := s.HasRouteActivity(r.ID, time.Now().Unix())
-			if err != nil {
-				common.SysError(err.Error())
-				return
-			}
-			if busy {
-				return
+			if !iq {
+				busy, err := s.HasRouteActivity(r.ID, time.Now().Unix())
+				if err != nil {
+					common.SysError(err.Error())
+					return
+				}
+				if busy {
+					return
+				}
+				recent, err := s.HasRecentIQ(r.ID, time.Now().Unix())
+				if err != nil {
+					common.SysError(err.Error())
+					return
+				}
+				if recent {
+					return
+				}
 			}
 			ctx, cancel := context.WithTimeout(deadline, 45*time.Second)
 			defer cancel()
@@ -210,10 +255,66 @@ func probeGroup(s *model.RouteState) {
 			if ch.Type == constant.ChannelTypeCodex || strings.Contains(strings.ToLower(r.Model), "codex") {
 				endpoint = constant.EndpointTypeOpenAIResponse
 			}
-			result := runChannelTest(ctx, ch, uid, r.Model, string(endpoint), true, s.Name, nil)
+			var request dto.Request
+			if iq {
+				request, err = routeIQRequest(ch, r.Model, string(endpoint), s.Policy.Question)
+				if err != nil {
+					common.SysError(err.Error())
+					return
+				}
+			}
+			result := runChannelTest(ctx, ch, uid, r.Model, string(endpoint), true, s.Name, request)
 			if ok, count := probeOutcome(result, ctx.Err()); count {
-				s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT)
+				if iq {
+					verdict := ""
+					if ok {
+						verdict = iqVerdict(result.responseBody, s.Policy.Keywords)
+					}
+					if err := s.ObserveIQ(r.ID, ok, result.ttft, result.hasTTFT, verdict); err != nil {
+						common.SysError(err.Error())
+					}
+				} else {
+					s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT)
+				}
 			}
 		}()
 	}
+}
+
+func routeIQRequest(ch *model.Channel, name, endpoint, prompt string) (dto.Request, error) {
+	req := buildTestRequest(name, endpoint, ch, true)
+	limit := uint(1024)
+	messages := []dto.Message{{Role: "user", Content: prompt}}
+	switch r := req.(type) {
+	case *dto.GeneralOpenAIRequest:
+		r.Messages = messages
+		r.MaxTokens = &limit
+		if dto.IsOpenAIReasoningOModel(name) {
+			r.MaxTokens = nil
+			r.MaxCompletionTokens = &limit
+		}
+	case *dto.OpenAIResponsesRequest:
+		input, err := common.Marshal(messages)
+		if err != nil {
+			return nil, err
+		}
+		r.Input = input
+		r.MaxOutputTokens = &limit
+	default:
+		return nil, fmt.Errorf("unsupported IQ endpoint")
+	}
+	return req, nil
+}
+
+func iqVerdict(body []byte, keywords string) string {
+	text := strings.ToLower(strings.TrimSpace(service.VisibleTestText(body)))
+	if text == "" {
+		return ""
+	}
+	for _, word := range strings.FieldsFunc(keywords, func(r rune) bool { return r == ',' || r == '，' || r == '\n' }) {
+		if word = strings.TrimSpace(word); word != "" && strings.Contains(text, strings.ToLower(word)) {
+			return "pass"
+		}
+	}
+	return "fail"
 }

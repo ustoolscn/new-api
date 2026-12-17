@@ -8,6 +8,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 var (
@@ -24,7 +27,7 @@ var (
 
 func parseJSONArray(jsonStr string, typeName string) ([]map[string]interface{}, error) {
 	var list []map[string]interface{}
-	if err := json.Unmarshal([]byte(jsonStr), &list); err != nil {
+	if err := common.UnmarshalJsonStr(jsonStr, &list); err != nil {
 		return nil, fmt.Errorf("%s格式错误：%s", typeName, err.Error())
 	}
 	return list, nil
@@ -55,7 +58,7 @@ func getJSONList(jsonStr string) []map[string]interface{} {
 		return []map[string]interface{}{}
 	}
 	var list []map[string]interface{}
-	json.Unmarshal([]byte(jsonStr), &list)
+	common.UnmarshalJsonStr(jsonStr, &list)
 	return list
 }
 
@@ -143,9 +146,67 @@ func validateAnnouncements(announcementsStr string) error {
 	if err != nil {
 		return err
 	}
-	if len(list) > 100 {
-		return fmt.Errorf("系统公告数量不能超过100个")
+	return validateAnnouncementItems(list)
+}
+
+const announcementLimit = 100
+
+// Normalize only on save. Preserve submitted order, original IDs and extension
+// fields. On tied publication times, keep the later append.
+func NormalizeAnnouncements(value string) (string, error) {
+	if value == "" {
+		return value, nil
 	}
+	list, err := parseJSONArray(value, "系统公告")
+	if err != nil {
+		return "", err
+	}
+	if err = validateAnnouncementItems(list); err != nil {
+		return "", err
+	}
+	if len(list) <= announcementLimit {
+		return value, nil
+	}
+	previous := map[float64]bool{}
+	for _, item := range getJSONList(GetConsoleSetting().Announcements) {
+		if id, ok := item["id"].(float64); ok {
+			previous[id] = true
+		}
+	}
+	type entry struct {
+		index     int
+		published time.Time
+		existing  bool
+	}
+	order := make([]entry, len(list))
+	for i, item := range list {
+		id, ok := item["id"].(float64)
+		order[i] = entry{i, getPublishTime(item), ok && previous[id]}
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		if order[i].existing != order[j].existing {
+			return order[i].existing
+		}
+		return order[i].published.Before(order[j].published)
+	})
+	var raw []json.RawMessage
+	if err := common.UnmarshalJsonStr(value, &raw); err != nil {
+		return "", err
+	}
+	for _, item := range order[:len(order)-announcementLimit] {
+		raw[item.index] = nil
+	}
+	kept := make([]json.RawMessage, 0, announcementLimit)
+	for _, item := range raw {
+		if item != nil {
+			kept = append(kept, item)
+		}
+	}
+	encoded, err := common.Marshal(kept)
+	return string(encoded), err
+}
+
+func validateAnnouncementItems(list []map[string]interface{}) error {
 	validTypes := map[string]bool{
 		"default": true, "ongoing": true, "success": true, "warning": true, "error": true,
 	}
@@ -172,11 +233,11 @@ func validateAnnouncements(announcementsStr string) error {
 				}
 			}
 		}
-		if len(content) > 500 {
+		if utf8.RuneCountInString(content) > 500 {
 			return fmt.Errorf("第%d个公告的内容长度不能超过500字符", i+1)
 		}
 		if extra, exists := ann["extra"]; exists {
-			if extraStr, ok := extra.(string); ok && len(extraStr) > 200 {
+			if extraStr, ok := extra.(string); ok && utf8.RuneCountInString(extraStr) > 200 {
 				return fmt.Errorf("第%d个公告的说明长度不能超过200字符", i+1)
 			}
 		}

@@ -32,6 +32,12 @@ const schema = z
   .object({
     enabled: z.boolean(),
     auto: z.boolean(),
+    parallel: z.boolean(),
+    parallel_limit: z.number().int().min(2).max(100),
+    iq: z.boolean(),
+    iq_interval: z.number().int().min(1).max(60),
+    question: z.string(),
+    keywords: z.string(),
     email: z.boolean(),
     interval: z.number().int().min(1).max(60),
     window: z.number().int().min(1).max(120),
@@ -59,10 +65,13 @@ type Member = {
   weight: number
 }
 export type Health = {
+  iq_at: number
+  iq_verdict: string
   users: number
   probes: number
   ttft: number | null
   rate: number
+  rate_bad: boolean
   bad: boolean
   ready: boolean
   last_probe: number
@@ -178,6 +187,16 @@ function RouteEditor({
     resolver: zodResolver(schema),
     defaultValues: {
       ...policy,
+      parallel: !!policy.parallel,
+      parallel_limit: policy.parallel_limit || 2,
+      iq: !!policy.iq,
+      iq_interval: policy.iq_interval || 5,
+      question:
+        policy.question ||
+        t(
+          'There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.'
+        ),
+      keywords: policy.keywords || '9#',
       rules: channels.map((c) => {
         const rule = policy.rules?.find((r) => r.id === c.id)
         return {
@@ -195,6 +214,7 @@ function RouteEditor({
     formState: { isSubmitting },
   } = form
   const rules = form.watch('rules')
+  const [parallel, iq] = form.watch(['parallel', 'iq'])
   const fields = [
     ['interval', t('Probe interval (min)'), 1, 60],
     ['window', t('Window (min)'), 1, 120],
@@ -212,6 +232,17 @@ function RouteEditor({
   const save = form.handleSubmit(
     async (p) => {
       try {
+        if (
+          p.iq &&
+          (!p.rules.some((r) => r.model) ||
+            !p.question.trim() ||
+            !p.keywords.split(/[,，\n]/).some((k) => k.trim()))
+        ) {
+          toast.error(
+            t('Choose a probe model and enter a question and keywords.')
+          )
+          return
+        }
         const { data } = await api.put(url, p, { params: { group } })
         if (!data.success) {
           toast.error(data.message || t('Failed'))
@@ -259,6 +290,68 @@ function RouteEditor({
           </label>
         ))}
       </div>
+      <section className='space-y-4 rounded-xl border p-5'>
+        <div className='flex flex-wrap items-center gap-4'>
+          <label className='flex gap-2 items-center font-medium'>
+            <input type='checkbox' {...register('parallel')} />
+            {t('Share traffic after failover')}
+          </label>
+          {parallel && (
+            <label className='flex items-center gap-3'>
+              {t('Maximum channels')}
+              <Input
+                className='w-24'
+                type='number'
+                min={2}
+                max={100}
+                required
+                {...register('parallel_limit', { valueAsNumber: true })}
+              />
+            </label>
+          )}
+        </div>
+        <div className='flex flex-wrap items-center gap-4'>
+          <label className='flex gap-2 items-center font-medium'>
+            <input type='checkbox' {...register('iq')} />
+            {t('IQ checks')}
+          </label>
+          {iq && (
+            <label className='flex items-center gap-3'>
+              {t('IQ interval (min)')}
+              <Input
+                className='w-24'
+                type='number'
+                min={1}
+                max={60}
+                required
+                {...register('iq_interval', { valueAsNumber: true })}
+              />
+            </label>
+          )}
+        </div>
+        {iq && (
+          <>
+            <p className='text-muted-foreground'>
+              {t(
+                'IQ checks run even with user traffic and replace ordinary probes. Only channels with a recent pass can move up.'
+              )}
+            </p>
+            <label className='block space-y-2'>
+              {t('Question')}
+              <textarea
+                required
+                maxLength={1024}
+                className='block w-full rounded-lg border p-3'
+                {...register('question')}
+              />
+            </label>
+            <label className='block space-y-2'>
+              {t('Accept any keyword (comma-separated)')}
+              <Input required maxLength={256} {...register('keywords')} />
+            </label>
+          </>
+        )}
+      </section>
       <div className='bg-muted space-y-3 rounded-lg p-3'>
         <Metrics health={overall} />
         <label className='flex flex-wrap items-center gap-2'>
@@ -362,6 +455,13 @@ function RouteEditor({
             </div>
             <div className='flex flex-wrap justify-between gap-2'>
               <Metrics health={h} />
+              {h?.iq_verdict && (
+                <span>
+                  {t('IQ checks')} ·{' '}
+                  {h.iq_verdict === 'pass' ? t('Passed') : t('Degraded')} ·{' '}
+                  {new Date(h.iq_at * 1000).toLocaleTimeString()}
+                </span>
+              )}
               {cost != null && (
                 <span className='text-sm tabular-nums'>
                   {t('Gross profit per unit')} ×
@@ -381,7 +481,7 @@ function RouteEditor({
       })}
       <div className='bg-background sticky bottom-0 flex items-center justify-end gap-2 border-t py-3'>
         <span className='text-muted-foreground mr-auto text-xs'>
-          {t('Saving restarts the sampling window.')}
+          {t('Saving keeps the rolling history for each channel ID.')}
         </span>
         <Button type='button' variant='outline' onClick={close}>
           {t('Cancel')}

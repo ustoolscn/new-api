@@ -243,7 +243,9 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 		return nil, errors.New("no available channel for this group and model")
 	}
 	endpoint := constant.EndpointTypeOpenAI
-	stream := shouldUseStreamForAutomaticChannelTest(channel)
+	route := model.CurrentRoute(config.Group)
+	reuse := route != nil && route.Rules[channel.Id].Model == config.Model
+	stream := reuse || shouldUseStreamForAutomaticChannelTest(channel)
 	limit := uint(8192)
 	prompt := config.Prompt
 	if prompt == "" {
@@ -255,7 +257,7 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 	}
 	messages := []dto.Message{{Role: "user", Content: prompt}}
 	chat := &dto.GeneralOpenAIRequest{
-		Model: config.Model, Messages: append([]dto.Message{{Role: "system", Content: service.IllustrationInstructions}}, messages...),
+		Stream: &stream, Model: config.Model, Messages: append([]dto.Message{{Role: "system", Content: service.IllustrationInstructions}}, messages...),
 		ReasoningEffort: effort, MaxTokens: &limit,
 	}
 	if dto.IsOpenAIReasoningOModel(config.Model) {
@@ -282,6 +284,14 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 	started := time.Now()
 	test := runChannelTest(ctx, channel, userID, config.Model, string(endpoint), stream, config.Group, request)
 	elapsed := time.Since(started)
+	// A gallery illustration can supply availability, never a keyword verdict.
+	if reuse {
+		if ok, count := probeOutcome(test, ctx.Err()); count {
+			if err := route.ObserveIQ(channel.Id, ok, test.ttft, test.hasTTFT, ""); err != nil {
+				common.SysError(err.Error())
+			}
+		}
+	}
 	if test.localErr != nil || test.newAPIError != nil {
 		return nil, errors.New("channel test failed; check model pricing and upstream availability")
 	}

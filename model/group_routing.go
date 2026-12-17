@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,11 +16,15 @@ import (
 )
 
 type GroupRoute struct {
-	Name      string `gorm:"primaryKey;size:64"`
-	Revision  string `gorm:"size:40"`
-	Config    string `gorm:"type:text"`
-	NextProbe int64
-	NextAlert int64
+	Name            string `gorm:"primaryKey;size:64"`
+	SampleRevision  string `gorm:"size:40"`
+	Revision        string `gorm:"size:40"`
+	Config          string `gorm:"type:text"`
+	NextProbe       int64
+	NextAlert       int64
+	NextIQ          int64  `gorm:"default:0"`
+	Decisions       string `gorm:"type:text"`
+	DecisionVersion int64  `gorm:"default:0"`
 }
 
 type RouteRule struct {
@@ -31,15 +36,21 @@ type RouteRule struct {
 }
 
 type RoutePolicy struct {
-	Enabled  bool        `json:"enabled"`
-	Auto     bool        `json:"auto"`
-	Email    bool        `json:"email"`
-	Interval int         `json:"interval"`
-	Window   int         `json:"window"`
-	Minimum  int         `json:"minimum"`
-	Success  float64     `json:"success"`
-	Latency  int         `json:"latency"`
-	Rules    []RouteRule `json:"rules"`
+	Parallel      bool        `json:"parallel"`
+	ParallelLimit int         `json:"parallel_limit"`
+	IQ            bool        `json:"iq"`
+	IQInterval    int         `json:"iq_interval"`
+	Question      string      `json:"question"`
+	Keywords      string      `json:"keywords"`
+	Enabled       bool        `json:"enabled"`
+	Auto          bool        `json:"auto"`
+	Email         bool        `json:"email"`
+	Interval      int         `json:"interval"`
+	Window        int         `json:"window"`
+	Minimum       int         `json:"minimum"`
+	Success       float64     `json:"success"`
+	Latency       int         `json:"latency"`
+	Rules         []RouteRule `json:"rules"`
 }
 
 type RouteMember struct {
@@ -109,6 +120,12 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 	if group == "" || p.Interval < 1 || p.Interval > 60 || p.Window < p.Interval || p.Window > 120 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
 		return errors.New("invalid group routing thresholds")
 	}
+	if p.Parallel && (p.ParallelLimit < 2 || p.ParallelLimit > 100) {
+		return errors.New("parallel channel limit must be 2–100")
+	}
+	if len(p.Question) > 4096 || len(p.Keywords) > 1024 || (p.IQ && (p.IQInterval < 1 || p.IQInterval > 60 || strings.TrimSpace(p.Question) == "" || strings.Trim(p.Keywords, " ,，\r\n\t") == "" || !slices.ContainsFunc(p.Rules, func(r RouteRule) bool { return r.Model != "" }))) {
+		return errors.New("IQ checks require a probe model, question, keywords and an interval of 1–60 minutes")
+	}
 	members, err := RouteMembers(group)
 	if err != nil {
 		return err
@@ -137,14 +154,42 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 		return err
 	}
 	row := GroupRoute{Name: group, Config: string(raw), Revision: common.GetUUID()}
+	var prior GroupRoute
+	if err := DB.Select("revision", "sample_revision", "config").Where("name = ?", group).Find(&prior).Error; err != nil {
+		return err
+	}
+	row.SampleRevision = prior.SampleRevision
+	if row.SampleRevision == "" {
+		row.SampleRevision = prior.Revision
+	}
+	if row.SampleRevision == "" {
+		row.SampleRevision = row.Revision
+	}
 	// Give user traffic the first interval before scheduling a paid probe.
 	if p.Enabled {
 		row.NextProbe = time.Now().Unix() + int64(p.Interval*60)
 	}
-	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"config", "revision", "next_probe", "next_alert"})}).Create(&row).Error
+	// Preserve running schedules, the previous selection and alert cooldown across edits.
+	var old RoutePolicy
+	if prior.Config != "" {
+		if err := common.UnmarshalJsonStr(prior.Config, &old); err != nil {
+			return err
+		}
+	}
+	columns := []string{"config", "revision", "sample_revision"}
+	if !old.Enabled || !p.Enabled || old.Interval != p.Interval {
+		columns = append(columns, "next_probe")
+	}
+	if !old.Enabled || !old.IQ || !p.IQ || p.IQInterval != old.IQInterval || p.Question != old.Question || p.Keywords != old.Keywords {
+		columns = append(columns, "next_iq")
+	}
+	if !old.Enabled || !old.Auto || !p.Auto || !p.Enabled {
+		columns = append(columns, "decisions", "decision_version")
+	}
+	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns(columns)}).Create(&row).Error
 }
 
-// One delta per group/channel/TTFT bin per flush, shared by all nodes.
+// One delta per group/channel/TTFT bin per second, shared by all nodes.
 type RouteDelta struct {
 	ID                              int64  `gorm:"primaryKey"`
 	Revision                        string `gorm:"size:40;index:idx_route_window,priority:1"`
@@ -154,9 +199,15 @@ type RouteDelta struct {
 	Bin                             int `gorm:"default:0"` // 0 means no timing, 1..BinCount are the status histogram bins.
 	LastProbe, LastStream           int64
 	ProbeOK                         bool
+	IQAt                            int64
+	IQKey                           string `gorm:"size:40"`
+	IQVerdict                       string `gorm:"size:12"`
 }
 
 type RouteHealth struct {
+	RateBad   bool    `json:"rate_bad"`
+	IQAt      int64   `json:"iq_at"`
+	IQVerdict string  `json:"iq_verdict"`
 	Users     int64   `json:"users"`
 	Probes    int64   `json:"probes"`
 	Rate      float64 `json:"rate"`
@@ -199,7 +250,8 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	}
 	h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)
 	enough := total >= int64(p.Minimum)
-	h.Bad = enough && (h.Rate < p.Success || (h.TTFT != nil && *h.TTFT > int64(p.Latency)))
+	h.RateBad = enough && h.Rate < p.Success
+	h.Bad = h.RateBad || (enough && h.TTFT != nil && *h.TTFT > int64(p.Latency))
 	recent := now - int64(p.Interval*120)
 	h.Ready = enough && !h.Bad && h.TTFT != nil && ((h.ProbeOK && h.LastProbe >= recent) || (d.LastStream > h.LastProbe && d.LastStream >= recent))
 	return h
@@ -231,6 +283,7 @@ type routeKey struct {
 	revision string
 	id       int
 	bin      int
+	stamp    int64
 }
 
 var deltaMu, refreshMu sync.Mutex
@@ -243,18 +296,16 @@ func (s *RouteState) Observe(id int, probe, ok bool, ms int64, hasTTFT bool) {
 	if _, found := s.Rules[id]; !found {
 		return
 	}
-	observeRouteDelta(s.Revision, id, probe, ok, ms, hasTTFT)
+	revision := s.SampleRevision
+	if !probe {
+		revision = viewRevision(s.Name)
+	}
+	observeRouteDelta(revision, id, probe, ok, ms, hasTTFT)
 }
 
 func ObserveRouteUser(group string, id int, ok bool, ms int64, hasTTFT bool) {
 	if id <= 0 {
 		return
-	}
-	if s := CurrentRoute(group); s != nil {
-		if _, found := s.Rules[id]; found {
-			s.Observe(id, false, ok, ms, hasTTFT)
-			return
-		}
 	}
 	observeRouteDelta(viewRevision(group), id, false, ok, ms, hasTTFT)
 }
@@ -265,7 +316,7 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 	if hasTTFT && ms >= 0 {
 		bin = availability.BinIndex(ms) + 1
 	}
-	k := routeKey{revision, id, bin}
+	k := routeKey{revision, id, bin, now}
 	deltaMu.Lock()
 	defer deltaMu.Unlock()
 	d := pendingRoutes[k]
@@ -320,10 +371,17 @@ func FlushRoutes() error {
 }
 
 func RefreshRoutes() ([]*RouteState, error) {
+	return refreshRoutesAt(0)
+}
+
+func refreshRoutesAt(now int64) ([]*RouteState, error) {
 	refreshMu.Lock()
 	defer refreshMu.Unlock()
 	if err := FlushRoutes(); err != nil {
 		return nil, err
+	}
+	if now == 0 {
+		now = time.Now().Unix()
 	}
 	var rows []GroupRoute
 	if err := DB.Find(&rows).Error; err != nil {
@@ -331,8 +389,10 @@ func RefreshRoutes() ([]*RouteState, error) {
 	}
 	table := routeTable{}
 	list := []*RouteState{}
-	now := time.Now().Unix()
 	for _, row := range rows {
+		if row.SampleRevision == "" {
+			row.SampleRevision = row.Revision
+		}
 		var p RoutePolicy
 		if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
 			return nil, err
@@ -342,28 +402,11 @@ func RefreshRoutes() ([]*RouteState, error) {
 		}
 		prev := CurrentRoute(row.Name)
 		s := &RouteState{GroupRatio: ratio_setting.GetGroupRatio(row.Name), activity: map[int]*atomic.Int64{}, refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
-		// Aggregate before transferring rows to keep reads bounded by channel count and fixed bin count.
-		var deltas []struct {
-			RouteDelta
-			LastSuccess int64
-		}
-		if err := DB.Model(&RouteDelta{}).Select(`channel_id, bin, SUM(requests) AS requests,
- SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
- MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
- MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`).
-			Where("revision = ? AND stamp > ?", row.Revision, now-int64(p.Window*60)).
-			Group("channel_id, bin").Scan(&deltas).Error; err != nil {
+		totals, err := loadRouteTotals(map[string]string{row.SampleRevision: row.Name, viewRevision(row.Name): row.Name}, p.Window, now)
+		if err != nil {
 			return nil, err
 		}
-		totals := map[int]routeTotals{}
 		var all routeTotals
-		for _, d := range deltas {
-			d.ProbeOK = d.LastProbe > 0 && d.LastSuccess == d.LastProbe
-			t := totals[d.ChannelID]
-			t.merge(d.RouteDelta)
-			totals[d.ChannelID] = t
-			all.merge(d.RouteDelta)
-		}
 		for _, r := range p.Rules {
 			s.Rules[r.ID] = r
 			if r.Model != "" {
@@ -373,8 +416,18 @@ func RefreshRoutes() ([]*RouteState, error) {
 				}
 				s.activity[r.ID] = a
 			}
-			h := totals[r.ID].health(p, now)
+			total := totals[routeKey{revision: row.Name, id: r.ID}]
+			all.add(total.RouteDelta)
+			for j, count := range total.histogram {
+				all.histogram[j] += count
+			}
+			h := total.health(p, now)
 			s.Health[r.ID] = h
+		}
+		if p.IQ {
+			if err := s.applyIQ(now); err != nil {
+				return nil, err
+			}
 		}
 		s.Overall = all.health(p, now)
 		table[row.Name] = s
@@ -457,11 +510,24 @@ func (s *RouteState) priorities(items []Ability) map[int]int {
 		}
 		return *x.TTFT < *y.TTFT
 	}
-	sort.Slice(healthy, func(i, j int) bool { return better(healthy[i], healthy[j]) })
+	sort.Slice(healthy, func(i, j int) bool {
+		a, b := healthy[i], healthy[j]
+		if better(a, b) {
+			return true
+		}
+		if better(b, a) {
+			return false
+		}
+		return a < b
+	})
+	limit := 1
+	if s.Policy.Parallel {
+		limit = max(2, s.Policy.ParallelLimit)
+	}
 	rank := top + 1
 	for i := len(healthy) - 1; i >= 0; i-- {
 		id := healthy[i]
-		nextTier := i > 0 && better(healthy[i-1], id)
+		nextTier := i >= limit
 		levels[id] = rank
 		if nextTier {
 			rank++
@@ -518,4 +584,35 @@ func (s *RouteState) pick(items []Ability, retry int, excluded map[int]bool) int
 		}
 	}
 	return 0
+}
+
+func loadRouteTotals(groups map[string]string, window int, now int64) (map[routeKey]routeTotals, error) {
+	revisions := make([]string, 0, len(groups))
+	for revision := range groups {
+		revisions = append(revisions, revision)
+	}
+	// Aggregate before transferring rows to keep reads bounded by channel count and fixed bin count.
+	var deltas []struct {
+		RouteDelta
+		LastSuccess int64
+	}
+	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, bin, SUM(requests) AS requests,
+ SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
+ MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
+ MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`).
+		Where("revision IN ? AND stamp > ? AND stamp <= ?", revisions, now-int64(window*60), now).
+		Group("revision, channel_id, bin").Scan(&deltas).Error; err != nil {
+		return nil, err
+	}
+	totals := map[routeKey]routeTotals{}
+
+	for _, d := range deltas {
+		d.ProbeOK = d.LastProbe > 0 && d.LastSuccess == d.LastProbe
+		key := routeKey{revision: groups[d.Revision], id: d.ChannelID}
+		t := totals[key]
+		t.merge(d.RouteDelta)
+		totals[key] = t
+	}
+
+	return totals, nil
 }

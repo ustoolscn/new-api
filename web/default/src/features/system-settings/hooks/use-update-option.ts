@@ -21,30 +21,8 @@ import i18next from 'i18next'
 import { toast } from 'sonner'
 
 import { updateSystemOption } from '../api'
+import { shouldRefreshStatusForOption } from '../lib/option-refresh'
 import type { UpdateOptionRequest } from '../types'
-
-// Configuration keys that require status refresh
-const STATUS_RELATED_KEYS = new Set([
-  'HeaderNavModules',
-  'HomeDownloadURL',
-  'HomeQQGroup',
-  'HomeQQInviteURL',
-  'SidebarModulesAdmin',
-  'AITranslationEnabled',
-  'AITranslationBaseURL',
-  'AITranslationAPIKey',
-  'AITranslationModel',
-  'AITranslationTimeoutSeconds',
-  'Notice',
-  'LogConsumeEnabled',
-  'QuotaPerUnit',
-  'USDExchangeRate',
-  'DisplayInCurrencyEnabled',
-  'DisplayTokenStatEnabled',
-  'general_setting.quota_display_type',
-  'general_setting.custom_currency_symbol',
-  'general_setting.custom_currency_exchange_rate',
-])
 
 export function useUpdateOption() {
   const queryClient = useQueryClient()
@@ -56,7 +34,7 @@ export function useUpdateOption() {
       queryClient.invalidateQueries({ queryKey: ['system-options'] })
 
       // If updating frontend-display-related config, also refresh status
-      if (STATUS_RELATED_KEYS.has(variables.key)) {
+      if (shouldRefreshStatusForOption(variables.key)) {
         queryClient.invalidateQueries({ queryKey: ['status'] })
         try {
           window.localStorage.removeItem('status')

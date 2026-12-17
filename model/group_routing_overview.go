@@ -16,6 +16,7 @@ func viewRevision(group string) string {
 }
 
 type RouteOverviewRow struct {
+	WindowEnd  int64       `json:"window_end"`
 	Cost       *float64    `json:"cost"`
 	GroupRatio float64     `json:"group_ratio"`
 	Group      string      `json:"group"`
@@ -48,33 +49,30 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 	}
 	const window = 5
 	now := time.Now().Unix()
-	var deltas []RouteDelta
-	if err := DB.Model(&RouteDelta{}).Select("revision,channel_id,bin,SUM(requests) AS requests,SUM(passed) AS passed,SUM(timed) AS timed").Where("stamp > ? AND revision LIKE ?", now-window*60, "view-%").Group("revision,channel_id,bin").Scan(&deltas).Error; err != nil {
-		return nil, err
-	}
-	totals := map[routeKey]routeTotals{}
-	for _, d := range deltas {
-		k := routeKey{revision: d.Revision, id: d.ChannelID}
-		v := totals[k]
-		v.merge(d)
-		totals[k] = v
-	}
 	ratios := ratio_setting.GetGroupRatioCopy()
 	var configs []GroupRoute
-	if err := DB.Select("name", "config").Find(&configs).Error; err != nil {
+	if err := DB.Select("name", "config", "revision", "sample_revision").Find(&configs).Error; err != nil {
 		return nil, err
 	}
+	windows := map[string]int{}
+	revisions := map[string]string{}
 	saved := map[string]map[int]*float64{}
 	for _, cfg := range configs {
 		var p RoutePolicy
 		if err := common.UnmarshalJsonStr(cfg.Config, &p); err != nil {
 			return nil, err
 		}
+		windows[cfg.Name] = p.Window
+		revisions[cfg.Name] = cfg.SampleRevision
+		if cfg.SampleRevision == "" {
+			revisions[cfg.Name] = cfg.Revision
+		}
 		saved[cfg.Name] = map[int]*float64{}
 		for _, r := range p.Rules {
 			saved[cfg.Name][r.ID] = r.Cost
 		}
 	}
+	passive := map[int]map[string]string{}
 	rows := make([]RouteOverviewRow, 0, len(bindings))
 	for _, b := range bindings {
 		c := byID[b.ChannelID]
@@ -85,20 +83,69 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		if !ok {
 			ratio = 1
 		}
-		row := RouteOverviewRow{GroupRatio: ratio, Cost: saved[b.RouteGroup][c.Id], Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: b.Active != 0 && c.Status == common.ChannelStatusEnabled, Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
+		row := RouteOverviewRow{WindowEnd: now, GroupRatio: ratio, Cost: saved[b.RouteGroup][c.Id], Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: b.Active != 0 && c.Status == common.ChannelStatusEnabled, Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
 		if s := CurrentRoute(b.RouteGroup); s != nil {
 			if rule, ok := s.Rules[c.Id]; ok {
 				row.Managed = true
+				row.WindowEnd = s.refreshed
 				row.Priority, row.Weight, row.Window = rule.Priority, rule.Weight, s.Policy.Window
 				row.Health = s.Health[c.Id]
 			}
 		}
 		if !row.Managed {
-			total := totals[routeKey{revision: viewRevision(b.RouteGroup), id: c.Id}]
-			row.Health = total.health(RoutePolicy{}, now)
-			row.Health.Bad, row.Health.Ready = false, false
+			if windows[b.RouteGroup] > 0 {
+				row.Window = windows[b.RouteGroup]
+			}
+			if passive[row.Window] == nil {
+				passive[row.Window] = map[string]string{}
+			}
+			passive[row.Window][viewRevision(b.RouteGroup)] = b.RouteGroup
+			if rev := revisions[b.RouteGroup]; rev != "" {
+				passive[row.Window][rev] = b.RouteGroup
+			}
 		}
 		rows = append(rows, row)
 	}
+	for minutes, groups := range passive {
+		totals, err := loadRouteTotals(groups, minutes, now)
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			row := &rows[i]
+			if row.Managed || row.Window != minutes {
+				continue
+			}
+			total := totals[routeKey{revision: row.Group, id: row.ID}]
+			row.Health = total.health(RoutePolicy{}, now)
+			row.Health.Bad, row.Health.Ready = false, false
+		}
+	}
 	return rows, nil
+}
+
+func PassiveRouteHealth(group string, window int, members []RouteMember) (map[int]RouteHealth, error) {
+	var cfg GroupRoute
+	if err := DB.Select("revision", "sample_revision").Where("name = ?", group).Find(&cfg).Error; err != nil {
+		return nil, err
+	}
+	revisions := map[string]string{viewRevision(group): group}
+	if cfg.SampleRevision != "" {
+		revisions[cfg.SampleRevision] = group
+	} else if cfg.Revision != "" {
+		revisions[cfg.Revision] = group
+	}
+	now := time.Now().Unix()
+	totals, err := loadRouteTotals(revisions, window, now)
+	if err != nil {
+		return nil, err
+	}
+	health := map[int]RouteHealth{}
+	for _, m := range members {
+		total := totals[routeKey{revision: group, id: m.ID}]
+		h := total.health(RoutePolicy{}, now)
+		h.Bad, h.Ready = false, false
+		health[m.ID] = h
+	}
+	return health, nil
 }

@@ -152,7 +152,7 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, rows[0].Managed)
 	assert.Equal(t, &cost, rows[0].Cost)
-	assert.Equal(t, int64(1), rows[0].Health.Users)
+	assert.Equal(t, int64(2), rows[0].Health.Users)
 	assert.Equal(t, int64(1), rows[1].Health.Probes)
 	assert.False(t, rows[2].Managed)
 }
@@ -175,4 +175,91 @@ func TestRoutingCostRanking(t *testing.T) {
 	s.Health[2] = RouteHealth{Ready: true, Rate: 98, TTFT: &slow}
 	s.Rules[2] = RouteRule{Priority: 5}
 	assert.Equal(t, 5, levels()[2])
+}
+
+func TestRollingRoutingIQAndHistory(t *testing.T) {
+	oldDB, oldCol, oldTable := DB, commonGroupCol, routes.Load()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteDelta{}, &RouteSwitch{}))
+	DB, commonGroupCol = db, "`group`"
+	routes.Store(nil)
+	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol; routes.Store(oldTable) })
+	const group = "rolling"
+	p, err := LoadGroupPolicy(group)
+	require.NoError(t, err)
+	p.Enabled, p.Auto, p.Minimum = true, true, 1
+	add := func(id int, priority int) {
+		require.NoError(t, db.Create(&Channel{Id: id, Name: "demo", Status: common.ChannelStatusEnabled}).Error)
+		require.NoError(t, db.Create(&Ability{ChannelId: id, Group: group, Model: "chat", Enabled: true}).Error)
+		p.Rules = append(p.Rules, RouteRule{ID: id, Model: "chat", Priority: priority, Weight: 10})
+	}
+	add(1, 10)
+	require.NoError(t, SaveGroupPolicy(group, p))
+	at := time.Date(2020, 12, 17, 1, 26, 0, 0, time.UTC).Unix()
+	refresh := func(now int64) *RouteState {
+		_, e := refreshRoutesAt(now)
+		require.NoError(t, e)
+		return CurrentRoute(group)
+	}
+	s := refresh(at)
+	for _, age := range []int64{0, 30, 250, 420, 1780, 1900} {
+		require.NoError(t, db.Create(&RouteDelta{Revision: viewRevision(group), ChannelID: 1, Stamp: at - age, Requests: 1, Passed: 1}).Error)
+	}
+	require.NoError(t, db.Create(&RouteDelta{Revision: s.SampleRevision, ChannelID: 1, Stamp: at - 600, Probes: 1, Passed: 1}).Error)
+	assert.Equal(t, int64(3), refresh(at).Health[1].Users)
+	assert.Equal(t, int64(2), refresh(at + 60).Health[1].Users)
+	p.Window = 30
+	add(2, 5)
+	add(3, 4)
+	require.NoError(t, SaveGroupPolicy(group, p))
+	s = refresh(at + 60)
+	assert.Equal(t, int64(4), s.Health[1].Users)
+	assert.Equal(t, int64(1), s.Health[1].Probes)
+	assert.Zero(t, s.Health[2].Users)
+	p.IQ, p.IQInterval, p.Question, p.Keywords = true, 5, "test", "9#"
+	require.NoError(t, SaveGroupPolicy(group, p))
+	now := time.Now().Unix()
+	s = refresh(now)
+	require.NoError(t, s.ObserveIQ(1, true, 100, true, "fail"))
+	require.NoError(t, s.ObserveIQ(2, true, 200, true, "pass"))
+	require.NoError(t, s.ObserveIQ(3, true, 300, true, "pass"))
+	now = time.Now().Unix()
+	s = refresh(now)
+	assert.Equal(t, float64(100), s.Health[1].Rate)
+	assert.True(t, s.Health[1].Bad)
+	assert.True(t, s.Health[2].Ready)
+	recent, err := s.HasRecentIQ(1, now)
+	require.NoError(t, err)
+	assert.True(t, recent)
+	recent, err = s.HasRecentIQ(1, now+61)
+	require.NoError(t, err)
+	assert.False(t, recent)
+	require.NoError(t, s.RecordSwitches(now))
+	require.NoError(t, s.RecordSwitches(now))
+	history, err := RouteHistory(group)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	assert.Equal(t, "iq", history[0].Reason)
+	assert.Equal(t, "#2 demo", history[0].Selected)
+	p.Parallel, p.ParallelLimit = true, 2
+	require.NoError(t, SaveGroupPolicy(group, p))
+	s = refresh(now)
+	require.NoError(t, s.RecordSwitches(now))
+	history, err = RouteHistory(group)
+	require.NoError(t, err)
+	require.Len(t, history, 2)
+	assert.Equal(t, "#2 demo · #3 demo", history[0].Selected)
+	s.Observe(1, true, true, 100, true)
+	s = refresh(time.Now().Unix())
+	assert.Equal(t, "fail", s.Health[1].IQVerdict)
+	require.NoError(t, s.ObserveIQ(1, true, 100, true, "pass"))
+	now = time.Now().Unix()
+	s = refresh(now)
+	require.NoError(t, s.RecordSwitches(now))
+	history, err = RouteHistory(group)
+	require.NoError(t, err)
+	require.Len(t, history, 3)
+	assert.Equal(t, "restore", history[0].Reason)
+	assert.Equal(t, "#1 demo", history[0].Selected)
 }

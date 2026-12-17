@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
+import { SwitchHistory } from './switch-history'
 import { GroupSettings, type Health } from './group-settings'
 
 type Row = {
@@ -40,14 +41,16 @@ type Row = {
   priority: number
   weight: number
   cost: number | null
+  window_end: number
   window: number
   health: Health
 }
 
 const route = getRouteApi('/_authenticated/smart-routing/')
 const grid =
-  'grid grid-cols-2 gap-4 px-5 py-4 sm:grid-cols-3 xl:grid-cols-[1.7fr_1.25fr_1.1fr_1fr_1fr_1fr_1.2fr] items-center'
+  'grid grid-cols-2 gap-4 px-5 py-4 sm:grid-cols-3 xl:grid-cols-[1.6fr_1.2fr_1fr_1fr_1fr_0.85fr_1fr_1.1fr] items-center'
 const samples = (row: Row) => row.health.users + row.health.probes
+const hasResult = (row: Row) => samples(row) > 0 || !!row.health.iq_at
 
 export function SmartRouting() {
   const { t } = useTranslation()
@@ -56,6 +59,7 @@ export function SmartRouting() {
   const client = useQueryClient()
   const [filter, setFilter] = useState('')
   const [search, setSearch] = useState('')
+  const [history, setHistory] = useState(false)
   const [warnings, setWarnings] = useState(false)
   const query = useQuery({
     queryKey: ['route-overview'],
@@ -72,7 +76,10 @@ export function SmartRouting() {
     refetchInterval: 15000,
   })
   const rows = query.data ?? []
-  const groups = [...new Set(rows.map((r) => r.group))]
+  const activeGroups = new Set(rows.filter(hasResult).map((r) => r.group))
+  const groups = [...new Set(rows.map((r) => r.group))].sort(
+    (a, b) => Number(activeGroups.has(b)) - Number(activeGroups.has(a))
+  )
   const visible = new Map<string, Row[]>()
   const term = search.trim().toLowerCase()
   for (const r of rows) {
@@ -98,6 +105,7 @@ export function SmartRouting() {
     `${t('Requests')} / ${t('Probes')}`,
     `${t('Priority')} / ${t('Weight')}`,
     t('Cost multiplier'),
+    t('IQ checks'),
     t('Last probe'),
   ]
   return (
@@ -123,7 +131,13 @@ export function SmartRouting() {
           <Button
             variant='outline'
             disabled={query.isFetching}
-            onClick={() => void query.refetch()}
+            onClick={() =>
+              history
+                ? void client.invalidateQueries({
+                    queryKey: ['switch-history'],
+                  })
+                : void query.refetch()
+            }
           >
             <RefreshCw className={query.isFetching ? 'animate-spin' : ''} />
             {t('Refresh')}
@@ -136,13 +150,15 @@ export function SmartRouting() {
         ) : (
           <div className='space-y-5'>
             <div className='flex flex-wrap gap-3 items-center'>
-              <Input
-                className='w-full sm:w-72'
-                aria-label={t('Search')}
-                placeholder={`${t('Search')} · ${t('Channel')} / ID / ${t('Group')}`}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              {!history && (
+                <Input
+                  className='w-full sm:w-72'
+                  aria-label={t('Search')}
+                  placeholder={`${t('Search')} · ${t('Channel')} / ID / ${t('Group')}`}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              )}
               <select
                 className='h-9 rounded-md border px-3 text-sm bg-background max-w-full'
                 aria-label={t('Filter by group')}
@@ -156,136 +172,201 @@ export function SmartRouting() {
                   <option key={g}>{g}</option>
                 ))}
               </select>
+              {!history && (
+                <Button
+                  variant={warnings ? 'default' : 'outline'}
+                  aria-pressed={warnings}
+                  onClick={() => setWarnings(!warnings)}
+                >
+                  {t('Warning')} · {rows.filter((r) => r.health.bad).length}
+                </Button>
+              )}
               <Button
-                variant={warnings ? 'default' : 'outline'}
-                aria-pressed={warnings}
-                onClick={() => setWarnings(!warnings)}
+                variant={history ? 'default' : 'outline'}
+                aria-pressed={history}
+                onClick={() => setHistory(!history)}
               >
-                {t('Warning')} · {rows.filter((r) => r.health.bad).length}
+                {history ? t('Overview') : t('Switch history')}
               </Button>
             </div>
-            {query.isError && (
-              <p className='text-destructive'>{t('Failed to load')}</p>
-            )}
-            {query.isPending && t('Loading')}
-            {query.isSuccess && !visible.size && t('No data')}
-            {Array.from(visible, ([name, list]) => (
-              <section
-                key={name}
-                className='rounded-xl border bg-card overflow-hidden'
-              >
-                <div className='flex flex-wrap gap-3 items-center px-5 py-4 border-b'>
-                  <h3 className='font-semibold break-all'>{name}</h3>
-                  <span className='text-muted-foreground text-sm'>
-                    {t('Group Ratio')} ×{list[0].group_ratio}
-                  </span>
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    className='ml-auto'
-                    onClick={() => void navigate({ search: { group: name } })}
-                  >
-                    <Settings2 />
-                    {t('Settings')}
-                  </Button>
-                </div>
-                <div
-                  className={`${
-                    grid
-                  } hidden xl:grid bg-muted/50 text-muted-foreground text-xs`}
-                >
-                  {labels.map((l) => (
-                    <span key={l}>{l}</span>
-                  ))}
-                </div>
-                {list
+            {history && <SwitchHistory group={filter} />}
+            {!history && (
+              <>
+                {query.isError && (
+                  <p className='text-destructive'>{t('Failed to load')}</p>
+                )}
+                {query.isPending && t('Loading')}
+                {query.isSuccess && !visible.size && t('No data')}
+                {[...visible]
                   .sort(
-                    (a, b) =>
-                      Number(b.health.bad) - Number(a.health.bad) ||
-                      b.priority - a.priority ||
-                      a.id - b.id
+                    ([, a], [, b]) =>
+                      Number(b.some(hasResult)) - Number(a.some(hasResult))
                   )
-                  .map((r) => {
-                    const h = r.health
-                    let status: React.ReactNode = r.managed
-                      ? t('Enabled')
-                      : t('Passive only')
-                    if (!r.enabled) {
-                      status = t('Disabled')
-                    } else if (h.bad) {
-                      status = (
-                        <strong className='text-destructive'>
-                          {t('Warning')}
-                        </strong>
-                      )
-                    } else if (h.ready) {
-                      status = (
-                        <span className='text-emerald-600'>{t('Healthy')}</span>
-                      )
-                    }
-                    const values = [
-                      <div key='channel' className='break-words'>
-                        <strong>{r.name}</strong>
-                        <div className='text-xs mt-1 text-muted-foreground'>
-                          #{r.id} · {r.window} {t('Minutes')} · {status}
-                        </div>
-                      </div>,
-                      samples(r) ? (
-                        <div key='rate'>
-                          <strong className='text-lg'>
-                            {h.rate.toFixed(2)}%
-                          </strong>
-                          <div className='h-1.5 mt-1 max-w-28 rounded-full overflow-hidden bg-muted'>
-                            <div
-                              className={
-                                h.bad || !h.rate
-                                  ? 'bg-destructive h-full'
-                                  : 'bg-emerald-500 h-full'
-                              }
-                              style={{ width: `${h.rate}%` }}
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <span key='empty' className='text-muted-foreground'>
-                          {t('No data')}
+                  .map(([name, list]) => (
+                    <section
+                      key={name}
+                      className='rounded-xl border bg-card overflow-hidden'
+                    >
+                      <div className='flex flex-wrap gap-3 items-center px-5 py-4 border-b'>
+                        <h3 className='font-semibold break-all'>{name}</h3>
+                        <span className='text-muted-foreground text-sm'>
+                          {t('Group Ratio')} ×{list[0].group_ratio}
+                          {list[0].window_end > 0 && (
+                            <span className='ml-4 tabular-nums'>
+                              {new Date(
+                                (list[0].window_end - list[0].window * 60) *
+                                  1000
+                              ).toLocaleTimeString()}{' '}
+                              –{' '}
+                              {new Date(
+                                list[0].window_end * 1000
+                              ).toLocaleTimeString()}
+                            </span>
+                          )}
                         </span>
-                      ),
-                      h.ttft == null ? '—' : `${h.ttft} ms`,
-                      `${h.users} / ${h.probes}`,
-                      `${r.priority} / ${r.weight}`,
-                      r.cost == null ? '—' : `×${r.cost}`,
-                      h.last_probe ? (
-                        <span key='last'>
-                          {new Date(h.last_probe * 1000).toLocaleTimeString()}
-                          <small className='block text-muted-foreground'>
-                            {h.probe_ok ? t('Success') : t('Failed')}
-                          </small>
-                        </span>
-                      ) : (
-                        '—'
-                      ),
-                    ]
-                    return (
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          className='ml-auto'
+                          onClick={() =>
+                            void navigate({ search: { group: name } })
+                          }
+                        >
+                          <Settings2 />
+                          {t('Settings')}
+                        </Button>
+                      </div>
                       <div
-                        key={r.id}
                         className={`${
                           grid
-                        } border-t text-sm tabular-nums hover:bg-muted/30`}
+                        } hidden xl:grid bg-muted/50 text-muted-foreground text-xs`}
                       >
-                        {values.map((value, i) => (
-                          <div key={labels[i]} className='min-w-0 break-words'>
-                            <div className='text-xs text-muted-foreground mb-1 xl:hidden'>
-                              {labels[i]}
-                            </div>
-                            {value}
-                          </div>
+                        {labels.map((l) => (
+                          <span key={l}>{l}</span>
                         ))}
                       </div>
-                    )
-                  })}
-              </section>
-            ))}
+                      {list
+                        .sort(
+                          (a, b) =>
+                            Number(hasResult(b)) - Number(hasResult(a)) ||
+                            Number(b.health.bad) - Number(a.health.bad) ||
+                            b.priority - a.priority ||
+                            a.id - b.id
+                        )
+                        .map((r) => {
+                          const h = r.health
+                          let status: React.ReactNode = r.managed
+                            ? t('Enabled')
+                            : t('Passive only')
+                          if (!r.enabled) {
+                            status = t('Disabled')
+                          } else if (h.bad) {
+                            status = (
+                              <strong className='text-destructive'>
+                                {t('Warning')}
+                              </strong>
+                            )
+                          } else if (h.ready) {
+                            status = (
+                              <span className='text-emerald-600'>
+                                {t('Healthy')}
+                              </span>
+                            )
+                          }
+                          const values = [
+                            <div key='channel' className='break-words'>
+                              <strong>{r.name}</strong>
+                              <div className='text-xs mt-1 text-muted-foreground'>
+                                #{r.id} · {r.window} {t('Minutes')} · {status}
+                              </div>
+                            </div>,
+                            samples(r) ? (
+                              <div key='rate'>
+                                <strong className='text-lg'>
+                                  {h.rate.toFixed(2)}%
+                                </strong>
+                                <div className='h-1.5 mt-1 max-w-28 rounded-full overflow-hidden bg-muted'>
+                                  <div
+                                    className={
+                                      h.rate_bad || !h.rate
+                                        ? 'bg-destructive h-full'
+                                        : 'bg-emerald-500 h-full'
+                                    }
+                                    style={{ width: `${h.rate}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <span
+                                key='empty'
+                                className='text-muted-foreground'
+                              >
+                                {t('No data')}
+                              </span>
+                            ),
+                            h.ttft == null ? '—' : `${h.ttft} ms`,
+                            `${h.users} / ${h.probes}`,
+                            `${r.priority} / ${r.weight}`,
+                            r.cost == null ? '—' : `×${r.cost}`,
+                            h.iq_at ? (
+                              <div
+                                key='iq'
+                                className={
+                                  h.iq_verdict === 'pass'
+                                    ? 'text-emerald-600'
+                                    : 'text-destructive'
+                                }
+                              >
+                                {h.iq_verdict === 'pass'
+                                  ? t('Passed')
+                                  : t('Degraded')}
+                                <small className='block text-muted-foreground'>
+                                  {new Date(
+                                    h.iq_at * 1000
+                                  ).toLocaleTimeString()}
+                                </small>
+                              </div>
+                            ) : (
+                              '—'
+                            ),
+                            h.last_probe ? (
+                              <span key='last'>
+                                {new Date(
+                                  h.last_probe * 1000
+                                ).toLocaleTimeString()}
+                                <small className='block text-muted-foreground'>
+                                  {h.probe_ok ? t('Success') : t('Failed')}
+                                </small>
+                              </span>
+                            ) : (
+                              '—'
+                            ),
+                          ]
+                          return (
+                            <div
+                              key={r.id}
+                              className={`${
+                                grid
+                              } border-t text-sm tabular-nums hover:bg-muted/30`}
+                            >
+                              {values.map((value, i) => (
+                                <div
+                                  key={labels[i]}
+                                  className='min-w-0 break-words'
+                                >
+                                  <div className='text-xs text-muted-foreground mb-1 xl:hidden'>
+                                    {labels[i]}
+                                  </div>
+                                  {value}
+                                </div>
+                              ))}
+                            </div>
+                          )
+                        })}
+                    </section>
+                  ))}
+              </>
+            )}
           </div>
         )}
       </SectionPageLayout.Content>

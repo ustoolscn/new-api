@@ -83,12 +83,18 @@ const announcementSchema = z.object({
   content: z
     .string()
     .min(1, 'Content is required')
-    .max(500, 'Content must be less than 500 characters'),
+    .refine(
+      (value) => [...value].length <= 500,
+      'Content must be less than 500 characters'
+    ),
   publishDate: z.string().min(1, 'Publish date is required'),
   type: z.enum(['default', 'ongoing', 'success', 'warning', 'error']),
   extra: z
     .string()
-    .max(100, 'Extra must be less than 100 characters')
+    .refine(
+      (value) => [...value].length <= 100,
+      'Extra must be less than 100 characters'
+    )
     .optional(),
 })
 
@@ -272,6 +278,7 @@ export function AnnouncementsSection({
         value: JSON.stringify(announcements),
       })
       setHasChanges(false)
+      setSelectedIds([])
       toast.success(t('Announcements saved successfully'))
     } catch {
       toast.error(t('Failed to save announcements'))
@@ -345,6 +352,14 @@ export function AnnouncementsSection({
             className='py-0'
           />
         </div>
+
+        {announcements.length >= 100 && (
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'When saving more than 100 announcements, the oldest existing announcements are removed automatically.'
+            )}
+          </p>
+        )}
 
         <StaticDataTable
           data={sortedAnnouncements}

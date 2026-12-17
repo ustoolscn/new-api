@@ -1,0 +1,175 @@
+package model
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
+)
+
+type RouteSwitch struct {
+	ID         int64  `json:"id" gorm:"primaryKey"`
+	RouteGroup string `json:"group" gorm:"size:64;index"`
+	Stamp      int64  `json:"stamp" gorm:"index"`
+	Models     string `json:"models" gorm:"type:text"`
+	Previous   string `json:"previous" gorm:"type:text"`
+	Selected   string `json:"selected" gorm:"type:text"`
+	Reason     string `json:"reason" gorm:"size:32"`
+	Detail     string `json:"detail" gorm:"type:text"`
+}
+
+func RouteHistory(group string) ([]RouteSwitch, error) {
+	rows := []RouteSwitch{}
+	q := DB.Order("id DESC").Limit(100)
+	if group != "" {
+		q = q.Where("route_group = ?", group)
+	}
+	err := q.Find(&rows).Error
+	return rows, err
+}
+
+// Use the same first tier as selection. Zero weights only receive traffic
+// when every weight in that tier is zero.
+func (s *RouteState) firstTier(items []Ability, levels map[int]int) []int {
+	var top int
+	var ids, weighted []int
+	for i, a := range items {
+		id := a.ChannelId
+		if i == 0 || levels[id] > top {
+			top = levels[id]
+			ids = nil
+			weighted = nil
+		}
+		if levels[id] != top {
+			continue
+		}
+		ids = append(ids, id)
+		w := int(a.Weight)
+		if r, ok := s.Rules[id]; ok {
+			w = r.Weight
+		}
+		if w > 0 {
+			weighted = append(weighted, id)
+		}
+	}
+	if len(weighted) > 0 {
+		ids = weighted
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// Record a change of the preferred channel set, never individual weighted draws.
+func (s *RouteState) RecordSwitches(now int64) error {
+	members, err := RouteMembers(s.Name)
+	if err != nil {
+		return err
+	}
+	old := map[string][]int{}
+	if s.Decisions != "" {
+		if err := common.UnmarshalJsonStr(s.Decisions, &old); err != nil {
+			return err
+		}
+	}
+	names := map[int]string{}
+	models := map[string][]Ability{}
+	for _, c := range members {
+		names[c.ID] = c.Name
+		if !c.Enabled {
+			continue
+		}
+		p := int64(c.Priority)
+		for _, name := range c.Models {
+			models[name] = append(models[name], Ability{ChannelId: c.ID, Priority: &p, Weight: uint(c.Weight)})
+		}
+	}
+	label := func(ids []int) string {
+		var parts []string
+		for _, id := range ids {
+			parts = append(parts, fmt.Sprintf("#%d %s", id, names[id]))
+		}
+		return strings.Join(parts, " · ")
+	}
+	current := map[string][]int{}
+	events := map[string]*RouteSwitch{}
+	static := *s
+	static.Policy.Auto = false
+	for name, items := range models {
+		base := s.firstTier(items, static.priorities(items))
+		prev, ok := old[name]
+		if !ok {
+			prev = base
+		}
+		next := s.firstTier(items, s.priorities(items))
+		current[name] = next
+		if slices.Equal(prev, next) {
+			continue
+		}
+		key := fmt.Sprint(prev, "/", next, "/", base)
+		if event := events[key]; event != nil {
+			event.Models += ", " + name
+			continue
+		}
+		reason := "ranking"
+		if slices.Equal(base, next) {
+			reason = "restore"
+		}
+		var detail []string
+		for _, id := range prev {
+			if slices.Contains(next, id) {
+				continue
+			}
+			h := s.Health[id]
+			if h.IQVerdict == "fail" {
+				reason = "iq"
+			} else if h.Bad && h.Rate < s.Policy.Success {
+				reason = "rate"
+			} else if h.Bad {
+				reason = "latency"
+			} else if !h.Ready && !slices.Equal(base, next) {
+				reason = "samples"
+			}
+		}
+		ids := slices.Concat(prev, next)
+		slices.Sort(ids)
+		for _, id := range slices.Compact(ids) {
+			h := s.Health[id]
+			str := fmt.Sprintf("#%d", id)
+			if h.Users+h.Probes > 0 {
+				str += fmt.Sprintf(" %.2f%%", h.Rate)
+			}
+			if h.TTFT != nil {
+				str += fmt.Sprintf(" %dms", *h.TTFT)
+			}
+			if cost := s.Rules[id].Cost; cost != nil {
+				str += fmt.Sprintf(" ×%g", *cost)
+			}
+			if h.IQVerdict != "" {
+				str += " IQ " + h.IQVerdict
+			}
+			detail = append(detail, str)
+		}
+		events[key] = &RouteSwitch{RouteGroup: s.Name, Stamp: now, Models: name, Previous: label(prev), Selected: label(next), Reason: reason, Detail: strings.Join(detail, " · ")}
+	}
+	raw, err := common.Marshal(current)
+	if err != nil {
+		return err
+	}
+	if string(raw) == s.Decisions {
+		return nil
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).Updates(map[string]any{"decisions": string(raw), "decision_version": s.DecisionVersion + 1})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		for _, event := range events {
+			if err := tx.Create(event).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

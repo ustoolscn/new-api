@@ -102,3 +102,16 @@ func TestGroupRoutingMasterClaims(t *testing.T) {
 	s.Revision = "old"
 	assert.False(t, claimRouteAction(s, "next_probe", 250, 60))
 }
+
+func TestRouteIQVisibleOutputOnly(t *testing.T) {
+	chat := []byte(`data: {"choices":[{"delta":{"reasoning_content":"wrong","content":"9"}}]}
+
+data: {"choices":[{"delta":{"content":"#"}}]}
+
+data: [DONE]
+`)
+	assert.Equal(t, "pass", iqVerdict(chat, "nine,9#"))
+	assert.Equal(t, "fail", iqVerdict(chat, "wrong"))
+	assert.Equal(t, "pass", iqVerdict([]byte(`data: {"type":"response.output_text.delta","delta":"YES"}`), "no，yes"))
+	assert.Empty(t, iqVerdict([]byte(`{"error":{"message":"9#"}}`), "9#"))
+}
