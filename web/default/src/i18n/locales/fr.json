@@ -31,6 +31,8 @@
     "Minimum hold (min)": "Maintien minimum (min)",
     "Consecutive recovery probes": "Sondes de reprise consécutives",
     "Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.": "Les canaux sains sont conservés pendant ce délai. La reprise déroge uniquement au taux de réussite glissant.",
+    "Health thresholds": "Seuils de disponibilité",
+    "Only this channel in this group will be updated.": "Seul ce canal de ce groupe sera modifié.",
     "Insufficient samples": "Échantillons insuffisants",
     "Estimated gross profit": "Marge brute estimée",
     "Matched revenue": "Revenus associés",

@@ -130,16 +130,21 @@ func RouteMembers(group string) ([]RouteMember, error) {
 }
 
 func LoadGroupPolicy(group string) (RoutePolicy, error) {
+	p, _, err := LoadGroupPolicyVersion(group)
+	return p, err
+}
+
+func LoadGroupPolicyVersion(group string) (RoutePolicy, string, error) {
 	var row GroupRoute
 	var p RoutePolicy
 	if err := DB.Where("name = ?", group).Find(&row).Error; err != nil {
-		return p, err
+		return p, row.Revision, err
 	}
 	if row.Config == "" {
-		return RoutePolicy{Interval: 1, Window: 5, Minimum: 3, Success: 95, Latency: 3000, Rules: []RouteRule{}}, nil
+		return RoutePolicy{Interval: 1, Window: 5, Minimum: 3, Success: 95, Latency: 3000, Rules: []RouteRule{}}, "", nil
 	}
 	err := common.UnmarshalJsonStr(row.Config, &p)
-	return p, err
+	return p, row.Revision, err
 }
 
 func validateRouteThresholds(p RoutePolicy) error {
@@ -195,7 +200,32 @@ func (p *RoutePolicy) resolvePreset() error {
 	return validateRouteThresholds(*p)
 }
 
-func SaveGroupPolicy(group string, p RoutePolicy) error {
+func SaveGroupPolicy(group string, p RoutePolicy) error { return SaveGroupPolicyVersion(group, p, nil) }
+
+var ErrRouteChanged = errors.New("routing settings changed, reload before saving")
+
+// A channel edit never accepts group settings or other channels from the client.
+func SaveGroupRule(group string, rule RouteRule, revision string, operate bool) error {
+	p, current, err := LoadGroupPolicyVersion(group)
+	if err != nil {
+		return err
+	}
+	if current != revision {
+		return ErrRouteChanged
+	}
+	if p.Enabled && (rule.BalanceSource != "" || (p.Auto && rule.Model != "")) && !operate {
+		return errors.New("channel operation permission required")
+	}
+	idx := slices.IndexFunc(p.Rules, func(r RouteRule) bool { return r.ID == rule.ID })
+	if idx < 0 {
+		p.Rules = append(p.Rules, rule)
+	} else {
+		p.Rules[idx] = rule
+	}
+	return SaveGroupPolicyVersion(group, p, &revision)
+}
+
+func SaveGroupPolicyVersion(group string, p RoutePolicy, expected *string) error {
 	if group == "" {
 		return errors.New("group required")
 	}
@@ -270,6 +300,22 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 	}
 	if !old.Enabled || !old.Auto || !p.Auto || !p.Enabled {
 		columns = append(columns, "decisions", "decision_version", "decision_since")
+	}
+	if expected != nil {
+		if prior.Revision != *expected {
+			return ErrRouteChanged
+		}
+		if *expected == "" {
+			return DB.Create(&row).Error
+		}
+		result := DB.Model(&GroupRoute{}).Where("name = ? AND revision = ?", group, *expected).Select(columns).Updates(&row)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrRouteChanged
+		}
+		return nil
 	}
 	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns(columns)}).Create(&row).Error
 }

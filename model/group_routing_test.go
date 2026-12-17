@@ -564,3 +564,74 @@ func TestBurstFailureRecovery(t *testing.T) {
 	add(10, 1)
 	require.True(t, health().Bad)
 }
+
+func TestEditSingleGroupRule(t *testing.T) {
+	oldDB, oldCol := DB, commonGroupCol
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB, commonGroupCol = db, "`group`"
+	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol })
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}))
+	const group = "solo"
+	for _, id := range []int{1, 2} {
+		require.NoError(t, db.Create(&Channel{Id: id, Status: common.ChannelStatusEnabled}).Error)
+		require.NoError(t, db.Create(&Ability{ChannelId: id, Group: group, Model: "chat", Enabled: true}).Error)
+	}
+	rule := RouteRule{ID: 1, Weight: 5, Model: "chat"}
+	require.NoError(t, SaveGroupRule(group, rule, "", true))
+	p, err := LoadGroupPolicy(group)
+	require.NoError(t, err)
+	require.False(t, p.Enabled)
+	require.Len(t, p.Rules, 1)
+	p.Rules = append(p.Rules, RouteRule{ID: 2, Model: "chat", Weight: 40, Priority: 3})
+	p.Auto, p.Enabled, p.Window = true, true, 17
+	require.NoError(t, SaveGroupPolicy(group, p))
+	old, rev, err := LoadGroupPolicyVersion(group)
+	require.NoError(t, err)
+	var before, after GroupRoute
+	require.NoError(t, db.First(&before).Error)
+	cost := 0.23
+	rule.Cost = &cost
+	rule.Priority = 77
+	require.Error(t, SaveGroupRule(group, rule, rev, false))
+	require.NoError(t, SaveGroupRule(group, rule, rev, true))
+	require.ErrorIs(t, SaveGroupRule(group, rule, rev, true), ErrRouteChanged)
+	require.ErrorIs(t, SaveGroupPolicyVersion(group, old, &rev), ErrRouteChanged)
+	got, err := LoadGroupPolicy(group)
+	require.NoError(t, err)
+	old.Rules[0] = rule
+	require.Equal(t, old, got)
+	require.NoError(t, db.First(&after).Error)
+	require.Equal(t, before.SampleRevision, after.SampleRevision)
+	require.NotEqual(t, before.Revision, after.Revision)
+}
+
+func TestRouteHistoryMergesOnlyMatchingSwitches(t *testing.T) {
+	a := RouteSwitch{ID: 26, RouteGroup: "g", Stamp: 100, Models: "f, e", Previous: "#220", Selected: "#330", Reason: "slow", Detail: "5/23"}
+	b := a
+	b.ID, b.Models = 25, "c, b, d, a, e"
+	rows := []RouteSwitch{a, b}
+	for _, field := range []string{"time", "group", "detail", "reason", "target", "source"} {
+		different := b
+		switch field {
+		case "time":
+			different.Stamp--
+		case "group":
+			different.RouteGroup = "other"
+		case "detail":
+			different.Detail = "6/23"
+		case "reason":
+			different.Reason = "rate"
+		case "target":
+			different.Selected = "#182"
+		case "source":
+			different.Previous = "#364"
+		}
+		rows = append(rows, different)
+	}
+	got := mergeRouteSwitches(rows)
+	require.Len(t, got, 7)
+	require.Equal(t, int64(26), got[0].ID)
+	require.Equal(t, "a, b, c, d, e, f", got[0].Models)
+	require.Equal(t, got, mergeRouteSwitches(got))
+}

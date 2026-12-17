@@ -31,6 +31,8 @@
     "Minimum hold (min)": "Minimum hold (min)",
     "Consecutive recovery probes": "Consecutive recovery probes",
     "Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.": "Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.",
+    "Health thresholds": "Health thresholds",
+    "Only this channel in this group will be updated.": "Only this channel in this group will be updated.",
     "Insufficient samples": "Insufficient samples",
     "Estimated gross profit": "Estimated gross profit",
     "Matched revenue": "Matched revenue",

@@ -31,6 +31,8 @@
     "Minimum hold (min)": "最短保持时间（分钟）",
     "Consecutive recovery probes": "连续恢复探测次数",
     "Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.": "保持期内，健康渠道不因排名变化被替换。连续探测通过只豁免窗口成功率，仍需满足其他健康条件。",
+    "Health thresholds": "健康阈值",
+    "Only this channel in this group will be updated.": "只修改当前分组下这一个渠道的设置。",
     "Insufficient samples": "样本不足",
     "Estimated gross profit": "预估毛利",
     "Matched revenue": "已核算收入",

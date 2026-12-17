@@ -31,6 +31,8 @@
     "Minimum hold (min)": "Thời gian giữ tối thiểu (phút)",
     "Consecutive recovery probes": "Số lần dò phục hồi liên tiếp",
     "Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.": "Giữ kênh ổn định trong thời gian này. Phục hồi chỉ bỏ qua tỷ lệ thành công trong cửa sổ.",
+    "Health thresholds": "Ngưỡng hoạt động",
+    "Only this channel in this group will be updated.": "Chỉ cập nhật kênh này trong nhóm hiện tại.",
     "Insufficient samples": "Thiếu mẫu",
     "Estimated gross profit": "Lãi gộp ước tính",
     "Matched revenue": "Doanh thu tương ứng",

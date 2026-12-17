@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +41,7 @@ func GetGroupRouting(c *gin.Context) {
 		common.ApiSuccess(c, events)
 		return
 	}
-	p, err := model.LoadGroupPolicy(group)
+	p, revision, err := model.LoadGroupPolicyVersion(group)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -50,7 +51,7 @@ func GetGroupRouting(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	data := gin.H{"group_ratio": ratio_setting.GetGroupRatio(group), "policy": p, "channels": members}
+	data := gin.H{"revision": revision, "group_ratio": ratio_setting.GetGroupRatio(group), "policy": p, "channels": members}
 	if s := model.CurrentRoute(group); s != nil {
 		data["health"] = s.Health
 		data["overall"] = s.Overall
@@ -67,18 +68,38 @@ func GetGroupRouting(c *gin.Context) {
 }
 
 func SaveGroupRouting(c *gin.Context) {
-	var p model.RoutePolicy
-	if err := c.ShouldBindJSON(&p); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if p.Enabled && slices.ContainsFunc(p.Rules, func(r model.RouteRule) bool { return (p.Auto && r.Model != "") || r.BalanceSource != "" }) && !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate) {
-		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Channel operation permission required for automatic recovery"})
-		return
-	}
-	if err := model.SaveGroupPolicy(c.Query("group"), p); err != nil {
-		common.ApiError(c, err)
-		return
+	if raw, ok := c.GetQuery("channel_id"); ok {
+		id, err := strconv.Atoi(raw)
+		var req struct {
+			Rule     model.RouteRule `json:"rule"`
+			Revision string          `json:"revision"`
+		}
+		if err != nil || id <= 0 || c.ShouldBindJSON(&req) != nil || req.Rule.ID != id {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid channel rule"})
+			return
+		}
+		if err := model.SaveGroupRule(c.Query("group"), req.Rule, req.Revision, authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate)); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	} else {
+		var p model.RoutePolicy
+		if err := c.ShouldBindJSON(&p); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if p.Enabled && slices.ContainsFunc(p.Rules, func(r model.RouteRule) bool { return (p.Auto && r.Model != "") || r.BalanceSource != "" }) && !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Channel operation permission required for automatic recovery"})
+			return
+		}
+		var expected *string
+		if revision, ok := c.GetQuery("revision"); ok {
+			expected = &revision
+		}
+		if err := model.SaveGroupPolicyVersion(c.Query("group"), p, expected); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	}
 	if _, err := model.RefreshRoutes(); err != nil {
 		common.SysError(err.Error())

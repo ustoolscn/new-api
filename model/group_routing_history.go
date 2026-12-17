@@ -27,7 +27,30 @@ func RouteHistory(group string) ([]RouteSwitch, error) {
 		q = q.Where("route_group = ?", group)
 	}
 	err := q.Find(&rows).Error
-	return rows, err
+	return mergeRouteSwitches(rows), err
+}
+
+// Models with different static priorities can share one actual transition.
+// Keep the newest ID and never conflate separate groups, reasons or metrics.
+func mergeRouteSwitches(rows []RouteSwitch) []RouteSwitch {
+	out := make([]RouteSwitch, 0, len(rows))
+	indices := make(map[RouteSwitch]int)
+	for _, row := range rows {
+		key := row
+		key.ID, key.Models = 0, ""
+		if idx, exists := indices[key]; exists {
+			out[idx].Models += ", " + row.Models
+			continue
+		}
+		indices[key] = len(out)
+		out = append(out, row)
+	}
+	for i := range out {
+		names := strings.Split(out[i].Models, ", ")
+		slices.Sort(names)
+		out[i].Models = strings.Join(slices.Compact(names), ", ")
+	}
+	return out
 }
 
 // Use the same first tier as selection. Zero weights only receive traffic
@@ -89,7 +112,7 @@ func (s *RouteState) RecordSwitches(now int64) error {
 		return strings.Join(parts, " · ")
 	}
 	current := map[string][]int{}
-	events := map[string]*RouteSwitch{}
+	var events []RouteSwitch
 	static := *s
 	static.Policy.Auto = false
 	for name, items := range models {
@@ -108,11 +131,6 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			continue
 		}
 		since[name] = now
-		key := fmt.Sprint(prev, "/", next, "/", base)
-		if event := events[key]; event != nil {
-			event.Models += ", " + name
-			continue
-		}
 		reason := "ranking"
 		if s.Policy.Ranking == "latency" || s.Policy.Ranking == "success" {
 			reason = "prefer_" + s.Policy.Ranking
@@ -179,7 +197,7 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			}
 			detail = append(detail, str)
 		}
-		events[key] = &RouteSwitch{RouteGroup: s.Name, Stamp: now, Models: name, Previous: label(prev), Selected: label(next), Reason: reason, Detail: strings.Join(detail, " · ")}
+		events = append(events, RouteSwitch{RouteGroup: s.Name, Stamp: now, Models: name, Previous: label(prev), Selected: label(next), Reason: reason, Detail: strings.Join(detail, " · ")})
 	}
 	raw, err := common.Marshal(current)
 	if err != nil {
@@ -197,8 +215,8 @@ func (s *RouteState) RecordSwitches(now int64) error {
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
-		for _, event := range events {
-			if err := tx.Create(event).Error; err != nil {
+		for _, event := range mergeRouteSwitches(events) {
+			if err := tx.Create(&event).Error; err != nil {
 				return err
 			}
 		}

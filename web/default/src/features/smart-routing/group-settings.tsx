@@ -19,11 +19,19 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, type UseFormRegister } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { Activity, Brain, Layers, SlidersHorizontal, Eye } from 'lucide-react'
+import {
+  Dialog,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogContent,
+} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
@@ -133,6 +141,7 @@ export type Health = {
   probe_ok: boolean
 }
 type Snapshot = {
+  revision: string
   group_ratio: number
   channels: Member[]
   policy: Policy & { presets?: Preset[]; active_preset?: string }
@@ -172,10 +181,6 @@ export function GroupSettings({
       {!query.data && (query.isError ? t('Failed to load') : t('Loading'))}
       {query.data && (
         <RouteEditor
-          key={JSON.stringify([
-            query.data.policy,
-            query.data.channels.map((c) => c.id),
-          ])}
           group={group}
           snapshot={query.data}
           model={model}
@@ -234,7 +239,21 @@ function RouteEditor({
   close: () => void
 }) {
   const { t } = useTranslation()
-  const { channels, policy, overall, health, levels } = snapshot
+  const [{ channels, policy, revision }] = useState(snapshot)
+  const { overall, levels } = snapshot
+  const [tab, setTab] = useState('strategy')
+  const [channelIndex, setChannelIndex] = useState(0)
+  const tabs = [
+    { key: 'strategy', label: t('Routing Strategy'), icon: SlidersHorizontal },
+    { key: 'health', label: t('Health thresholds'), icon: Activity },
+    { key: 'iq', label: t('IQ checks'), icon: Brain },
+    {
+      key: 'channels',
+      label: `${t('Channels')} · ${channels.length}`,
+      icon: Layers,
+    },
+    { key: 'preview', label: t('Preview'), icon: Eye },
+  ]
   const form = useForm<Policy>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -262,19 +281,7 @@ function RouteEditor({
           'There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.'
         ),
       keywords: policy.keywords || '9#',
-      rules: channels.map((c) => {
-        const rule = policy.rules?.find((r) => r.id === c.id)
-        return {
-          id: c.id,
-          cost: rule?.cost ?? null,
-          image: !!rule?.image,
-          balance_source: rule?.balance_source ?? '',
-          balance_floor: rule?.balance_floor ?? 0,
-          priority: rule?.priority ?? c.priority,
-          weight: rule?.weight ?? c.weight,
-          model: rule && c.models.includes(rule.model) ? rule.model : '',
-        }
-      }),
+      rules: channels.map((c) => channelDefaults(c, policy)),
     },
   })
   const {
@@ -376,6 +383,7 @@ function RouteEditor({
             !p.question.trim() ||
             !p.keywords.split(/[,，\n]/).some((k) => k.trim()))
         ) {
+          setTab('iq')
           toast.error(
             t('Choose a probe model and enter a question and keywords.')
           )
@@ -385,7 +393,7 @@ function RouteEditor({
         const { data } = await api.put(
           url,
           { ...p, presets, active_preset: active },
-          { params: { group } }
+          { params: { group, revision } }
         )
         if (!data.success) {
           toast.error(data.message || t('Failed'))
@@ -397,556 +405,493 @@ function RouteEditor({
         toast.error(t('Failed'))
       }
     },
-    () =>
+    (errors) => {
+      const idx = errors.rules?.findIndex?.(Boolean) ?? -1
+      if (idx >= 0) {
+        setTab('channels')
+        setChannelIndex(idx)
+      } else if (
+        Object.keys(errors).some(
+          (k) => k.startsWith('iq') || k === 'question' || k === 'keywords'
+        )
+      ) {
+        setTab('iq')
+      } else {
+        setTab('health')
+      }
       toast.error(
         t('Check values. The window must cover at least one probe interval.')
       )
+    }
   )
   return (
     <form
-      className='space-y-6 text-sm'
+      noValidate
+      className='space-y-4 text-sm max-w-6xl mx-auto'
       onSubmit={(e) => {
         e.stopPropagation()
         void save(e)
       }}
     >
-      <section className='space-y-5 rounded-xl border p-5'>
-        <div className='grid sm:grid-cols-2 gap-4'>
-          <label className='space-y-1.5 text-sm font-medium'>
-            {t('Saved strategies')}
-            <select
-              aria-label={t('Saved strategies')}
-              className={selectClass}
-              value={selected}
-              onChange={(e) => choose(e.target.value)}
-            >
-              <option value=''>{t('Custom')}</option>
-              {presets.map((p) => (
-                <option key={p.name} value={p.name}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className='space-y-1.5 text-sm font-medium'>
-            {t('Ranking')}
-            <select className={selectClass} {...register('ranking')}>
-              {Object.entries(rankings).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {t(label)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <div className='space-y-2 border-b pb-4'>
-          <div className='flex gap-2 flex-wrap items-center'>
-            <Input
-              className='max-w-52'
-              aria-label={t('Strategy name')}
-              placeholder={t('Strategy name')}
-              maxLength={40}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  capture(false)
-                }
-              }}
-            />
-            <Button
-              type='button'
-              variant='outline'
-              disabled={!name.trim()}
-              onClick={() => capture(false)}
-            >
-              {t('Save as strategy')}
-            </Button>
-            {chosen && (
-              <>
-                <Button
-                  type='button'
-                  variant='outline'
-                  disabled={!!matches}
-                  onClick={() => capture(true)}
-                >
-                  {t('Update strategy')}
-                </Button>
-                <Button
-                  type='button'
-                  variant='ghost'
-                  onClick={() => {
-                    setPresets(presets.filter((p) => p.name !== selected))
-                    setSelected('')
-                  }}
-                >
-                  {t('Delete')}
-                </Button>
-              </>
-            )}
-          </div>
-          <p className='text-xs text-muted-foreground'>
-            {t(
-              'Save changes to store strategies and apply the selected settings. Channel bindings and costs stay separate.'
-            )}
-          </p>
-          {chosen && !matches && (
-            <p className='text-xs text-amber-600'>
-              {t(
-                'Edited settings will be saved as custom unless you update the strategy.'
-              )}
-            </p>
-          )}
-        </div>
-        <div className='flex flex-wrap gap-4'>
-          {toggles.map(([key, label]) => (
-            <label key={key} className='flex items-center gap-2'>
-              <input type='checkbox' {...register(key)} />
-              {label}
-            </label>
-          ))}
-        </div>
-        <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6'>
-          {fields.map(([key, label, min, max]) => (
-            <label key={key} className='space-y-1 text-xs'>
-              {label}
-              <Input
-                type='number'
-                required
-                min={min}
-                max={max}
-                step={key === 'success' ? 0.01 : 1}
-                {...register(key, { valueAsNumber: true })}
-              />
-            </label>
-          ))}
-        </div>
-        <div className='flex flex-wrap gap-3 items-center'>
-          <label className='flex items-center gap-2 text-xs'>
-            {t('Minimum active probes')}
-            <Input
-              className='w-24'
-              type='number'
-              min={1}
-              max={100000}
-              required
-              {...register('probe_minimum', { valueAsNumber: true })}
-            />
-          </label>
-          <span className='text-xs text-muted-foreground'>
-            {t('Either total samples or active probes can qualify a channel.')}
-          </span>
-          {Math.min(minimum, probeMinimum) * interval > windowMinutes && (
-            <span className='text-xs text-amber-600'>
-              {t(
-                'Idle channels may never collect enough probes in this window.'
-              )}
-            </span>
-          )}
-        </div>
-        {auto && (
-          <p className='text-xs text-muted-foreground'>
-            {t(
-              'Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.'
-            )}
-          </p>
-        )}
-        {auto && ranking === 'cost' && (
-          <p className='text-xs text-muted-foreground'>
-            {t(
-              'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
-            )}
-          </p>
-        )}
-        <div className='space-y-4 border-t pt-4'>
-          <div className='flex flex-wrap items-center gap-4'>
-            <label className='flex gap-2 items-center font-medium'>
-              <input type='checkbox' {...register('parallel')} />
-              {t('Share traffic after failover')}
-            </label>
-            {parallel && (
-              <label className='flex items-center gap-3'>
-                {t('Maximum channels')}
-                <Input
-                  className='w-24'
-                  type='number'
-                  min={2}
-                  max={100}
-                  required
-                  {...register('parallel_limit', { valueAsNumber: true })}
-                />
-              </label>
-            )}
-          </div>
-        </div>
-      </section>
-      <section className='space-y-4 rounded-xl border p-5'>
-        <div className='flex flex-wrap items-center gap-4'>
-          <label className='flex gap-2 items-center font-medium'>
-            <input
-              type='checkbox'
-              checked={!slowOff}
-              onChange={(e) =>
-                form.setValue('disable_slow', !e.target.checked, {
-                  shouldDirty: true,
-                })
-              }
-            />
-            {t('Slow first tokens')}
-          </label>
-          {!slowOff && (
-            <span className='text-xs text-muted-foreground'>
-              {t('Both the slow count and percentage must reach their limits.')}
-            </span>
-          )}
-        </div>
-        {!slowOff && (
-          <div className='grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs'>
-            <label className='space-y-1'>
-              {t('Window (min)')}
-              <Input
-                type='number'
-                min={1}
-                max={120}
-                required
-                {...register('slow_window', { valueAsNumber: true })}
-              />
-              {slowWindow > windowMinutes && (
-                <small>
-                  {t('Window (min)')} ≤ {windowMinutes}
-                </small>
-              )}
-            </label>
-            <label className='space-y-1'>
-              {t('First token slower than')}
+      <div
+        role='group'
+        aria-label={t('Settings')}
+        className='flex flex-wrap gap-1 rounded-xl bg-muted/60 p-1.5'
+      >
+        {tabs.map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            type='button'
+            aria-pressed={tab === key}
+            onClick={() => setTab(key)}
+            className='flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:font-semibold aria-pressed:shadow-sm'
+          >
+            <Icon className='size-4' />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div hidden={tab !== 'strategy'}>
+        <section className='space-y-5 rounded-xl border p-5'>
+          <div className='grid sm:grid-cols-2 gap-4'>
+            <label className='space-y-1.5 text-sm font-medium'>
+              {t('Saved strategies')}
               <select
+                aria-label={t('Saved strategies')}
                 className={selectClass}
-                {...register('slow_ms', { valueAsNumber: true })}
+                value={selected}
+                onChange={(e) => choose(e.target.value)}
               >
-                {[
-                  1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000,
-                  20000, 30000, 45000, 60000, 90000, 120000,
-                ].map((ms) => (
-                  <option key={ms} value={ms}>
-                    {ms / 1000} s
+                <option value=''>{t('Custom')}</option>
+                {presets.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}
                   </option>
                 ))}
               </select>
             </label>
-            <label className='space-y-1'>
-              {t('Minimum slow count')}
-              <Input
-                type='number'
-                min={1}
-                max={100000}
-                required
-                {...register('slow_minimum', { valueAsNumber: true })}
-              />
-            </label>
-            <label className='space-y-1'>
-              {t('Slow share (%)')}
-              <Input
-                type='number'
-                min={0.01}
-                max={100}
-                step={0.01}
-                required
-                {...register('slow_percent', { valueAsNumber: true })}
-              />
+            <label className='space-y-1.5 text-sm font-medium'>
+              {t('Ranking')}
+              <select className={selectClass} {...register('ranking')}>
+                {Object.entries(rankings).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {t(label)}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
-        )}
-      </section>
-      <section className='space-y-4 rounded-xl border p-5'>
-        <div className='flex flex-wrap items-center gap-4'>
-          <label className='flex gap-2 items-center font-medium'>
-            <input type='checkbox' {...register('iq')} />
-            {t('IQ checks')}
-          </label>
-          {iq && (
-            <label className='flex items-center gap-3'>
-              {t('IQ interval (min)')}
+          <div className='space-y-2 border-b pb-4'>
+            <div className='flex gap-2 flex-wrap items-center'>
+              <Input
+                className='max-w-52'
+                aria-label={t('Strategy name')}
+                placeholder={t('Strategy name')}
+                maxLength={40}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    capture(false)
+                  }
+                }}
+              />
+              <Button
+                type='button'
+                variant='outline'
+                disabled={!name.trim()}
+                onClick={() => capture(false)}
+              >
+                {t('Save as strategy')}
+              </Button>
+              {chosen && (
+                <>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    disabled={!!matches}
+                    onClick={() => capture(true)}
+                  >
+                    {t('Update strategy')}
+                  </Button>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    onClick={() => {
+                      setPresets(presets.filter((p) => p.name !== selected))
+                      setSelected('')
+                    }}
+                  >
+                    {t('Delete')}
+                  </Button>
+                </>
+              )}
+            </div>
+            <p className='text-xs text-muted-foreground'>
+              {t(
+                'Save changes to store strategies and apply the selected settings. Channel bindings and costs stay separate.'
+              )}
+            </p>
+            {chosen && !matches && (
+              <p className='text-xs text-amber-600'>
+                {t(
+                  'Edited settings will be saved as custom unless you update the strategy.'
+                )}
+              </p>
+            )}
+          </div>
+          <div className='flex flex-wrap gap-4'>
+            {toggles.map(([key, label]) => (
+              <label key={key} className='flex items-center gap-2'>
+                <input type='checkbox' {...register(key)} />
+                {label}
+              </label>
+            ))}
+          </div>
+          {auto && ranking === 'cost' && (
+            <p className='text-xs text-muted-foreground'>
+              {t(
+                'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
+              )}
+            </p>
+          )}
+          <div className='space-y-4 border-t pt-4'>
+            <div className='flex flex-wrap items-center gap-4'>
+              <label className='flex gap-2 items-center font-medium'>
+                <input type='checkbox' {...register('parallel')} />
+                {t('Share traffic after failover')}
+              </label>
+              {parallel && (
+                <label className='flex items-center gap-3'>
+                  {t('Maximum channels')}
+                  <Input
+                    className='w-24'
+                    type='number'
+                    min={2}
+                    max={100}
+                    required
+                    {...register('parallel_limit', { valueAsNumber: true })}
+                  />
+                </label>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+      <div hidden={tab !== 'health'} className='space-y-4'>
+        <section className='space-y-5 rounded-xl border p-5'>
+          <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4'>
+            {fields.map(([key, label, min, max]) => (
+              <label key={key} className='space-y-1 text-xs'>
+                {label}
+                <Input
+                  type='number'
+                  required
+                  min={min}
+                  max={max}
+                  step={key === 'success' ? 0.01 : 1}
+                  {...register(key, { valueAsNumber: true })}
+                />
+              </label>
+            ))}
+          </div>
+          <div className='flex flex-wrap gap-3 items-center'>
+            <label className='flex items-center gap-2 text-xs'>
+              {t('Minimum active probes')}
               <Input
                 className='w-24'
                 type='number'
                 min={1}
-                max={60}
+                max={100000}
                 required
-                {...register('iq_interval', { valueAsNumber: true })}
+                {...register('probe_minimum', { valueAsNumber: true })}
               />
             </label>
+            <span className='text-xs text-muted-foreground'>
+              {t(
+                'Either total samples or active probes can qualify a channel.'
+              )}
+            </span>
+            {Math.min(minimum, probeMinimum) * interval > windowMinutes && (
+              <span className='text-xs text-amber-600'>
+                {t(
+                  'Idle channels may never collect enough probes in this window.'
+                )}
+              </span>
+            )}
+          </div>
+          {auto && (
+            <p className='text-xs text-muted-foreground'>
+              {t(
+                'Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.'
+              )}
+            </p>
           )}
-          {iq && (
-            <>
-              <label className='flex items-center gap-2'>
-                {t('Minimum IQ pass rate (%)')}
+        </section>
+        <section className='space-y-4 rounded-xl border p-5'>
+          <div className='flex flex-wrap items-center gap-4'>
+            <label className='flex gap-2 items-center font-medium'>
+              <input
+                type='checkbox'
+                checked={!slowOff}
+                onChange={(e) =>
+                  form.setValue('disable_slow', !e.target.checked, {
+                    shouldDirty: true,
+                  })
+                }
+              />
+              {t('Slow first tokens')}
+            </label>
+            {!slowOff && (
+              <span className='text-xs text-muted-foreground'>
+                {t(
+                  'Both the slow count and percentage must reach their limits.'
+                )}
+              </span>
+            )}
+          </div>
+          {!slowOff && (
+            <div className='grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs'>
+              <label className='space-y-1'>
+                {t('Window (min)')}
                 <Input
-                  className='w-24'
+                  type='number'
+                  min={1}
+                  max={120}
+                  required
+                  {...register('slow_window', { valueAsNumber: true })}
+                />
+                {slowWindow > windowMinutes && (
+                  <small>
+                    {t('Window (min)')} ≤ {windowMinutes}
+                  </small>
+                )}
+              </label>
+              <label className='space-y-1'>
+                {t('First token slower than')}
+                <select
+                  className={selectClass}
+                  {...register('slow_ms', { valueAsNumber: true })}
+                >
+                  {[
+                    1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000,
+                    15000, 20000, 30000, 45000, 60000, 90000, 120000,
+                  ].map((ms) => (
+                    <option key={ms} value={ms}>
+                      {ms / 1000} s
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className='space-y-1'>
+                {t('Minimum slow count')}
+                <Input
+                  type='number'
+                  min={1}
+                  max={100000}
+                  required
+                  {...register('slow_minimum', { valueAsNumber: true })}
+                />
+              </label>
+              <label className='space-y-1'>
+                {t('Slow share (%)')}
+                <Input
                   type='number'
                   min={0.01}
                   max={100}
                   step={0.01}
                   required
-                  {...register('iq_success', { valueAsNumber: true })}
+                  {...register('slow_percent', { valueAsNumber: true })}
                 />
               </label>
-              <label className='flex items-center gap-2'>
-                {t('Minimum samples')}
+            </div>
+          )}
+        </section>
+      </div>
+      <div hidden={tab !== 'iq'}>
+        <section className='space-y-4 rounded-xl border p-5'>
+          <div className='flex flex-wrap items-center gap-4'>
+            <label className='flex gap-2 items-center font-medium'>
+              <input type='checkbox' {...register('iq')} />
+              {t('IQ checks')}
+            </label>
+            {iq && (
+              <label className='flex items-center gap-3'>
+                {t('IQ interval (min)')}
                 <Input
-                  className='w-20'
+                  className='w-24'
                   type='number'
                   min={1}
-                  max={30}
+                  max={60}
                   required
-                  {...register('iq_minimum', { valueAsNumber: true })}
+                  {...register('iq_interval', { valueAsNumber: true })}
                 />
               </label>
+            )}
+            {iq && (
+              <>
+                <label className='flex items-center gap-2'>
+                  {t('Minimum IQ pass rate (%)')}
+                  <Input
+                    className='w-24'
+                    type='number'
+                    min={0.01}
+                    max={100}
+                    step={0.01}
+                    required
+                    {...register('iq_success', { valueAsNumber: true })}
+                  />
+                </label>
+                <label className='flex items-center gap-2'>
+                  {t('Minimum samples')}
+                  <Input
+                    className='w-20'
+                    type='number'
+                    min={1}
+                    max={30}
+                    required
+                    {...register('iq_minimum', { valueAsNumber: true })}
+                  />
+                </label>
+              </>
+            )}
+          </div>
+          {iq && (
+            <>
+              <p className='text-xs text-muted-foreground'>
+                {t('Window (min)')} ·{' '}
+                {Math.max(
+                  windowMinutes || 0,
+                  (iqInterval || 0) * Math.max(5, (iqMinimum || 0) + 1)
+                )}{' '}
+                ·{' '}
+                {t(
+                  'IQ checks run independently. Promotion requires a recent result and a passing rate.'
+                )}
+              </p>
+              <label className='flex gap-2 items-center'>
+                <input type='checkbox' {...register('require_latest_iq')} />
+                {t('Require the latest IQ check to pass')}
+              </label>
+              <div className='grid sm:grid-cols-2 gap-4'>
+                <label className='block space-y-2'>
+                  {t('Question')}
+                  <textarea
+                    required
+                    maxLength={1024}
+                    className='block w-full rounded-lg border p-3'
+                    {...register('question')}
+                  />
+                </label>
+                <label className='block space-y-2'>
+                  {t('Accept any keyword (comma-separated)')}
+                  <Input required maxLength={256} {...register('keywords')} />
+                </label>
+              </div>
             </>
           )}
-        </div>
-        {iq && (
-          <>
-            <p className='text-xs text-muted-foreground'>
-              {t('Window (min)')} ·{' '}
-              {Math.max(
-                windowMinutes || 0,
-                (iqInterval || 0) * Math.max(5, (iqMinimum || 0) + 1)
-              )}{' '}
-              ·{' '}
-              {t(
-                'IQ checks run independently. Promotion requires a recent result and a passing rate.'
-              )}
-            </p>
-            <label className='flex gap-2 items-center'>
-              <input type='checkbox' {...register('require_latest_iq')} />
-              {t('Require the latest IQ check to pass')}
-            </label>
-            <div className='grid sm:grid-cols-2 gap-4'>
-              <label className='block space-y-2'>
-                {t('Question')}
-                <textarea
-                  required
-                  maxLength={1024}
-                  className='block w-full rounded-lg border p-3'
-                  {...register('question')}
-                />
-              </label>
-              <label className='block space-y-2'>
-                {t('Accept any keyword (comma-separated)')}
-                <Input required maxLength={256} {...register('keywords')} />
-              </label>
-            </div>
-          </>
-        )}
-      </section>
-      <h3 className='font-semibold'>
-        {t('Channels')} · {channels.length}{' '}
-        <span className='font-normal text-muted-foreground ml-3'>
-          {t('Group Ratio')} ×{snapshot.group_ratio}
-        </span>
-      </h3>
-      <div className='bg-muted space-y-3 rounded-lg p-3'>
-        <Metrics health={overall} />
-        <label className='flex flex-wrap items-center gap-2'>
-          {t('Live priority by model')}
-          <select
-            className={`${selectClass} sm:w-56`}
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-          >
-            <option value=''>—</option>
-            {models.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        </label>
-        {model && (
-          <div className='flex flex-wrap gap-2'>
-            {preview.length
-              ? preview.map(([id, level]) => (
-                  <span
-                    key={id}
-                    className='bg-background rounded border px-2 py-1'
-                  >
-                    #{id} · {level}
-                  </span>
-                ))
-              : t('No data')}
-          </div>
-        )}
+        </section>
       </div>
-      <div className='text-sm space-y-2'>
-        <p>
-          {t(
-            'Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.'
+      <div hidden={tab !== 'preview'} className='space-y-4'>
+        <h3 className='font-semibold'>
+          {t('Channels')} · {channels.length}{' '}
+          <span className='font-normal text-muted-foreground ml-3'>
+            {t('Group Ratio')} ×{snapshot.group_ratio}
+          </span>
+        </h3>
+        <div className='bg-muted space-y-3 rounded-lg p-3'>
+          <Metrics health={overall} />
+          <label className='flex flex-wrap items-center gap-2'>
+            {t('Live priority by model')}
+            <select
+              className={`${selectClass} sm:w-56`}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+            >
+              <option value=''>—</option>
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          </label>
+          {model && (
+            <div className='flex flex-wrap gap-2'>
+              {preview.length
+                ? preview.map(([id, level]) => (
+                    <span
+                      key={id}
+                      className='bg-background rounded border px-2 py-1'
+                    >
+                      #{id} · {level}
+                    </span>
+                  ))
+                : t('No data')}
+            </div>
           )}
-        </p>
-        <details className='text-xs text-muted-foreground space-y-3'>
-          <summary className='cursor-pointer'>
-            {t('Priority')} · {t('Cost multiplier')} · {t('Balance')}
-          </summary>
-          <p className='text-sm text-muted-foreground'>
-            {t(
-              'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
-            )}
-          </p>
-          <p className='bg-muted rounded-lg p-4 text-sm'>
-            {t(
-              'Skip a probe if this channel received a user request in this group during the last interval.'
-            )}
-          </p>
+        </div>
+      </div>
+      <div hidden={tab !== 'channels'} className='space-y-4'>
+        <div className='flex flex-wrap gap-2'>
+          {channels.map((c, i) => (
+            <button
+              type='button'
+              key={c.id}
+              aria-pressed={i === channelIndex}
+              onClick={() => setChannelIndex(i)}
+              className='rounded-full border px-3 py-1.5 text-sm cursor-pointer hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground'
+            >
+              #{c.id} {c.name}
+            </button>
+          ))}
+        </div>
+        {channels.map(
+          (c, i) =>
+            i === channelIndex && (
+              <ChannelFields
+                key={c.id}
+                c={c}
+                i={i}
+                register={register}
+                snapshot={snapshot}
+                rule={rules[i]}
+              />
+            )
+        )}
+        <div className='text-sm space-y-2'>
           <p>
             {t(
-              'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
+              'Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.'
             )}
           </p>
-          <p className='text-muted-foreground'>
-            {t(
-              'Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.'
-            )}
-          </p>
-        </details>
+          <details className='text-xs text-muted-foreground space-y-3'>
+            <summary className='cursor-pointer'>
+              {t('Priority')} · {t('Cost multiplier')} · {t('Balance')}
+            </summary>
+            <p className='text-sm text-muted-foreground'>
+              {t(
+                'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
+              )}
+            </p>
+            <p className='bg-muted rounded-lg p-4 text-sm'>
+              {t(
+                'Skip a probe if this channel received a user request in this group during the last interval.'
+              )}
+            </p>
+            <p>
+              {t(
+                'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
+              )}
+            </p>
+            <p className='text-muted-foreground'>
+              {t(
+                'Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.'
+              )}
+            </p>
+          </details>
+        </div>
+        {channels.length === 0 && <p>{t('No data')}</p>}
       </div>
-      {channels.length === 0 && <p>{t('No data')}</p>}
-      {channels.map((c, i) => {
-        const h = health?.[c.id]
-        const cost = rules[i]?.cost
-        return (
-          <section key={c.id} className='space-y-3 rounded-lg border p-5'>
-            <div className='grid grid-cols-2 items-end gap-3 lg:grid-cols-[2fr_1fr_1fr_1fr_2fr]'>
-              <div className='col-span-2 min-w-0 self-center font-medium break-words lg:col-span-1'>
-                #{c.id} {c.name} {!c.enabled && t('Disabled')}
-                <div className='mt-2'>
-                  <RouteUsageButton channel={c} />
-                </div>
-              </div>
-              <label className='text-xs'>
-                {t('Priority')}
-                <Input
-                  type='number'
-                  required
-                  min={-1000000}
-                  max={1000000}
-                  {...register(`rules.${i}.priority`, { valueAsNumber: true })}
-                />
-              </label>
-              <label className='text-xs'>
-                {t('Weight')}
-                <Input
-                  type='number'
-                  required
-                  min={0}
-                  max={1000000}
-                  {...register(`rules.${i}.weight`, { valueAsNumber: true })}
-                />
-              </label>
-              <label className='text-xs'>
-                {t('Cost multiplier')}
-                <Input
-                  type='number'
-                  min={0}
-                  max={1000000}
-                  step='any'
-                  placeholder='—'
-                  {...register(`rules.${i}.cost`, {
-                    setValueAs: (v) =>
-                      v === '' || v == null ? null : Number(v),
-                  })}
-                />
-              </label>
-              <label className='col-span-2 text-xs lg:col-span-1'>
-                {t('Probe model')}
-                <select
-                  className={selectClass}
-                  {...register(`rules.${i}.model`)}
-                >
-                  <option value=''>{t('Disabled')}</option>
-                  {c.models.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className='flex flex-wrap items-center gap-3'>
-              <label className='inline-flex gap-2 items-center text-sm font-medium'>
-                <input type='checkbox' {...register(`rules.${i}.image`)} />
-                {t('Image generation')}
-              </label>
-              {rules[i]?.image && (
-                <small className='text-muted-foreground'>
-                  {t(
-                    'One paid image per idle interval. Uses total time and skips IQ checks.'
-                  )}
-                </small>
-              )}
-            </div>
-            <div className='grid grid-cols-1 sm:grid-cols-3 gap-4'>
-              <label className='text-xs space-y-1'>
-                {t('Balance source')}
-                <select
-                  className={selectClass}
-                  {...register(`rules.${i}.balance_source`)}
-                >
-                  <option value=''>{t('Disabled')}</option>
-                  <option value='newapi'>New API · USD</option>
-                  <option value='billing'>
-                    New API · {t('Upstream units')}
-                  </option>
-                  <option value='sub2api'>Sub2API · USD</option>
-                  <option value='change2pro'>Change2Pro · USD</option>
-                  <option value='apikeyfan'>APIKEY.FAN · USD</option>
-                </select>
-              </label>
-              {rules[i]?.balance_source && (
-                <>
-                  <label className='text-xs space-y-1'>
-                    {t('Low balance threshold')}
-                    <Input
-                      type='number'
-                      required
-                      step='any'
-                      min={0}
-                      max={1e12}
-                      {...register(`rules.${i}.balance_floor`, {
-                        valueAsNumber: true,
-                      })}
-                    />
-                  </label>
-                  <div className='self-center text-sm'>
-                    <span className='text-muted-foreground'>
-                      {t('Balance')}
-                    </span>{' '}
-                    <BalanceReading health={h} />
-                  </div>
-                </>
-              )}
-            </div>
-            <div className='flex flex-wrap justify-between gap-2'>
-              <Metrics health={h} />
-              {cost != null && (
-                <span className='text-sm tabular-nums'>
-                  {t('Gross profit per unit')} ×
-                  {Number((snapshot.group_ratio - cost).toFixed(6))}
-                </span>
-              )}
-              {h?.last_probe ? (
-                <span className='text-xs'>
-                  {t('Last probe')}{' '}
-                  {new Date(h.last_probe * 1000).toLocaleTimeString()} ·{' '}
-                  {h.probe_ok ? t('Success') : t('Failed')}
-                </span>
-              ) : null}
-            </div>
-            {h && <ProbeHistory health={h} windowMinutes={policy.window} />}
-            {h?.enough === false && (
-              <span className='text-xs text-amber-600'>
-                {t('Insufficient samples')}
-              </span>
-            )}
-          </section>
-        )
-      })}
       <div className='bg-background sticky bottom-0 flex items-center justify-end gap-2 border-t py-3'>
         <span className='text-muted-foreground mr-auto text-xs'>
           {t('Saving keeps the rolling history for each channel ID.')}
@@ -990,5 +935,287 @@ export function BalanceReading({ health: h }: { health?: Health }) {
         </small>
       ) : null}
     </span>
+  )
+}
+
+function channelDefaults(c: Member, policy: Policy) {
+  const rule = policy.rules?.find((r) => r.id === c.id)
+  return {
+    id: c.id,
+    cost: rule?.cost ?? null,
+    image: !!rule?.image,
+    balance_source: rule?.balance_source ?? '',
+    balance_floor: rule?.balance_floor ?? 0,
+    priority: rule?.priority ?? c.priority,
+    weight: rule?.weight ?? c.weight,
+    model: rule && c.models.includes(rule.model) ? rule.model : '',
+  }
+}
+
+function ChannelFields({
+  c,
+  i,
+  register,
+  snapshot,
+  rule,
+  compact = false,
+}: {
+  c: Member
+  i: number
+  register: UseFormRegister<Policy>
+  snapshot: Snapshot
+  rule: Policy['rules'][number]
+  compact?: boolean
+}) {
+  const { t } = useTranslation()
+  const h = snapshot.health?.[c.id]
+  const cost = rule?.cost
+  return (
+    <section key={c.id} className='space-y-4 rounded-xl border bg-card p-4'>
+      <div className='grid grid-cols-2 items-end gap-3 sm:grid-cols-3'>
+        <div className='col-span-full min-w-0 self-center font-semibold break-words flex flex-wrap items-center justify-between gap-2'>
+          #{c.id} {c.name} {!c.enabled && t('Disabled')}
+          {!compact && (
+            <div>
+              <RouteUsageButton channel={c} />
+            </div>
+          )}
+        </div>
+        <label className='text-xs'>
+          {t('Priority')}
+          <Input
+            type='number'
+            required
+            min={-1000000}
+            max={1000000}
+            {...register(`rules.${i}.priority`, { valueAsNumber: true })}
+          />
+        </label>
+        <label className='text-xs'>
+          {t('Weight')}
+          <Input
+            type='number'
+            required
+            min={0}
+            max={1000000}
+            {...register(`rules.${i}.weight`, { valueAsNumber: true })}
+          />
+        </label>
+        <label className='text-xs'>
+          {t('Cost multiplier')}
+          <Input
+            type='number'
+            min={0}
+            max={1000000}
+            step='any'
+            placeholder='—'
+            {...register(`rules.${i}.cost`, {
+              setValueAs: (v) => (v === '' || v == null ? null : Number(v)),
+            })}
+          />
+        </label>
+        <label className='col-span-full text-xs'>
+          {t('Probe model')}
+          <select className={selectClass} {...register(`rules.${i}.model`)}>
+            <option value=''>{t('Disabled')}</option>
+            {c.models.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className='flex flex-wrap items-center gap-3'>
+        <label className='inline-flex gap-2 items-center text-sm font-medium'>
+          <input type='checkbox' {...register(`rules.${i}.image`)} />
+          {t('Image generation')}
+        </label>
+        {rule?.image && (
+          <small className='text-muted-foreground'>
+            {t(
+              'One paid image per idle interval. Uses total time and skips IQ checks.'
+            )}
+          </small>
+        )}
+      </div>
+      <div className='grid grid-cols-1 sm:grid-cols-3 gap-4'>
+        <label className='text-xs space-y-1'>
+          {t('Balance source')}
+          <select
+            className={selectClass}
+            {...register(`rules.${i}.balance_source`)}
+          >
+            <option value=''>{t('Disabled')}</option>
+            <option value='newapi'>New API · USD</option>
+            <option value='billing'>New API · {t('Upstream units')}</option>
+            <option value='sub2api'>Sub2API · USD</option>
+            <option value='change2pro'>Change2Pro · USD</option>
+            <option value='apikeyfan'>APIKEY.FAN · USD</option>
+          </select>
+        </label>
+        {rule?.balance_source && (
+          <>
+            <label className='text-xs space-y-1'>
+              {t('Low balance threshold')}
+              <Input
+                type='number'
+                required
+                step='any'
+                min={0}
+                max={1e12}
+                {...register(`rules.${i}.balance_floor`, {
+                  valueAsNumber: true,
+                })}
+              />
+            </label>
+            <div className='self-center text-sm'>
+              <span className='text-muted-foreground'>{t('Balance')}</span>{' '}
+              <BalanceReading health={h} />
+            </div>
+          </>
+        )}
+      </div>
+      <div className='flex flex-wrap justify-between gap-2'>
+        <Metrics health={h} />
+        {cost != null && (
+          <span className='text-sm tabular-nums'>
+            {t('Gross profit per unit')} ×
+            {Number((snapshot.group_ratio - cost).toFixed(6))}
+          </span>
+        )}
+        {h?.last_probe ? (
+          <span className='text-xs'>
+            {t('Last probe')}{' '}
+            {new Date(h.last_probe * 1000).toLocaleTimeString()} ·{' '}
+            {h.probe_ok ? t('Success') : t('Failed')}
+          </span>
+        ) : null}
+      </div>
+      {!compact && h && (
+        <ProbeHistory health={h} windowMinutes={snapshot.policy.window} />
+      )}
+      {h?.enough === false && (
+        <span className='text-xs text-amber-600'>
+          {t('Insufficient samples')}
+        </span>
+      )}
+    </section>
+  )
+}
+
+export function ChannelEditor({
+  channel,
+  close,
+}: {
+  channel: { id: number; group: string; name: string }
+  close: (saved: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const { group, id } = channel
+  const query = useQuery({
+    queryKey: ['route-channel-editor', group, id],
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      const { data } = await api.get<{
+        success: boolean
+        data: Snapshot
+        message: string
+      }>(url, { params: { group } })
+      if (!data.success) throw new Error(data.message)
+      return data.data
+    },
+  })
+  const fallback = query.isPending ? t('Loading') : t('Failed to load')
+  const c = query.data?.channels.find((row) => row.id === id)
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close(false)
+      }}
+    >
+      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-2xl'>
+        <DialogHeader>
+          <DialogTitle>
+            {t('Edit channel routing')} · {group}
+          </DialogTitle>
+          <DialogDescription>
+            {t('Only this channel in this group will be updated.')}
+          </DialogDescription>
+        </DialogHeader>
+        {query.data && c ? (
+          <ChannelForm
+            group={group}
+            c={c}
+            snapshot={query.data}
+            close={close}
+          />
+        ) : (
+          fallback
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ChannelForm({
+  c,
+  group,
+  snapshot,
+  close,
+}: {
+  c: Member
+  group: string
+  snapshot: Snapshot
+  close: (saved: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const [initial] = useState(snapshot)
+  const form = useForm<Policy>({
+    defaultValues: { rules: [channelDefaults(c, initial.policy)] },
+  })
+  const save = form.handleSubmit(async ({ rules }) => {
+    try {
+      const { data } = await api.put(
+        url,
+        { rule: rules[0], revision: initial.revision },
+        { params: { group, channel_id: c.id } }
+      )
+      if (!data.success) {
+        toast.error(data.message || t('Failed'))
+        return
+      }
+      toast.success(t('Saved successfully'))
+      close(true)
+    } catch {
+      toast.error(t('Failed'))
+    }
+  })
+  return (
+    <form onSubmit={save} className='space-y-3'>
+      <ChannelFields
+        c={c}
+        i={0}
+        rule={form.watch('rules.0')}
+        register={form.register}
+        snapshot={initial}
+        compact
+      />
+      {initial.policy.enabled && initial.policy.auto && !c.enabled && (
+        <p className='text-xs text-amber-700'>
+          {t(
+            'Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.'
+          )}
+        </p>
+      )}
+      <div className='flex justify-end gap-2'>
+        <Button type='button' variant='outline' onClick={() => close(false)}>
+          {t('Cancel')}
+        </Button>
+        <Button type='submit' disabled={form.formState.isSubmitting}>
+          {t('Save changes')}
+        </Button>
+      </div>
+    </form>
   )
 }

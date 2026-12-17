@@ -39,7 +39,12 @@ import { rankings } from './rankings'
 import { ProbeHistory } from './probe-history'
 import { RouteUsageButton, RouteUsageProvider } from './route-usage'
 import { SwitchHistory } from './switch-history'
-import { BalanceReading, GroupSettings, type Health } from './group-settings'
+import {
+  ChannelEditor,
+  BalanceReading,
+  GroupSettings,
+  type Health,
+} from './group-settings'
 
 type Row = {
   minimum?: number
@@ -72,6 +77,7 @@ export function SmartRouting() {
   const { group } = route.useSearch()
   const navigate = route.useNavigate()
   const client = useQueryClient()
+  const [editing, setEditing] = useState<Row>()
   const [filter, setFilter] = useState('')
   const [search, setSearch] = useState('')
   const [history, setHistory] = useState(false)
@@ -320,7 +326,11 @@ export function SmartRouting() {
                               a.id - b.id
                           )
                           .map((r) => (
-                            <ChannelLine key={r.id} row={r} />
+                            <ChannelLine
+                              key={r.id}
+                              row={r}
+                              edit={() => setEditing(r)}
+                            />
                           ))}
                       </section>
                     ))}
@@ -330,11 +340,22 @@ export function SmartRouting() {
           )}
         </SectionPageLayout.Content>
       </SectionPageLayout>
+      {editing && (
+        <ChannelEditor
+          channel={editing}
+          close={(saved) => {
+            setEditing(undefined)
+            if (saved) {
+              void client.invalidateQueries({ queryKey: ['route-overview'] })
+            }
+          }}
+        />
+      )}
     </RouteUsageProvider>
   )
 }
 
-function ChannelLine({ row: r }: { row: Row }) {
+function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
   const { t } = useTranslation()
   const h = r.health
   const balanceBg = r.balance_source
@@ -360,6 +381,15 @@ function ChannelLine({ row: r }: { row: Row }) {
         <div className='flex items-center flex-wrap gap-2'>
           <strong className='break-all'>{r.name}</strong>
           <span className='text-xs text-muted-foreground'>#{r.id}</span>
+          <button
+            type='button'
+            onClick={edit}
+            aria-label={`${r.id} ${t('Edit channel routing')}`}
+            className='inline-flex items-center gap-1 cursor-pointer text-xs text-primary hover:underline'
+          >
+            <Settings2 className='size-3.5' />
+            {t('Edit')}
+          </button>
         </div>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-semibold ${color} ${statusBg}`}

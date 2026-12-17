@@ -31,6 +31,8 @@
     "Minimum hold (min)": "Минимальное удержание (мин)",
     "Consecutive recovery probes": "Успешных проверок подряд",
     "Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.": "Исправный канал сохраняется на срок удержания. При восстановлении игнорируется только доля успехов за окно.",
+    "Health thresholds": "Пороги доступности",
+    "Only this channel in this group will be updated.": "Изменится только этот канал в данной группе.",
     "Insufficient samples": "Мало проб",
     "Estimated gross profit": "Валовая прибыль",
     "Matched revenue": "Учтённый доход",
