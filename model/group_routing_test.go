@@ -252,6 +252,16 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 	require.Len(t, history, 1)
 	assert.Equal(t, "iq_latest", history[0].Reason)
 	assert.Equal(t, "#2 demo", history[0].Selected)
+	// A change in ranking cannot displace a healthy winner during the hold.
+	s = refresh(now)
+	require.Equal(t, now, s.since["chat"])
+	require.Equal(t, []int{2}, s.preferred["chat"])
+	expireHold := func() {
+		raw, err := common.Marshal(map[string]int64{"chat": now - 600})
+		require.NoError(t, err)
+		require.NoError(t, db.Model(&GroupRoute{}).Where("name = ?", group).Update("decision_since", string(raw)).Error)
+	}
+	expireHold()
 	p.Parallel, p.ParallelLimit = true, 2
 	require.NoError(t, SaveGroupPolicy(group, p))
 	s = refresh(now)
@@ -265,6 +275,12 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 	assert.Equal(t, "fail", s.Health[1].IQVerdict)
 	require.NoError(t, s.ObserveIQ(1, true, 100, true, "pass"))
 	now = time.Now().Unix()
+	s = refresh(now)
+	require.NoError(t, s.RecordSwitches(now))
+	history, err = RouteHistory(group)
+	require.NoError(t, err)
+	require.Len(t, history, 2, "do not restore the old top channel during a healthy hold")
+	expireHold()
 	s = refresh(now)
 	require.NoError(t, s.RecordSwitches(now))
 	history, err = RouteHistory(group)
@@ -476,4 +492,75 @@ func TestSavedRouteStrategies(t *testing.T) {
 	p.Presets[0].Settings.Auto = false
 	p.Presets[0].Name = "fast"
 	require.Error(t, SaveGroupPolicy("saved", p))
+}
+
+func TestHoldByModelAndFailover(t *testing.T) {
+	now := time.Now().Unix()
+	a, b := 0.4, 0.2
+	s := RouteState{Policy: RoutePolicy{Auto: true, HoldMinutes: 10}, refreshed: now,
+		preferred: map[string][]int{"chat": {1}}, since: map[string]int64{"chat": now - 599},
+		Rules: map[int]RouteRule{1: {Cost: &a}, 2: {Cost: &b}}, Health: map[int]RouteHealth{1: {Ready: true}, 2: {Ready: true}}}
+	items := []Ability{{ChannelId: 1, Model: "chat"}, {ChannelId: 2, Model: "chat"}}
+	s.Health[2] = RouteHealth{Ready: true, Recovered: true, RateBad: true}
+	require.False(t, s.decide(items, false).changed, "a cheaper recovered candidate cannot override a healthy hold")
+	require.Equal(t, 1, s.pick(items, 0, nil))
+	require.Equal(t, 2, s.pick(items, 1, map[int]bool{1: true}))
+	require.Equal(t, 2, s.pick(items[1:], 0, nil))
+	other := []Ability{{ChannelId: 1, Model: "other"}, {ChannelId: 2, Model: "other"}}
+	require.Equal(t, 2, s.pick(other, 0, nil))
+	s.Health[1] = RouteHealth{Bad: true}
+	require.Equal(t, 2, s.pick(items, 0, nil))
+	s.Health[1] = RouteHealth{Ready: true}
+	s.since["chat"] = now - 600
+	require.Equal(t, 2, s.pick(items, 0, nil))
+	s.DecisionVersion = 1
+	decision := s.decide(items, false)
+	require.True(t, decision.changed)
+	require.Equal(t, []int{2}, decision.selected)
+	require.Equal(t, 1, s.pick(items, 0, nil), "replica waits for publication")
+	s.preferred["chat"] = decision.selected
+	require.Equal(t, 2, s.pick(items, 0, nil))
+}
+
+func TestBurstFailureRecovery(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}))
+	DB = db
+	t.Cleanup(func() { DB = old })
+	now := time.Now().Unix()
+	p := RoutePolicy{Auto: true, Interval: 1, Minimum: 10, Success: 95, Window: 10, Latency: 10000}
+	health := func() RouteHealth {
+		totals, e := loadTimedRouteTotals(map[string]string{"rev": "g"}, p, now)
+		require.NoError(t, e)
+		return totals[routeKey{revision: "g", id: 1}].health(p, now)
+	}
+	add := func(age int64, failed int64) {
+		d := RouteDelta{Revision: "rev", ChannelID: 1, Stamp: now - age, Requests: failed}
+		if failed == 0 {
+			d.Probes = 1
+			d.Passed = 1
+			d.Timed = 1
+			d.Bin = availability.BinIndex(500) + 1
+			d.LastProbe = d.Stamp
+			d.ProbeOK = true
+		}
+		require.NoError(t, db.Create(&d).Error)
+	}
+	add(250, 200)
+	add(140, 0)
+	add(80, 0)
+	add(79, 0)
+	require.True(t, health().Bad, "duplicate probe cannot establish a third cycle")
+	add(20, 0)
+	h := health()
+	require.True(t, h.Ready && h.Recovered && !h.Bad)
+	require.Equal(t, int64(200), h.Users)
+	require.Less(t, h.Rate, 2.0)
+	p.RecoveryProbes = 4
+	require.True(t, health().Bad)
+	p.RecoveryProbes = 3
+	add(10, 1)
+	require.True(t, health().Bad)
 }

@@ -125,11 +125,13 @@ func GetRandomSatisfiedChannelExcluding(group string, model string, retry int, r
 	defer channelSyncLock.RUnlock()
 
 	// First, try to find channels with the exact model name.
+	matchedModel := model
 	channels := filterChannelsByRequestPathAndModel(group2model2channels[group][model], requestPath, model)
 
 	// If no channels found, try to find channels with the normalized model name.
 	if len(channels) == 0 {
 		normalizedModel := ratio_setting.FormatMatchingModelName(model)
+		matchedModel = normalizedModel
 		channels = filterChannelsByRequestPathAndModel(group2model2channels[group][normalizedModel], requestPath, model)
 	}
 
@@ -141,7 +143,7 @@ func GetRandomSatisfiedChannelExcluding(group string, model string, retry int, r
 		items := make([]Ability, 0, len(channels))
 		for _, id := range channels {
 			if ch := channelsIDM[id]; ch != nil {
-				items = append(items, Ability{ChannelId: id, Priority: ch.Priority, Weight: uint(ch.GetWeight())})
+				items = append(items, Ability{Model: matchedModel, ChannelId: id, Priority: ch.Priority, Weight: uint(ch.GetWeight())})
 			}
 		}
 		return channelsIDM[route.pick(items, retry, excludeChannelIds)], nil

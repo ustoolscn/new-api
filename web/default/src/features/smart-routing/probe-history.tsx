@@ -202,6 +202,18 @@ export function ProbeHistory({
         <span>
           {t('Requests')} {h.users} · {t('Probes')} {h.probes}
         </span>
+        {h.rate_bad && h.recovery_count != null && (
+          <span
+            className={
+              h.recovered
+                ? 'text-sky-700 dark:text-sky-300'
+                : 'text-amber-700 dark:text-amber-400'
+            }
+          >
+            {t('Consecutive recovery probes')} {h.recovery_count}{' '}
+            {h.recovered && t('Passed')}
+          </span>
+        )}
         {h.slow_timed > 0 && (
           <div
             className={

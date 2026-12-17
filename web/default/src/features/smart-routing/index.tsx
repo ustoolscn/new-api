@@ -92,9 +92,17 @@ export function SmartRouting() {
   })
   const rows = query.data ?? []
   const activeGroups = new Set(rows.filter(hasResult).map((r) => r.group))
-  const groups = [...new Set(rows.map((r) => r.group))].sort(
-    (a, b) => Number(activeGroups.has(b)) - Number(activeGroups.has(a))
-  )
+  const usage = new Map<string, number>()
+  let totalRequests = 0
+  for (const row of rows) {
+    totalRequests += row.health.users
+    usage.set(row.group, (usage.get(row.group) ?? 0) + row.health.users)
+  }
+  const compareGroups = (a: string, b: string) =>
+    (usage.get(b) ?? 0) - (usage.get(a) ?? 0) ||
+    Number(activeGroups.has(b)) - Number(activeGroups.has(a)) ||
+    a.localeCompare(b)
+  const groups = [...usage.keys()].sort(compareGroups)
   const readyGroups = new Set(
     rows
       .filter((r) => r.enabled && r.health.ready && !r.health.bad)
@@ -207,9 +215,11 @@ export function SmartRouting() {
                   >
                     {name || t('All Groups')}
                     <span className='ml-2 text-xs opacity-75'>
-                      {name
-                        ? rows.filter((r) => r.group === name).length
-                        : rows.length}
+                      {t('Requests')}{' '}
+                      {(name
+                        ? usage.get(name)
+                        : totalRequests
+                      )?.toLocaleString()}
                     </span>
                   </button>
                 ))}
@@ -249,10 +259,7 @@ export function SmartRouting() {
                   {query.isPending && t('Loading')}
                   {query.isSuccess && !visible.size && t('No data')}
                   {[...visible]
-                    .sort(
-                      ([, a], [, b]) =>
-                        Number(b.some(hasResult)) - Number(a.some(hasResult))
-                    )
+                    .sort(([a], [b]) => compareGroups(a, b))
                     .map(([name, list]) => (
                       <section
                         key={name}

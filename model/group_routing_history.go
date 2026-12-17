@@ -67,12 +67,8 @@ func (s *RouteState) RecordSwitches(now int64) error {
 	if err != nil {
 		return err
 	}
-	old := map[string][]int{}
-	if s.Decisions != "" {
-		if err := common.UnmarshalJsonStr(s.Decisions, &old); err != nil {
-			return err
-		}
-	}
+	old := s.preferred
+	since := map[string]int64{}
 	names := map[int]string{}
 	models := map[string][]Ability{}
 	for _, c := range members {
@@ -82,7 +78,7 @@ func (s *RouteState) RecordSwitches(now int64) error {
 		}
 		p := int64(c.Priority)
 		for _, name := range c.Models {
-			models[name] = append(models[name], Ability{ChannelId: c.ID, Priority: &p, Weight: uint(c.Weight)})
+			models[name] = append(models[name], Ability{Model: name, ChannelId: c.ID, Priority: &p, Weight: uint(c.Weight)})
 		}
 	}
 	label := func(ids []int) string {
@@ -97,16 +93,21 @@ func (s *RouteState) RecordSwitches(now int64) error {
 	static := *s
 	static.Policy.Auto = false
 	for name, items := range models {
-		base := s.firstTier(items, static.priorities(items))
+		base := static.decide(items, false).selected
 		prev, ok := old[name]
 		if !ok {
 			prev = base
 		}
-		next := s.firstTier(items, s.priorities(items))
+		decision := s.decide(items, false)
+		next := decision.selected
 		current[name] = next
-		if slices.Equal(prev, next) {
+		if !decision.changed || (!ok && slices.Equal(base, next)) {
+			if stamp := s.since[name]; stamp > 0 {
+				since[name] = stamp
+			}
 			continue
 		}
+		since[name] = now
 		key := fmt.Sprint(prev, "/", next, "/", base)
 		if event := events[key]; event != nil {
 			event.Models += ", " + name
@@ -139,7 +140,7 @@ func (s *RouteState) RecordSwitches(now int64) error {
 				reason = "iq"
 			} else if h.SlowBad {
 				reason = "slow"
-			} else if h.Bad && h.Rate < s.Policy.Success {
+			} else if h.RateBad && !h.Recovered {
 				reason = "rate"
 			} else if h.Bad {
 				reason = "latency"
@@ -187,8 +188,12 @@ func (s *RouteState) RecordSwitches(now int64) error {
 	if string(raw) == s.Decisions {
 		return nil
 	}
+	rawSince, err := common.Marshal(since)
+	if err != nil {
+		return err
+	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).Updates(map[string]any{"decisions": string(raw), "decision_version": s.DecisionVersion + 1})
+		res := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).Updates(map[string]any{"decisions": string(raw), "decision_since": string(rawSince), "decision_version": s.DecisionVersion + 1})
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}

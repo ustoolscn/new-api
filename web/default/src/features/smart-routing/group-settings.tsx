@@ -36,6 +36,8 @@ import { rankings } from './rankings'
 const strategy = z.object({
   ranking: z.enum(['cost', 'latency', 'success', 'priority']),
   require_latest_iq: z.boolean(),
+  hold_minutes: z.number().int().min(1).max(1440),
+  recovery_probes: z.number().int().min(1).max(30),
   probe_minimum: z.number().int().min(1).max(100000),
   disable_slow: z.boolean(),
   slow_ms: z.number().int().positive(),
@@ -101,6 +103,8 @@ export type Health = {
   slow_window: number
   slow_bad: boolean
   iq_latest_bad: boolean
+  recovered?: boolean
+  recovery_count?: number
   enough: boolean
   iq_window: number
   iq_count: number
@@ -243,6 +247,8 @@ function RouteEditor({
       iq_success: policy.iq_success || 95,
       ranking: policy.ranking || 'cost',
       require_latest_iq: policy.require_latest_iq ?? true,
+      hold_minutes: policy.hold_minutes || 10,
+      recovery_probes: policy.recovery_probes || 3,
       probe_minimum: policy.probe_minimum || Math.min(5, policy.minimum),
       disable_slow: !!policy.disable_slow,
       slow_ms: policy.slow_ms || 10000,
@@ -278,7 +284,11 @@ function RouteEditor({
   const [presets, setPresets] = useState<Preset[]>(() =>
     (policy.presets ?? []).map((p) => ({
       name: p.name,
-      settings: strategy.parse(p.settings),
+      settings: strategy.parse({
+        ...p.settings,
+        hold_minutes: p.settings.hold_minutes || 10,
+        recovery_probes: p.settings.recovery_probes || 3,
+      }),
     }))
   )
   const [selected, setSelected] = useState(policy.active_preset ?? '')
@@ -337,6 +347,8 @@ function RouteEditor({
   const fields = [
     ['interval', t('Probe interval (min)'), 1, 60],
     ['window', t('Window (min)'), 1, 120],
+    ['hold_minutes', t('Minimum hold (min)'), 1, 1440],
+    ['recovery_probes', t('Consecutive recovery probes'), 1, 30],
     ['minimum', t('Minimum samples'), 1, 100000],
     ['success', t('Minimum success (%)'), 0.01, 100],
     ['image_latency', t('Maximum image time (ms)'), 1, 600000],
@@ -533,6 +545,13 @@ function RouteEditor({
             </span>
           )}
         </div>
+        {auto && (
+          <p className='text-xs text-muted-foreground'>
+            {t(
+              'Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.'
+            )}
+          </p>
+        )}
         {auto && ranking === 'cost' && (
           <p className='text-xs text-muted-foreground'>
             {t(

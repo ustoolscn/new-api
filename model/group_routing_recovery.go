@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -94,35 +93,29 @@ func (s *RouteState) recoveryWinners(members []RouteMember, targets map[int]*Rou
 			if !m.Enabled && s.Rules[m.ID].Model != name {
 				continue
 			}
-			byModel[name] = append(byModel[name], Ability{ChannelId: m.ID, Priority: &p, Weight: uint(m.Weight)})
+			byModel[name] = append(byModel[name], Ability{Model: name, ChannelId: m.ID, Priority: &p, Weight: uint(m.Weight)})
 		}
 	}
 	var ids []int
 	for name, items := range byModel {
-		tier := s.firstTier(items, s.priorities(items))
-		// If there is no incumbent the normal selector falls back to static
-		// priorities. Still respect the configured recovery width on equal ranks.
-		sort.SliceStable(tier, func(i, j int) bool {
-			a, b := tier[i], tier[j]
-			if eligible[a] != eligible[b] {
-				return !eligible[a]
-			}
-			x, y := s.Health[a], s.Health[b]
-			if x.Rate != y.Rate {
-				return x.Rate > y.Rate
-			}
-			if x.TTFT == nil && x.TotalMS == nil {
-				return false
-			}
-			return (y.TTFT == nil && y.TotalMS == nil) || s.latencyRatio(a) < s.latencyRatio(b)
-		})
+		tier := s.decide(items, false).selected
+		// Do not expand a static tie by restoring disabled peers over an incumbent.
 		limit := 1
 		if s.Policy.Parallel {
 			limit = max(2, s.Policy.ParallelLimit)
 		}
-		for _, id := range tier[:min(limit, len(tier))] {
+		for _, id := range tier {
+			if !eligible[id] {
+				limit--
+			}
+		}
+		for _, id := range tier {
+			if limit <= 0 {
+				break
+			}
 			if eligible[id] && s.Rules[id].Model == name {
 				ids = append(ids, id)
+				limit--
 			}
 		}
 	}
@@ -138,7 +131,18 @@ func (s *RouteState) RecoverProbes(targets map[int]*RouteProbe) (bool, error) {
 		return false, err
 	}
 	now := time.Now().Unix()
-	fresh, err := evaluateRoute(s.GroupRoute, s.Policy, now)
+	// An in-flight probe can finish after a switch. Re-read its hold before promotion.
+	var latest GroupRoute
+	if err := DB.Where("name = ?", s.Name).Take(&latest).Error; err != nil {
+		return false, err
+	}
+	if latest.Revision != s.Revision {
+		return false, nil
+	}
+	if latest.SampleRevision == "" {
+		latest.SampleRevision = latest.Revision
+	}
+	fresh, err := evaluateRoute(latest, s.Policy, now)
 	if err != nil {
 		return false, err
 	}
@@ -157,7 +161,7 @@ func (s *RouteState) RecoverProbes(targets map[int]*RouteProbe) (bool, error) {
 		if err := tx.Clauses(lock).Where("name = ?", s.Name).Take(&policy).Error; err != nil {
 			return err
 		}
-		if policy.Revision != s.Revision {
+		if policy.Revision != s.Revision || policy.DecisionVersion != latest.DecisionVersion {
 			return nil
 		}
 		for _, id := range ids {

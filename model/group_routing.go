@@ -25,6 +25,7 @@ type GroupRoute struct {
 	NextBalanceAlert int64  `gorm:"default:0"`
 	NextIQ           int64  `gorm:"default:0"`
 	Decisions        string `gorm:"type:text"`
+	DecisionSince    string `gorm:"type:text"`
 	DecisionVersion  int64  `gorm:"default:0"`
 }
 
@@ -48,6 +49,8 @@ type RoutePreset struct {
 type RoutePolicy struct {
 	Presets         []RoutePreset `json:"presets,omitempty"`
 	ActivePreset    string        `json:"active_preset,omitempty"`
+	HoldMinutes     int           `json:"hold_minutes"`
+	RecoveryProbes  int           `json:"recovery_probes"`
 	ProbeMinimum    int           `json:"probe_minimum"`
 	SlowWindow      int           `json:"slow_window"`
 	SlowMS          int           `json:"slow_ms"`
@@ -144,6 +147,9 @@ func validateRouteThresholds(p RoutePolicy) error {
 	case "", "cost", "latency", "success", "priority":
 	default:
 		return errors.New("invalid channel ranking")
+	}
+	if p.HoldMinutes < 0 || p.HoldMinutes > 1440 || p.RecoveryProbes < 0 || p.RecoveryProbes > 30 {
+		return errors.New("invalid hold time or recovery probe count")
 	}
 	if p.ProbeMinimum < 0 || p.ProbeMinimum > 100000 || p.SlowWindow < 0 || p.SlowWindow > 120 || p.SlowMinimum < 0 || p.SlowMinimum > 100000 || p.SlowPercent < 0 || p.SlowPercent > 100 || (p.SlowMS != 0 && !slices.Contains([]int{1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 30000, 45000, 60000, 90000, 120000}, p.SlowMS)) {
 		return errors.New("invalid slow-response or probe thresholds")
@@ -263,7 +269,7 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 		columns = append(columns, "next_iq")
 	}
 	if !old.Enabled || !old.Auto || !p.Auto || !p.Enabled {
-		columns = append(columns, "decisions", "decision_version")
+		columns = append(columns, "decisions", "decision_version", "decision_since")
 	}
 	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns(columns)}).Create(&row).Error
 }
@@ -285,40 +291,42 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
-	SlowCount   int64        `json:"slow_count"`
-	SlowTimed   int64        `json:"slow_timed"`
-	SlowRate    float64      `json:"slow_rate"`
-	SlowWindow  int          `json:"slow_window"`
-	SlowMS      int          `json:"slow_ms"`
-	SlowBad     bool         `json:"slow_bad"`
-	IQLatestBad bool         `json:"iq_latest_bad"`
-	Enough      bool         `json:"enough"`
-	History     []RouteCheck `json:"history,omitempty"`
-	Passed      int64        `json:"passed"`
-	IQHistory   []RouteCheck `json:"iq_history,omitempty"`
-	IQCount     int          `json:"iq_count"`
-	IQPassed    int          `json:"iq_passed"`
-	IQRate      float64      `json:"iq_rate"`
-	IQBad       bool         `json:"iq_bad"`
-	IQWindow    int          `json:"iq_window"`
-	IQMinimum   int          `json:"iq_minimum"`
-	IQSuccess   float64      `json:"iq_success"`
-	TotalMS     *int64       `json:"total_ms"`
-	Balance     *float64     `json:"balance"`
-	BalanceAt   int64        `json:"balance_at"`
-	BalanceUnit string       `json:"balance_unit"`
-	BalanceLow  bool         `json:"balance_low"`
-	RateBad     bool         `json:"rate_bad"`
-	IQAt        int64        `json:"iq_at"`
-	IQVerdict   string       `json:"iq_verdict"`
-	Users       int64        `json:"users"`
-	Probes      int64        `json:"probes"`
-	Rate        float64      `json:"rate"`
-	TTFT        *int64       `json:"ttft"`
-	LastProbe   int64        `json:"last_probe"`
-	ProbeOK     bool         `json:"probe_ok"`
-	Bad         bool         `json:"bad"`
-	Ready       bool         `json:"ready"`
+	Recovered     bool         `json:"recovered"`
+	RecoveryCount int          `json:"recovery_count"`
+	SlowCount     int64        `json:"slow_count"`
+	SlowTimed     int64        `json:"slow_timed"`
+	SlowRate      float64      `json:"slow_rate"`
+	SlowWindow    int          `json:"slow_window"`
+	SlowMS        int          `json:"slow_ms"`
+	SlowBad       bool         `json:"slow_bad"`
+	IQLatestBad   bool         `json:"iq_latest_bad"`
+	Enough        bool         `json:"enough"`
+	History       []RouteCheck `json:"history,omitempty"`
+	Passed        int64        `json:"passed"`
+	IQHistory     []RouteCheck `json:"iq_history,omitempty"`
+	IQCount       int          `json:"iq_count"`
+	IQPassed      int          `json:"iq_passed"`
+	IQRate        float64      `json:"iq_rate"`
+	IQBad         bool         `json:"iq_bad"`
+	IQWindow      int          `json:"iq_window"`
+	IQMinimum     int          `json:"iq_minimum"`
+	IQSuccess     float64      `json:"iq_success"`
+	TotalMS       *int64       `json:"total_ms"`
+	Balance       *float64     `json:"balance"`
+	BalanceAt     int64        `json:"balance_at"`
+	BalanceUnit   string       `json:"balance_unit"`
+	BalanceLow    bool         `json:"balance_low"`
+	RateBad       bool         `json:"rate_bad"`
+	IQAt          int64        `json:"iq_at"`
+	IQVerdict     string       `json:"iq_verdict"`
+	Users         int64        `json:"users"`
+	Probes        int64        `json:"probes"`
+	Rate          float64      `json:"rate"`
+	TTFT          *int64       `json:"ttft"`
+	LastProbe     int64        `json:"last_probe"`
+	ProbeOK       bool         `json:"probe_ok"`
+	Bad           bool         `json:"bad"`
+	Ready         bool         `json:"ready"`
 }
 
 func (d *RouteDelta) add(s RouteDelta) {
@@ -334,6 +342,8 @@ func (d *RouteDelta) add(s RouteDelta) {
 }
 
 type routeTotals struct {
+	lastFailure          int64
+	probeTimes           []int64
 	slowCount, slowTimed int64
 	RouteDelta
 	histogram [availability.BinCount]int64
@@ -348,6 +358,12 @@ func (d *routeTotals) merge(row RouteDelta) {
 }
 
 func (p RoutePolicy) thresholds() RoutePolicy {
+	if p.HoldMinutes == 0 {
+		p.HoldMinutes = 10
+	}
+	if p.RecoveryProbes == 0 {
+		p.RecoveryProbes = 3
+	}
 	if p.ProbeMinimum == 0 {
 		p.ProbeMinimum = min(5, p.Minimum)
 	}
@@ -386,13 +402,32 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 		}
 	}
 	h.RateBad = enough && h.Rate < p.Success
-	h.Bad = h.SlowBad || h.RateBad || (enough && h.TTFT != nil && *h.TTFT > int64(p.Latency))
+	if h.RateBad && p.Auto && d.lastFailure > 0 && p.Interval > 0 {
+		// Distinct successful checks after the last failure, never concurrent duplicates.
+		slices.Sort(d.probeTimes)
+		var last int64
+		interval := int64(p.Interval) * 60
+		for _, at := range d.probeTimes {
+			if at <= d.lastFailure || at-last < interval/2 {
+				continue
+			}
+			if at-last > 2*interval {
+				h.RecoveryCount = 0
+			}
+			h.RecoveryCount++
+			last = at
+		}
+		h.Recovered = h.RecoveryCount >= p.RecoveryProbes && last > 0 && max(last, d.LastStream) >= now-2*interval
+	}
+	h.Bad = h.SlowBad || (h.RateBad && !h.Recovered) || (enough && h.TTFT != nil && *h.TTFT > int64(p.Latency))
 	recent := now - int64(p.Interval*120)
 	h.Ready = enough && !h.Bad && h.TTFT != nil && ((h.ProbeOK && h.LastProbe >= recent) || (d.LastStream > h.LastProbe && d.LastStream >= recent))
 	return h
 }
 
 type RouteState struct {
+	preferred  map[string][]int
+	since      map[string]int64
 	GroupRatio float64
 	GroupRoute
 	Policy    RoutePolicy
@@ -581,8 +616,31 @@ func (s *RouteState) latencyRatio(id int) float64 {
 
 func (p RoutePolicy) cheapestFirst() bool { return p.Ranking == "" || p.Ranking == "cost" }
 
-// Without a viable alternative all original priorities remain available.
+type routeDecision struct {
+	levels   map[int]int
+	selected []int
+	changed  bool
+}
+
+// The sole selection path for request routing, preview, history and disabled probes.
+// Only the master publishes a new ranking. Serving nodes keep a usable published
+// choice until the next snapshot, but can bypass an unavailable one for safety.
+func (s *RouteState) decide(items []Ability, serving bool) routeDecision {
+	levels := s.rankCandidates(items, serving)
+	selected := s.firstTier(items, levels)
+	var previous []int
+	if len(items) > 0 {
+		previous = s.preferred[items[0].Model]
+	}
+	return routeDecision{levels: levels, selected: selected, changed: !slices.Equal(previous, selected)}
+}
+
 func (s *RouteState) priorities(items []Ability) map[int]int {
+	return s.decide(items, false).levels
+}
+
+// Without a viable alternative all original priorities remain available.
+func (s *RouteState) rankCandidates(items []Ability, serving bool) map[int]int {
 	levels := map[int]int{}
 	var top int
 	for i, a := range items {
@@ -600,6 +658,26 @@ func (s *RouteState) priorities(items []Ability) map[int]int {
 	}
 	if !s.Policy.Auto || time.Now().Unix()-s.refreshed > 30 {
 		return levels
+	}
+	// Hold the whole preferred set only while every member remains eligible.
+	// Missing members (including request-path exclusions) must never be reintroduced.
+	if len(items) > 0 {
+		name := items[0].Model
+		ids, since := s.preferred[name], s.since[name]
+		holding := len(ids) > 0 && ((serving && s.DecisionVersion > 0) || (since > 0 && s.refreshed-since < int64(s.Policy.HoldMinutes)*60))
+		for _, id := range ids {
+			_, present := levels[id]
+			if !present || !s.Health[id].Ready || s.Health[id].Bad {
+				holding = false
+				break
+			}
+		}
+		if holding {
+			for _, id := range ids {
+				levels[id] = top + 1
+			}
+			return levels
+		}
 	}
 	var healthy []int
 	priced := false
@@ -688,13 +766,13 @@ func (s *RouteState) Preview(members []RouteMember, modelName string) map[int]in
 			continue
 		}
 		priority := int64(m.Priority)
-		items = append(items, Ability{ChannelId: m.ID, Priority: &priority})
+		items = append(items, Ability{Model: modelName, ChannelId: m.ID, Priority: &priority})
 	}
-	return s.priorities(items)
+	return s.decide(items, true).levels
 }
 
 func (s *RouteState) pick(items []Ability, retry int, excluded map[int]bool) int {
-	levels := s.priorities(items)
+	levels := s.decide(items, true).levels
 	all, available := map[int]bool{}, map[int]bool{}
 	for id, v := range levels {
 		all[v] = true
@@ -746,9 +824,10 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 	for revision := range groups {
 		revisions = append(revisions, revision)
 	}
-	// Aggregate before transferring rows to keep reads bounded by channel count and fixed bin count.
+	// Aggregate traffic by bin and time slot. Keep probe seconds distinct even in long windows.
 	var deltas []struct {
 		RouteDelta
+		LastFailure int64
 		LastSuccess int64
 		RecentTimed int64
 		RouteSlot   int64
@@ -759,10 +838,10 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 	width := int64(max(1, window) * 2)
 	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
- MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
+ MAX(CASE WHEN requests + probes > passed OR (probes > 0 AND bin = 0) THEN stamp ELSE 0 END) AS last_failure, MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
  MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`, now, now, width, cutoff).
 		Where("revision IN ? AND stamp > ? AND stamp <= ?", revisions, now-int64(window*60), now).
-		Group("revision, channel_id, image, bin, route_slot").Scan(&deltas).Error; err != nil {
+		Group("revision, channel_id, image, bin, route_slot, CASE WHEN probes > 0 THEN stamp ELSE 0 END").Scan(&deltas).Error; err != nil {
 		return nil, err
 	}
 	totals := map[routeKey]routeTotals{}
@@ -772,6 +851,16 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 		key := routeKey{image: d.Image, revision: groups[d.Revision], id: d.ChannelID}
 		t := totals[key]
 		t.merge(d.RouteDelta)
+		t.lastFailure = max(t.lastFailure, d.LastFailure)
+		limit := policy.Latency
+		if d.Image {
+			limit = policy.ImageLimit()
+		}
+		if d.LastSuccess > 0 && d.Bin > availability.BinIndex(int64(limit))+1 {
+			t.lastFailure = max(t.lastFailure, d.LastSuccess)
+		} else if d.LastSuccess > 0 && d.Bin > 0 {
+			t.probeTimes = append(t.probeTimes, d.LastSuccess)
+		}
 		if !d.Image {
 			t.slowTimed += d.RecentTimed
 			if d.Bin > availability.BinIndex(int64(policy.SlowMS))+1 {
@@ -792,8 +881,19 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 }
 
 func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error) {
+	p = p.thresholds()
 	prev := CurrentRoute(row.Name)
 	s := &RouteState{GroupRatio: ratio_setting.GetGroupRatio(row.Name), activity: map[int]*atomic.Int64{}, refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
+	if row.Decisions != "" {
+		if err := common.UnmarshalJsonStr(row.Decisions, &s.preferred); err != nil {
+			return nil, err
+		}
+	}
+	if row.DecisionSince != "" {
+		if err := common.UnmarshalJsonStr(row.DecisionSince, &s.since); err != nil {
+			return nil, err
+		}
+	}
 	totals, err := loadTimedRouteTotals(map[string]string{row.SampleRevision: row.Name, viewRevision(row.Name): row.Name}, p, now)
 	if err != nil {
 		return nil, err
