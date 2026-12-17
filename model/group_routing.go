@@ -339,6 +339,7 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
+	LastUserAt     int64        `json:"last_user_at,omitempty"`
 	BalanceSeconds *float64     `json:"balance_seconds"`
 	LatencyBad     bool         `json:"latency_bad"`
 	LatencyLimit   int          `json:"latency_limit"`
@@ -395,6 +396,7 @@ func (d *RouteDelta) add(s RouteDelta) {
 }
 
 type routeTotals struct {
+	lastUserAt           int64
 	lastFailure          int64
 	probeTimes           []int64
 	slowCount, slowTimed int64
@@ -437,7 +439,7 @@ func (p RoutePolicy) thresholds() RoutePolicy {
 }
 
 func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
-	h := RouteHealth{Passed: d.Passed, History: d.history, Users: d.Requests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
+	h := RouteHealth{LastUserAt: d.lastUserAt, Passed: d.Passed, History: d.history, Users: d.Requests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
 	total := d.Requests + d.Probes
 	if rate := availability.Percentage(total, d.Passed); rate != nil {
 		h.Rate = *rate
@@ -909,6 +911,7 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 	var deltas []struct {
 		RouteDelta
 		LastFailure int64
+		LastUserAt  int64
 		LastSuccess int64
 		RecentTimed int64
 		RouteSlot   int64
@@ -917,7 +920,7 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 	// Use the same rows for timing, counts and the 30 availability bars.
 	// Modulo keeps interval boundaries identical on SQLite, MySQL and PostgreSQL.
 	width := int64(max(1, window) * 2)
-	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, SUM(requests) AS requests,
+	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, MAX(CASE WHEN requests > 0 THEN stamp ELSE 0 END) AS last_user_at, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
  MAX(CASE WHEN requests + probes > passed OR (probes > 0 AND bin = 0) THEN stamp ELSE 0 END) AS last_failure, MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
  MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`, now, now, width, cutoff).
@@ -932,6 +935,7 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 		key := routeKey{image: d.Image, revision: groups[d.Revision], id: d.ChannelID}
 		t := totals[key]
 		t.merge(d.RouteDelta)
+		t.lastUserAt = max(t.lastUserAt, d.LastUserAt)
 		t.lastFailure = max(t.lastFailure, d.LastFailure)
 		limit := policy.Latency
 		if d.Image {

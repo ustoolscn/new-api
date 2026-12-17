@@ -3,6 +3,7 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"sort"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,28 +17,30 @@ func viewRevision(group string) string {
 }
 
 type RouteOverviewRow struct {
-	TodayCost     *float64    `json:"today_cost"`
-	TodayBilled   *int64      `json:"today_billed"`
-	TodayProfit   *float64    `json:"today_profit"`
-	Minimum       int         `json:"minimum,omitempty"`
-	ProbeMinimum  int         `json:"probe_minimum,omitempty"`
-	ActivePreset  string      `json:"active_preset,omitempty"`
-	Ranking       string      `json:"ranking,omitempty"`
-	Auto          bool        `json:"auto"`
-	BalanceSource string      `json:"balance_source"`
-	BalanceFloor  float64     `json:"balance_floor"`
-	WindowEnd     int64       `json:"window_end"`
-	Cost          *float64    `json:"cost"`
-	GroupRatio    float64     `json:"group_ratio"`
-	Group         string      `json:"group"`
-	ID            int         `json:"id"`
-	Name          string      `json:"name"`
-	Enabled       bool        `json:"enabled"`
-	Managed       bool        `json:"managed"`
-	Priority      int         `json:"priority"`
-	Weight        int         `json:"weight"`
-	Window        int         `json:"window"`
-	Health        RouteHealth `json:"health"`
+	PreferredModels []string    `json:"preferred_models,omitempty"`
+	TrafficAt       int64       `json:"traffic_at,omitempty"`
+	TodayCost       *float64    `json:"today_cost"`
+	TodayBilled     *int64      `json:"today_billed"`
+	TodayProfit     *float64    `json:"today_profit"`
+	Minimum         int         `json:"minimum,omitempty"`
+	ProbeMinimum    int         `json:"probe_minimum,omitempty"`
+	ActivePreset    string      `json:"active_preset,omitempty"`
+	Ranking         string      `json:"ranking,omitempty"`
+	Auto            bool        `json:"auto"`
+	BalanceSource   string      `json:"balance_source"`
+	BalanceFloor    float64     `json:"balance_floor"`
+	WindowEnd       int64       `json:"window_end"`
+	Cost            *float64    `json:"cost"`
+	GroupRatio      float64     `json:"group_ratio"`
+	Group           string      `json:"group"`
+	ID              int         `json:"id"`
+	Name            string      `json:"name"`
+	Enabled         bool        `json:"enabled"`
+	Managed         bool        `json:"managed"`
+	Priority        int         `json:"priority"`
+	Weight          int         `json:"weight"`
+	Window          int         `json:"window"`
+	Health          RouteHealth `json:"health"`
 }
 
 func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now int64) RouteHealth {
@@ -62,17 +65,14 @@ func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now in
 	}
 	combined := text.health(RoutePolicy{}, now)
 	combined.TTFT, combined.TotalMS = h.TTFT, ih.TTFT
+	combined.LastUserAt = max(text.lastUserAt, images.lastUserAt)
 	combined.Bad, combined.Ready = false, false
 	return combined
 }
 
 func RouteOverview() ([]RouteOverviewRow, error) {
-	var bindings []struct {
-		RouteGroup        string
-		ChannelID, Active int
-	}
-	cols := commonGroupCol + ", channel_id"
-	if err := DB.Model(&Ability{}).Select(commonGroupCol + " AS route_group, channel_id, MAX(CASE WHEN enabled THEN 1 ELSE 0 END) AS active").Group(cols).Order(cols).Scan(&bindings).Error; err != nil {
+	var abilities []Ability
+	if err := DB.Select(commonGroupCol + ", channel_id, model, enabled, priority, weight").Order(commonGroupCol + ", channel_id, model").Find(&abilities).Error; err != nil {
 		return nil, err
 	}
 	var channels []Channel
@@ -83,8 +83,52 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 	for i := range channels {
 		byID[channels[i].Id] = &channels[i]
 	}
+	type binding struct {
+		RouteGroup string
+		ChannelID  int
+	}
+	type target struct{ group, model string }
+	states := map[string]*RouteState{}
+	var bindings []binding
+	active := map[binding]bool{}
+	candidates := map[target][]Ability{}
+	for _, a := range abilities {
+		b := binding{a.Group, a.ChannelId}
+		if _, seen := active[b]; !seen {
+			bindings = append(bindings, b)
+			active[b] = false
+		}
+		if _, seen := states[a.Group]; !seen {
+			states[a.Group] = CurrentRoute(a.Group)
+		}
+		if c := byID[a.ChannelId]; a.Enabled && c != nil && c.Status == common.ChannelStatusEnabled {
+			active[b] = true
+			k := target{a.Group, a.Model}
+			candidates[k] = append(candidates[k], a)
+		}
+	}
+	// Ask the serving selector for the first tier before per-request retries.
+	preferred := map[binding][]string{}
+	for k, items := range candidates {
+		state := states[k.group]
+		if state == nil {
+			state = &RouteState{}
+		}
+		for _, id := range state.decide(items, true).selected {
+			b := binding{k.group, id}
+			preferred[b] = append(preferred[b], k.model)
+		}
+	}
 	const window = 5
 	now := time.Now().Unix()
+	var recent []RouteActivity
+	if err := DB.Where("stamp > ? AND stamp <= ?", now-60, now).Find(&recent).Error; err != nil {
+		return nil, err
+	}
+	dispatched := map[binding]int64{}
+	for _, a := range recent {
+		dispatched[binding{a.RouteGroup, a.ChannelID}] = a.Stamp
+	}
 	ratios := ratio_setting.GetGroupRatioCopy()
 	var configs []GroupRoute
 	if err := DB.Select("name", "config", "revision", "sample_revision").Find(&configs).Error; err != nil {
@@ -119,8 +163,9 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		if !ok {
 			ratio = 1
 		}
-		row := RouteOverviewRow{WindowEnd: now, GroupRatio: ratio, Cost: saved[b.RouteGroup][c.Id], Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: b.Active != 0 && c.Status == common.ChannelStatusEnabled, Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
-		if s := CurrentRoute(b.RouteGroup); s != nil {
+		row := RouteOverviewRow{WindowEnd: now, GroupRatio: ratio, Cost: saved[b.RouteGroup][c.Id], Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: active[b], PreferredModels: preferred[b], TrafficAt: dispatched[b], Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
+		sort.Strings(row.PreferredModels)
+		if s := states[b.RouteGroup]; s != nil {
 			row.ActivePreset, row.Ranking, row.Auto = s.Policy.ActivePreset, s.Policy.Ranking, s.Policy.Auto
 			if rule, ok := s.Rules[c.Id]; ok {
 				row.BalanceSource, row.BalanceFloor = rule.BalanceSource, rule.BalanceFloor
@@ -156,6 +201,14 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 				continue
 			}
 			row.Health = passiveHealth(totals, row.Group, row.ID, now)
+		}
+	}
+	// Dispatch includes in-flight requests and retries. Final user samples also
+	// cover groups without an active probe schedule. Never count a probe.
+	for i := range rows {
+		r := &rows[i]
+		if at := r.Health.LastUserAt; at > now-60 && at <= now {
+			r.TrafficAt = max(at, r.TrafficAt)
 		}
 	}
 	return rows, nil

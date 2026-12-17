@@ -117,6 +117,10 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	rows, err := RouteOverview()
 	require.NoError(t, err)
 	require.Len(t, rows, 4)
+	assert.Positive(t, rows[0].TrafficAt)
+	assert.Zero(t, rows[1].TrafficAt)
+	assert.Equal(t, []string{"chat", "code"}, rows[0].PreferredModels)
+	assert.Equal(t, []string{"chat", "code"}, rows[1].PreferredModels)
 	assert.Equal(t, float64(100), rows[0].Health.Rate)
 	assert.NotNil(t, rows[0].Health.TTFT)
 	assert.Zero(t, rows[1].Health.Users)
@@ -156,6 +160,15 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	assert.Equal(t, int64(2), rows[0].Health.Users)
 	assert.Equal(t, int64(1), rows[1].Health.Probes)
 	assert.False(t, rows[2].Managed)
+	assert.Zero(t, rows[1].TrafficAt, "probe alone is not traffic")
+	stamp := time.Now().Unix()
+	require.NoError(t, saveRouteActivity("a", 2, stamp))
+	require.NoError(t, db.Model(&Ability{}).Where(commonGroupCol+" = ? AND channel_id = ? AND model = ?", "a", 2, "code").Update("enabled", false).Error)
+	rows, err = RouteOverview()
+	require.NoError(t, err)
+	assert.Equal(t, stamp, rows[1].TrafficAt)
+	assert.Equal(t, now, rows[3].TrafficAt)
+	assert.NotContains(t, rows[1].PreferredModels, "code")
 }
 func TestRoutingCostRanking(t *testing.T) {
 	expensive, cheap := 1.2, 0.3

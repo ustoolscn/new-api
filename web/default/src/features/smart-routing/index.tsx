@@ -21,6 +21,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import {
   ArrowLeft,
+  Radio,
   RefreshCw,
   Settings2,
   Wallet,
@@ -51,6 +52,8 @@ import {
 } from './group-settings'
 
 type Row = {
+  traffic_at?: number
+  preferred_models?: string[]
   today_cost?: number | null
   today_billed?: number | null
   today_profit?: number | null
@@ -109,9 +112,15 @@ export function SmartRouting() {
   })
   const rows = query.data ?? []
   const activeGroups = new Set(rows.filter(hasResult).map((r) => r.group))
+  const traffic = new Map<string, Row[]>()
   const usage = new Map<string, number>()
   let totalRequests = 0
   for (const row of rows) {
+    if (row.traffic_at) {
+      const active = traffic.get(row.group) ?? []
+      active.push(row)
+      traffic.set(row.group, active)
+    }
     totalRequests += row.health.users
     usage.set(row.group, (usage.get(row.group) ?? 0) + row.health.users)
   }
@@ -319,6 +328,24 @@ export function SmartRouting() {
                             </Button>
                           )}
                         </div>
+                        <div className='flex flex-wrap items-center gap-2 px-5 py-2 text-xs'>
+                          <span className='inline-flex items-center gap-2 font-semibold'>
+                            <Radio className='size-4 text-blue-500' />
+                            {t('User traffic · last 60s')}
+                          </span>
+                          {traffic.get(name)?.map((r) => (
+                            <span
+                              key={r.id}
+                              className='rounded-md bg-blue-500/10 text-blue-700 dark:text-blue-300 px-2 py-1 font-semibold break-all'
+                            >
+                              #{r.id} {r.name}
+                            </span>
+                          )) ?? (
+                            <span className='text-muted-foreground'>
+                              {t('No user traffic')}
+                            </span>
+                          )}
+                        </div>
                         {blockedGroups.has(name) && (
                           <div
                             role='status'
@@ -415,12 +442,38 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
             </button>
           )}
         </div>
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-bold ${color} ${statusBg}`}
-        >
-          <i className='size-1.5 rounded-full bg-current' />
-          {status}
-        </span>
+        <div className='flex flex-wrap gap-1.5 items-center'>
+          {r.traffic_at && (
+            <span className='inline-flex items-center gap-1.5 rounded-full bg-blue-600 text-white px-2 py-1 text-xs font-semibold'>
+              <Radio className='size-3.5' />
+              {t('User traffic')}{' '}
+              {new Date(r.traffic_at * 1000).toLocaleTimeString()}
+            </span>
+          )}
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-bold ${color} ${statusBg}`}
+          >
+            <i className='size-1.5 rounded-full bg-current' />
+            {status}
+          </span>
+        </div>
+        {r.preferred_models?.length ? (
+          <details className='text-xs'>
+            <summary className='font-medium cursor-pointer text-primary'>
+              {t('First choice for models')} · {r.preferred_models.length}
+            </summary>
+            <div className='mt-1 flex flex-wrap gap-1'>
+              {r.preferred_models.map((model) => (
+                <span
+                  key={model}
+                  className='rounded bg-muted px-1 py-0.5 break-all'
+                >
+                  {model}
+                </span>
+              ))}
+            </div>
+          </details>
+        ) : null}
         <div className='text-xs text-muted-foreground flex flex-wrap gap-x-3'>
           <span>
             {t('Priority')} {r.priority}
