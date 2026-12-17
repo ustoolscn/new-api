@@ -37,7 +37,7 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
 import { RouteUsageButton } from './route-usage'
-import { ProbeHistory, type Check } from './probe-history'
+import { alarm, ProbeHistory, type Check } from './probe-history'
 
 import { rankings } from './rankings'
 
@@ -104,6 +104,10 @@ type Member = {
   weight: number
 }
 export type Health = {
+  latency_bad: boolean
+  latency_limit: number
+  success_limit: number
+  slow_limit: number
   slow_count: number
   slow_timed: number
   slow_rate: number
@@ -206,17 +210,25 @@ function Metrics({ health: h }: { health?: Health }) {
         {t('Probes')} {h.probes}
       </span>
       <span>
-        {t('Success rate')} <strong>{h.rate.toFixed(2)}%</strong>
+        {t('Success rate')}{' '}
+        <strong className={h.rate_bad ? alarm : undefined}>
+          {h.rate.toFixed(2)}%
+        </strong>
       </span>
       {(h.ttft != null || h.total_ms == null) && (
         <span>
           {t('Median first-token response')}{' '}
-          <strong>{h.ttft !== null ? `${Math.round(h.ttft)} ms` : '—'}</strong>
+          <strong className={h.latency_bad ? alarm : undefined}>
+            {h.ttft !== null ? `${Math.round(h.ttft)} ms` : '—'}
+          </strong>
         </span>
       )}
       {h.total_ms != null && (
         <span>
-          {t('Median image time')} <strong>{h.total_ms} ms</strong>
+          {t('Median image time')}{' '}
+          <strong className={h.latency_bad ? alarm : undefined}>
+            {h.total_ms} ms
+          </strong>
         </span>
       )}
       {h.bad && <strong className='text-destructive'>{t('Warning')}</strong>}{' '}
@@ -849,6 +861,7 @@ function RouteEditor({
           (c, i) =>
             i === channelIndex && (
               <ChannelFields
+                group={group}
                 key={c.id}
                 c={c}
                 i={i}
@@ -924,7 +937,9 @@ export function BalanceReading({ health: h }: { health?: Health }) {
   return (
     <span
       className={
-        h?.balance_low ? 'text-destructive font-medium' : 'tabular-nums'
+        h?.balance_low
+          ? 'font-bold text-red-700 dark:text-red-400'
+          : 'tabular-nums'
       }
     >
       {display}
@@ -953,6 +968,7 @@ function channelDefaults(c: Member, policy: Policy) {
 }
 
 function ChannelFields({
+  group,
   c,
   i,
   register,
@@ -960,6 +976,7 @@ function ChannelFields({
   rule,
   compact = false,
 }: {
+  group: string
   c: Member
   i: number
   register: UseFormRegister<Policy>
@@ -1091,7 +1108,11 @@ function ChannelFields({
         ) : null}
       </div>
       {!compact && h && (
-        <ProbeHistory health={h} windowMinutes={snapshot.policy.window} />
+        <ProbeHistory
+          target={{ group, id: c.id }}
+          health={h}
+          windowMinutes={snapshot.policy.window}
+        />
       )}
       {h?.enough === false && (
         <span className='text-xs text-amber-600'>
@@ -1194,6 +1215,7 @@ function ChannelForm({
   return (
     <form onSubmit={save} className='space-y-3'>
       <ChannelFields
+        group={group}
         c={c}
         i={0}
         rule={form.watch('rules.0')}

@@ -19,16 +19,177 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { useTranslation } from 'react-i18next'
 import { Activity, Brain, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { api } from '@/lib/api'
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
 import type { Health } from './group-settings'
 
+type Sample = {
+  key?: string
+  at: number
+  model: string
+  probe?: boolean
+  stream: boolean
+  image?: boolean
+  ttft?: number
+  duration?: number
+  request_id?: string
+  ok: boolean
+  verdict?: string
+  input?: number
+  output?: number
+  cached?: number
+}
+type Target = { group: string; id: number }
+export const alarm =
+  'font-bold text-red-700 dark:text-red-400 bg-red-500/10 rounded px-1.5 py-0.5'
 export type Check = {
+  from?: number
+  until?: number
+  sample?: Sample
   at: number
   verdict?: string
   total?: number
   passed?: number
 }
+function SampleDetails({
+  item,
+  target,
+  expanded,
+}: {
+  item: Check
+  target: Target
+  expanded: boolean
+}) {
+  const { t } = useTranslation()
+  const [ready, setReady] = useState(expanded)
+  useEffect(() => {
+    if (expanded) return
+    const timer = setTimeout(() => setReady(true), 200)
+    return () => clearTimeout(timer)
+  }, [expanded])
+  const query = useInfiniteQuery({
+    queryKey: ['routing-samples', target, item.from, item.until],
+    enabled: ready && !!item.from && !!item.until,
+    initialPageParam: 0,
+    staleTime: 15000,
+    gcTime: 30000,
+    retry: false,
+    queryFn: async ({ pageParam, signal }) => {
+      const { data } = await api.get<{
+        success: boolean
+        message: string
+        data: { items: Sample[]; next: number }
+      }>('/api/channel/group-routing', {
+        signal,
+        params: {
+          samples: true,
+          group: target.group,
+          channel_id: target.id,
+          from: item.from,
+          until: item.until,
+          before: pageParam,
+        },
+      })
+      if (!data.success) throw new Error(data.message)
+      return data.data
+    },
+    getNextPageParam: (page) => page.next || undefined,
+  })
+  const rows = item.sample
+    ? [item.sample]
+    : (query.data?.pages
+        .flatMap((page) => page.items)
+        .sort((a, b) => b.at - a.at) ?? [])
+  if (!rows.length) {
+    if (query.isError) return <span>{t('Failed to load')}</span>
+    if (item.from && query.isPending) return <span>{t('Loading')}</span>
+    return <span>{t('No data')}</span>
+  }
+  return (
+    <div className='space-y-1.5 text-xs tabular-nums'>
+      {expanded && (
+        <div className='text-muted-foreground'>
+          {t('Details')} {rows.length} / {item.total ?? 1}
+        </div>
+      )}
+      {rows.slice(0, expanded ? rows.length : 1).map((row) => (
+        <div
+          className='space-y-1 border-b pb-2 last:border-0 break-all'
+          key={row.key ?? row.at}
+        >
+          <div className='flex flex-wrap gap-x-3 gap-y-1 items-center'>
+            <b>{new Date(row.at * 1000).toLocaleTimeString()}</b>
+            <span>{row.probe ? t('Probes') : t('User')}</span>
+            <span>{row.model}</span>
+            <span>{row.stream ? t('Streaming') : t('Non-stream')}</span>
+            <strong className={row.ok ? 'text-emerald-600' : alarm}>
+              {row.ok ? t('Success') : t('Failed')}
+            </strong>
+            {row.verdict && (
+              <strong
+                className={row.verdict === 'pass' ? 'text-emerald-600' : alarm}
+              >
+                {t('IQ checks')} ·{' '}
+                {row.verdict === 'pass' ? t('Passed') : t('Failed')}
+              </strong>
+            )}
+          </div>
+          <div className='flex flex-wrap gap-x-3 items-center'>
+            {row.stream && (
+              <b>TTFT {row.ttft == null ? '—' : `${row.ttft} ms`}</b>
+            )}
+            {row.duration != null && (
+              <span>
+                {t('Total time')} {row.duration} ms
+              </span>
+            )}
+            {row.input != null && (
+              <span>
+                {t('Input tokens')} {row.input}
+              </span>
+            )}
+            {row.output != null && (
+              <span>
+                {t('Output tokens')} {row.output}
+              </span>
+            )}
+            {row.cached != null && (
+              <span>
+                {t('Cache Read')} {row.cached}
+              </span>
+            )}
+          </div>
+          {expanded && row.request_id && (
+            <div className='text-muted-foreground select-all'>
+              {t('Request ID')} {row.request_id}
+            </div>
+          )}
+        </div>
+      ))}
+      {expanded && query.hasNextPage && (
+        <Button
+          type='button'
+          variant='outline'
+          disabled={query.isFetching}
+          onClick={() => void query.fetchNextPage()}
+        >
+          {t('More')}
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function Strip({
+  target,
   label,
   history = [],
   passed,
@@ -38,6 +199,7 @@ function Strip({
   minimum,
   threshold,
 }: {
+  target: Target
   label: string
   history?: Check[]
   passed: number
@@ -48,6 +210,7 @@ function Strip({
   threshold?: number
 }) {
   const { t } = useTranslation()
+  const [opened, setOpened] = useState<Check>()
   const [selected, setSelected] = useState<Check>()
   const current =
     selected && history.includes(selected)
@@ -76,18 +239,16 @@ function Strip({
       : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
   const Icon = minimum != null ? Brain : Activity
   return (
-    <div className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 items-center text-xs tabular-nums'>
+    <div className='relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 items-center text-xs tabular-nums'>
       <div className='flex items-center gap-2 row-span-2'>
         <span
           className={`grid place-items-center size-8 rounded-full ${bad ? 'bg-rose-500/10 text-destructive' : iconColor}`}
         >
           <Icon className='size-4' />
         </span>
-        <div className='w-20'>
+        <div className='min-w-20'>
           <div className='text-muted-foreground'>{label}</div>
-          <strong
-            className={`text-lg tracking-tight ${bad ? 'text-destructive' : ''}`}
-          >
+          <strong className={`text-lg tracking-tight ${bad ? alarm : ''}`}>
             {rate}
           </strong>
         </div>
@@ -113,10 +274,12 @@ function Strip({
               key={i}
               type='button'
               aria-label={description}
-              title={description}
               onMouseEnter={() => setSelected(item)}
               onFocus={() => setSelected(item)}
-              onClick={() => setSelected(item)}
+              onClick={() => {
+                setOpened(item)
+                setSelected(undefined)
+              }}
               className={`flex flex-col flex-1 min-w-0 rounded-[2px] hover:ring-1 ring-foreground ring-offset-1 ${ok ? 'bg-emerald-500' : 'bg-rose-500'}`}
             >
               {mixed && (
@@ -129,6 +292,44 @@ function Strip({
           )
         })}
       </div>
+      {selected && !opened && (
+        <div
+          role='tooltip'
+          className='pointer-events-none absolute bottom-full left-0 z-30 mb-1 w-full rounded-xl border bg-popover text-popover-foreground shadow-lg p-3'
+        >
+          <div className='mb-1 font-medium'>
+            {label} · {verdict(selected)} · {t('Details')}
+          </div>
+          <SampleDetails
+            key={selected.at}
+            item={selected}
+            target={target}
+            expanded={false}
+          />
+        </div>
+      )}
+      {opened && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setOpened(undefined)
+          }}
+        >
+          <DialogContent className='sm:max-w-xl max-h-[80dvh] overflow-y-auto'>
+            <DialogTitle>
+              {label} · {target.group} #{target.id}
+            </DialogTitle>
+            <DialogDescription>
+              {new Date(opened.at * 1000).toLocaleDateString()} ·{' '}
+              {opened.from && opened.until
+                ? `${time(opened.from)} – ${time(opened.until)}`
+                : time(opened.at)}{' '}
+              · {verdict(opened)}
+            </DialogDescription>
+            <SampleDetails item={opened} target={target} expanded />
+          </DialogContent>
+        </Dialog>
+      )}
       <div className='flex items-center flex-wrap text-muted-foreground gap-x-2 gap-y-0.5'>
         <span
           title={`${minutes} ${t('Minutes')}`}
@@ -153,8 +354,11 @@ function Strip({
         ) : (
           <span className='text-muted-foreground'>{t('No data')}</span>
         )}
+        {bad && !minimum && !!threshold && (
+          <span className={alarm}>&lt; {threshold}%</span>
+        )}
         {minimum != null && (
-          <div className='text-muted-foreground'>
+          <div className={bad ? alarm : 'text-muted-foreground'}>
             {count < minimum
               ? `${t('Minimum samples')} ${minimum}`
               : `≥ ${threshold}%`}
@@ -166,9 +370,11 @@ function Strip({
 }
 
 export function ProbeHistory({
+  target,
   health: h,
   windowMinutes,
 }: {
+  target: Target
   health: Health
   windowMinutes: number
 }) {
@@ -179,15 +385,18 @@ export function ProbeHistory({
   return (
     <div className='space-y-2'>
       <Strip
+        target={target}
         label={t('Success rate')}
         history={h.history}
         passed={h.passed ?? 0}
         bad={h.rate_bad}
+        threshold={h.success_limit}
         count={h.users + h.probes}
         minutes={windowMinutes}
       />
       {!!h.iq_window && (
         <Strip
+          target={target}
           label={t('IQ checks')}
           history={h.iq_history}
           passed={h.iq_passed}
@@ -215,23 +424,16 @@ export function ProbeHistory({
           </span>
         )}
         {h.slow_timed > 0 && (
-          <div
-            className={
-              h.slow_bad
-                ? 'text-xs font-medium text-destructive'
-                : 'text-xs text-muted-foreground'
-            }
-          >
+          <div className={h.slow_bad ? alarm : 'text-xs text-muted-foreground'}>
             {h.slow_bad && <TriangleAlert className='inline size-3 mr-1' />}
             {t('Slow first tokens')} · {h.slow_window} {t('Minutes')} · &gt;{' '}
             {h.slow_ms / 1000} s · {h.slow_count}/{h.slow_timed} (
-            {h.slow_rate.toFixed(2)}%)
+            {h.slow_rate.toFixed(2)}%){' '}
+            {h.slow_bad && !!h.slow_limit && `≥ ${h.slow_limit}%`}
           </div>
         )}
         {h.iq_latest_bad && (
-          <div className='text-xs text-destructive'>
-            {t('Latest IQ check failed')}
-          </div>
+          <div className={alarm}>{t('Latest IQ check failed')}</div>
         )}
       </div>
     </div>

@@ -1,0 +1,90 @@
+package model
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+)
+
+// Only operational metadata. Never copy request bodies, answers or credentials.
+type RouteSample struct {
+	Key       string `json:"key,omitempty"`
+	At        int64  `json:"at"`
+	Model     string `json:"model"`
+	RequestID string `json:"request_id,omitempty"`
+	Probe     bool   `json:"probe,omitempty"`
+	Image     bool   `json:"image,omitempty"`
+	Stream    bool   `json:"stream"`
+	OK        bool   `json:"ok"`
+	TTFT      *int64 `json:"ttft,omitempty"`
+	Duration  *int64 `json:"duration,omitempty"`
+	Verdict   string `json:"verdict,omitempty"`
+	Input     int64  `json:"input,omitempty"`
+	Output    int64  `json:"output,omitempty"`
+	Cached    int64  `json:"cached,omitempty"`
+}
+
+func (d *RouteDelta) encodeSamples() {
+	if len(d.samples) == 0 {
+		return
+	}
+	raw, err := common.Marshal(d.samples)
+	if err == nil {
+		d.SampleData = string(raw)
+	}
+}
+
+type RouteSamplesPage struct {
+	Items []RouteSample `json:"items"`
+	Next  int64         `json:"next"`
+}
+
+// The upper strip uses the same (from, until] seconds as the rolling histogram.
+func RouteSamples(group string, id int, from, until, before int64) (RouteSamplesPage, error) {
+	page := RouteSamplesPage{Items: []RouteSample{}}
+	now := time.Now().Unix()
+	if group == "" || id <= 0 || from < now-7500 || until > now+30 || from >= until || until-from > 240 || before < 0 {
+		return page, errors.New("invalid routing interval")
+	}
+	var cfg GroupRoute
+	if err := DB.Select("sample_revision", "revision").Where("name = ?", group).Find(&cfg).Error; err != nil {
+		return page, err
+	}
+	if cfg.SampleRevision == "" {
+		cfg.SampleRevision = cfg.Revision
+	}
+	revisions := []string{viewRevision(group)}
+	if cfg.SampleRevision != "" {
+		revisions = append(revisions, cfg.SampleRevision)
+	}
+	q := DB.Model(&RouteDelta{}).Select("id", "sample_data").Where("revision IN ? AND channel_id = ? AND stamp > ? AND stamp <= ? AND sample_data <> ''", revisions, id, from, until)
+	if s := CurrentRoute(group); s != nil {
+		if rule, ok := s.Rules[id]; ok {
+			q = q.Where("image = ?", rule.Image)
+		}
+	}
+	if before > 0 {
+		q = q.Where("id < ?", before)
+	}
+	var rows []RouteDelta
+	if err := q.Order("id DESC").Limit(26).Find(&rows).Error; err != nil {
+		return page, err
+	}
+	if len(rows) > 25 {
+		rows = rows[:25]
+		page.Next = rows[24].ID
+	}
+	for _, row := range rows {
+		var samples []RouteSample
+		if err := common.UnmarshalJsonStr(row.SampleData, &samples); err != nil {
+			return page, err
+		}
+		for i := range samples {
+			samples[i].Key = fmt.Sprintf("%d-%d", row.ID, i)
+		}
+		page.Items = append(page.Items, samples...)
+	}
+	return page, nil
+}

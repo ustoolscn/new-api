@@ -322,6 +322,8 @@ func SaveGroupPolicyVersion(group string, p RoutePolicy, expected *string) error
 
 // One delta per group/channel/TTFT bin per second, shared by all nodes.
 type RouteDelta struct {
+	SampleData                      string `gorm:"type:text" json:"-"`
+	samples                         []RouteSample
 	Image                           bool   `gorm:"default:false"`
 	ID                              int64  `gorm:"primaryKey"`
 	Revision                        string `gorm:"size:40;index:idx_route_window,priority:1"`
@@ -337,6 +339,10 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
+	LatencyBad    bool         `json:"latency_bad"`
+	LatencyLimit  int          `json:"latency_limit"`
+	SuccessLimit  float64      `json:"success_limit"`
+	SlowLimit     float64      `json:"slow_limit"`
 	Recovered     bool         `json:"recovered"`
 	RecoveryCount int          `json:"recovery_count"`
 	SlowCount     int64        `json:"slow_count"`
@@ -465,7 +471,9 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 		}
 		h.Recovered = h.RecoveryCount >= p.RecoveryProbes && last > 0 && max(last, d.LastStream) >= now-2*interval
 	}
-	h.Bad = h.SlowBad || (h.RateBad && !h.Recovered) || (enough && h.TTFT != nil && *h.TTFT > int64(p.Latency))
+	h.LatencyLimit, h.SuccessLimit, h.SlowLimit = p.Latency, p.Success, p.SlowPercent
+	h.LatencyBad = enough && h.TTFT != nil && *h.TTFT > int64(p.Latency)
+	h.Bad = h.SlowBad || (h.RateBad && !h.Recovered) || h.LatencyBad
 	recent := now - int64(p.Interval*120)
 	h.Ready = enough && !h.Bad && h.TTFT != nil && ((h.ProbeOK && h.LastProbe >= recent) || (d.LastStream > h.LastProbe && d.LastStream >= recent))
 	return h
@@ -504,9 +512,9 @@ type routeKey struct {
 }
 
 var deltaMu, refreshMu sync.Mutex
-var pendingRoutes = map[routeKey]RouteDelta{}
+var pendingRoutes = map[routeKey][]RouteDelta{}
 
-func (s *RouteState) Observe(id int, probe, ok bool, ms int64, hasTTFT bool) {
+func (s *RouteState) Observe(id int, probe, ok bool, ms int64, hasTTFT bool, meta ...RouteSample) {
 	if s == nil {
 		return
 	}
@@ -517,23 +525,28 @@ func (s *RouteState) Observe(id int, probe, ok bool, ms int64, hasTTFT bool) {
 	if !probe {
 		revision = viewRevision(s.Name)
 	}
-	observeRouteDelta(revision, id, probe, ok, ms, hasTTFT, s.Rules[id].Image)
+	sample := RouteSample{Stream: !s.Rules[id].Image}
+	if len(meta) > 0 {
+		sample = meta[0]
+	}
+	sample.Model = s.Rules[id].Model
+	observeRouteDelta(revision, id, probe, ok, ms, hasTTFT, s.Rules[id].Image, sample)
 }
 
-func ObserveRouteUser(group string, id int, ok bool, ms int64, hasTTFT bool) {
+func ObserveRouteUser(group string, id int, ok bool, ms int64, hasTTFT bool, meta ...RouteSample) {
 	if id <= 0 {
 		return
 	}
-	observeRouteDelta(viewRevision(group), id, false, ok, ms, hasTTFT, false)
+	observeRouteDelta(viewRevision(group), id, false, ok, ms, hasTTFT, false, meta...)
 }
 
-func ObserveRouteImage(group string, id int, ok bool, ms int64) {
+func ObserveRouteImage(group string, id int, ok bool, ms int64, meta ...RouteSample) {
 	if id > 0 {
-		observeRouteDelta(viewRevision(group), id, false, ok, ms, ok, true)
+		observeRouteDelta(viewRevision(group), id, false, ok, ms, ok, true, meta...)
 	}
 }
 
-func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTFT, image bool) {
+func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTFT, image bool, meta ...RouteSample) {
 	now := time.Now().Unix()
 	bin := 0
 	if hasTTFT && ms >= 0 {
@@ -542,7 +555,29 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 	k := routeKey{image, revision, id, bin, now}
 	deltaMu.Lock()
 	defer deltaMu.Unlock()
-	d := pendingRoutes[k]
+	// Keep individual samples together within the existing per-second batch.
+	batch := pendingRoutes[k]
+	if len(batch) == 0 || len(batch[len(batch)-1].samples) >= 16 {
+		batch = append(batch, RouteDelta{})
+	}
+	d := &batch[len(batch)-1]
+	var sample RouteSample
+	if len(meta) > 0 {
+		sample = meta[0]
+	}
+	sample.At, sample.Probe, sample.OK, sample.Image = now, probe, ok, image
+	if len(sample.Model) > 384 {
+		sample.Model = ""
+	}
+	if len(sample.RequestID) > 128 {
+		sample.RequestID = ""
+	}
+	if image {
+		sample.Duration = &ms
+	} else if bin > 0 {
+		sample.TTFT = &ms
+	}
+	d.samples = append(d.samples, sample)
 	d.Image = image
 	d.Stamp = now
 	d.Revision = revision
@@ -564,30 +599,29 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 	if bin > 0 {
 		d.Timed++
 	}
-	pendingRoutes[k] = d
+	pendingRoutes[k] = batch
 }
 
 func FlushRoutes() error {
 	deltaMu.Lock()
 	batch := pendingRoutes
-	pendingRoutes = map[routeKey]RouteDelta{}
+	pendingRoutes = map[routeKey][]RouteDelta{}
 	deltaMu.Unlock()
 	if len(batch) == 0 {
 		return nil
 	}
 	rows := make([]RouteDelta, 0, len(batch))
-	for _, d := range batch {
-		rows = append(rows, d)
+	for _, part := range batch {
+		for _, d := range part {
+			d.encodeSamples()
+			rows = append(rows, d)
+		}
 	}
 	if err := DB.CreateInBatches(&rows, 50).Error; err != nil {
 		deltaMu.Lock()
 		defer deltaMu.Unlock()
-		for k, d := range batch {
-			if cur, ok := pendingRoutes[k]; ok {
-				cur.add(d)
-				d = cur
-			}
-			pendingRoutes[k] = d
+		for k, part := range batch {
+			pendingRoutes[k] = append(part, pendingRoutes[k]...)
 		}
 		return err
 	}
@@ -917,6 +951,8 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 			t.history = make([]RouteCheck, 30)
 		}
 		slot := &t.history[d.RouteSlot/width]
+		slot.Until = now - d.RouteSlot
+		slot.From = slot.Until - width
 		slot.At = max(slot.At, d.LastAt)
 		slot.Total += d.Requests + d.Probes
 		slot.Passed += d.Passed

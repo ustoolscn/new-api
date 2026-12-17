@@ -371,7 +371,7 @@ func TestMergedRouteHistory(t *testing.T) {
 	require.NoError(t, err)
 	h := totals[routeKey{revision: "g", id: 1}].health(RoutePolicy{}, now)
 	require.Len(t, h.History, 30)
-	require.Equal(t, RouteCheck{At: now, Total: 6, Passed: 5}, h.History[0])
+	require.Equal(t, RouteCheck{From: now - 10, Until: now, At: now, Total: 6, Passed: 5}, h.History[0])
 	require.Equal(t, int64(1), h.History[1].Total)
 	require.Equal(t, int64(2), h.History[29].Passed)
 	require.Equal(t, 77.78, h.Rate)
@@ -634,4 +634,49 @@ func TestRouteHistoryMergesOnlyMatchingSwitches(t *testing.T) {
 	require.Equal(t, int64(26), got[0].ID)
 	require.Equal(t, "a, b, c, d, e, f", got[0].Models)
 	require.Equal(t, got, mergeRouteSwitches(got))
+}
+
+func TestRouteDetailsAndProfits(t *testing.T) {
+	old, cache, table := DB, CacheQuotaData, routes.Load()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	CacheQuotaData = map[string]*QuotaData{}
+	routes.Store(nil)
+	t.Cleanup(func() { DB, CacheQuotaData = old, cache; routes.Store(table) })
+	require.NoError(t, db.AutoMigrate(&GroupRoute{}, &RouteDelta{}, &QuotaData{}))
+	const group = "detail"
+	require.NoError(t, db.Create(&GroupRoute{Name: group, SampleRevision: "test-detail"}).Error)
+	s := RouteState{GroupRoute: GroupRoute{Name: group, SampleRevision: "test-detail"}, Rules: map[int]RouteRule{7: {Model: "iq-model"}}}
+	require.NoError(t, s.ObserveIQ(7, true, 341, true, "pass", 1010))
+	for i := 0; i < 21; i++ {
+		ObserveRouteUser(group, 7, true, 712, true, RouteSample{Model: "chat", RequestID: "id", Stream: true})
+	}
+	ObserveRouteUser("other", 7, true, 825, true)
+	require.NoError(t, FlushRoutes())
+	now := time.Now()
+	page, err := RouteSamples(group, 7, now.Unix()-30, now.Unix(), 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 22)
+	for _, sample := range page.Items {
+		if sample.Probe {
+			require.Equal(t, int64(341), *sample.TTFT)
+			require.Equal(t, "pass", sample.Verdict)
+			require.Equal(t, int64(1010), *sample.Duration)
+		} else {
+			require.Equal(t, int64(712), *sample.TTFT)
+			require.Equal(t, "chat", sample.Model)
+		}
+	}
+	_, err = RouteSamples(group, 7, now.Unix()-900, now.Unix(), 0)
+	require.Error(t, err)
+	for _, g := range []string{group, "other"} {
+		require.NoError(t, db.Create(&QuotaData{CreatedAt: now.Unix(), ChannelID: 7, UseGroup: g, ChannelMargin: ChannelMargin{CostedCount: 1, CostedQuota: 20, CostQuota: 5}}).Error)
+	}
+	LogQuotaData(QuotaDataLogParams{CreatedAt: now.Unix(), UseGroup: group, ChannelID: 7, Margin: ChannelMargin{CostedCount: 1, CostQuota: 30}})
+	rows := []RouteOverviewRow{{Group: group, ID: 7}, {Group: "other", ID: 7}, {Group: group, ID: 8}}
+	require.NoError(t, AddRouteProfits(rows, now))
+	require.Equal(t, -15.0, *rows[0].TodayProfit)
+	require.Equal(t, 15.0, *rows[1].TodayProfit)
+	require.Nil(t, rows[2].TodayProfit)
 }

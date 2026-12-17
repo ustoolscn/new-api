@@ -3,12 +3,13 @@ package model
 import (
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/availability"
 )
 
 // An IQ request is exactly one transport sample. Incorrect answers are
 // recorded separately so they never distort the availability percentage.
-func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict string) error {
+func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict string, elapsed ...int64) error {
 	if rule, exists := s.Rules[id]; !exists || rule.Image {
 		return nil
 	}
@@ -21,6 +22,15 @@ func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict st
 		row.Bin = availability.BinIndex(ms) + 1
 		row.Timed = 1
 	}
+	sample := RouteSample{At: now, Probe: true, Stream: true, Model: s.Rules[id].Model, OK: ok, Verdict: verdict}
+	if row.Timed > 0 {
+		sample.TTFT = &ms
+	}
+	if len(elapsed) > 0 {
+		sample.Duration = &elapsed[0]
+	}
+	row.samples = []RouteSample{sample}
+	row.encodeSamples()
 	return DB.Create(&row).Error
 }
 
@@ -31,10 +41,13 @@ func (s *RouteState) HasRecentIQ(id int, now int64) (bool, error) {
 }
 
 type RouteCheck struct {
-	At      int64  `json:"at"`
-	Verdict string `json:"verdict,omitempty"`
-	Total   int64  `json:"total,omitempty"`
-	Passed  int64  `json:"passed,omitempty"`
+	From    int64        `json:"from,omitempty"`
+	Until   int64        `json:"until,omitempty"`
+	Sample  *RouteSample `json:"sample,omitempty"`
+	At      int64        `json:"at"`
+	Verdict string       `json:"verdict,omitempty"`
+	Total   int64        `json:"total,omitempty"`
+	Passed  int64        `json:"passed,omitempty"`
 }
 
 func (s *RouteState) applyProbeHistory(now int64) error {
@@ -51,7 +64,7 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 	}
 	window := max(p.Window, max(5, minimum+1)*p.IQInterval)
 	var rows []RouteDelta
-	if err := DB.Select("channel_id", "iq_key", "iq_at", "iq_verdict").
+	if err := DB.Select("channel_id", "iq_key", "iq_at", "iq_verdict", "sample_data").
 		Where("revision = ? AND stamp > ? AND stamp <= ? AND iq_at > 0 AND iq_verdict <> ''", s.SampleRevision, now-int64(60*window), now).
 		Order("stamp DESC, id DESC").Find(&rows).Error; err != nil {
 		return err
@@ -70,7 +83,12 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 			h.IQPassed++
 		}
 		if len(h.IQHistory) < 30 {
-			h.IQHistory = append(h.IQHistory, RouteCheck{At: row.IQAt, Verdict: row.IQVerdict})
+			check := RouteCheck{At: row.IQAt, Verdict: row.IQVerdict}
+			var samples []RouteSample
+			if row.SampleData != "" && common.UnmarshalJsonStr(row.SampleData, &samples) == nil && len(samples) > 0 {
+				check.Sample = &samples[0]
+			}
+			h.IQHistory = append(h.IQHistory, check)
 		}
 		s.Health[row.ChannelID] = h
 	}

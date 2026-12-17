@@ -54,10 +54,11 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 		if group == "" {
 			group = "default"
 		}
+		meta := model.RouteSample{Model: sample.Model, RequestID: info.RequestId, Stream: info.IsStream, Duration: &latencyMs, Input: sample.InputTokens, Output: sample.OutputTokens, Cached: sample.CacheReadTokens}
 		if info.RelayMode == relayconstant.RelayModeImagesGenerations && !info.IsStream {
-			model.ObserveRouteImage(group, info.ChannelId, sample.Success, latencyMs)
+			model.ObserveRouteImage(group, info.ChannelId, sample.Success, latencyMs, meta)
 		} else {
-			model.ObserveRouteUser(group, info.ChannelId, sample.Success, sample.TtftMs, sample.HasTtft)
+			model.ObserveRouteUser(group, info.ChannelId, sample.Success, sample.TtftMs, sample.HasTtft, meta)
 		}
 	}
 	Record(sample)

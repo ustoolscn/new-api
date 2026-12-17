@@ -28,10 +28,33 @@ func GetGroupRouting(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+		if err := model.AddRouteProfits(rows, time.Now()); err != nil {
+			common.SysError("routing profit: " + err.Error())
+		}
 		common.ApiSuccess(c, rows)
 		return
 	}
 	group := c.Query("group")
+	if c.Query("samples") == "true" {
+		var q struct {
+			ChannelID int   `form:"channel_id"`
+			From      int64 `form:"from"`
+			Until     int64 `form:"until"`
+			Before    int64 `form:"before"`
+		}
+		if err := c.ShouldBindQuery(&q); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		page, err := model.RouteSamples(group, q.ChannelID, q.From, q.Until, q.Before)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		common.ApiSuccess(c, page)
+		return
+	}
 	if c.Query("history") == "true" {
 		events, err := model.RouteHistory(group)
 		if err != nil {
@@ -381,13 +404,13 @@ func probeBatch(s *model.RouteState, iq, image bool) {
 							verdict = "empty"
 						}
 					}
-					if err := s.ObserveIQ(r.ID, ok, result.ttft, result.hasTTFT, verdict); err != nil {
+					if err := s.ObserveIQ(r.ID, ok, result.ttft, result.hasTTFT, verdict, elapsed); err != nil {
 						common.SysError(err.Error())
 						return
 					}
 
 				} else {
-					s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT)
+					s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT, model.RouteSample{Duration: &elapsed, Stream: true})
 				}
 				if s.Policy.Auto && ch.Status != common.ChannelStatusEnabled && ok && result.ttft <= int64(s.Policy.Latency) {
 					recovery <- target

@@ -16,6 +16,7 @@ func viewRevision(group string) string {
 }
 
 type RouteOverviewRow struct {
+	TodayProfit   *float64    `json:"today_profit"`
 	Minimum       int         `json:"minimum,omitempty"`
 	ProbeMinimum  int         `json:"probe_minimum,omitempty"`
 	ActivePreset  string      `json:"active_preset,omitempty"`
@@ -48,6 +49,9 @@ func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now in
 	} else if images.history != nil {
 		merged := append([]RouteCheck(nil), text.history...)
 		for i, slot := range images.history {
+			if slot.At > 0 {
+				merged[i].From, merged[i].Until = slot.From, slot.Until
+			}
 			merged[i].At = max(merged[i].At, slot.At)
 			merged[i].Total += slot.Total
 			merged[i].Passed += slot.Passed
@@ -176,4 +180,48 @@ func PassiveRouteHealth(group string, window int, members []RouteMember) (map[in
 		health[m.ID] = passiveHealth(totals, group, m.ID, now)
 	}
 	return health, nil
+}
+
+// Use the same recorded, cost-covered quota as channel usage, scoped to the binding.
+func AddRouteProfits(rows []RouteOverviewRow, now time.Time) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
+	type binding struct {
+		Group string
+		ID    int
+	}
+	totals := map[binding]ChannelMargin{}
+	var records []struct {
+		ChannelMargin
+		ChannelID int
+		UseGroup  string
+	}
+	err := DB.Table("quota_data").Select("use_group,channel_id,SUM(costed_quota) AS costed_quota,SUM(cost_quota) AS cost_quota,SUM(costed_count) AS costed_count").Where("created_at >= ? AND created_at <= ? AND costed_count > 0", start, now.Unix()).Group("use_group,channel_id").Scan(&records).Error
+	if err != nil {
+		return err
+	}
+	for _, row := range records {
+		totals[binding{row.UseGroup, row.ChannelID}] = row.ChannelMargin
+	}
+	CacheQuotaDataLock.Lock()
+	for _, item := range CacheQuotaData {
+		if item == nil || item.CreatedAt < start || item.CreatedAt > now.Unix() || item.CostedCount == 0 {
+			continue
+		}
+		k := binding{item.UseGroup, item.ChannelID}
+		m := totals[k]
+		m.add(item.ChannelMargin)
+		totals[k] = m
+	}
+	CacheQuotaDataLock.Unlock()
+	for i, r := range rows {
+		m := totals[binding{r.Group, r.ID}]
+		if m.CostedCount > 0 {
+			profit := float64(m.CostedQuota) - m.CostQuota
+			rows[i].TodayProfit = &profit
+		}
+	}
+	return nil
 }

@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Settings2,
   Wallet,
+  TrendingUp,
   Timer,
   AlertTriangle,
 } from 'lucide-react'
@@ -36,7 +37,8 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
 import { rankings } from './rankings'
-import { ProbeHistory } from './probe-history'
+import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
+import { alarm, ProbeHistory } from './probe-history'
 import { RouteUsageButton, RouteUsageProvider } from './route-usage'
 import { SwitchHistory } from './switch-history'
 import {
@@ -47,6 +49,8 @@ import {
 } from './group-settings'
 
 type Row = {
+  today_profit?: number | null
+  balance_floor: number
   minimum?: number
   probe_minimum?: number
   auto: boolean
@@ -358,6 +362,8 @@ export function SmartRouting() {
 function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
   const { t } = useTranslation()
   const h = r.health
+  const profit = r.today_profit
+  const negative = profit != null && profit < 0
   const balanceBg = r.balance_source
     ? 'bg-sky-500/10 text-sky-800 dark:text-sky-300'
     : 'bg-muted/50 text-muted-foreground'
@@ -376,7 +382,7 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
     color = 'text-emerald-600 dark:text-emerald-400'
   }
   return (
-    <article className='grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-3 p-3 sm:p-4 sm:gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:grid-cols-[minmax(10rem,1fr)_minmax(21rem,2fr)_minmax(8rem,.75fr)_minmax(10rem,1fr)] items-center tabular-nums hover:bg-muted/10'>
+    <article className='grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-3 p-3 sm:p-4 sm:gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] xl:grid-cols-[minmax(9rem,1fr)_minmax(20rem,2fr)_minmax(7rem,.7fr)_minmax(15rem,1.5fr)] items-center tabular-nums hover:bg-muted/10'>
       <div className='min-w-0 space-y-2'>
         <div className='flex items-center flex-wrap gap-2'>
           <strong className='break-all'>{r.name}</strong>
@@ -392,7 +398,7 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
           </button>
         </div>
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-semibold ${color} ${statusBg}`}
+          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-bold ${color} ${statusBg}`}
         >
           <i className='size-1.5 rounded-full bg-current' />
           {status}
@@ -407,7 +413,11 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
         </div>
       </div>
       <div className='min-w-0 col-span-2 sm:col-span-1 sm:row-start-2 xl:row-auto'>
-        <ProbeHistory health={h} windowMinutes={r.window} />
+        <ProbeHistory
+          target={{ group: r.group, id: r.id }}
+          health={h}
+          windowMinutes={r.window}
+        />
         {r.managed &&
           h.enough === false &&
           !!r.minimum &&
@@ -427,11 +437,16 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
             <Timer className='size-3.5' />
             {h.total_ms != null ? t('Median image time') : 'TTFT'}
           </div>
-          <strong className='block text-lg text-foreground'>
+          <strong
+            className={`block text-lg ${h.latency_bad ? alarm : 'text-foreground'}`}
+          >
             {(h.total_ms ?? h.ttft) != null
               ? `${h.total_ms ?? h.ttft} ms`
               : '—'}
           </strong>
+          {h.latency_bad && (
+            <span className={alarm}>&gt; {h.latency_limit} ms</span>
+          )}
         </div>
         <div>
           {t('Cost multiplier')}
@@ -440,17 +455,43 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
           </strong>
         </div>
       </div>
-      <div
-        className={`min-w-0 break-words rounded-xl p-3 space-y-1.5 row-start-1 col-start-2 xl:row-auto xl:col-auto ${h.balance_low ? 'bg-rose-500/10 text-destructive' : balanceBg}`}
-      >
-        <div className='flex items-center gap-2 text-xs font-medium'>
-          <Wallet className='size-4' />
-          {t('Balance')}
+      <div className='row-start-1 col-start-2 xl:row-auto xl:col-auto grid min-w-0 gap-1.5 xl:grid-cols-2'>
+        <div
+          className={`min-w-0 break-words rounded-xl p-2.5 space-y-1.5 ${h.balance_low ? 'bg-rose-500/10 text-destructive' : balanceBg}`}
+        >
+          <div className='flex items-center gap-2 text-xs font-medium'>
+            <Wallet className='size-4' />
+            {t('Balance')}
+          </div>
+          <div className='text-lg sm:text-xl font-bold tracking-tight [&>span]:font-bold [&_small]:text-xs [&_small]:font-normal [&_small]:tracking-normal'>
+            {r.balance_source ? <BalanceReading health={h} /> : '—'}
+          </div>
+          {h.balance_low && (
+            <strong className='text-xs font-bold'>
+              {r.balance_floor > 0 ? ' < ' : ' ≤ '}
+              {r.balance_floor}
+            </strong>
+          )}
         </div>
-        <div className='text-lg sm:text-xl font-bold tracking-tight [&>span]:font-bold [&_small]:text-xs [&_small]:font-normal [&_small]:tracking-normal'>
-          {r.balance_source ? <BalanceReading health={h} /> : '—'}
+        <div
+          className={`min-w-0 break-words rounded-xl p-2.5 space-y-1.5 ${negative ? 'bg-red-500/10 text-red-700 dark:text-red-400' : 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'}`}
+        >
+          <div className='flex gap-1 items-center text-xs font-medium'>
+            <TrendingUp className='size-4 shrink-0' />
+            {t('Estimated gross profit')}
+          </div>
+          <div className='text-lg sm:text-xl font-bold tracking-tight'>
+            {profit == null
+              ? '—'
+              : `${negative ? '−' : ''}${formatQuotaWithCurrency(Math.abs(profit), { digitsLarge: 2, digitsSmall: 4, abbreviate: false })}${getCurrencyLabel() === 'Tokens' ? ' Tokens' : ''}`}
+          </div>
+          <div className='text-xs'>
+            {t('Today')} · {r.group}
+          </div>
         </div>
-        <RouteUsageButton channel={r} />
+        <div className='xl:col-span-2'>
+          <RouteUsageButton channel={r} />
+        </div>
       </div>
     </article>
   )
