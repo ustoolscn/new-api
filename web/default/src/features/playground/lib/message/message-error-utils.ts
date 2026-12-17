@@ -33,7 +33,7 @@ type MessageErrorState = {
 }
 
 export function isAdminRole(role?: number | null): boolean {
-  return role != null && role >= 10
+  return role != null && role >= 100
 }
 
 export function isErrorMessage(message: Message): boolean {

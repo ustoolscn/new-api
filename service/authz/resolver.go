@@ -51,6 +51,10 @@ func Capabilities(userID int, systemRole int) PermissionsMap {
 }
 
 func roleBaselineAllows(e *casbin.SyncedEnforcer, roleKey string, permission Permission) bool {
+	// A replica may still have pre-upgrade policies until the next reload.
+	if roleKey == BuiltInRoleAdmin {
+		return false
+	}
 	effect, ok := explicitSubjectEffect(e, RoleSubject(roleKey), permission)
 	return ok && effect == EffectAllow
 }

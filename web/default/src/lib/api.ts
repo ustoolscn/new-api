@@ -61,7 +61,7 @@ const originalGet = api.get.bind(api)
 
 api.get = ((url: string, config: ApiRequestConfig = {}) => {
   const disableDuplicate = config.disableDuplicate
-  if (disableDuplicate) return originalGet(url, config)
+  if (disableDuplicate || config.signal) return originalGet(url, config)
 
   const params = config.params ? JSON.stringify(config.params) : '{}'
   const key = `${url}?${params}`
@@ -101,6 +101,10 @@ api.interceptors.response.use(
     return response
   },
   (error) => {
+    // Hover queries are aborted as soon as the pointer leaves the time slot.
+    if (axios.isCancel(error) || error?.code === 'ERR_CANCELED') {
+      return Promise.reject(error)
+    }
     const skip = error?.config?.skipErrorHandler
     const status = error?.response?.status
 

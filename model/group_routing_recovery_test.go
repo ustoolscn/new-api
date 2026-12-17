@@ -157,3 +157,48 @@ func TestGroupImageLatency(t *testing.T) {
 	require.True(t, state.Health[17].Bad)
 	require.False(t, state.Health[17].Ready)
 }
+
+func TestRouteBalanceForecast(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&RouteBalance{}))
+	now := time.Now().Unix()
+	poll := func(amount float64, unit string, available bool) (*float64, *float64) {
+		now += RouteBalanceInterval
+		claimed, e := ClaimRouteBalance(22, "billing", now)
+		require.NoError(t, e)
+		require.True(t, claimed)
+		alert, e := StoreBalanceEstimate(22, "billing", now, amount, unit, available)
+		require.NoError(t, e)
+		var row RouteBalance
+		require.NoError(t, db.Take(&row).Error)
+		return alert, row.RemainingSeconds
+	}
+	alert, eta := poll(70, "upstream", true)
+	require.Nil(t, eta)
+	require.Nil(t, alert)
+	alert, eta = poll(60, "upstream", true)
+	require.Equal(t, 1800.0, *eta)
+	require.Nil(t, alert)
+	alert, eta = poll(50, "upstream", true)
+	require.Equal(t, 1500.0, *eta)
+	require.Equal(t, *eta, *alert)
+	alert, eta = poll(40, "upstream", true)
+	require.Equal(t, 1200.0, *eta)
+	require.Nil(t, alert)
+	_, eta = poll(140, "upstream", true)
+	require.Nil(t, eta)
+	_, eta = poll(140, "upstream", true)
+	require.Nil(t, eta)
+	_, eta = poll(15, "USD", true)
+	require.Nil(t, eta)
+	_, eta = poll(0, "", false)
+	require.Nil(t, eta)
+	_, eta = poll(5, "USD", true)
+	require.Nil(t, eta)
+	_, eta = poll(0, "unlimited", true)
+	require.Nil(t, eta)
+}

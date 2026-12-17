@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { useTranslation } from 'react-i18next'
 import { Activity, Brain, TriangleAlert } from 'lucide-react'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import {
@@ -210,6 +210,33 @@ function Strip({
   threshold?: number
 }) {
   const { t } = useTranslation()
+  const strip = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = strip.current
+    if (!el) return
+    // Round the shared pitch and gap once in physical pixels at each zoom.
+    const align = () => {
+      const scale = window.devicePixelRatio || 1
+      const available = el.getBoundingClientRect().width * scale
+      const pitch = Math.floor((available + Math.round(2 * scale)) / 30)
+      const gap = Math.max(1, Math.min(pitch - 1, Math.round(2 * scale)))
+      el.style.gridTemplateColumns =
+        pitch > gap && 30 * pitch - gap <= available + 0.01
+          ? `repeat(30, ${(pitch - gap) / scale}px)`
+          : ''
+      el.style.columnGap = el.style.gridTemplateColumns
+        ? `${gap / scale}px`
+        : '1px'
+    }
+    const observer = new ResizeObserver(align)
+    observer.observe(el)
+    window.addEventListener('resize', align)
+    align()
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', align)
+    }
+  }, [])
   const [opened, setOpened] = useState<Check>()
   const [selected, setSelected] = useState<Check>()
   const current =
@@ -239,7 +266,7 @@ function Strip({
       : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
   const Icon = minimum != null ? Brain : Activity
   return (
-    <div className='relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 items-center text-xs tabular-nums'>
+    <div className='relative grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1 items-center text-xs tabular-nums'>
       <div className='flex items-center gap-2 row-span-2'>
         <span
           className={`grid place-items-center size-8 rounded-full ${bad ? 'bg-rose-500/10 text-destructive' : iconColor}`}
@@ -254,14 +281,15 @@ function Strip({
         </div>
       </div>
       <div
-        className='flex gap-[2px] h-3.5 max-w-44 min-w-0'
+        ref={strip}
+        className='grid grid-cols-[repeat(30,minmax(0,1fr))] gap-x-[2px] h-[14px] w-[178px] max-w-full min-w-0'
         onMouseLeave={() => setSelected(undefined)}
         onBlur={() => setSelected(undefined)}
       >
         {Array.from({ length: 30 }, (_, i) => {
           const item = history[29 - i]
           if (!item?.at) {
-            return <span key={i} className='flex-1 rounded-[2px] bg-muted' />
+            return <span key={i} className='min-w-0 rounded-[1px] bg-muted' />
           }
           const percent = item.total
             ? (100 * (item.passed ?? 0)) / item.total
@@ -280,11 +308,11 @@ function Strip({
                 setOpened(item)
                 setSelected(undefined)
               }}
-              className={`flex flex-col flex-1 min-w-0 rounded-[2px] hover:ring-1 ring-foreground ring-offset-1 ${ok ? 'bg-emerald-500' : 'bg-rose-500'}`}
+              className={`flex w-full flex-col p-0 border-0 min-w-0 rounded-[1px] hover:ring-1 ring-foreground ring-offset-1 ${ok ? 'bg-emerald-500' : 'bg-rose-500'}`}
             >
               {mixed && (
                 <span
-                  className='block w-full bg-emerald-500 rounded-t-[2px]'
+                  className='block w-full bg-emerald-500 rounded-t-[1px]'
                   style={{ height: `${Math.max(8, Math.min(92, percent))}%` }}
                 />
               )}

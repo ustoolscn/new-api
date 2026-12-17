@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ROLE } from '@/lib/roles'
+import { hasPermission } from '@/lib/admin-permissions'
 /**
  * Hook for checking admin privileges
  */
@@ -25,7 +25,7 @@ import { useAuthStore } from '@/stores/auth-store'
 /**
  * Check if current user has admin privileges
  */
-export function useIsAdmin(): boolean {
+export function useIsAdmin(resource: string): boolean {
   const { user } = useAuthStore((state) => state.auth)
-  return (user?.role ?? 0) >= ROLE.ADMIN
+  return hasPermission(user, resource, 'read')
 }

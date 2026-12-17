@@ -2,18 +2,21 @@ package model
 
 import (
 	"gorm.io/gorm/clause"
+	"math"
 )
 
 const RouteBalanceInterval int64 = 300
 
 type RouteBalance struct {
-	ChannelID int    `gorm:"primaryKey;autoIncrement:false"`
-	Source    string `gorm:"primaryKey;size:32"`
-	NextCheck int64
-	CheckedAt int64
-	Available bool
-	Amount    float64
-	Unit      string `gorm:"size:24"`
+	RemainingSeconds *float64
+	NextTimeAlert    int64  `gorm:"default:0"`
+	ChannelID        int    `gorm:"primaryKey;autoIncrement:false"`
+	Source           string `gorm:"primaryKey;size:32"`
+	NextCheck        int64
+	CheckedAt        int64
+	Available        bool
+	Amount           float64
+	Unit             string `gorm:"size:24"`
 }
 
 func validBalanceSource(source string) bool {
@@ -34,13 +37,57 @@ func ClaimRouteBalance(id int, source string, now int64) (bool, error) {
 	return result.RowsAffected == 1, result.Error
 }
 
-func StoreRouteBalance(id int, source string, started int64, amount float64, unit string, available bool) error {
-	values := map[string]any{"checked_at": started, "available": available}
-	if available {
-		values["amount"] = amount
-		values["unit"] = unit
+// Compare the same upstream unit across consecutive successful polls. A refill,
+// missing observation or unchanged amount provides no usable burn rate.
+func balanceLifetime(prev RouteBalance, started int64, amount float64, unit string) *float64 {
+	elapsed := started - prev.CheckedAt
+	if unit == "" || unit == "unlimited" {
+		return nil
 	}
-	return DB.Model(&RouteBalance{}).Where("channel_id = ? AND source = ? AND next_check = ?", id, source, started+RouteBalanceInterval).Updates(values).Error
+	if amount <= 0 {
+		zero := 0.0
+		return &zero
+	}
+	if !prev.Available || prev.Unit != unit || elapsed < RouteBalanceInterval || elapsed > 2*RouteBalanceInterval || prev.Amount <= amount {
+		return nil
+	}
+	seconds := amount * float64(elapsed) / (prev.Amount - amount)
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return nil
+	}
+	return &seconds
+}
+
+func StoreRouteBalance(id int, source string, started int64, amount float64, unit string, available bool) error {
+	_, err := StoreBalanceEstimate(id, source, started, amount, unit, available)
+	return err
+}
+
+// Return an alert only to the node committing this poll. The cooldown is per
+// channel/source, independent of the group's absolute low balance warning.
+func StoreBalanceEstimate(id int, source string, started int64, amount float64, unit string, available bool) (*float64, error) {
+	var prev RouteBalance
+	if err := DB.Where("channel_id = ? AND source = ?", id, source).Take(&prev).Error; err != nil {
+		return nil, err
+	}
+	values := map[string]any{"checked_at": started, "available": available, "remaining_seconds": nil}
+	var alert *float64
+	if available {
+		values["amount"], values["unit"] = amount, unit
+		lifetime := balanceLifetime(prev, started, amount, unit)
+		values["remaining_seconds"] = lifetime
+		if lifetime != nil && *lifetime < 1800 && started >= prev.NextTimeAlert && started > prev.CheckedAt {
+			alert = lifetime
+			values["next_time_alert"] = started + 1800
+		} else if amount > prev.Amount || (lifetime != nil && *lifetime >= 1800) {
+			values["next_time_alert"] = 0
+		}
+	}
+	res := DB.Model(&RouteBalance{}).Where("channel_id = ? AND source = ? AND next_check = ? AND checked_at = ? AND checked_at <= ?", id, source, started+RouteBalanceInterval, prev.CheckedAt, started).Updates(values)
+	if res.RowsAffected != 1 {
+		return nil, res.Error
+	}
+	return alert, res.Error
 }
 
 func (s *RouteState) applyBalances(now int64) error {
@@ -70,6 +117,7 @@ func (s *RouteState) applyBalances(now int64) error {
 		if b.Available && now-b.CheckedAt <= RouteBalanceInterval*2 {
 			h.Balance = &b.Amount
 			h.BalanceUnit = b.Unit
+			h.BalanceSeconds = b.RemainingSeconds
 		}
 		if b.Unit != "" {
 			h.BalanceLow = b.Unit != "unlimited" && (b.Amount <= 0 || b.Amount < s.Rules[id].BalanceFloor)

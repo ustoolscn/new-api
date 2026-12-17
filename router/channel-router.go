@@ -18,7 +18,6 @@ type permissionRoute struct {
 
 func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	channelRoute := apiRouter.Group("/channel")
-	channelRoute.Use(middleware.AdminAuth())
 
 	channelRoute.POST("/:id/key",
 		middleware.RootAuth(),
@@ -30,20 +29,20 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 
 	for _, route := range channelPermissionRoutes {
 		channelRoute.Handle(route.method, route.path,
-			middleware.RequirePermission(route.permission),
+			middleware.AdminPermission(route.permission),
 			route.handler,
 		)
 	}
 }
 
 var channelPermissionRoutes = []permissionRoute{
-	{method: http.MethodGet, path: "/group-routing", permission: authz.ChannelRead, handler: controller.GetGroupRouting},
-	{method: http.MethodPut, path: "/group-routing", permission: authz.ChannelWrite, handler: controller.SaveGroupRouting},
-	{method: http.MethodGet, path: "/iq-test", permission: authz.ChannelOperate, handler: controller.GetPelicanSchedule},
-	{method: http.MethodPut, path: "/iq-test", permission: authz.ChannelOperate, handler: controller.UpdatePelicanSchedule},
-	{method: http.MethodPost, path: "/iq-test/run", permission: authz.ChannelOperate, handler: controller.RunPelicanNow},
-	{method: http.MethodGet, path: "/iq-test/results", permission: authz.ChannelOperate, handler: controller.GetAdminPelicanResults},
-	{method: http.MethodPost, path: "/iq-test/results/:id/:action", permission: authz.ChannelOperate, handler: controller.ModeratePelicanResult},
+	{method: http.MethodGet, path: "/group-routing", permission: authz.RoutingRead, handler: controller.GetGroupRouting},
+	{method: http.MethodPut, path: "/group-routing", permission: authz.RoutingWrite, handler: controller.SaveGroupRouting},
+	{method: http.MethodGet, path: "/iq-test", permission: authz.IQRead, handler: controller.GetPelicanSchedule},
+	{method: http.MethodPut, path: "/iq-test", permission: authz.IQWrite, handler: controller.UpdatePelicanSchedule},
+	{method: http.MethodPost, path: "/iq-test/run", permission: authz.IQWrite, handler: controller.RunPelicanNow},
+	{method: http.MethodGet, path: "/iq-test/results", permission: authz.IQRead, handler: controller.GetAdminPelicanResults},
+	{method: http.MethodPost, path: "/iq-test/results/:id/:action", permission: authz.IQWrite, handler: controller.ModeratePelicanResult},
 	{method: http.MethodGet, path: "/", permission: authz.ChannelRead, handler: controller.GetAllChannels},
 	{method: http.MethodGet, path: "/search", permission: authz.ChannelRead, handler: controller.SearchChannels},
 	{method: http.MethodGet, path: "/models", permission: authz.ChannelRead, handler: controller.ChannelListModels},

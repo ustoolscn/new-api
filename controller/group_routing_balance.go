@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
+	"html"
 	"io"
 	"math"
 	"net/http"
@@ -62,8 +64,10 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
 				amount, unit, err := channelRouteBalance(ctx, r.ID, r.BalanceSource)
-				if saveErr := model.StoreRouteBalance(r.ID, r.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
+				if seconds, saveErr := model.StoreBalanceEstimate(r.ID, r.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
 					common.SysError(saveErr.Error())
+				} else if seconds != nil {
+					sendRouteAlert(s, []string{fmt.Sprintf("渠道 #%d 余额 %.6g %s，按上游余额变化预估仅可使用 %.1f 分钟，低于 30 分钟，请及时检查或充值。", r.ID, amount, html.EscapeString(unit), *seconds/60)})
 				}
 			}()
 		}

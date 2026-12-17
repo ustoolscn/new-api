@@ -26,6 +26,8 @@ import {
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
+import { hasPermission } from '@/lib/admin-permissions'
+import { useAuthStore } from '@/stores/auth-store'
 import { ChartColumn } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { ChannelUsageTarget } from '@/features/channels/types'
@@ -69,7 +71,11 @@ export function RouteUsageButton({
   channel: { id: number; name: string }
 }) {
   const show = useContext(UsageContext)
+  const allowed = useAuthStore((s) =>
+    hasPermission(s.auth.user, 'channel', 'read')
+  )
   const { t } = useTranslation()
+  if (!allowed) return null
   return (
     <Button
       type='button'

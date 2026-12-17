@@ -20,14 +20,17 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import z from 'zod'
 
 import { SmartRouting } from '@/features/smart-routing'
-import { ROLE } from '@/lib/roles'
+import { hasPermission, canVisitAdminPage } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/_authenticated/smart-routing/')({
-  beforeLoad: () => {
+  beforeLoad: ({ search }) => {
     const { auth } = useAuthStore.getState()
 
-    if (!auth.user || auth.user.role < ROLE.ADMIN) {
+    if (
+      !canVisitAdminPage(auth.user, '/smart-routing') ||
+      (search.group && !hasPermission(auth.user, 'routing', 'write'))
+    ) {
       throw redirect({
         to: '/403',
       })

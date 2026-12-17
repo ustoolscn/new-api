@@ -17,14 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { ROLE } from '@/lib/roles'
+import { canVisitAdminPage } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 import { BillingStatistics } from '@/features/billing-statistics'
 
 export const Route = createFileRoute('/_authenticated/billing-statistics/')({
   beforeLoad: () => {
     const { auth } = useAuthStore.getState()
-    if (!auth.user || auth.user.role < ROLE.ADMIN) {
+    if (!canVisitAdminPage(auth.user, '/billing-statistics')) {
       throw redirect({ to: '/403' })
     }
   },

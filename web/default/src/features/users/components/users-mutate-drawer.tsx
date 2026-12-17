@@ -63,8 +63,6 @@ import {
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  ADMIN_PERMISSION_ACTIONS,
-  ADMIN_PERMISSION_RESOURCES,
   EMPTY_PERMISSION_CATALOG,
   hasPermission,
   normalizeAdminPermissions,
@@ -89,7 +87,7 @@ import {
   transformFormDataToPayload,
   transformUserToFormDefaults,
 } from '../lib'
-import { type User } from '../types'
+import type { User } from '../types'
 import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
@@ -115,6 +113,7 @@ export function UsersMutateDrawer({
   const { data: groupsData } = useQuery({
     queryKey: ['groups'],
     queryFn: getGroups,
+    enabled: open && hasPermission(currentUser, 'groups', 'read'),
     staleTime: 5 * 60 * 1000,
   })
 
@@ -124,6 +123,7 @@ export function UsersMutateDrawer({
   const { data: permissionCatalog = EMPTY_PERMISSION_CATALOG } = useQuery({
     queryKey: ['admin-permission-catalog'],
     queryFn: getPermissionCatalog,
+    enabled: open && currentUser?.role === ROLE.SUPER_ADMIN,
     staleTime: 5 * 60 * 1000,
   })
 
@@ -136,16 +136,25 @@ export function UsersMutateDrawer({
   useEffect(() => {
     if (open && isUpdate && currentRow) {
       // For update, fetch fresh data
-      getUser(currentRow.id).then((result) => {
-        if (result.success && result.data) {
-          form.reset(transformUserToFormDefaults(result.data))
-        }
-      })
+      let active = true
+      getUser(currentRow.id)
+        .then((result) => {
+          if (!active) return
+          if (result.success && result.data) {
+            form.reset(transformUserToFormDefaults(result.data))
+          }
+        })
+        .catch(() => {
+          if (active) toast.error(t('Failed to load'))
+        })
+      return () => {
+        active = false
+      }
     } else if (open && !isUpdate) {
       // For create, reset to defaults
       form.reset(USER_FORM_DEFAULT_VALUES)
     }
-  }, [open, isUpdate, currentRow, form])
+  }, [open, isUpdate, currentRow, form, t])
 
   const { meta: currencyMeta } = getCurrencyDisplay()
   const currencyLabel = getCurrencyLabel()
@@ -154,7 +163,7 @@ export function UsersMutateDrawer({
   const currentQuotaRaw = form.watch('quota_dollars') || 0
   const selectedRole = form.watch('role')
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
-  const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
+  const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) === ROLE.ADMIN
 
   const onSubmit = async (data: UserFormValues) => {
     if (!isUpdate) {
@@ -195,7 +204,7 @@ export function UsersMutateDrawer({
               : t(ERROR_MESSAGES.CREATE_FAILED))
         )
       }
-    } catch (_error) {
+    } catch {
       toast.error(t(ERROR_MESSAGES.UNEXPECTED))
     } finally {
       setIsSubmitting(false)
@@ -278,7 +287,8 @@ export function UsersMutateDrawer({
                             { value: '10', label: t('Admin') },
                           ]}
                           onValueChange={(value) =>
-                            value !== null && field.onChange(parseInt(value))
+                            value !== null &&
+                            field.onChange(Number.parseInt(value))
                           }
                           value={String(field.value)}
                         >
@@ -360,12 +370,10 @@ export function UsersMutateDrawer({
                       <FormItem>
                         <FormLabel>{t('Group')}</FormLabel>
                         <Select
-                          items={[
-                            ...groups.map((group) => ({
-                              value: group,
-                              label: group,
-                            })),
-                          ]}
+                          items={groups.map((group) => ({
+                            value: group,
+                            label: group,
+                          }))}
                           onValueChange={field.onChange}
                           value={field.value}
                         >
@@ -459,7 +467,7 @@ export function UsersMutateDrawer({
                     </h3>
                     <p className='text-muted-foreground text-xs'>
                       {t(
-                        'Default administrator permissions can be overridden for this user.'
+                        'Administrators start with no management access. Only selected permissions are granted.'
                       )}
                     </p>
                     <FormField
@@ -472,16 +480,31 @@ export function UsersMutateDrawer({
                         )
                         return (
                           <FormItem>
-                            <div className='space-y-3'>
+                            <Button
+                              type='button'
+                              variant='outline'
+                              size='sm'
+                              onClick={() =>
+                                field.onChange(
+                                  normalizeAdminPermissions(
+                                    {},
+                                    permissionCatalog
+                                  )
+                                )
+                              }
+                            >
+                              {t('Revoke all permissions')}
+                            </Button>
+                            <div className='grid gap-2 sm:grid-cols-2'>
                               {permissionCatalog.resources.map((resource) => (
                                 <div
                                   key={resource.resource}
-                                  className='space-y-2 rounded-md border p-3'
+                                  className='space-y-2 rounded-md border p-3 first:sm:col-span-2'
                                 >
                                   <div className='text-sm font-medium'>
                                     {t(resource.label_key)}
                                   </div>
-                                  <div className='space-y-2'>
+                                  <div className='flex flex-wrap gap-3'>
                                     {resource.actions.map((option) => (
                                       <label
                                         key={option.action}
@@ -498,6 +521,17 @@ export function UsersMutateDrawer({
                                               ...selected,
                                               [resource.resource]: {
                                                 ...selected[resource.resource],
+                                                ...(checked === true
+                                                  ? { read: true }
+                                                  : {}),
+                                                ...(option.action === 'read' &&
+                                                !checked
+                                                  ? Object.fromEntries(
+                                                      resource.actions.map(
+                                                        (a) => [a.action, false]
+                                                      )
+                                                    )
+                                                  : {}),
                                                 [option.action]:
                                                   checked === true,
                                               },
@@ -508,9 +542,11 @@ export function UsersMutateDrawer({
                                           <span className='text-sm font-medium'>
                                             {t(option.label_key)}
                                           </span>
-                                          <span className='text-muted-foreground text-xs'>
-                                            {t(option.description_key)}
-                                          </span>
+                                          {option.description_key && (
+                                            <span className='text-muted-foreground text-xs'>
+                                              {t(option.description_key)}
+                                            </span>
+                                          )}
                                         </span>
                                       </label>
                                     ))}
@@ -523,21 +559,6 @@ export function UsersMutateDrawer({
                         )
                       }}
                     />
-                    {currentUser && (
-                      <p className='text-muted-foreground text-xs'>
-                        {hasPermission(
-                          currentUser,
-                          ADMIN_PERMISSION_RESOURCES.CHANNEL,
-                          ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
-                        )
-                          ? t(
-                              'Your account can edit sensitive channel settings.'
-                            )
-                          : t(
-                              'Your account cannot edit sensitive channel settings.'
-                            )}
-                      </p>
-                    )}
                   </SideDrawerSection>
                 )}
 

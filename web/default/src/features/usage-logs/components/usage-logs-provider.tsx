@@ -92,7 +92,7 @@ export function useUsageLogsContext() {
  * mine" is treated exactly like a regular user for that view.
  */
 export function useLogsViewScope() {
-  const canManageScope = useIsAdmin()
+  const canManageScope = useIsAdmin('logs')
   const { viewScope, setViewScope } = useUsageLogsContext()
 
   return {

@@ -45,6 +45,8 @@ import { createElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
+import { canVisitAdminPage } from '@/lib/admin-permissions'
+import { useAuthStore } from '@/stores/auth-store'
 import { ROLE } from '@/lib/roles'
 
 function ReferralNavIcon(props: { className?: string }) {
@@ -64,7 +66,8 @@ function ReferralNavIcon(props: { className?: string }) {
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
 
-  return {
+  const user = useAuthStore((s) => s.auth.user)
+  const data: SidebarData = {
     navGroups: [
       {
         id: 'utilities',
@@ -203,4 +206,16 @@ export function useSidebarData(): SidebarData {
       },
     ],
   }
+  for (const group of data.navGroups) {
+    if (group.id === 'admin') {
+      group.items = group.items.filter(
+        (item) =>
+          'url' in item &&
+          typeof item.url === 'string' &&
+          canVisitAdminPage(user, item.url)
+      )
+    }
+  }
+  data.navGroups = data.navGroups.filter((group) => group.items.length > 0)
+  return data
 }

@@ -728,7 +728,19 @@ func GetSelf(c *gin.Context) {
 
 	// 计算用户权限信息
 	permissions := calculateUserPermissions(userRole)
-	permissions["admin_permissions"] = authz.Capabilities(id, userRole)
+	capabilities := authz.Capabilities(id, userRole)
+	if userRole == common.RoleAdminUser {
+		hasAccess := false
+		for _, actions := range capabilities {
+			for _, allowed := range actions {
+				hasAccess = hasAccess || allowed
+			}
+		}
+		if !hasAccess {
+			permissions = calculateUserPermissions(common.RoleCommonUser)
+		}
+	}
+	permissions["admin_permissions"] = capabilities
 
 	// 获取用户设置并提取sidebar_modules
 	userSetting := user.GetSetting()
@@ -1752,7 +1764,7 @@ func UpdateUserSetting(c *gin.Context) {
 	}
 	existingSettings := user.GetSetting()
 	upstreamModelUpdateNotifyEnabled := existingSettings.UpstreamModelUpdateNotifyEnabled
-	if user.Role >= common.RoleAdminUser && req.UpstreamModelUpdateNotifyEnabled != nil {
+	if authz.Can(user.Id, user.Role, authz.ChannelRead) && req.UpstreamModelUpdateNotifyEnabled != nil {
 		upstreamModelUpdateNotifyEnabled = *req.UpstreamModelUpdateNotifyEnabled
 	}
 

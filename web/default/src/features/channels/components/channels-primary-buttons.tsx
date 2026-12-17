@@ -208,11 +208,7 @@ export function ChannelsPrimaryButtons() {
             </DropdownMenuCheckboxItem>
 
             <DropdownMenuSeparator className='sm:hidden' />
-            {hasPermission(
-              currentUser,
-              ADMIN_PERMISSION_RESOURCES.CHANNEL,
-              ADMIN_PERMISSION_ACTIONS.OPERATE
-            ) && (
+            {hasPermission(currentUser, 'iq_test', 'read') && (
               <DropdownMenuItem onClick={() => setShowIQTest(true)}>
                 {t('IQ Test')}
               </DropdownMenuItem>

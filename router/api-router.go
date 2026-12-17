@@ -27,7 +27,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/iq-test", middleware.CriticalRateLimit(), controller.GetPelicanResults)
 		apiRouter.GET("/uptime/status", controller.GetUptimeKumaStatus)
 		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)
-		apiRouter.GET("/status/test", middleware.AdminAuth(), controller.TestStatus)
+		apiRouter.GET("/status/test", middleware.AdminAuth("status"), controller.TestStatus)
 		apiRouter.GET("/notice", controller.GetNotice)
 		apiRouter.GET("/user-agreement", controller.GetUserAgreement)
 		apiRouter.GET("/privacy-policy", controller.GetPrivacyPolicy)
@@ -146,39 +146,39 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.POST("/refunds/:id/reconcile", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.ReconcileEpayRefund)
 
 			adminRoute := userRoute.Group("/")
-			adminRoute.Use(middleware.AdminAuth())
+
 			{
-				adminRoute.GET("/device", controller.GetUserDevices)
-				adminRoute.GET("/registration-statistics", controller.GetUserRegistrationStatistics)
-				adminRoute.GET("/referrals/admin", controller.AdminGetReferralInviterSummaries)
-				adminRoute.GET("/referrals/admin/:id", controller.AdminGetReferralOverview)
-				adminRoute.GET("/referrals/admin/:id/consume", controller.AdminGetInviteeConsumeReport)
-				adminRoute.GET("/referrals/admin/:id/consume/models", controller.GetReferralModelConsumeReport)
-				adminRoute.POST("/referrals/admin/:id/invitees", middleware.CriticalRateLimit(), controller.AdminAssignReferralInvitee)
-				adminRoute.POST("/device/:id/ban", controller.BanUserDevice)
-				adminRoute.POST("/device/:id/unban", controller.UnbanUserDevice)
-				adminRoute.GET("/", controller.GetAllUsers)
-				adminRoute.GET("/topup", controller.GetAllTopUps)
-				adminRoute.POST("/topup/complete", controller.AdminCompleteTopUp)
-				adminRoute.GET("/topup/:id/refund", controller.AdminPreviewEpayRefund)
-				adminRoute.POST("/topup/:id/refund", middleware.CriticalRateLimit(), controller.AdminSubmitEpayRefund)
-				adminRoute.GET("/invoices/admin", controller.AdminGetInvoiceRequests)
-				adminRoute.POST("/invoices/admin/:id/review", middleware.CriticalRateLimit(), controller.AdminReviewInvoiceRequest)
-				adminRoute.POST("/invoices/admin/:id/issue", middleware.CriticalRateLimit(), controller.AdminSetInvoiceURL)
-				adminRoute.GET("/search", controller.SearchUsers)
-				adminRoute.GET("/:id/oauth/bindings", controller.GetUserOAuthBindingsByAdmin)
-				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)
-				adminRoute.DELETE("/:id/bindings/:binding_type", controller.AdminClearUserBinding)
-				adminRoute.GET("/:id", controller.GetUser)
-				adminRoute.POST("/", controller.CreateUser)
-				adminRoute.POST("/manage", controller.ManageUser)
-				adminRoute.PUT("/", controller.UpdateUser)
-				adminRoute.DELETE("/:id", controller.DeleteUser)
-				adminRoute.DELETE("/:id/reset_passkey", controller.AdminResetPasskey)
+				adminRoute.GET("/device", middleware.AdminAuth("devices"), controller.GetUserDevices)
+				adminRoute.GET("/registration-statistics", middleware.AdminAuth("registrations"), controller.GetUserRegistrationStatistics)
+				adminRoute.GET("/referrals/admin", middleware.AdminAuth("referrals"), controller.AdminGetReferralInviterSummaries)
+				adminRoute.GET("/referrals/admin/:id", middleware.AdminAuth("referrals"), controller.AdminGetReferralOverview)
+				adminRoute.GET("/referrals/admin/:id/consume", middleware.AdminAuth("referrals"), controller.AdminGetInviteeConsumeReport)
+				adminRoute.GET("/referrals/admin/:id/consume/models", middleware.AdminAuth("referrals"), controller.GetReferralModelConsumeReport)
+				adminRoute.POST("/referrals/admin/:id/invitees", middleware.AdminAuth("referrals"), middleware.CriticalRateLimit(), controller.AdminAssignReferralInvitee)
+				adminRoute.POST("/device/:id/ban", middleware.AdminAuth("devices"), controller.BanUserDevice)
+				adminRoute.POST("/device/:id/unban", middleware.AdminAuth("devices"), controller.UnbanUserDevice)
+				adminRoute.GET("/", middleware.AdminAuth("users"), controller.GetAllUsers)
+				adminRoute.GET("/topup", middleware.AdminAuth("orders"), controller.GetAllTopUps)
+				adminRoute.POST("/topup/complete", middleware.AdminAuth("orders"), controller.AdminCompleteTopUp)
+				adminRoute.GET("/topup/:id/refund", middleware.AdminAuth("refunds"), controller.AdminPreviewEpayRefund)
+				adminRoute.POST("/topup/:id/refund", middleware.AdminAuth("refunds"), middleware.CriticalRateLimit(), controller.AdminSubmitEpayRefund)
+				adminRoute.GET("/invoices/admin", middleware.AdminAuth("invoices"), controller.AdminGetInvoiceRequests)
+				adminRoute.POST("/invoices/admin/:id/review", middleware.AdminAuth("invoices"), middleware.CriticalRateLimit(), controller.AdminReviewInvoiceRequest)
+				adminRoute.POST("/invoices/admin/:id/issue", middleware.AdminAuth("invoices"), middleware.CriticalRateLimit(), controller.AdminSetInvoiceURL)
+				adminRoute.GET("/search", middleware.AdminAuth("users"), controller.SearchUsers)
+				adminRoute.GET("/:id/oauth/bindings", middleware.AdminAuth("users"), controller.GetUserOAuthBindingsByAdmin)
+				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", middleware.AdminAuth("users"), controller.UnbindCustomOAuthByAdmin)
+				adminRoute.DELETE("/:id/bindings/:binding_type", middleware.AdminAuth("users"), controller.AdminClearUserBinding)
+				adminRoute.GET("/:id", middleware.AdminAuth("users"), controller.GetUser)
+				adminRoute.POST("/", middleware.AdminAuth("users"), controller.CreateUser)
+				adminRoute.POST("/manage", middleware.AdminAuth("users"), controller.ManageUser)
+				adminRoute.PUT("/", middleware.AdminAuth("users"), controller.UpdateUser)
+				adminRoute.DELETE("/:id", middleware.AdminAuth("users"), controller.DeleteUser)
+				adminRoute.DELETE("/:id/reset_passkey", middleware.AdminAuth("users"), controller.AdminResetPasskey)
 
 				// Admin 2FA routes
-				adminRoute.GET("/2fa/stats", controller.Admin2FAStats)
-				adminRoute.DELETE("/:id/2fa", controller.AdminDisable2FA)
+				adminRoute.GET("/2fa/stats", middleware.AdminAuth("users"), controller.Admin2FAStats)
+				adminRoute.DELETE("/:id/2fa", middleware.AdminAuth("users"), controller.AdminDisable2FA)
 			}
 		}
 
@@ -196,7 +196,7 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestWaffoPancakePay)
 		}
 		subscriptionAdminRoute := apiRouter.Group("/subscription/admin")
-		subscriptionAdminRoute.Use(middleware.AdminAuth())
+		subscriptionAdminRoute.Use(middleware.AdminAuth("subscriptions"))
 		{
 			subscriptionAdminRoute.GET("/plans", controller.AdminListSubscriptionPlans)
 			subscriptionAdminRoute.POST("/plans", controller.AdminCreateSubscriptionPlan)
@@ -214,7 +214,7 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		billingRoute := apiRouter.Group("/billing")
-		billingRoute.Use(middleware.AdminAuth())
+		billingRoute.Use(middleware.AdminAuth("billing"))
 		{
 			billingRoute.GET("/statistics", controller.GetBillingStatistics)
 		}
@@ -299,7 +299,7 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		redemptionRoute := apiRouter.Group("/redemption")
-		redemptionRoute.Use(middleware.AdminAuth())
+		redemptionRoute.Use(middleware.AdminAuth("redemptions"))
 		{
 			redemptionRoute.GET("/", controller.GetAllRedemptions)
 			redemptionRoute.GET("/search", controller.SearchRedemptions)
@@ -310,12 +310,12 @@ func SetApiRouter(router *gin.Engine) {
 			redemptionRoute.DELETE("/:id", controller.DeleteRedemption)
 		}
 		logRoute := apiRouter.Group("/log")
-		logRoute.GET("/", middleware.AdminAuth(), controller.GetAllLogs)
-		logRoute.GET("/request-snapshot", middleware.AdminAuth(), controller.GetLogRequestSnapshot)
-		logRoute.GET("/stat", middleware.AdminAuth(), controller.GetLogsStat)
+		logRoute.GET("/", middleware.AdminAuth("logs"), controller.GetAllLogs)
+		logRoute.GET("/request-snapshot", middleware.AdminAuth("snapshots"), controller.GetLogRequestSnapshot)
+		logRoute.GET("/stat", middleware.AdminAuth("logs"), controller.GetLogsStat)
 		logRoute.GET("/self/stat", middleware.UserAuth(), controller.GetLogsSelfStat)
-		logRoute.GET("/channel_affinity_usage_cache", middleware.AdminAuth(), controller.GetChannelAffinityUsageCacheStats)
-		logRoute.GET("/search", middleware.AdminAuth(), controller.SearchAllLogs)
+		logRoute.GET("/channel_affinity_usage_cache", middleware.AdminAuth("logs"), controller.GetChannelAffinityUsageCacheStats)
+		logRoute.GET("/search", middleware.AdminAuth("logs"), controller.SearchAllLogs)
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 
@@ -336,11 +336,11 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		dataRoute := apiRouter.Group("/data")
-		dataRoute.GET("/", middleware.AdminAuth(), controller.GetAllQuotaDates)
-		dataRoute.GET("/users", middleware.AdminAuth(), controller.GetQuotaDatesByUser)
+		dataRoute.GET("/", middleware.AdminAuth("dashboard"), controller.GetAllQuotaDates)
+		dataRoute.GET("/users", middleware.AdminAuth("dashboard"), controller.GetQuotaDatesByUser)
 		// Hi AI and legacy Hi Codex clients read their usage chart with account:read tokens.
 		dataRoute.GET("/self", middleware.UserOrOAuthAuth(model.OAuthScopeAccountRead), controller.GetUserQuotaDates)
-		dataRoute.GET("/flow", middleware.AdminAuth(), controller.GetAllFlowQuotaDates)
+		dataRoute.GET("/flow", middleware.AdminAuth("dashboard"), controller.GetAllFlowQuotaDates)
 		dataRoute.GET("/flow/self", middleware.UserAuth(), controller.GetUserFlowQuotaDates)
 
 		logRoute.Use(middleware.CORS(), middleware.CriticalRateLimit())
@@ -348,13 +348,13 @@ func SetApiRouter(router *gin.Engine) {
 			logRoute.GET("/token", middleware.TokenAuthReadOnly(), controller.GetLogByKey)
 		}
 		groupRoute := apiRouter.Group("/group")
-		groupRoute.Use(middleware.AdminAuth())
+		groupRoute.Use(middleware.AdminAuth("groups"))
 		{
 			groupRoute.GET("/", controller.GetGroups)
 		}
 
 		prefillGroupRoute := apiRouter.Group("/prefill_group")
-		prefillGroupRoute.Use(middleware.AdminAuth())
+		prefillGroupRoute.Use(middleware.AdminAuth("prefill"))
 		{
 			prefillGroupRoute.GET("/", controller.GetPrefillGroups)
 			prefillGroupRoute.POST("/", controller.CreatePrefillGroup)
@@ -364,16 +364,16 @@ func SetApiRouter(router *gin.Engine) {
 
 		mjRoute := apiRouter.Group("/mj")
 		mjRoute.GET("/self", middleware.UserAuth(), controller.GetUserMidjourney)
-		mjRoute.GET("/", middleware.AdminAuth(), controller.GetAllMidjourney)
+		mjRoute.GET("/", middleware.AdminAuth("tasks"), controller.GetAllMidjourney)
 
 		taskRoute := apiRouter.Group("/task")
 		{
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)
-			taskRoute.GET("/", middleware.AdminAuth(), controller.GetAllTask)
+			taskRoute.GET("/", middleware.AdminAuth("tasks"), controller.GetAllTask)
 		}
 
 		vendorRoute := apiRouter.Group("/vendors")
-		vendorRoute.Use(middleware.AdminAuth())
+		vendorRoute.Use(middleware.AdminAuth("vendors"))
 		{
 			vendorRoute.GET("/", controller.GetAllVendors)
 			vendorRoute.GET("/search", controller.SearchVendors)
@@ -384,7 +384,7 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		modelsRoute := apiRouter.Group("/models")
-		modelsRoute.Use(middleware.AdminAuth())
+		modelsRoute.Use(middleware.AdminAuth("models"))
 		{
 			modelsRoute.GET("/sync_upstream/preview", controller.SyncUpstreamPreview)
 			modelsRoute.POST("/sync_upstream", controller.SyncUpstreamModels)
@@ -399,7 +399,7 @@ func SetApiRouter(router *gin.Engine) {
 
 		// Deployments (model deployment management)
 		deploymentsRoute := apiRouter.Group("/deployments")
-		deploymentsRoute.Use(middleware.AdminAuth())
+		deploymentsRoute.Use(middleware.AdminAuth("deployments"))
 		{
 			deploymentsRoute.GET("/settings", controller.GetModelDeploymentSettings)
 			deploymentsRoute.POST("/settings/test-connection", controller.TestIoNetConnection)

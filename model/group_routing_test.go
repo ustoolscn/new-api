@@ -677,6 +677,8 @@ func TestRouteDetailsAndProfits(t *testing.T) {
 	rows := []RouteOverviewRow{{Group: group, ID: 7}, {Group: "other", ID: 7}, {Group: group, ID: 8}}
 	require.NoError(t, AddRouteProfits(rows, now))
 	require.Equal(t, -15.0, *rows[0].TodayProfit)
+	require.Equal(t, int64(20), *rows[0].TodayBilled)
+	require.Equal(t, 35.0, *rows[0].TodayCost)
 	require.Equal(t, 15.0, *rows[1].TodayProfit)
 	require.Nil(t, rows[2].TodayProfit)
 }

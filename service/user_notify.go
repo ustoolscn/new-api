@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
@@ -35,7 +36,7 @@ func NotifyUpstreamModelUpdateWatchers(subject string, content string) {
 	sentCount := 0
 	for _, user := range users {
 		userSetting := user.GetSetting()
-		if !userSetting.UpstreamModelUpdateNotifyEnabled {
+		if !userSetting.UpstreamModelUpdateNotifyEnabled || !authz.Can(user.Id, user.Role, authz.ChannelRead) {
 			continue
 		}
 		if err := NotifyUser(user.Id, user.Email, userSetting, notification); err != nil {

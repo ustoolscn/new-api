@@ -34,7 +34,7 @@ func validUserInfo(username string, role int) bool {
 	return true
 }
 
-func authHelper(c *gin.Context, minRole int) {
+func authHelper(c *gin.Context, minRole int, required ...authz.Permission) {
 	session := sessions.Default(c)
 	username := session.Get("username")
 	role := session.Get("role")
@@ -147,6 +147,19 @@ func authHelper(c *gin.Context, minRole int) {
 			"message": common.TranslateMessage(c, i18n.MsgAuthUserBanned),
 		})
 		c.Abort()
+		return
+	}
+	// Privileged session claims must not survive a role change.
+	if !useAccessToken && role.(int) >= common.RoleAdminUser && model.DB != nil {
+		var live model.User
+		if err := model.DB.Select("role", "status").Where("id = ?", apiUserId).Take(&live).Error; err != nil || live.Status != common.UserStatusEnabled {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
+			return
+		}
+		role = live.Role
+	}
+	if minRole == common.RoleAdminUser && (len(required) != 1 || !authz.Can(apiUserId, role.(int), required[0])) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
 		return
 	}
 	if role.(int) < minRole {
@@ -306,9 +319,19 @@ func UserAuth() func(c *gin.Context) {
 	}
 }
 
-func AdminAuth() func(c *gin.Context) {
+func AdminAuth(resource string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		authHelper(c, common.RoleAdminUser)
+		action := authz.ActionRead
+		if c.Request.Method != http.MethodGet {
+			action = authz.ActionWrite
+		}
+		authHelper(c, common.RoleAdminUser, authz.Permission{Resource: resource, Action: action})
+	}
+}
+
+func AdminPermission(permission authz.Permission) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		authHelper(c, common.RoleAdminUser, permission)
 	}
 }
 
@@ -614,7 +637,7 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 	common.SetContextKey(c, constant.ContextKeyTokenGroup, token.Group)
 	common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, token.CrossGroupRetry)
 	if len(parts) > 1 {
-		if model.IsAdmin(token.UserId) {
+		if model.IsRootUser(token.UserId) {
 			c.Set("specific_channel_id", parts[1])
 		} else {
 			c.Header("specific_channel_version", "701e3ae1dc3f7975556d354e0675168d004891c8")

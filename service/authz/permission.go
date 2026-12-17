@@ -18,7 +18,8 @@ const (
 
 // UserSubject is the casbin subject string for a single user.
 func UserSubject(userID int) string {
-	return "user:" + strconv.Itoa(userID)
+	// Legacy grants were issued under an implicit admin baseline. Only fresh root grants apply.
+	return "admin-v2:" + strconv.Itoa(userID)
 }
 
 // RoleSubject is the casbin subject string for a role.

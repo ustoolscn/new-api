@@ -13,16 +13,16 @@ import (
 )
 
 func TestGroupRoutingPermissions(t *testing.T) {
-	assertChannelRoutePermission(t, http.MethodGet, "/group-routing", authz.ChannelRead, controller.GetGroupRouting)
-	assertChannelRoutePermission(t, http.MethodPut, "/group-routing", authz.ChannelWrite, controller.SaveGroupRouting)
+	assertChannelRoutePermission(t, http.MethodGet, "/group-routing", authz.RoutingRead, controller.GetGroupRouting)
+	assertChannelRoutePermission(t, http.MethodPut, "/group-routing", authz.RoutingWrite, controller.SaveGroupRouting)
 }
 
 func TestChannelStatusRoutesUseOperatePermission(t *testing.T) {
-	assertChannelRoutePermission(t, http.MethodGet, "/iq-test", authz.ChannelOperate, controller.GetPelicanSchedule)
-	assertChannelRoutePermission(t, http.MethodPut, "/iq-test", authz.ChannelOperate, controller.UpdatePelicanSchedule)
-	assertChannelRoutePermission(t, http.MethodPost, "/iq-test/run", authz.ChannelOperate, controller.RunPelicanNow)
-	assertChannelRoutePermission(t, http.MethodGet, "/iq-test/results", authz.ChannelOperate, controller.GetAdminPelicanResults)
-	assertChannelRoutePermission(t, http.MethodPost, "/iq-test/results/:id/:action", authz.ChannelOperate, controller.ModeratePelicanResult)
+	assertChannelRoutePermission(t, http.MethodGet, "/iq-test", authz.IQRead, controller.GetPelicanSchedule)
+	assertChannelRoutePermission(t, http.MethodPut, "/iq-test", authz.IQWrite, controller.UpdatePelicanSchedule)
+	assertChannelRoutePermission(t, http.MethodPost, "/iq-test/run", authz.IQWrite, controller.RunPelicanNow)
+	assertChannelRoutePermission(t, http.MethodGet, "/iq-test/results", authz.IQRead, controller.GetAdminPelicanResults)
+	assertChannelRoutePermission(t, http.MethodPost, "/iq-test/results/:id/:action", authz.IQWrite, controller.ModeratePelicanResult)
 	assertChannelRoutePermission(t, http.MethodPost, "/:id/status", authz.ChannelOperate, controller.UpdateChannelStatus)
 	assertChannelRoutePermission(t, http.MethodPost, "/status/batch", authz.ChannelOperate, controller.BatchUpdateChannelStatus)
 	assertChannelRoutePermission(t, http.MethodPut, "/", authz.ChannelWrite, controller.UpdateChannel)

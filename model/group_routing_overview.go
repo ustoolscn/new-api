@@ -16,6 +16,8 @@ func viewRevision(group string) string {
 }
 
 type RouteOverviewRow struct {
+	TodayCost     *float64    `json:"today_cost"`
+	TodayBilled   *int64      `json:"today_billed"`
 	TodayProfit   *float64    `json:"today_profit"`
 	Minimum       int         `json:"minimum,omitempty"`
 	ProbeMinimum  int         `json:"probe_minimum,omitempty"`
@@ -221,6 +223,8 @@ func AddRouteProfits(rows []RouteOverviewRow, now time.Time) error {
 		if m.CostedCount > 0 {
 			profit := float64(m.CostedQuota) - m.CostQuota
 			rows[i].TodayProfit = &profit
+			rows[i].TodayCost = &m.CostQuota
+			rows[i].TodayBilled = &m.CostedQuota
 		}
 	}
 	return nil

@@ -34,6 +34,8 @@ import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { hasPermission } from '@/lib/admin-permissions'
+import { useAuthStore } from '@/stores/auth-store'
 import { api } from '@/lib/api'
 
 import { rankings } from './rankings'
@@ -49,6 +51,8 @@ import {
 } from './group-settings'
 
 type Row = {
+  today_cost?: number | null
+  today_billed?: number | null
   today_profit?: number | null
   balance_floor: number
   minimum?: number
@@ -79,6 +83,9 @@ const hasResult = (row: Row) =>
 export function SmartRouting() {
   const { t } = useTranslation()
   const { group } = route.useSearch()
+  const canEdit = useAuthStore((s) =>
+    hasPermission(s.auth.user, 'routing', 'write')
+  )
   const navigate = route.useNavigate()
   const client = useQueryClient()
   const [editing, setEditing] = useState<Row>()
@@ -298,17 +305,19 @@ export function SmartRouting() {
                               </span>
                             )}
                           </span>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            className='ml-auto'
-                            onClick={() =>
-                              void navigate({ search: { group: name } })
-                            }
-                          >
-                            <Settings2 />
-                            {t('Settings')}
-                          </Button>
+                          {canEdit && (
+                            <Button
+                              size='sm'
+                              variant='outline'
+                              className='ml-auto'
+                              onClick={() =>
+                                void navigate({ search: { group: name } })
+                              }
+                            >
+                              <Settings2 />
+                              {t('Settings')}
+                            </Button>
+                          )}
                         </div>
                         {blockedGroups.has(name) && (
                           <div
@@ -362,6 +371,13 @@ export function SmartRouting() {
 function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
   const { t } = useTranslation()
   const h = r.health
+  const canEdit = useAuthStore((s) =>
+    hasPermission(s.auth.user, 'routing', 'write')
+  )
+  const amount = (v: number | null | undefined) =>
+    v == null
+      ? '—'
+      : `${formatQuotaWithCurrency(Math.abs(v), { digitsLarge: 2, digitsSmall: 4, abbreviate: false })}${getCurrencyLabel() === 'Tokens' ? ' Tokens' : ''}`
   const profit = r.today_profit
   const negative = profit != null && profit < 0
   const balanceBg = r.balance_source
@@ -387,15 +403,17 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
         <div className='flex items-center flex-wrap gap-2'>
           <strong className='break-all'>{r.name}</strong>
           <span className='text-xs text-muted-foreground'>#{r.id}</span>
-          <button
-            type='button'
-            onClick={edit}
-            aria-label={`${r.id} ${t('Edit channel routing')}`}
-            className='inline-flex items-center gap-1 cursor-pointer text-xs text-primary hover:underline'
-          >
-            <Settings2 className='size-3.5' />
-            {t('Edit')}
-          </button>
+          {canEdit && (
+            <button
+              type='button'
+              onClick={edit}
+              aria-label={`${r.id} ${t('Edit channel routing')}`}
+              className='inline-flex items-center gap-1 cursor-pointer text-xs text-primary hover:underline'
+            >
+              <Settings2 className='size-3.5' />
+              {t('Edit')}
+            </button>
+          )}
         </div>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-bold ${color} ${statusBg}`}
@@ -487,6 +505,12 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
           </div>
           <div className='text-xs'>
             {t('Today')} · {r.group}
+            <div className='mt-1 text-foreground/80'>
+              {t('Estimated cost')} {amount(r.today_cost)}
+            </div>
+            <div className='text-foreground/80'>
+              {t('Billed usage')} {amount(r.today_billed)}
+            </div>
           </div>
         </div>
         <div className='xl:col-span-2'>

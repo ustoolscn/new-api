@@ -135,6 +135,7 @@ export type Health = {
   ttft: number | null
   rate: number
   balance: number | null
+  balance_seconds?: number | null
   balance_low: boolean
   balance_at: number
   balance_unit: string
@@ -943,6 +944,21 @@ export function BalanceReading({ health: h }: { health?: Health }) {
       }
     >
       {display}
+      {h?.balance_seconds != null && (
+        <small
+          className={
+            h.balance_seconds < 1800
+              ? 'block text-red-700 dark:text-red-400 !font-bold'
+              : 'block'
+          }
+        >
+          {t('Estimated time left')}{' '}
+          {h.balance_seconds < 60 && h.balance_seconds > 0
+            ? '<1'
+            : Math.floor(h.balance_seconds / 60).toLocaleString()}{' '}
+          {t('Minutes')}
+        </small>
+      )}
       {h?.balance_low && <small className='block'>{t('Low balance')}</small>}
       {h?.balance_at ? (
         <small className='block text-muted-foreground'>

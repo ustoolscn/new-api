@@ -61,6 +61,7 @@ export function hasPermission(
 ): boolean {
   if (!user) return false
   if (user.role === ROLE.SUPER_ADMIN) return true
+  if (user.role !== ROLE.ADMIN) return false
   return user.permissions?.admin_permissions?.[resource]?.[action] === true
 }
 
@@ -91,4 +92,26 @@ export function normalizeAdminPermissions(
     normalized[resource.resource] = actions
   }
   return normalized
+}
+
+const adminPages: Record<string, string> = {
+  '/channels': 'channel',
+  '/smart-routing': 'routing',
+  '/models/metadata': 'models',
+  '/models/deployments': 'deployments',
+  '/models': 'models',
+  '/users': 'users',
+  '/redemption-codes': 'redemptions',
+  '/subscriptions': 'subscriptions',
+  '/order-management': 'orders',
+  '/invoice-management': 'invoices',
+  '/billing-statistics': 'billing',
+}
+export function canVisitAdminPage(
+  user: AuthUser | null | undefined,
+  path: string
+) {
+  if (user?.role === ROLE.SUPER_ADMIN) return true
+  const resource = adminPages[path]
+  return !!resource && hasPermission(user, resource, 'read')
 }
