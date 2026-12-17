@@ -242,6 +242,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
+		if !relayInfo.IsChannelTest {
+			model.MarkRouteActivity(relayInfo.UsingGroup, channel.Id)
+		}
 
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:

@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Skip a probe if this channel received a user request in this group during the last interval.": "Skip a probe if this channel received a user request in this group during the last interval.",
+    "A recent successful stream from a user or probe can qualify a healthy channel.": "A recent successful stream from a user or probe can qualify a healthy channel.",
+    "Cost multiplier": "Cost multiplier",
+    "Gross profit per unit": "Gross profit per unit",
+    "Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.": "Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.",
+    "User requests and streaming probes by group. Refreshes every 15 seconds.": "User requests and streaming probes by group. Refreshes every 15 seconds.",
+    "Passive only": "Passive only",
     "Text, image and video models": "Text, image and video models",
     "One-click setup": "One-click setup",
     "Hi AI": "Hi AI",

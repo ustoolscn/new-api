@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Skip a probe if this channel received a user request in this group during the last interval.": "Bỏ qua thăm dò nếu kênh trong nhóm này đã nhận yêu cầu người dùng trong khoảng vừa qua.",
+    "A recent successful stream from a user or probe can qualify a healthy channel.": "Luồng người dùng hoặc thăm dò thành công gần đây có thể xác nhận kênh hoạt động tốt.",
+    "Cost multiplier": "Hệ số chi phí",
+    "Gross profit per unit": "Lãi gộp mỗi đơn vị",
+    "Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.": "Chi phí và giá bán dùng chung giá cơ sở. Nhập chi phí mọi kênh để so sánh lãi, tỷ lệ thành công và độ trễ.",
+    "User requests and streaming probes by group. Refreshes every 15 seconds.": "Yêu cầu và thăm dò luồng theo nhóm. Cập nhật mỗi 15 giây.",
+    "Passive only": "Chỉ theo dõi thụ động",
     "Text, image and video models": "Mô hình văn bản, hình ảnh và video",
     "One-click setup": "Thiết lập một chạm",
     "Hi AI": "Hi AI",

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useNavigate } from '@tanstack/react-router'
 import {
   AlertTriangle,
   ChevronDown,
@@ -69,7 +70,6 @@ import {
 } from '@/components/ui/sheet'
 
 import { safeJsonParse } from '../utils/json-parser'
-import { GroupRoutingDialog } from './GroupRoutingDialog'
 
 type GroupRatioVisualEditorProps = {
   groupRatio: string
@@ -433,7 +433,7 @@ function GroupPricingTable({
   onShowDetail,
 }: GroupPricingTableProps) {
   const { t } = useTranslation()
-  const [routing, setRouting] = useState('')
+  const navigate = useNavigate()
   const [rows, setRows] = useState<GroupPricingRow[]>(() =>
     buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
   )
@@ -640,7 +640,12 @@ function GroupPricingTable({
                       size='sm'
                       variant='outline'
                       disabled={!row.name.trim()}
-                      onClick={() => setRouting(row.name.trim())}
+                      onClick={() =>
+                        void navigate({
+                          to: '/smart-routing',
+                          search: { group: row.name.trim() },
+                        })
+                      }
                     >
                       {t('Smart routing')}
                     </Button>
@@ -667,9 +672,6 @@ function GroupPricingTable({
             ]}
           />
 
-          {routing && (
-            <GroupRoutingDialog group={routing} close={() => setRouting('')} />
-          )}
           {duplicateNames.length > 0 && (
             <p className='text-destructive text-sm'>
               {t('Duplicate group names: {{names}}', {

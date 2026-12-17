@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Skip a probe if this channel received a user request in this group during the last interval.": "Ignorer la sonde si ce canal du groupe a reçu une requête utilisateur pendant le dernier intervalle.",
+    "A recent successful stream from a user or probe can qualify a healthy channel.": "Un flux utilisateur ou une sonde réussis récemment peuvent confirmer la santé du canal.",
+    "Cost multiplier": "Multiplicateur de coût",
+    "Gross profit per unit": "Marge brute par unité",
+    "Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.": "Le prix de base est commun. Renseignez les coûts de tous les candidats pour comparer marge, réussite et latence.",
+    "User requests and streaming probes by group. Refreshes every 15 seconds.": "Requêtes et sondes en flux par groupe. Actualisation toutes les 15 secondes.",
+    "Passive only": "Mesure passive",
     "Text, image and video models": "Modèles de texte, d’image et de vidéo",
     "One-click setup": "Configuration en un clic",
     "Hi AI": "Hi AI",

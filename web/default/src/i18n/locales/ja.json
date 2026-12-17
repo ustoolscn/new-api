@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Skip a probe if this channel received a user request in this group during the last interval.": "直前の間隔にこのグループのチャネルでユーザーリクエストがあれば、そのチャネルのプローブをスキップします。",
+    "A recent successful stream from a user or probe can qualify a healthy channel.": "直近のユーザーストリームまたはプローブの成功が正常性の判断に使われます。",
+    "Cost multiplier": "原価倍率",
+    "Gross profit per unit": "基準価格単位あたりの粗利",
+    "Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.": "原価と売価の基準価格は共通です。全候補の原価倍率を設定すると、粗利、成功率、初回応答時間を比較します。",
+    "User requests and streaming probes by group. Refreshes every 15 seconds.": "グループごとのリクエストとストリームプローブを15秒ごとに更新します。",
+    "Passive only": "受動計測のみ",
     "Text, image and video models": "テキスト・画像・動画モデル",
     "One-click setup": "ワンクリック設定",
     "Hi AI": "Hi AI",

@@ -29,7 +29,7 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	p, err := LoadGroupPolicy(group)
 	require.NoError(t, err)
 	p.Enabled, p.Auto, p.Minimum = true, true, 2
-	p.Rules = []RouteRule{{1, 10, 100, name}, {2, 10, 0, name}, {3, 1, 10, name}, {4, 1, 10, name}}
+	p.Rules = []RouteRule{{nil, 1, 10, 100, name}, {nil, 2, 10, 0, name}, {nil, 3, 1, 10, name}, {nil, 4, 1, 10, name}}
 	require.Error(t, SaveGroupPolicy("other", p))
 	require.NoError(t, SaveGroupPolicy(group, p))
 	stored, err := LoadGroupPolicy(group)
@@ -66,18 +66,18 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	assert.Equal(t, float64(50), s.Health[2].Rate)
 	assert.True(t, s.Health[1].Bad)
 	assert.True(t, s.Health[2].Bad)
-	assert.False(t, s.Health[4].Ready)
-	check(1, 0, nil)
+	assert.True(t, s.Health[4].Ready)
+	check(4, 0, nil)
 	s.Observe(3, true, true, 200, true)
 	_, err = RefreshRoutes()
 	require.NoError(t, err)
-	check(3, 0, nil)
+	check(4, 0, nil)
 	s.Observe(4, true, true, 100, true)
 	_, err = RefreshRoutes()
 	require.NoError(t, err)
 	check(4, 0, nil)
 	check(3, 1, map[int]bool{4: true})
-	require.NoError(t, db.Model(&RouteDelta{}).Where("channel_id IN ?", []int{3, 4}).Update("last_probe", time.Now().Unix()-200).Error)
+	require.NoError(t, db.Model(&RouteDelta{}).Where("channel_id IN ?", []int{3, 4}).Updates(map[string]any{"last_probe": time.Now().Unix() - 200, "last_stream": time.Now().Unix() - 200}).Error)
 	_, err = RefreshRoutes()
 	require.NoError(t, err)
 	check(1, 0, nil)
@@ -92,4 +92,87 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	_, err = RefreshRoutes()
 	require.NoError(t, err)
 	assert.Nil(t, CurrentRoute(group))
+}
+
+func TestRoutingOverviewAndProbeActivity(t *testing.T) {
+	oldDB, oldCol, oldTable := DB, commonGroupCol, routes.Load()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteDelta{}, &RouteActivity{}))
+	DB, commonGroupCol = db, "`group`"
+	routes.Store(nil)
+	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol; routes.Store(oldTable) })
+	for _, id := range []int{1, 2} {
+		require.NoError(t, db.Create(&Channel{Id: id, Name: "demo", Status: common.ChannelStatusEnabled}).Error)
+		for _, group := range []string{"a", "b"} {
+			for _, name := range []string{"chat", "code"} {
+				require.NoError(t, db.Create(&Ability{ChannelId: id, Group: group, Model: name, Enabled: true}).Error)
+			}
+		}
+	}
+	ObserveRouteUser("a", 1, true, 100, true)
+	ObserveRouteUser("b", 1, false, 0, false)
+	require.NoError(t, FlushRoutes())
+	rows, err := RouteOverview()
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	assert.Equal(t, float64(100), rows[0].Health.Rate)
+	assert.NotNil(t, rows[0].Health.TTFT)
+	assert.Zero(t, rows[1].Health.Users)
+	assert.Equal(t, int64(1), rows[2].Health.Users)
+	assert.Zero(t, rows[2].Health.Rate)
+	assert.Nil(t, CurrentRoute("a"))
+	p, err := LoadGroupPolicy("a")
+	require.NoError(t, err)
+	cost := 0.3
+	p.Enabled = true
+	p.Rules = []RouteRule{{ID: 1, Model: "chat", Cost: &cost}, {ID: 2, Model: "chat"}}
+	require.NoError(t, SaveGroupPolicy("a", p))
+	_, err = RefreshRoutes()
+	require.NoError(t, err)
+	s := CurrentRoute("a")
+	now := time.Now().Unix()
+	require.NoError(t, saveRouteActivity("b", 2, now))
+	require.NoError(t, saveRouteActivity("a", 1, now-59))
+	require.NoError(t, saveRouteActivity("a", 1, now-100))
+	busy, err := s.HasRouteActivity(1, now)
+	require.NoError(t, err)
+	assert.True(t, busy)
+	busy, err = s.HasRouteActivity(2, now)
+	require.NoError(t, err)
+	assert.False(t, busy)
+	busy, err = s.HasRouteActivity(1, now+1)
+	require.NoError(t, err)
+	assert.False(t, busy)
+	ObserveRouteUser("a", 1, true, 100, true)
+	s.Observe(2, true, true, 200, true)
+	_, err = RefreshRoutes()
+	require.NoError(t, err)
+	rows, err = RouteOverview()
+	require.NoError(t, err)
+	assert.True(t, rows[0].Managed)
+	assert.Equal(t, &cost, rows[0].Cost)
+	assert.Equal(t, int64(1), rows[0].Health.Users)
+	assert.Equal(t, int64(1), rows[1].Health.Probes)
+	assert.False(t, rows[2].Managed)
+}
+func TestRoutingCostRanking(t *testing.T) {
+	expensive, cheap := 1.2, 0.3
+	fast, slow := int64(100), int64(950)
+	s := RouteState{GroupRatio: 1.5, Policy: RoutePolicy{Auto: true, Latency: 1000}, refreshed: time.Now().Unix(),
+		Rules:  map[int]RouteRule{1: {Priority: 10, Cost: &expensive}, 2: {Priority: 5, Cost: &cheap}},
+		Health: map[int]RouteHealth{1: {Ready: true, Rate: 100, TTFT: &fast}, 2: {Ready: true, Rate: 98, TTFT: &slow}}}
+	levels := func() map[int]int { return s.priorities([]Ability{{ChannelId: 1}, {ChannelId: 2}}) }
+	assert.Greater(t, levels()[2], levels()[1])
+	cheap = 1.19
+	assert.Greater(t, levels()[1], levels()[2])
+	cheap = 0.3
+	s.Policy.Auto = false
+	assert.Equal(t, 10, levels()[1])
+	s.Policy.Auto = true
+	s.Health[2] = RouteHealth{Bad: true, Rate: 50, TTFT: &slow}
+	assert.Greater(t, levels()[1], levels()[2])
+	s.Health[2] = RouteHealth{Ready: true, Rate: 98, TTFT: &slow}
+	s.Rules[2] = RouteRule{Priority: 5}
+	assert.Equal(t, 5, levels()[2])
 }

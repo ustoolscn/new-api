@@ -29,6 +29,7 @@ import {
   LayoutDashboard,
   ListTodo,
   MessageSquare,
+  Network,
   Radio,
   ReceiptText,
   ClipboardList,
@@ -149,6 +150,7 @@ export function useSidebarData(): SidebarData {
             url: '/channels',
             icon: Radio,
           },
+          { title: t('Smart routing'), url: '/smart-routing', icon: Network },
           {
             title: t('Models'),
             url: '/models/metadata',

@@ -53,9 +53,7 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 		if group == "" {
 			group = "default"
 		}
-		if route := model.CurrentRoute(group); route != nil {
-			route.Observe(info.ChannelId, false, sample.Success, sample.TtftMs, sample.HasTtft)
-		}
+		model.ObserveRouteUser(group, info.ChannelId, sample.Success, sample.TtftMs, sample.HasTtft)
 	}
 	Record(sample)
 }

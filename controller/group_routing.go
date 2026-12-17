@@ -13,10 +13,20 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
 
 func GetGroupRouting(c *gin.Context) {
+	if c.Query("overview") == "true" {
+		rows, err := model.RouteOverview()
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, rows)
+		return
+	}
 	group := c.Query("group")
 	p, err := model.LoadGroupPolicy(group)
 	if err != nil {
@@ -28,7 +38,7 @@ func GetGroupRouting(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	data := gin.H{"policy": p, "channels": members}
+	data := gin.H{"group_ratio": ratio_setting.GetGroupRatio(group), "policy": p, "channels": members}
 	if s := model.CurrentRoute(group); s != nil {
 		data["health"] = s.Health
 		data["overall"] = s.Overall
@@ -184,6 +194,14 @@ func probeGroup(s *model.RouteState) {
 			}
 			ch, err := model.GetChannelById(r.ID, true)
 			if err != nil || ch.Status != common.ChannelStatusEnabled || !model.IsChannelEnabledForGroupModel(s.Name, r.Model, r.ID) {
+				return
+			}
+			busy, err := s.HasRouteActivity(r.ID, time.Now().Unix())
+			if err != nil {
+				common.SysError(err.Error())
+				return
+			}
+			if busy {
 				return
 			}
 			ctx, cancel := context.WithTimeout(deadline, 45*time.Second)

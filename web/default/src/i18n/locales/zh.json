@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Skip a probe if this channel received a user request in this group during the last interval.": "上一个探测间隔内，本分组的渠道收到过用户请求，就跳过该渠道本轮主动探测。",
+    "A recent successful stream from a user or probe can qualify a healthy channel.": "近期成功的用户流式请求或主动探测均可作为渠道健康的依据。",
+    "Cost multiplier": "成本倍率",
+    "Gross profit per unit": "每单位基础价毛利",
+    "Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.": "成本与售价共用模型基础价。填齐候选渠道的成本倍率后，自动路由会综合比较毛利、成功率和首字时间。",
+    "User requests and streaming probes by group. Refreshes every 15 seconds.": "按分组统计用户请求与流式探测，每 15 秒刷新。",
+    "Passive only": "仅被动统计",
     "Text, image and video models": "文本、图像与视频模型",
     "One-click setup": "一键配置",
     "Hi AI": "嗨 AI",

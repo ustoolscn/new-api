@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/availability"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm/clause"
 )
 
@@ -22,10 +23,11 @@ type GroupRoute struct {
 }
 
 type RouteRule struct {
-	ID       int    `json:"id"`
-	Priority int    `json:"priority"`
-	Weight   int    `json:"weight"`
-	Model    string `json:"model"`
+	Cost     *float64 `json:"cost"`
+	ID       int      `json:"id"`
+	Priority int      `json:"priority"`
+	Weight   int      `json:"weight"`
+	Model    string   `json:"model"`
 }
 
 type RoutePolicy struct {
@@ -119,6 +121,9 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 		}
 	}
 	for _, r := range p.Rules {
+		if r.Cost != nil && (*r.Cost < 0 || *r.Cost > 1000000) {
+			return errors.New("invalid channel cost multiplier")
+		}
 		if models[r.ID] == nil || r.Priority < -1000000 || r.Priority > 1000000 || r.Weight < 0 || r.Weight > 1000000 || (r.Model != "" && !models[r.ID][r.Model]) {
 			return errors.New("invalid channel, probe model, priority or weight")
 		}
@@ -132,6 +137,10 @@ func SaveGroupPolicy(group string, p RoutePolicy) error {
 		return err
 	}
 	row := GroupRoute{Name: group, Config: string(raw), Revision: common.GetUUID()}
+	// Give user traffic the first interval before scheduling a paid probe.
+	if p.Enabled {
+		row.NextProbe = time.Now().Unix() + int64(p.Interval*60)
+	}
 	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"config", "revision", "next_probe", "next_alert"})}).Create(&row).Error
 }
 
@@ -143,7 +152,7 @@ type RouteDelta struct {
 	Stamp                           int64 `gorm:"index;index:idx_route_window,priority:2"`
 	Requests, Probes, Passed, Timed int64
 	Bin                             int `gorm:"default:0"` // 0 means no timing, 1..BinCount are the status histogram bins.
-	LastProbe                       int64
+	LastProbe, LastStream           int64
 	ProbeOK                         bool
 }
 
@@ -159,6 +168,7 @@ type RouteHealth struct {
 }
 
 func (d *RouteDelta) add(s RouteDelta) {
+	d.LastStream = max(d.LastStream, s.LastStream)
 	d.Requests += s.Requests
 	d.Probes += s.Probes
 	d.Passed += s.Passed
@@ -190,17 +200,20 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)
 	enough := total >= int64(p.Minimum)
 	h.Bad = enough && (h.Rate < p.Success || (h.TTFT != nil && *h.TTFT > int64(p.Latency)))
-	h.Ready = enough && !h.Bad && h.TTFT != nil && h.ProbeOK && now-h.LastProbe <= int64(p.Interval*120)
+	recent := now - int64(p.Interval*120)
+	h.Ready = enough && !h.Bad && h.TTFT != nil && ((h.ProbeOK && h.LastProbe >= recent) || (d.LastStream > h.LastProbe && d.LastStream >= recent))
 	return h
 }
 
 type RouteState struct {
+	GroupRatio float64
 	GroupRoute
 	Policy    RoutePolicy
 	Rules     map[int]RouteRule
 	Health    map[int]RouteHealth
 	Overall   RouteHealth
 	refreshed int64
+	activity  map[int]*atomic.Int64
 }
 
 type routeTable map[string]*RouteState
@@ -230,17 +243,34 @@ func (s *RouteState) Observe(id int, probe, ok bool, ms int64, hasTTFT bool) {
 	if _, found := s.Rules[id]; !found {
 		return
 	}
+	observeRouteDelta(s.Revision, id, probe, ok, ms, hasTTFT)
+}
+
+func ObserveRouteUser(group string, id int, ok bool, ms int64, hasTTFT bool) {
+	if id <= 0 {
+		return
+	}
+	if s := CurrentRoute(group); s != nil {
+		if _, found := s.Rules[id]; found {
+			s.Observe(id, false, ok, ms, hasTTFT)
+			return
+		}
+	}
+	observeRouteDelta(viewRevision(group), id, false, ok, ms, hasTTFT)
+}
+
+func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTFT bool) {
 	now := time.Now().Unix()
 	bin := 0
 	if hasTTFT && ms >= 0 {
 		bin = availability.BinIndex(ms) + 1
 	}
-	k := routeKey{s.Revision, id, bin}
+	k := routeKey{revision, id, bin}
 	deltaMu.Lock()
 	defer deltaMu.Unlock()
 	d := pendingRoutes[k]
 	d.Stamp = now
-	d.Revision = s.Revision
+	d.Revision = revision
 	d.ChannelID = id
 	if probe {
 		d.Probes++
@@ -248,6 +278,9 @@ func (s *RouteState) Observe(id int, probe, ok bool, ms int64, hasTTFT bool) {
 		d.ProbeOK = ok
 	} else {
 		d.Requests++
+		if ok && bin > 0 {
+			d.LastStream = now
+		}
 	}
 	if ok {
 		d.Passed++
@@ -307,7 +340,8 @@ func RefreshRoutes() ([]*RouteState, error) {
 		if !p.Enabled {
 			continue
 		}
-		s := &RouteState{refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
+		prev := CurrentRoute(row.Name)
+		s := &RouteState{GroupRatio: ratio_setting.GetGroupRatio(row.Name), activity: map[int]*atomic.Int64{}, refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
 		// Aggregate before transferring rows to keep reads bounded by channel count and fixed bin count.
 		var deltas []struct {
 			RouteDelta
@@ -315,7 +349,7 @@ func RefreshRoutes() ([]*RouteState, error) {
 		}
 		if err := DB.Model(&RouteDelta{}).Select(`channel_id, bin, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
- MAX(last_probe) AS last_probe,
+ MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
  MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`).
 			Where("revision = ? AND stamp > ?", row.Revision, now-int64(p.Window*60)).
 			Group("channel_id, bin").Scan(&deltas).Error; err != nil {
@@ -332,7 +366,15 @@ func RefreshRoutes() ([]*RouteState, error) {
 		}
 		for _, r := range p.Rules {
 			s.Rules[r.ID] = r
-			s.Health[r.ID] = totals[r.ID].health(p, now)
+			if r.Model != "" {
+				a := new(atomic.Int64)
+				if prev != nil && prev.activity[r.ID] != nil {
+					a = prev.activity[r.ID]
+				}
+				s.activity[r.ID] = a
+			}
+			h := totals[r.ID].health(p, now)
+			s.Health[r.ID] = h
 		}
 		s.Overall = all.health(p, now)
 		table[row.Name] = s
@@ -342,7 +384,13 @@ func RefreshRoutes() ([]*RouteState, error) {
 	return list, nil
 }
 
-// Only promote a proven replacement when the configured first tier is impaired.
+// Expected revenue less cost per unit of base price. Latency at the limit
+// carries a penalty of 10% of the group price.
+func (s *RouteState) costScore(id int) float64 {
+	h := s.Health[id]
+	return s.GroupRatio*(h.Rate/100-0.1*float64(*h.TTFT)/float64(s.Policy.Latency)) - *s.Rules[id].Cost
+}
+
 // Without a viable alternative all original priorities remain available.
 func (s *RouteState) priorities(items []Ability) map[int]int {
 	levels := map[int]int{}
@@ -374,12 +422,32 @@ func (s *RouteState) priorities(items []Ability) map[int]int {
 			healthy = append(healthy, id)
 		}
 	}
-	if !impaired || len(healthy) == 0 {
+	// Never assume a missing cost means free. Retain the configured split
+	// unless all comparable candidates have prices and at least two differ.
+	priced, different, topReady := len(healthy) > 1, false, false
+	var base *float64
+	for _, id := range healthy {
+		cost := s.Rules[id].Cost
+		if cost == nil {
+			priced = false
+			break
+		}
+		if base != nil && *cost != *base {
+			different = true
+		}
+		base = cost
+		topReady = topReady || levels[id] == top
+	}
+	compareCosts := priced && different && s.Policy.Latency > 0
+	if len(healthy) == 0 || (!impaired && !(compareCosts && topReady)) {
 		return levels
 	}
 	// Preserve weighted sharing among healthy peers in the first tier.
 	// Within backups prefer higher success, then lower latency.
 	better := func(a, b int) bool {
+		if compareCosts {
+			return s.costScore(a) > s.costScore(b)
+		}
 		if levels[a] == top || levels[b] == top {
 			return levels[a] == top && levels[b] != top
 		}

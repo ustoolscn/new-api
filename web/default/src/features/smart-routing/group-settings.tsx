@@ -24,7 +24,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
-import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
@@ -42,6 +41,7 @@ const schema = z
     rules: z.array(
       z.object({
         id: z.number(),
+        cost: z.number().min(0).max(1000000).nullable(),
         weight: z.number().int().min(0).max(1000000),
         priority: z.number().int().min(-1000000).max(1000000),
         model: z.string(),
@@ -58,7 +58,7 @@ type Member = {
   priority: number
   weight: number
 }
-type Health = {
+export type Health = {
   users: number
   probes: number
   ttft: number | null
@@ -69,6 +69,7 @@ type Health = {
   probe_ok: boolean
 }
 type Snapshot = {
+  group_ratio: number
   channels: Member[]
   policy: Policy
   health?: Record<number, Health>
@@ -78,7 +79,7 @@ type Snapshot = {
 const url = '/api/channel/group-routing'
 const selectClass = 'bg-background h-9 w-full rounded-md border px-2 text-sm'
 
-export function GroupRoutingDialog({
+export function GroupSettings({
   group,
   close,
 }: {
@@ -103,17 +104,17 @@ export function GroupRoutingDialog({
     refetchInterval: 15000,
   })
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close()
-      }}
-      title={`${t('Smart routing')} · ${group}`}
-      description={t(
-        'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
-      )}
-      contentClassName='sm:max-w-5xl'
-    >
+    <div className='space-y-5'>
+      <p className='text-sm text-muted-foreground'>
+        {t(
+          'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
+        )}
+      </p>
+      <p className='bg-muted rounded-lg p-4 text-sm'>
+        {t(
+          'Skip a probe if this channel received a user request in this group during the last interval.'
+        )}
+      </p>
       {!query.data && (query.isError ? t('Failed to load') : t('Loading'))}
       {query.data && (
         <RouteEditor
@@ -128,7 +129,7 @@ export function GroupRoutingDialog({
           close={close}
         />
       )}
-    </Dialog>
+    </div>
   )
 }
 
@@ -138,7 +139,7 @@ function Metrics({ health: h }: { health?: Health }) {
     return <span className='text-muted-foreground'>{t('No data')}</span>
   }
   return (
-    <div className='flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums'>
+    <div className='flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums'>
       <span>
         {t('Requests')} {h.users}
       </span>
@@ -181,6 +182,7 @@ function RouteEditor({
         const rule = policy.rules?.find((r) => r.id === c.id)
         return {
           id: c.id,
+          cost: rule?.cost ?? null,
           priority: rule?.priority ?? c.priority,
           weight: rule?.weight ?? c.weight,
           model: rule && c.models.includes(rule.model) ? rule.model : '',
@@ -192,6 +194,7 @@ function RouteEditor({
     register,
     formState: { isSubmitting },
   } = form
+  const rules = form.watch('rules')
   const fields = [
     ['interval', t('Probe interval (min)'), 1, 60],
     ['window', t('Window (min)'), 1, 120],
@@ -227,7 +230,7 @@ function RouteEditor({
   )
   return (
     <form
-      className='space-y-4 text-sm'
+      className='space-y-6 text-sm'
       onSubmit={(e) => {
         e.stopPropagation()
         void save(e)
@@ -288,16 +291,26 @@ function RouteEditor({
       </div>
       <p className='text-muted-foreground text-xs'>
         {t(
-          'Choose a streaming text model for each backup. Only healthy channels with a recent successful probe can move up.'
+          'A recent successful stream from a user or probe can qualify a healthy channel.'
+        )}
+      </p>
+      <p className='text-sm'>
+        <strong>
+          {t('Group Ratio')} ×{snapshot.group_ratio}
+        </strong>{' '}
+        ·{' '}
+        {t(
+          'Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.'
         )}
       </p>
       {channels.length === 0 && <p>{t('No data')}</p>}
       {channels.map((c, i) => {
         const h = health?.[c.id]
+        const cost = rules[i]?.cost
         return (
-          <section key={c.id} className='space-y-3 rounded-lg border p-3'>
-            <div className='grid grid-cols-2 items-end gap-3 sm:grid-cols-[2fr_1fr_1fr_2fr]'>
-              <div className='col-span-2 min-w-0 self-center font-medium break-words sm:col-span-1'>
+          <section key={c.id} className='space-y-3 rounded-lg border p-5'>
+            <div className='grid grid-cols-2 items-end gap-3 lg:grid-cols-[2fr_1fr_1fr_1fr_2fr]'>
+              <div className='col-span-2 min-w-0 self-center font-medium break-words lg:col-span-1'>
                 #{c.id} {c.name} {!c.enabled && t('Disabled')}
               </div>
               <label className='text-xs'>
@@ -320,7 +333,21 @@ function RouteEditor({
                   {...register(`rules.${i}.weight`, { valueAsNumber: true })}
                 />
               </label>
-              <label className='col-span-2 text-xs sm:col-span-1'>
+              <label className='text-xs'>
+                {t('Cost multiplier')}
+                <Input
+                  type='number'
+                  min={0}
+                  max={1000000}
+                  step='any'
+                  placeholder='—'
+                  {...register(`rules.${i}.cost`, {
+                    setValueAs: (v) =>
+                      v === '' || v == null ? null : Number(v),
+                  })}
+                />
+              </label>
+              <label className='col-span-2 text-xs lg:col-span-1'>
                 {t('Probe model')}
                 <select
                   className={selectClass}
@@ -335,6 +362,12 @@ function RouteEditor({
             </div>
             <div className='flex flex-wrap justify-between gap-2'>
               <Metrics health={h} />
+              {cost != null && (
+                <span className='text-sm tabular-nums'>
+                  {t('Gross profit per unit')} ×
+                  {Number((snapshot.group_ratio - cost).toFixed(6))}
+                </span>
+              )}
               {h?.last_probe ? (
                 <span className='text-xs'>
                   {t('Last probe')}{' '}

@@ -113,6 +113,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/orders': { section: 'personal', module: 'orders' },
   '/referrals': { section: 'personal', module: 'referral' },
   '/profile': { section: 'personal', module: 'personal' },
+  '/smart-routing': { section: 'admin', module: 'channel' },
   '/channels': { section: 'admin', module: 'channel' },
   '/models': { section: 'admin', module: 'models' },
   '/models/metadata': { section: 'admin', module: 'models' },

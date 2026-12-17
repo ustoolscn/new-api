@@ -1,5 +1,12 @@
 {
   "translation": {
+    "Skip a probe if this channel received a user request in this group during the last interval.": "上一個探測間隔內，本群組的渠道收到過使用者請求，就跳過該渠道本輪主動探測。",
+    "A recent successful stream from a user or probe can qualify a healthy channel.": "近期成功的使用者串流請求或主動探測均可作為渠道健康的依據。",
+    "Cost multiplier": "成本倍率",
+    "Gross profit per unit": "每單位基礎價毛利",
+    "Cost uses the same base price. Set all candidate costs to compare profit, success rate and latency during automatic routing.": "成本與售價共用模型基礎價。填妥候選渠道的成本倍率後，自動路由會綜合比較毛利、成功率與首字時間。",
+    "User requests and streaming probes by group. Refreshes every 15 seconds.": "依群組統計使用者請求與串流探測，每 15 秒更新。",
+    "Passive only": "僅被動統計",
     "Text, image and video models": "文字、圖像與影片模型",
     "One-click setup": "一鍵配置",
     "Hi AI": "嗨 AI",
