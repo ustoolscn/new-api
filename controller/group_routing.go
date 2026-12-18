@@ -79,7 +79,16 @@ func GetGroupRouting(c *gin.Context) {
 		}
 		data["health"] = health
 		data["overall"] = s.Overall
-		data["levels"] = s.Preview(members, c.Query("model"))
+		name := c.Query("model")
+		levels := s.Preview(members, name)
+		data["levels"] = levels
+		if name != "" {
+			health := make(map[int]model.RouteHealth, len(levels))
+			for id := range levels {
+				health[id] = s.ModelHealth(id, name)
+			}
+			data["model_health"] = health
+		}
 	} else {
 		health, err := model.PassiveRouteHealth(group, p.Window, members)
 		if err != nil {
@@ -312,7 +321,7 @@ func healthLine(label string, h model.RouteHealth) string {
 	}
 	timing := "首字响应分桶中位数 " + latency
 	if h.TTFTSamples > 0 {
-		timing = fmt.Sprintf("首字响应请求 P75 %s（%d 次请求）", latency, h.TTFTSamples)
+		timing = fmt.Sprintf("首字响应请求 P50 %s（%d 次请求）", latency, h.TTFTSamples)
 	}
 	if h.TotalMS != nil {
 		if h.TTFT == nil {

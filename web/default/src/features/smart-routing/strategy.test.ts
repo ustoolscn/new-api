@@ -21,6 +21,7 @@ import { test } from 'node:test'
 
 import { moveRank, resolveRankOrder } from './rankings'
 import {
+  balancedStrategy,
   groupCopy,
   sameStrategy,
   schema,
@@ -112,5 +113,23 @@ test('changing one criterion preserves the others and never mutates a stored str
   }
   for (const cache_floor of [-1, 100.01]) {
     assert.equal(strategy.safeParse({ ...old, cache_floor }).success, false)
+  }
+})
+
+test('balanced defaults keep explicit zero and reject invalid bands', () => {
+  const existing = strategyDefaults({ cost_band_percent: 0 }, 'q')
+  assert.equal(existing.cost_band_percent, 0)
+  const balanced = strategy.parse({ ...existing, ...balancedStrategy() })
+  assert.deepEqual(balanced.rank_order, ['cost', 'latency', 'cache', 'success'])
+  assert.equal(balanced.cost_band_percent, 50)
+  assert.equal(balanced.slow_ms, 15000)
+  assert.equal(balanced.cache_floor, 80)
+  assert.equal(balanced.iq, existing.iq)
+  assert.ok(!sameStrategy(balanced, { ...balanced, cost_band_percent: 0 }))
+  for (const cost_band_percent of [-1, 101]) {
+    assert.equal(
+      strategy.safeParse({ ...balanced, cost_band_percent }).success,
+      false
+    )
   }
 })

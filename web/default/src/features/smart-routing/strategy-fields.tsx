@@ -24,7 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
 
 import { RankOrder } from './rank-order'
-import type { Policy } from './strategy'
+import { balancedStrategy, type Policy } from './strategy'
 
 export const selectClass =
   'bg-background h-9 w-full rounded-md border px-2 text-sm'
@@ -91,6 +91,7 @@ export function StrategyFields({
 }) {
   const { t } = useTranslation()
   const { register } = form
+  const order = form.watch('rank_order')
   const [parallel, iq] = form.watch(['parallel', 'iq'])
   const [iqInterval, iqMinimum, windowMinutes] = form.watch([
     'iq_interval',
@@ -114,7 +115,7 @@ export function StrategyFields({
     ['minimum', t('Minimum samples'), 1, 100000],
     ['success', t('Minimum success (%)'), 0.01, 100],
     ['image_latency', t('Maximum image time (ms)'), 1, 600000],
-    ['latency', t('Maximum request P75 TTFT (ms)'), 1, 120000],
+    ['latency', t('Maximum request P50 TTFT (ms)'), 1, 120000],
   ] as const
   return (
     <>
@@ -122,7 +123,40 @@ export function StrategyFields({
         <section className='space-y-5 rounded-xl border p-5'>
           {selector}
           {children}
+          <button
+            type='button'
+            className='text-primary text-sm hover:underline'
+            onClick={() =>
+              form.reset(
+                { ...form.getValues(), ...balancedStrategy() },
+                { keepDefaultValues: true }
+              )
+            }
+          >
+            {t('Apply balanced routing defaults')}
+          </button>
           <RankOrder form={form} />
+          {order[0] === 'cost' && (
+            <div className='space-y-2'>
+              <label className='flex items-center gap-3 text-sm'>
+                {t('Cost band above the cheapest healthy channel (%)')}
+                <Input
+                  className='w-24'
+                  type='number'
+                  min={0}
+                  max={100}
+                  step={0.01}
+                  required
+                  {...register('cost_band_percent', { valueAsNumber: true })}
+                />
+              </label>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'At 50%, costs from 0.10 through 0.15 share a tier when 0.10 is cheapest. Set 0 for exact costs.'
+                )}
+              </p>
+            </div>
+          )}
           <div className='space-y-4 border-t pt-4'>
             <div className='flex flex-wrap items-center gap-4'>
               <label className='flex items-center gap-2 font-medium'>
@@ -165,7 +199,7 @@ export function StrategyFields({
           </div>
           <p className='text-muted-foreground text-xs'>
             {t(
-              'P75 uses individual request timings. Without request timings, the bucketed median applies.'
+              'P50 measures each channel attempt separately by model. Without request timings, the bucketed median applies.'
             )}
           </p>
           <div className='flex flex-wrap items-center gap-3'>

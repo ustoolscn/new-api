@@ -40,6 +40,7 @@ import { RouteUsageButton } from './route-usage'
 import {
   schema,
   strategy,
+  balancedStrategy,
   strategyDefaults,
   groupCopy,
   sameStrategy,
@@ -122,6 +123,7 @@ type Snapshot = {
   policy: Policy & { presets?: Preset[]; active_preset?: string }
   health?: Record<number, Health>
   overall?: Health
+  model_health?: Record<number, Health>
   levels?: Record<number, number>
 }
 const url = '/api/channel/group-routing'
@@ -189,7 +191,7 @@ function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
       {(h.ttft != null || h.total_ms == null) && (
         <span>
           {h.ttft_samples
-            ? `TTFT P75 · ${t('Requests')} ${h.ttft_samples}`
+            ? `TTFT P50 · ${t('Requests')} ${h.ttft_samples}`
             : h.ttft == null
               ? 'TTFT'
               : t('Bucketed TTFT median')}{' '}
@@ -237,6 +239,7 @@ function RouteEditor({
     defaultValues: {
       ...policy,
       ...strategyDefaults(policy, defaultQuestion),
+      ...(!policy.rules?.length ? balancedStrategy() : {}),
       rules: channels.map((c) => channelDefaults(c, policy)),
     },
   })
@@ -353,7 +356,11 @@ function RouteEditor({
         )
       ) {
         setTab('iq')
-      } else if (errors.rank_order || errors.parallel_limit) {
+      } else if (
+        errors.cost_band_percent ||
+        errors.rank_order ||
+        errors.parallel_limit
+      ) {
         setTab('strategy')
       } else {
         setTab('health')
@@ -521,12 +528,18 @@ function RouteEditor({
             <div className='flex flex-wrap gap-2'>
               {preview.length
                 ? preview.map(([id, level]) => (
-                    <span
+                    <div
                       key={id}
-                      className='bg-background rounded border px-2 py-1'
+                      className='bg-background w-full rounded border p-2'
                     >
-                      #{id} · {level}
-                    </span>
+                      <strong>
+                        #{id} · {level}
+                      </strong>
+                      <Metrics
+                        health={snapshot.model_health?.[Number(id)]}
+                        minutes={snapshot.policy.window}
+                      />
+                    </div>
                   ))
                 : t('No data')}
             </div>

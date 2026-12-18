@@ -60,6 +60,7 @@ type RoutePolicy struct {
 	SlowMinimum     int           `json:"slow_minimum"`
 	DisableSlow     bool          `json:"disable_slow"`
 	Ranking         string        `json:"ranking"` // First criterion for readers of the single-field format.
+	CostBandPercent float64       `json:"cost_band_percent"`
 	RankOrder       []string      `json:"rank_order,omitempty"`
 	CacheFloor      float64       `json:"cache_floor,omitempty"`
 	CacheMinimum    int           `json:"cache_minimum"`
@@ -147,6 +148,9 @@ func LoadGroupPolicyVersion(group string) (RoutePolicy, string, error) {
 }
 
 func validateRouteThresholds(p RoutePolicy) error {
+	if !(p.CostBandPercent >= 0 && p.CostBandPercent <= 100) {
+		return errors.New("invalid cost band percentage")
+	}
 	if !p.validRankOrder() {
 		return errors.New("invalid or duplicate routing criterion")
 	}
@@ -454,6 +458,8 @@ func (d *RouteDelta) add(s RouteDelta) {
 }
 
 type routeTotals struct {
+	models               map[string]*routeTotals
+	probesOnly           *routeTotals
 	localRequests        int64
 	timings              []int64
 	cacheIgnored         int64
@@ -531,10 +537,10 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	h.TTFTSamples = len(d.timings)
 	if h.TTFTSamples > 0 {
 		slices.Sort(d.timings)
-		// Zero-based nearest rank ceil(0.75*n)-1.
 		n := len(d.timings)
-		p75 := d.timings[availability.P75Rank(int64(n))-1]
-		h.TTFT = &p75
+		lo, hi := d.timings[(n-1)/2], d.timings[n/2]
+		median := lo + (hi-lo)/2
+		h.TTFT = &median
 	} else {
 		// Keep idle probe-only channels eligible and preserve image duration.
 		h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)
@@ -577,9 +583,11 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 }
 
 type RouteState struct {
-	preferred  map[string][]int
-	since      map[string]int64
-	GroupRatio float64
+	modelHealth map[int]map[string]RouteHealth
+	costBands   map[int]float64
+	preferred   map[string][]int
+	since       map[string]int64
+	GroupRatio  float64
 	GroupRoute
 	Policy    RoutePolicy
 	Rules     map[int]RouteRule
@@ -820,6 +828,7 @@ type routeDecision struct {
 // Only the master publishes a new ranking. Serving nodes keep a usable published
 // choice until the next snapshot, but can bypass an unavailable one for safety.
 func (s *RouteState) decide(items []Ability, serving bool) routeDecision {
+	s = s.forCandidates(items)
 	levels, fallback := s.rankCandidates(items, serving)
 	selected := s.firstTier(items, levels)
 	var previous []int
@@ -903,9 +912,9 @@ func (s *RouteState) rankCandidates(items []Ability, serving bool) (map[int]int,
 	if s.Policy.Parallel {
 		limit = min(len(healthy), max(2, s.Policy.ParallelLimit))
 		if order[0] == "cost" && measured {
-			cheapest := *s.Rules[healthy[0]].Cost
+			cheapest, _ := s.rankValue("cost", healthy[0], 0)
 			for i, id := range healthy[:limit] {
-				if c := s.Rules[id].Cost; c == nil || *c != cheapest {
+				if c, ok := s.rankValue("cost", id, 0); !ok || c != cheapest {
 					limit = i
 					break
 				}
@@ -1011,7 +1020,7 @@ func loadTimedRouteTotals(groups routeScopes, policy RoutePolicy, now int64) (ma
 	width := int64(max(routeHistorySize, window) * 60 / routeHistorySize)
 	rows, err := DB.Model(&RouteDelta{}).Select(`revision, probe_model, channel_id, image, bin, stamp, requests, probes, passed, timed,
         last_probe, last_stream, probe_ok, cache_user_id, input_tokens, cache_read_tokens, cache_samples,
-        CASE WHEN requests > 0 AND (timed > 0 OR cache_samples > 0) THEN sample_data ELSE '' END AS sample_data`).
+        CASE WHEN requests > 0 THEN sample_data ELSE '' END AS sample_data`).
 		Where("channel_id IN ? AND stamp > ? AND stamp <= ?", groups.ids(), now-int64(window*60), now).Rows()
 	if err != nil {
 		return nil, err
@@ -1036,6 +1045,9 @@ func loadTimedRouteTotals(groups routeScopes, policy RoutePolicy, now int64) (ma
 			key := routeKey{image: d.Image, revision: scope.group, id: d.ChannelID}
 			t := totals[key]
 			t.merge(d)
+			if !d.Image && len(policy.Rules) > 0 {
+				t.collectModels(d, scope, policy, cutoff)
+			}
 			if d.Revision == scope.users {
 				t.localRequests += d.Requests
 				if d.Requests > 0 {
@@ -1135,6 +1147,7 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 		return nil, err
 	}
 	s.applyBalanceSnapshot(balances, now)
+	s.buildModelHealth(totals, now)
 	text := all.health(p, now)
 	imagePolicy := p
 	imagePolicy.DisableSlow = true

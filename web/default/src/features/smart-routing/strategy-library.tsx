@@ -33,6 +33,7 @@ import { rankings } from './rankings'
 import {
   schema,
   strategy,
+  balancedStrategy,
   strategyDefaults,
   type Policy,
   type SharedStrategy,
@@ -90,7 +91,7 @@ function LibraryEditor({
     id: 0,
     name: '',
     revision: '',
-    settings: strategyDefaults({}, question),
+    settings: strategyDefaults(balancedStrategy(), question),
   })
   // Hold the loaded revision until the user explicitly selects a different
   // template. A background refresh must never rebase an unsaved edit.
@@ -184,7 +185,11 @@ function LibraryEditor({
         )
       ) {
         setTab('iq')
-      } else if (errors.parallel_limit || errors.rank_order) {
+      } else if (
+        errors.parallel_limit ||
+        errors.cost_band_percent ||
+        errors.rank_order
+      ) {
         setTab('strategy')
       } else {
         setTab('health')
@@ -248,7 +253,13 @@ function LibraryEditor({
               </span>
               <span className='text-muted-foreground flex flex-wrap gap-1.5 text-xs tabular-nums'>
                 <span>≥ {p.settings.success}%</span>
-                <span>· TTFT P75 ≤ {p.settings.latency / 1000} s</span>
+                {p.settings.rank_order[0] === 'cost' &&
+                  p.settings.cost_band_percent > 0 && (
+                    <span>
+                      · {t('Cost multiplier')} +{p.settings.cost_band_percent}%
+                    </span>
+                  )}
+                <span>· TTFT P50 ≤ {p.settings.latency / 1000} s</span>
                 {p.settings.cache_floor > 0 && (
                   <span>
                     · {t('Cache hit rate')} P10 ≥ {p.settings.cache_floor}%

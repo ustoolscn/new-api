@@ -2,6 +2,8 @@ package model
 
 import (
 	"cmp"
+	"maps"
+	"math"
 	"slices"
 )
 
@@ -63,6 +65,9 @@ func (s *RouteState) rankValue(key string, id, priority int) (float64, bool) {
 	case "priority":
 		return -float64(priority), true
 	case "cost":
+		if band, ok := s.costBands[id]; ok {
+			return band, true
+		}
 		if cost := s.Rules[id].Cost; cost != nil {
 			return *cost, true
 		}
@@ -99,4 +104,51 @@ func (s *RouteState) compareRoute(order []string, priority map[int]int, a, b int
 		}
 	}
 	return cmp.Compare(a, b), ""
+}
+
+// Use a private view. Never mutate the shared serving snapshot. Assign bands
+// before sorting so a chain of overlapping pairs cannot break transitivity.
+func (s *RouteState) forCandidates(items []Ability) *RouteState {
+	if len(items) == 0 || !s.Policy.Auto {
+		return s
+	}
+	band := s.Policy.CostBandPercent
+	if s.Policy.rankOrder()[0] != "cost" {
+		band = 0
+	}
+	if len(s.modelHealth) == 0 && band == 0 {
+		return s
+	}
+	v := *s
+	if len(s.modelHealth) > 0 {
+		v.Health = maps.Clone(s.Health)
+		for _, a := range items {
+			v.Health[a.ChannelId] = s.ModelHealth(a.ChannelId, a.Model)
+		}
+	}
+	if band == 0 {
+		return &v
+	}
+	ids := make([]int, 0, len(items))
+	for _, a := range items {
+		id := a.ChannelId
+		if h := v.Health[id]; h.Ready && !h.Bad && s.Rules[id].Cost != nil {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b int) int { return cmp.Compare(*s.Rules[a].Cost, *s.Rules[b].Cost) })
+	v.costBands = make(map[int]float64, len(ids))
+	var anchor, limit float64
+	for i, id := range ids {
+		c := *s.Rules[id].Cost
+		if i == 0 || c > limit {
+			anchor = c
+			limit = c
+			if c > 0 {
+				limit = math.Nextafter(c*(1+band/100), math.Inf(1))
+			}
+		}
+		v.costBands[id] = anchor
+	}
+	return &v
 }

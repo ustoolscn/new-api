@@ -246,6 +246,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			model.MarkRouteActivity(relayInfo.UsingGroup, channel.Id)
 		}
 
+		relayInfo.BeginAttempt()
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -265,6 +266,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
+		if service.IsUpstreamAvailabilityError(newAPIError) {
+			perfmetrics.RecordFailedAttempt(relayInfo, channel.Id)
+		}
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 
 		if !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry()) {
@@ -279,7 +283,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	// Classify the actual error, not a client disconnect that may arrive later.
 	if service.IsUpstreamAvailabilityError(newAPIError) {
-		perfmetrics.RecordRelaySample(relayInfo, perfmetrics.Sample{})
+		perfmetrics.RecordFinalFailure(relayInfo)
 	}
 }
 

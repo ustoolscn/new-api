@@ -123,6 +123,7 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 	static := *s
 	static.Policy.Auto = false
 	for name, items := range models {
+		view := s.forCandidates(items)
 		manual := static.decide(items, false)
 		base := manual.selected
 		prev, ok := old[name]
@@ -138,6 +139,8 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 		if !decision.changed || (!ok && slices.Equal(base, next)) {
 			if stamp := s.since[name]; stamp > 0 {
 				since[name] = stamp
+			} else if !ok && !decision.fallback && s.Policy.Auto {
+				since[name] = now
 			}
 			continue
 		}
@@ -149,14 +152,14 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 		order := s.Policy.rankOrder()
 		// Identify the first differing key, not merely the first configured one.
 		for _, from := range prev {
-			if slices.Contains(next, from) || !s.Health[from].Ready {
+			if slices.Contains(next, from) || !view.Health[from].Ready {
 				continue
 			}
 			for _, to := range next {
 				if slices.Contains(prev, to) {
 					continue
 				}
-				if cmp, key := s.compareRoute(order, manual.levels, to, from); cmp < 0 && key != "" && !(key == "priority" && reason == "restore") {
+				if cmp, key := view.compareRoute(order, manual.levels, to, from); cmp < 0 && key != "" && !(key == "priority" && reason == "restore") {
 					reason = "prefer_" + key
 					if key == "cost" {
 						reason = "cost"
@@ -172,7 +175,7 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 			if slices.Contains(next, id) {
 				continue
 			}
-			h := s.Health[id]
+			h := view.Health[id]
 			if h.BalanceLow {
 				reason = "balance"
 			} else if h.CacheBad {
@@ -200,7 +203,7 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 		ids := slices.Concat(prev, next)
 		slices.Sort(ids)
 		for _, id := range slices.Compact(ids) {
-			h := s.Health[id]
+			h := view.Health[id]
 			str := fmt.Sprintf("#%d", id)
 			if h.ChannelUsers+h.Probes > 0 {
 				str += fmt.Sprintf(" %.2f%%", h.Rate)
@@ -219,7 +222,7 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 			}
 			if h.TTFT != nil {
 				if h.TTFTSamples > 0 {
-					str += fmt.Sprintf(" request P75 (%d requests)", h.TTFTSamples)
+					str += fmt.Sprintf(" request P50 (%d requests)", h.TTFTSamples)
 				} else {
 					str += " histogram P50"
 				}

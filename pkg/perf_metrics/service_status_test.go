@@ -167,7 +167,7 @@ func groupRoutingFixture(t *testing.T) string {
 	return group
 }
 
-func TestRoutingAndPublicRequestP75(t *testing.T) {
+func TestRoutingMedianAndPublicRequestP75(t *testing.T) {
 	group := groupRoutingFixture(t)
 	start := time.Unix(123, 0)
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: start, IsStream: true, RetryIndex: 2}
@@ -198,8 +198,8 @@ func TestRoutingAndPublicRequestP75(t *testing.T) {
 	for _, health := range []model.RouteHealth{route.Overall, route.Health[7]} {
 		assert.Equal(t, int64(3), health.Users)
 		assert.Equal(t, *metric.SuccessRate, health.Rate)
-		assert.EqualValues(t, 30000, *health.TTFT)
-		assert.True(t, health.LatencyBad)
+		assert.EqualValues(t, 101, *health.TTFT)
+		assert.False(t, health.LatencyBad)
 	}
 	// A non-streaming success contributes only to availability.
 	info.IsStream = false
@@ -210,7 +210,7 @@ func TestRoutingAndPublicRequestP75(t *testing.T) {
 	mixed := model.CurrentRoute(group).Health[7]
 	assert.Equal(t, 80.0, mixed.Rate)
 	require.NotNil(t, mixed.TTFT)
-	assert.Equal(t, int64(30000), *mixed.TTFT)
+	assert.Equal(t, int64(101), *mixed.TTFT)
 }
 
 func TestRouteCacheUsesOriginalReadsPerRequestWithoutChangingPublicUsage(t *testing.T) {
@@ -326,4 +326,50 @@ func TestRequestP75IgnoresSingleSlowOutlier(t *testing.T) {
 	m := serviceStatusMetric("group", acc, nil, common.PublicDisplaySettings{Multiplier: 1}, "group")
 	require.EqualValues(t, 7488, *m.P75TtftMs)
 	require.EqualValues(t, 7488, *m.Series[0].P75TtftMs)
+}
+
+func TestRetryHasIndependentChannelClocksAndOnePublicOutcome(t *testing.T) {
+	group := groupRoutingFixture(t)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: time.Now().Add(-61 * time.Second), IsStream: true}
+	info.BeginAttempt()
+	info.AttemptStart = info.StartTime
+	RecordFailedAttempt(info, 7)
+	info.ChannelId = 8
+	info.BeginAttempt()
+	info.AttemptStart = info.StartTime.Add(57 * time.Second)
+	info.FirstResponseTime = info.StartTime.Add(61 * time.Second)
+	RecordRelaySample(info, Sample{Success: true})
+	info.ChannelId = 7
+	info.BeginAttempt()
+	RecordFailedAttempt(info, 7)
+	RecordFinalFailure(info)
+	require.NoError(t, model.FlushRoutes())
+	var rows []model.RouteDelta
+	require.NoError(t, model.DB.Find(&rows).Error)
+	var failed, ok int64
+	for _, row := range rows {
+		if row.ChannelID == 7 {
+			failed += row.Requests
+			require.Zero(t, row.Passed)
+			require.Zero(t, row.Timed)
+		}
+		if row.ChannelID == 8 {
+			ok += row.Passed
+			var samples []model.RouteSample
+			require.NoError(t, common.UnmarshalJsonStr(row.SampleData, &samples))
+			require.EqualValues(t, 4000, *samples[0].TTFT)
+		}
+	}
+	require.EqualValues(t, 2, failed)
+	require.EqualValues(t, 1, ok)
+	acc := newServiceStatusAccumulator(1)
+	hotBuckets.Range(func(k, v any) bool {
+		if k.(bucketKey).group == group {
+			acc.add(0, v.(*atomicBucket).snapshot())
+		}
+		return true
+	})
+	m := serviceStatusMetric(group, acc, []ServiceStatusPeriod{{BucketStart: 123}}, common.PublicDisplaySettings{Multiplier: 1}, "group")
+	require.EqualValues(t, 50, *m.SuccessRate)
+	require.EqualValues(t, 61000, *m.P75TtftMs)
 }

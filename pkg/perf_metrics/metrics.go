@@ -29,6 +29,22 @@ func Init() {
 }
 
 func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
+	recordRelayOutcome(info, sample, true)
+}
+
+// The relay loop already accounted for each upstream failure, including the last one.
+func RecordFinalFailure(info *relaycommon.RelayInfo) {
+	recordRelayOutcome(info, Sample{}, false)
+}
+
+func RecordFailedAttempt(info *relaycommon.RelayInfo, channel int) {
+	if info == nil || info.IsChannelTest || info.OriginModelName == "" || info.AttemptStart.IsZero() {
+		return
+	}
+	recordRouteAttempt(info, channel, Sample{}, time.Now(), 0, false)
+}
+
+func recordRelayOutcome(info *relaycommon.RelayInfo, sample Sample, route bool) {
 	if info == nil {
 		return
 	}
@@ -59,24 +75,36 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 	if measured && read != sample.CacheReadTokens {
 		sample.originalCacheRead = &read
 	}
-	// Feed routing only from the same final outcomes as the public status page.
-	// Its own rolling window remains available if public collection is disabled.
-	if !info.IsChannelTest && info.ChannelMeta != nil && sample.Model != "" {
-		group := sample.Group
-		if group == "" {
-			group = "default"
-		}
-		meta := model.RouteSample{Model: sample.Model, RequestID: info.RequestId, Stream: info.IsStream, Duration: &latencyMs, Input: sample.InputTokens, Output: sample.OutputTokens}
-		if measured {
-			meta.UserID, meta.Cached = info.UserId, read
-		}
-		if info.RelayMode == relayconstant.RelayModeImagesGenerations && !info.IsStream {
-			model.ObserveRouteImage(group, info.ChannelId, sample.Success, latencyMs, meta)
-		} else {
-			model.ObserveRouteUser(group, info.ChannelId, sample.Success, sample.TtftMs, sample.HasTtft, meta)
-		}
+	if route && !info.IsChannelTest && info.ChannelMeta != nil && sample.Model != "" {
+		recordRouteAttempt(info, info.ChannelId, sample, now, read, measured)
 	}
 	Record(sample)
+}
+
+func recordRouteAttempt(info *relaycommon.RelayInfo, channel int, sample Sample, now time.Time, read int64, measured bool) {
+	start := info.AttemptStart
+	if start.IsZero() {
+		start = info.StartTime
+	}
+	latencyMs := now.Sub(start).Milliseconds()
+	timed := info.IsStream && info.FirstResponseTime.After(start)
+	var ms int64
+	if timed {
+		ms = info.FirstResponseTime.Sub(start).Milliseconds()
+	}
+	group := info.UsingGroup
+	if group == "" {
+		group = "default"
+	}
+	meta := model.RouteSample{Model: info.OriginModelName, RequestID: info.RequestId, Stream: info.IsStream, Duration: &latencyMs, Input: sample.InputTokens, Output: sample.OutputTokens}
+	if measured {
+		meta.UserID, meta.Cached = info.UserId, read
+	}
+	if info.RelayMode == relayconstant.RelayModeImagesGenerations && !info.IsStream {
+		model.ObserveRouteImage(group, channel, sample.Success, latencyMs, meta)
+	} else {
+		model.ObserveRouteUser(group, channel, sample.Success, ms, timed, meta)
+	}
 }
 
 // Both percentiles use original upstream reads. Preserve the settled token counters.

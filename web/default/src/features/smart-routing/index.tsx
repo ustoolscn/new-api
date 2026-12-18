@@ -592,7 +592,7 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
             {h.total_ms != null
               ? t('Median image time')
               : h.ttft_samples
-                ? `TTFT P75 · ${t('Requests')} ${h.ttft_samples}`
+                ? `TTFT P50 · ${t('Requests')} ${h.ttft_samples}`
                 : h.ttft == null
                   ? 'TTFT'
                   : t('Bucketed TTFT median')}

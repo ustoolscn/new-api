@@ -275,7 +275,7 @@ func TestRouteRequestRanksWithinOneBatch(t *testing.T) {
 	totals.merge(batch)
 	h := totals.health(RoutePolicy{}, 0)
 	require.Equal(t, 10, h.TTFTSamples)
-	require.EqualValues(t, 1517, *h.TTFT)
+	require.EqualValues(t, 1514, *h.TTFT)
 	require.EqualValues(t, 10, h.CacheSamples)
 	require.Equal(t, 50.0, *h.CacheHitRate)
 }

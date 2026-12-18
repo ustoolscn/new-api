@@ -78,7 +78,7 @@ func (s *RouteState) recoveryWinners(members []RouteMember, targets map[int]*Rou
 	eligible := map[int]bool{}
 	for _, m := range members {
 		t := targets[m.ID]
-		h := s.Health[m.ID]
+		h := s.ModelHealth(m.ID, s.Rules[m.ID].Model)
 		r := s.Rules[m.ID]
 		if !m.Enabled && t != nil && t.original.Status != common.ChannelStatusEnabled && r.Model != "" && h.Ready && h.ProbeOK && slices.Contains(m.Models, r.Model) {
 			eligible[m.ID] = true
@@ -249,7 +249,7 @@ func (s *RouteState) RecoverProbes(targets map[int]*RouteProbe) (bool, error) {
 			if err := tx.Model(&Ability{}).Where("channel_id = ?", id).Update("enabled", true).Error; err != nil {
 				return err
 			}
-			h := fresh.Health[id]
+			h := fresh.ModelHealth(id, rule.Model)
 			elapsed, kind := h.TTFT, "TTFT"
 			if h.TotalMS != nil {
 				elapsed, kind = h.TotalMS, "total"

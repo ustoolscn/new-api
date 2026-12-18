@@ -96,6 +96,7 @@ type RelayInfo struct {
 	UserGroup         string // 用户所在分组
 	TokenUnlimited    bool
 	StartTime         time.Time
+	AttemptStart      time.Time `json:"-"`
 	FirstResponseTime time.Time
 	isFirstResponse   bool
 	//SendLastReasoningResponse bool
@@ -661,6 +662,13 @@ func (info *RelayInfo) SetEstimatePromptTokens(promptTokens int) {
 
 func (info *RelayInfo) GetEstimatePromptTokens() int {
 	return info.estimatePromptTokens
+}
+
+// BeginAttempt keeps the end-to-end clock intact while resetting the channel clock.
+func (info *RelayInfo) BeginAttempt() {
+	info.AttemptStart = time.Now()
+	info.FirstResponseTime = info.StartTime.Add(-time.Second)
+	info.isFirstResponse = true
 }
 
 func (info *RelayInfo) SetFirstResponseTime() {

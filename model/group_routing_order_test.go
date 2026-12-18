@@ -134,3 +134,90 @@ func TestManualFallbackIsModelScopedAndDoesNotRequireASwitch(t *testing.T) {
 	s.Policy.Auto = false
 	assert.False(t, s.decide(items, false).fallback)
 }
+
+func TestCostBandIsAnchoredToCheapestHealthyAndBypassesHoldOnFailure(t *testing.T) {
+	now := time.Now().Unix()
+	s := RouteState{Policy: RoutePolicy{Auto: true, CostBandPercent: 50, RankOrder: []string{"cost", "latency", "cache", "success"}, HoldMinutes: 5}, refreshed: now, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
+	var items []Ability
+	for i, c := range []float64{0.1, 0.15, 0.2, 0.3, 0.4, 0.01} {
+		id := i + 1
+		ms := int64(7000 - 1000*i)
+		s.Rules[id] = RouteRule{Cost: &c}
+		s.Health[id] = RouteHealth{Ready: id != 6, Bad: id == 6, TTFT: &ms}
+		items = append(items, Ability{Model: "m", ChannelId: id})
+	}
+	first := func() []int { return s.decide(items, false).selected }
+	require.Equal(t, []int{2}, first())
+	s.Policy.Parallel = true
+	s.Policy.ParallelLimit = 5
+	require.Equal(t, []int{1, 2}, first())
+	s.Policy.Parallel = false
+	s.Policy.CostBandPercent = 0
+	require.Equal(t, []int{1}, first())
+	s.Policy.CostBandPercent = 50
+	s.preferred = map[string][]int{"m": {1}}
+	s.since = map[string]int64{"m": now - 299}
+	require.Equal(t, []int{1}, first())
+	s.since["m"] = now - 300
+	require.Equal(t, []int{2}, first())
+	s.since["m"] = now - 1
+	s.Health[1] = RouteHealth{Bad: true}
+	require.Equal(t, []int{3}, first())
+	require.Nil(t, s.costBands)
+}
+
+func TestRouteMixedModelBatchesAndFailureIsolation(t *testing.T) {
+	now := time.Now().Unix()
+	p := RoutePolicy{Auto: true, Minimum: 3, Latency: 10000, Interval: 1, Window: 5, Success: 95, SlowWindow: 3, SlowMS: 15000, SlowMinimum: 3, SlowPercent: 20, RankOrder: []string{"latency"}}
+	s := RouteState{GroupRoute: GroupRoute{Name: "group"}, refreshed: now, Policy: p, Rules: map[int]RouteRule{1: {}, 2: {}}, Health: map[int]RouteHealth{}}
+	totals := map[routeKey]routeTotals{}
+	for id := 1; id <= 2; id++ {
+		a := routeTotals{}
+		for i := 0; i < 10; i++ {
+			ms := int64(id * 3000)
+			other := int64(1000)
+			if id == 1 && i < 3 {
+				ms = 16000
+			}
+			if id == 2 && i == 0 {
+				other = 0
+			}
+			a.collectModels(RouteDelta{Stamp: now, LastStream: now, Requests: 2, samples: []RouteSample{{Model: "a", OK: true, TTFT: &ms}, {Model: "b", OK: other > 0, TTFT: &other}}}, routeScope{}, p, now-180)
+		}
+		totals[routeKey{revision: "group", id: id}] = a
+	}
+	s.buildModelHealth(totals, now)
+	require.True(t, s.ModelHealth(1, "a").SlowBad)
+	require.EqualValues(t, 3000, *s.ModelHealth(1, "a").TTFT)
+	require.True(t, s.ModelHealth(2, "b").RateBad)
+	for name, want := range map[string]int{"a": 2, "b": 1} {
+		items := []Ability{{Model: name, ChannelId: 1}, {Model: name, ChannelId: 2}}
+		require.Equal(t, []int{want}, s.decide(items, false).selected)
+	}
+	require.False(t, s.ModelHealth(1, "unseen").Ready)
+}
+
+func TestModelDecisionsUseUntimedAttemptsWithProbeFallback(t *testing.T) {
+	old, pending := DB, pendingRoutes
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB, pendingRoutes = db, map[routeKey][]RouteDelta{}
+	t.Cleanup(func() { DB, pendingRoutes = old, pending })
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}))
+	row := GroupRoute{Name: "live", SampleRevision: "rev"}
+	p := RoutePolicy{Auto: true, Minimum: 3, Interval: 1, Window: 5, Latency: 10000, Success: 95, CostBandPercent: 50, RankOrder: []string{"cost", "latency"}, Rules: []RouteRule{{ID: 1, Model: "test"}}}
+	for i := 0; i < 3; i++ {
+		ObserveRouteUser(row.Name, 1, false, 0, false, RouteSample{Model: "busy"})
+		ObserveRouteUser(row.Name, 1, true, 3500, true, RouteSample{Model: "fast"})
+		observeRouteDelta("rev", 1, true, true, 500, true, false, RouteSample{Model: "test"})
+	}
+	require.NoError(t, FlushRoutes())
+	s, err := evaluateRoute(row, p, time.Now().Unix())
+	require.NoError(t, err)
+	require.True(t, s.ModelHealth(1, "busy").RateBad)
+	require.Zero(t, s.ModelHealth(1, "busy").TTFTSamples)
+	require.True(t, s.ModelHealth(1, "fast").Ready)
+	require.EqualValues(t, 3500, *s.ModelHealth(1, "fast").TTFT)
+	require.True(t, s.ModelHealth(1, "unused").Ready)
+	require.Zero(t, s.ModelHealth(1, "unused").ChannelUsers)
+}
