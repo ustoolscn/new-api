@@ -57,7 +57,7 @@ func GetGroupRouting(c *gin.Context) {
 		return
 	}
 	if c.Query("history") == "true" {
-		events, err := model.RouteHistory(group)
+		events, err := model.FilteredRouteHistory(group, c.Query("health_only") == "true")
 		if err != nil {
 			common.ApiError(c, err)
 			return

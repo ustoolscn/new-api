@@ -184,6 +184,10 @@ export function SmartRouting() {
     'Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.'
   )
   if (group) description = t('Settings')
+  else if (tab === 'history')
+    description = t(
+      'Expand a switch to compare channel metrics at the time of the change.'
+    )
   else if (isLibrary) {
     description = t(
       'Create reusable strategies here. Choose one in group settings and save the group to apply it.'

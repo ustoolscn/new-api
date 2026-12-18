@@ -868,3 +868,39 @@ func TestRouteDetailsAndProfits(t *testing.T) {
 	require.Equal(t, 15.0, *rows[1].TodayProfit)
 	require.Nil(t, rows[2].TodayProfit)
 }
+
+func TestSwitchHealthFilterPrecedesLimitAndUsesRecordedReason(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&RouteSwitch{}))
+	add := func(group, reason string, stamp int64) {
+		require.NoError(t, db.Create(&RouteSwitch{RouteGroup: group, Models: "chat", Reason: reason, Stamp: stamp, Detail: "#182 100.00% request P50 (13 requests) 6679ms"}).Error)
+	}
+	for i, r := range []string{"latency", "duration", "slow", "rate", "iq_latest", "iq", "manual_fallback", "balance", "cache_low"} {
+		add("g", r, int64(i))
+	}
+	for i := 0; i < 101; i++ {
+		add("g", "cost", int64(i))
+	}
+	for _, r := range []string{"prefer_latency", "prefer_success", "prefer_cache", "ranking", "samples", "restore", "reenabled", "unknown"} {
+		add("g", r, 120)
+	}
+	add("other", "slow", 130)
+	rows, err := FilteredRouteHistory("g", true)
+	require.NoError(t, err)
+	require.Len(t, rows, 9)
+	for _, e := range rows {
+		require.True(t, e.HealthRelated)
+		require.Equal(t, "g", e.RouteGroup)
+	}
+	all, err := RouteHistory("")
+	require.NoError(t, err)
+	require.Len(t, all, 100)
+	require.True(t, all[0].HealthRelated)
+	for _, e := range all[1:] {
+		require.False(t, e.HealthRelated)
+	}
+}

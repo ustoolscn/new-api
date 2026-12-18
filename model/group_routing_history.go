@@ -10,24 +10,45 @@ import (
 )
 
 type RouteSwitch struct {
-	ID         int64  `json:"id" gorm:"primaryKey"`
-	RouteGroup string `json:"group" gorm:"size:64;index"`
-	Stamp      int64  `json:"stamp" gorm:"index"`
-	Models     string `json:"models" gorm:"type:text"`
-	Previous   string `json:"previous" gorm:"type:text"`
-	Selected   string `json:"selected" gorm:"type:text"`
-	Reason     string `json:"reason" gorm:"size:32"`
-	Detail     string `json:"detail" gorm:"type:text"`
+	HealthRelated bool   `json:"health_related" gorm:"-"`
+	ID            int64  `json:"id" gorm:"primaryKey"`
+	RouteGroup    string `json:"group" gorm:"size:64;index"`
+	Stamp         int64  `json:"stamp" gorm:"index"`
+	Models        string `json:"models" gorm:"type:text"`
+	Previous      string `json:"previous" gorm:"type:text"`
+	Selected      string `json:"selected" gorm:"type:text"`
+	Reason        string `json:"reason" gorm:"size:32"`
+	Detail        string `json:"detail" gorm:"type:text"`
+}
+
+// Use the recorded cause, never today's thresholds or the metrics of the
+// replacement. A manual fallback means all candidates failed their gates.
+var healthSwitchReasons = []string{
+	"latency", "duration", "slow", "rate", "iq", "iq_latest", "balance",
+	"manual_fallback", "cache_low", // historical cache gate, no longer emitted
 }
 
 func RouteHistory(group string) ([]RouteSwitch, error) {
+	return FilteredRouteHistory(group, false)
+}
+
+func FilteredRouteHistory(group string, healthOnly bool) ([]RouteSwitch, error) {
 	rows := []RouteSwitch{}
 	q := DB.Order("id DESC").Limit(100)
 	if group != "" {
 		q = q.Where("route_group = ?", group)
 	}
-	err := q.Find(&rows).Error
-	return mergeRouteSwitches(rows), err
+	if healthOnly {
+		q = q.Where("reason IN ?", healthSwitchReasons)
+	}
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	rows = mergeRouteSwitches(rows)
+	for i := range rows {
+		rows[i].HealthRelated = slices.Contains(healthSwitchReasons, rows[i].Reason)
+	}
+	return rows, nil
 }
 
 // Models with different static priorities can share one actual transition.

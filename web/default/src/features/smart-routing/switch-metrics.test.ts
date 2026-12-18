@@ -1,0 +1,53 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { switchRows, switchValue } from './switch-metrics'
+
+test('switches follow the route direction even with a preset and lower destination ID', () => {
+  const [from, to] = switchRows({
+    previous: '#364 天马',
+    selected: '#220 EBondAI',
+    detail:
+      'GPT特惠 (2) · #220 100.00% >30000ms 0/3 (0.00%, 3min) histogram P50 3000ms ×0.02857 · 11.724 USD / 10 IQ 5/5 100.00% / 90.00% pass · #364 100.00% >30000ms 0/4 (0.00%, 3min) request P50 (4 requests) 15187ms ×0.01714 · 120.23 USD / 10 IQ 5/5 100.00% / 90.00% pass',
+  })
+  assert.equal(switchValue('latency', from), '15.187 s')
+  assert.equal(from.metrics?.samples, '4')
+  assert.equal(to.metrics?.bucket, true)
+  assert.equal(to.metrics?.balance?.unit, 'USD')
+  assert.equal(switchValue('cost', to), '×0.02857')
+  assert.equal(to.metrics?.iq?.fraction, '5/5')
+})
+test('slow burst is distinct from median, parallel changes and unknown formats are preserved', () => {
+  const rows = switchRows({
+    previous: '#182 APIKEY · #2 B',
+    selected: '#2 B · #330 米醋',
+    detail:
+      '#182 100.00% >15000ms 3/13 (23.08%, 3min) request P50 (13 requests) 6679ms · #330 100.00%',
+  })
+  assert.equal(switchValue('slow', rows[0]), '3/13 · 23.08%')
+  assert.equal(rows.length, 3)
+  assert.ok(rows[1].before && rows[1].after)
+  assert.equal(switchValue('latency', rows[1]), '')
+  assert.deepEqual(
+    switchRows({ previous: '—', selected: 'legacy', detail: '' }),
+    []
+  )
+})
