@@ -141,6 +141,9 @@ func (s *RouteState) RecordSwitches(now int64) error {
 		if slices.Equal(base, next) {
 			reason = "restore"
 		}
+		if s.Policy.Ranking == "cache" && slices.ContainsFunc(next, func(id int) bool { return s.Policy.cacheRank(s.Health[id]) >= 0 }) {
+			reason = "prefer_cache"
+		}
 		var detail []string
 		if s.Policy.ActivePreset != "" {
 			detail = append(detail, s.Policy.ActivePreset)
@@ -176,6 +179,9 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			str := fmt.Sprintf("#%d", id)
 			if h.Users+h.Probes > 0 {
 				str += fmt.Sprintf(" %.2f%%", h.Rate)
+			}
+			if s.Policy.Ranking == "cache" && h.CacheHitRate != nil {
+				str += fmt.Sprintf(" cache %.2f%% (%d/%d, n=%d)", *h.CacheHitRate, h.CacheReadTokens, h.InputTokens, h.CacheSamples)
 			}
 			if h.SlowTimed > 0 {
 				str += fmt.Sprintf(" >%dms %d/%d (%.2f%%, %dmin)", h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate, h.SlowWindow)

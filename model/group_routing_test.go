@@ -353,7 +353,7 @@ func TestIQRollingThresholdsAndHistory(t *testing.T) {
 	require.False(t, h.Ready)
 	require.NoError(t, s.ObserveIQ(1, false, 0, false, "error"))
 	now = time.Now().Unix()
-	require.True(t, check().IQBad)
+	assert.Equal(t, h, check(), "a failed request must not add a sixth answer")
 	s.Policy.Keywords = "other"
 	require.Zero(t, check().IQCount)
 	s.Policy.Keywords = "yes"
@@ -363,9 +363,54 @@ func TestIQRollingThresholdsAndHistory(t *testing.T) {
 	now = time.Now().Unix()
 	h = check()
 	require.Len(t, h.IQHistory, 30)
-	require.Equal(t, 37, h.IQCount)
+	require.Equal(t, 36, h.IQCount)
 	now += int64(h.IQWindow * 60)
 	require.Zero(t, check().IQCount)
+}
+
+func TestIQTransportFailuresDoNotReplaceLatestAnswer(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}))
+	g := GroupRoute{Name: "transport-iq", SampleRevision: "transport"}
+	require.NoError(t, db.Create(&g).Error)
+	p := RoutePolicy{Window: 10, Interval: 1, Minimum: 1, Success: 20, Latency: 5000, IQ: true, IQInterval: 1, IQMinimum: 1, Keywords: "yes", Rules: []RouteRule{{ID: 1, Model: "m"}}}
+	s := RouteState{GroupRoute: g, Policy: p, Rules: map[int]RouteRule{1: p.Rules[0]}}
+	reply := &RouteIQReply{Text: "YES\n答案", Keywords: "yes", Matched: "yes"}
+	require.NoError(t, s.ObserveIQ(1, true, 110, true, "pass", RouteSample{IQReply: reply}))
+	// A stream interrupted after matching text is still a failed request.
+	require.NoError(t, s.ObserveIQ(1, false, 123, true, "pass", RouteSample{IQReply: reply}))
+	now := time.Now().Unix()
+	legacy := RouteDelta{Revision: g.SampleRevision, ChannelID: 1, Probes: 1, Stamp: now, IQAt: now, IQKey: s.iqKey(1), IQVerdict: "error"}
+	legacy.samples = []RouteSample{{At: now, Probe: true, Verdict: "error"}}
+	legacy.encodeSamples()
+	require.NoError(t, db.Create(&legacy).Error)
+	state, err := evaluateRoute(g, p, now)
+	require.NoError(t, err)
+	h := state.Health[1]
+	assert.Equal(t, int64(3), h.Probes)
+	assert.Equal(t, int64(1), h.Passed)
+	assert.Equal(t, 1, h.IQCount)
+	assert.Equal(t, 100.0, h.IQRate)
+	assert.Equal(t, "pass", h.IQVerdict)
+	assert.False(t, h.IQBad)
+	assert.False(t, h.IQLatestBad)
+	require.Len(t, h.IQHistory, 1)
+	require.NotNil(t, h.IQHistory[0].Sample)
+	assert.Equal(t, reply, h.IQHistory[0].Sample.IQReply)
+	page, err := RouteSamples(g.Name, 1, now-60, now, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 3)
+	for _, failed := range page.Items[:2] {
+		assert.False(t, failed.OK)
+		assert.Empty(t, failed.Verdict)
+		assert.Nil(t, failed.IQReply)
+	}
+	require.NotNil(t, page.Items[1].TTFT)
+	assert.Equal(t, int64(123), *page.Items[1].TTFT)
 }
 
 func TestMergedRouteHistory(t *testing.T) {
@@ -425,6 +470,9 @@ func TestRoutingDisplaySeparatesHistoryFromEligibility(t *testing.T) {
 		ms := int64(345)
 		d := RouteDelta{Revision: row.SampleRevision, ChannelID: 1, Stamp: at, Probes: 1, Passed: 1, Timed: 1, Bin: availability.BinIndex(ms) + 1, LastProbe: at, ProbeOK: true, IQAt: at, IQKey: seed.iqKey(1), IQVerdict: verdict}
 		d.samples = []RouteSample{{At: at, Model: "m", Probe: true, Stream: true, OK: true, TTFT: &ms, Verdict: verdict}}
+		if i == 29 {
+			d.samples[0].IQReply = &RouteIQReply{Text: "Nine", Keywords: "yes"}
+		}
 		d.encodeSamples()
 		require.NoError(t, db.Create(&d).Error)
 	}
@@ -432,6 +480,7 @@ func TestRoutingDisplaySeparatesHistoryFromEligibility(t *testing.T) {
 	// gaps and a changed question, and an image-only result.
 	for _, d := range []RouteDelta{
 		{Revision: viewRevision(row.Name), ChannelID: 1, Stamp: now - 600, Requests: 200},
+		{Revision: row.SampleRevision, ChannelID: 1, Stamp: now - 905, IQAt: now - 905, IQKey: seed.iqKey(1), IQVerdict: "error", Probes: 1},
 		{Revision: row.SampleRevision, ChannelID: 2, Stamp: now - 701, IQAt: now - 701, IQKey: "different", IQVerdict: "fail", Probes: 1, Passed: 1},
 		{Revision: row.SampleRevision, ChannelID: 2, Stamp: now - 800, IQAt: now - 800, IQKey: seed.iqKey(2), IQVerdict: "fail", Probes: 1},
 		{Revision: row.SampleRevision, ChannelID: 2, Stamp: now - 3600, IQAt: now - 3600, IQKey: seed.iqKey(2), IQVerdict: "pass", Probes: 1, Passed: 1},
@@ -451,6 +500,7 @@ func TestRoutingDisplaySeparatesHistoryFromEligibility(t *testing.T) {
 	require.Equal(t, now-29*60, h.IQHistory[29].At)
 	require.NotNil(t, h.IQHistory[29].Sample)
 	require.Equal(t, int64(345), *h.IQHistory[29].Sample.TTFT)
+	assert.Equal(t, &RouteIQReply{Text: "Nine", Keywords: "yes"}, h.IQHistory[29].Sample.IQReply)
 	older := h.History[29]
 	page, err := RouteSamples(row.Name, 1, older.From, older.Until, 0)
 	require.NoError(t, err)
@@ -776,7 +826,8 @@ func TestRouteDetailsAndProfits(t *testing.T) {
 	const group = "detail"
 	require.NoError(t, db.Create(&GroupRoute{Name: group, SampleRevision: "test-detail"}).Error)
 	s := RouteState{GroupRoute: GroupRoute{Name: group, SampleRevision: "test-detail"}, Rules: map[int]RouteRule{7: {Model: "iq-model"}}}
-	require.NoError(t, s.ObserveIQ(7, true, 341, true, "pass", 1010))
+	duration := int64(1010)
+	require.NoError(t, s.ObserveIQ(7, true, 341, true, "pass", RouteSample{Duration: &duration}))
 	for i := 0; i < 21; i++ {
 		ObserveRouteUser(group, 7, true, 712, true, RouteSample{Model: "chat", RequestID: "id", Stream: true})
 	}

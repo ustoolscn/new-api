@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"math"
 	"net/http"
@@ -67,7 +66,7 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 				if seconds, saveErr := model.StoreBalanceEstimate(r.ID, r.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
 					common.SysError(saveErr.Error())
 				} else if seconds != nil {
-					sendRouteAlert(s, []string{fmt.Sprintf("渠道 #%d 余额 %.6g %s，按上游余额变化预估仅可使用 %.1f 分钟，低于 30 分钟，请及时检查或充值。", r.ID, amount, html.EscapeString(unit), *seconds/60)})
+					sendRouteAlert(s, []string{fmt.Sprintf("渠道 #%d 余额 %.6g USD，按上游余额变化预估仅可使用 %.1f 分钟，低于 30 分钟，请及时检查或充值。", r.ID, r.BalanceUSD(amount), *seconds/60)})
 				}
 			}()
 		}
@@ -226,7 +225,14 @@ func readRouteBalance(ctx context.Context, client *http.Client, source, base, ke
 			} `json:"quota"`
 			Unit string `json:"unit"`
 		}
-		if get("/v1/usage", &resp) != nil || (resp.Unit != "" && resp.Unit != "USD") {
+		if get("/v1/usage", &resp) != nil {
+			return 0, "", errBalanceUnavailable
+		}
+		resp.Unit = strings.ToUpper(strings.TrimSpace(resp.Unit))
+		if resp.Unit == "RMB" {
+			resp.Unit = "CNY"
+		}
+		if resp.Unit != "" && resp.Unit != "USD" && resp.Unit != "CNY" {
 			return 0, "", errBalanceUnavailable
 		}
 		if (resp.Valid != nil && !*resp.Valid) || (resp.Active != nil && !*resp.Active) {
@@ -234,17 +240,20 @@ func readRouteBalance(ctx context.Context, client *http.Client, source, base, ke
 		}
 		// Change2Pro already deducts holds and applies both wallet and key caps.
 		if source == "change2pro" {
-			if resp.Active == nil || !*resp.Active || resp.Unit != "USD" || resp.Remaining == nil || *resp.Remaining < 0 {
+			if resp.Active == nil || !*resp.Active || resp.Unit == "" || resp.Remaining == nil || *resp.Remaining < 0 {
 				return 0, "", errBalanceUnavailable
 			}
-			return *resp.Remaining, "USD", nil
+			return *resp.Remaining, resp.Unit, nil
 		}
 		if resp.Subscription != nil && resp.Remaining != nil && *resp.Remaining == -1 {
 			return 0, "unlimited", nil
 		}
+		if resp.Unit == "" {
+			resp.Unit = "USD"
+		}
 		for _, v := range []*float64{resp.Remaining, resp.Quota.Remaining, resp.Balance} {
 			if v != nil {
-				return *v, "USD", nil
+				return *v, resp.Unit, nil
 			}
 		}
 	}

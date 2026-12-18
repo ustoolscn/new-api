@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -134,8 +136,26 @@ data: {"choices":[{"delta":{"content":"#"}}]}
 
 data: [DONE]
 `)
-	assert.Equal(t, "pass", iqVerdict(chat, "nine,9#"))
-	assert.Equal(t, "fail", iqVerdict(chat, "wrong"))
-	assert.Equal(t, "pass", iqVerdict([]byte(`data: {"type":"response.output_text.delta","delta":"YES"}`), "no，yes"))
-	assert.Empty(t, iqVerdict([]byte(`{"error":{"message":"9#"}}`), "9#"))
+	verdict, reply := iqVerdict(chat, "nine,9#")
+	assert.Equal(t, "pass", verdict)
+	assert.Equal(t, &model.RouteIQReply{Text: "9#", Matched: "9#", Keywords: "nine,9#"}, reply)
+	verdict, reply = iqVerdict(chat, "wrong")
+	assert.Equal(t, "fail", verdict)
+	assert.Equal(t, &model.RouteIQReply{Text: "9#", Keywords: "wrong"}, reply)
+	verdict, reply = iqVerdict([]byte(`data: {"type":"response.output_text.delta","delta":"  YES\n答复"}`), "no，yes")
+	assert.Equal(t, "pass", verdict)
+	assert.Equal(t, &model.RouteIQReply{Text: "  YES\n答复", Matched: "yes", Keywords: "no，yes"}, reply)
+	verdict, reply = iqVerdict([]byte(`{"choices":[{"message":{"reasoning_content":"9#","content":""}}]}`), "9#")
+	assert.Equal(t, "empty", verdict)
+	assert.Empty(t, reply.Text)
+}
+
+func TestRouteIQGradesBeyondStoredReply(t *testing.T) {
+	body := []byte(`{"choices":[{"message":{"content":"` + strings.Repeat("糖", 3000) + `9#"}}]}`)
+	verdict, reply := iqVerdict(body, "9#")
+	assert.Equal(t, "pass", verdict)
+	assert.Equal(t, "9#", reply.Matched)
+	assert.True(t, reply.Truncated)
+	assert.True(t, utf8.ValidString(reply.Text))
+	assert.NotContains(t, reply.Text, "9#")
 }

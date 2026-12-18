@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -22,6 +23,7 @@ import (
 )
 
 func GetGroupRouting(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	if c.Query("overview") == "true" {
 		rows, err := model.RouteOverview()
 		if err != nil {
@@ -51,7 +53,6 @@ func GetGroupRouting(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
-		c.Header("Cache-Control", "no-store")
 		common.ApiSuccess(c, page)
 		return
 	}
@@ -131,6 +132,43 @@ func SaveGroupRouting(c *gin.Context) {
 	}
 	if _, err := model.RefreshRoutes(); err != nil {
 		common.SysError(err.Error())
+	}
+	common.ApiSuccess(c, nil)
+}
+
+func GetRouteStrategies(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	library, err := model.LoadRouteStrategies(c.Query("sources") == "true")
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, library)
+}
+
+func SaveRouteStrategy(c *gin.Context) {
+	var item model.RouteStrategy
+	if err := c.ShouldBindJSON(&item); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	saved, err := model.SaveRouteStrategy(item)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, saved)
+}
+
+func DeleteRouteStrategy(c *gin.Context) {
+	id, err := strconv.Atoi(c.Query("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := model.DeleteRouteStrategy(id, c.Query("revision")); err != nil {
+		common.ApiError(c, err)
+		return
 	}
 	common.ApiSuccess(c, nil)
 }
@@ -402,18 +440,15 @@ func probeBatch(s *model.RouteState, iq, image bool) {
 			}
 			if ok, count := probeOutcome(result, ctx.Err()); count {
 				if iq {
-					verdict := "error"
+					var verdict string
+					detail := model.RouteSample{Duration: &elapsed}
 					if ok {
-						verdict = iqVerdict(result.responseBody, s.Policy.Keywords)
-						if verdict == "" {
-							verdict = "empty"
-						}
+						verdict, detail.IQReply = iqVerdict(result.responseBody, s.Policy.Keywords)
 					}
-					if err := s.ObserveIQ(r.ID, ok, result.ttft, result.hasTTFT, verdict, elapsed); err != nil {
+					if err := s.ObserveIQ(r.ID, ok, result.ttft, result.hasTTFT, verdict, detail); err != nil {
 						common.SysError(err.Error())
 						return
 					}
-
 				} else {
 					s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT, model.RouteSample{Duration: &elapsed, Stream: true})
 				}
@@ -450,15 +485,28 @@ func routeIQRequest(ch *model.Channel, name, endpoint, prompt string) (dto.Reque
 	return req, nil
 }
 
-func iqVerdict(body []byte, keywords string) string {
-	text := strings.ToLower(strings.TrimSpace(service.VisibleTestText(body)))
+func iqVerdict(body []byte, keywords string) (string, *model.RouteIQReply) {
+	visible := service.VisibleTestText(body)
+	reply := &model.RouteIQReply{Text: visible, Keywords: keywords}
+	// Grade the whole reply even if the upstream ignored the token limit.
+	// Bound the stored copy for MySQL TEXT, including JSON escaping.
+	const maxReply = 8 << 10
+	if len(visible) > maxReply {
+		end := maxReply
+		for end > 0 && !utf8.RuneStart(visible[end]) {
+			end--
+		}
+		reply.Text, reply.Truncated = visible[:end], true
+	}
+	text := strings.ToLower(strings.TrimSpace(visible))
 	if text == "" {
-		return ""
+		return "empty", reply
 	}
 	for _, word := range strings.FieldsFunc(keywords, func(r rune) bool { return r == ',' || r == '，' || r == '\n' }) {
 		if word = strings.TrimSpace(word); word != "" && strings.Contains(text, strings.ToLower(word)) {
-			return "pass"
+			reply.Matched = word
+			return "pass", reply
 		}
 	}
-	return "fail"
+	return "fail", reply
 }

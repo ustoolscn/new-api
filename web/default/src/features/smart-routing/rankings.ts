@@ -20,5 +20,6 @@ export const rankings = {
   cost: 'Lowest qualifying cost first',
   latency: 'Fastest response first',
   success: 'Highest success rate first',
+  cache: 'Highest cache hit rate first',
   priority: 'Configured priority first',
 } as const

@@ -3,6 +3,8 @@ package perfmetrics
 import (
 	"math"
 	"sync"
+
+	"github.com/QuantumNous/new-api/pkg/availability"
 )
 
 type Store interface {
@@ -24,7 +26,7 @@ type Sample struct {
 }
 
 func (sample Sample) hasInputUsage() bool {
-	return sample.InputTokens > 0 && sample.CacheReadTokens >= 0 && sample.CacheReadTokens <= sample.InputTokens
+	return availability.ValidInputUsage(sample.InputTokens, sample.CacheReadTokens)
 }
 
 type QueryParams struct {

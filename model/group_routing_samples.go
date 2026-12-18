@@ -8,22 +8,24 @@ import (
 	"github.com/QuantumNous/new-api/common"
 )
 
-// Only operational metadata. Never copy request bodies, answers or credentials.
+// User traffic and ordinary probes carry operational metadata only. IQReply
+// belongs exclusively to a completed, dedicated routing question.
 type RouteSample struct {
-	Key       string `json:"key,omitempty"`
-	At        int64  `json:"at"`
-	Model     string `json:"model"`
-	RequestID string `json:"request_id,omitempty"`
-	Probe     bool   `json:"probe,omitempty"`
-	Image     bool   `json:"image,omitempty"`
-	Stream    bool   `json:"stream"`
-	OK        bool   `json:"ok"`
-	TTFT      *int64 `json:"ttft,omitempty"`
-	Duration  *int64 `json:"duration,omitempty"`
-	Verdict   string `json:"verdict,omitempty"`
-	Input     int64  `json:"input,omitempty"`
-	Output    int64  `json:"output,omitempty"`
-	Cached    int64  `json:"cached,omitempty"`
+	Key       string        `json:"key,omitempty"`
+	At        int64         `json:"at"`
+	Model     string        `json:"model"`
+	RequestID string        `json:"request_id,omitempty"`
+	Probe     bool          `json:"probe,omitempty"`
+	Image     bool          `json:"image,omitempty"`
+	Stream    bool          `json:"stream"`
+	OK        bool          `json:"ok"`
+	TTFT      *int64        `json:"ttft,omitempty"`
+	Duration  *int64        `json:"duration,omitempty"`
+	Verdict   string        `json:"verdict,omitempty"`
+	IQReply   *RouteIQReply `json:"iq_reply,omitempty"`
+	Input     int64         `json:"input,omitempty"`
+	Output    int64         `json:"output,omitempty"`
+	Cached    int64         `json:"cached,omitempty"`
 }
 
 func (d *RouteDelta) encodeSamples() {
@@ -82,6 +84,11 @@ func RouteSamples(group string, id int, from, until, before int64) (RouteSamples
 			return page, err
 		}
 		for i := range samples {
+			// Legacy IQ requests with transport errors are still availability
+			// samples, but did not produce an answer to grade.
+			if samples[i].Verdict == "error" {
+				samples[i].Verdict = ""
+			}
 			samples[i].Key = fmt.Sprintf("%d-%d", row.ID, i)
 		}
 		page.Items = append(page.Items, samples...)

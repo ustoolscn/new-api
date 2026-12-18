@@ -97,6 +97,7 @@ export function normalizeAdminPermissions(
 const adminPages: Record<string, string> = {
   '/channels': 'channel',
   '/smart-routing': 'routing',
+  '/smart-routing/strategies': 'routing',
   '/models/metadata': 'models',
   '/models/deployments': 'deployments',
   '/models': 'models',

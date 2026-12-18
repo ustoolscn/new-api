@@ -18,12 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
-import { Activity, Brain, Layers, SlidersHorizontal, Eye } from 'lucide-react'
 import { useState } from 'react'
 import { useForm, type UseFormRegister } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { z } from 'zod'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -37,63 +35,20 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
 import { alarm, ProbeHistory, type Check } from './probe-history'
-import { rankings } from './rankings'
 import { RouteUsageButton } from './route-usage'
+import {
+  schema,
+  strategy,
+  strategyDefaults,
+  groupCopy,
+  sameStrategy,
+  type Policy,
+  type Preset,
+  type SharedStrategy,
+} from './strategy'
+import { StrategyFields, StrategyTabs, selectClass } from './strategy-fields'
+import { useDefaultQuestion, useRouteStrategies } from './use-route-strategies'
 
-const strategy = z.object({
-  ranking: z.enum(['cost', 'latency', 'success', 'priority']),
-  require_latest_iq: z.boolean(),
-  hold_minutes: z.number().int().min(1).max(1440),
-  recovery_probes: z.number().int().min(1).max(30),
-  probe_minimum: z.number().int().min(1).max(100000),
-  disable_slow: z.boolean(),
-  slow_ms: z.number().int().positive(),
-  slow_minimum: z.number().int().min(1).max(100000),
-  slow_percent: z.number().min(0.01).max(100),
-  slow_window: z.number().int().min(1).max(120),
-  parallel: z.boolean(),
-  parallel_limit: z.number().int().min(2).max(100),
-  iq: z.boolean(),
-  iq_minimum: z.number().int().min(1).max(30),
-  iq_success: z.number().min(0.01).max(100),
-  iq_interval: z.number().int().min(1).max(60),
-  question: z.string(),
-  keywords: z.string(),
-  interval: z.number().int().min(1).max(60),
-  window: z.number().int().min(1).max(120),
-  minimum: z.number().int().min(1).max(100000),
-  success: z.number().positive().max(100),
-  image_latency: z.number().int().min(1).max(600000),
-  latency: z.number().int().min(1).max(120000),
-})
-type Preset = { name: string; settings: z.infer<typeof strategy> }
-const schema = strategy
-  .extend({
-    enabled: z.boolean(),
-    auto: z.boolean(),
-    email: z.boolean(),
-    rules: z.array(
-      z.object({
-        id: z.number(),
-        image: z.boolean(),
-        balance_source: z.enum([
-          '',
-          'newapi',
-          'billing',
-          'sub2api',
-          'apikeyfan',
-          'change2pro',
-        ]),
-        balance_floor: z.number().min(0).max(1e12),
-        cost: z.number().min(0).max(1000000).nullable(),
-        weight: z.number().int().min(0).max(1000000),
-        priority: z.number().int().min(-1000000).max(1000000),
-        model: z.string(),
-      })
-    ),
-  })
-  .refine((p) => p.window >= p.interval)
-type Policy = z.infer<typeof schema>
 type Member = {
   id: number
   name: string
@@ -103,6 +58,10 @@ type Member = {
   weight: number
 }
 export type Health = {
+  cache_hit_rate?: number | null
+  cache_samples?: number
+  input_tokens?: number
+  cache_read_tokens?: number
   latency_bad: boolean
   latency_limit: number
   success_limit: number
@@ -135,6 +94,7 @@ export type Health = {
   ttft: number | null
   rate: number
   balance: number | null
+  balance_raw?: number
   balance_seconds?: number | null
   balance_low: boolean
   balance_at: number
@@ -155,7 +115,6 @@ type Snapshot = {
   levels?: Record<number, number>
 }
 const url = '/api/channel/group-routing'
-const selectClass = 'bg-background h-9 w-full rounded-md border px-2 text-sm'
 
 export function GroupSettings({
   group,
@@ -210,6 +169,15 @@ function Metrics({ health: h }: { health?: Health }) {
       <span>
         {t('Probes')} {h.probes}
       </span>
+      <span title={t('Cache read tokens divided by total input tokens')}>
+        {t('Cache hit rate')}{' '}
+        <strong>
+          {h.cache_hit_rate != null ? `${h.cache_hit_rate.toFixed(2)}%` : '—'}
+        </strong>
+        {h.input_tokens
+          ? ` (${(h.cache_read_tokens ?? 0).toLocaleString()}/${h.input_tokens.toLocaleString()})`
+          : ''}
+      </span>
       <span>
         {t('Success rate')}{' '}
         <strong className={h.rate_bad ? alarm : undefined}>
@@ -256,44 +224,13 @@ function RouteEditor({
   const { overall, levels } = snapshot
   const [tab, setTab] = useState('strategy')
   const [channelIndex, setChannelIndex] = useState(0)
-  const tabs = [
-    { key: 'strategy', label: t('Routing Strategy'), icon: SlidersHorizontal },
-    { key: 'health', label: t('Health thresholds'), icon: Activity },
-    { key: 'iq', label: t('IQ checks'), icon: Brain },
-    {
-      key: 'channels',
-      label: `${t('Channels')} · ${channels.length}`,
-      icon: Layers,
-    },
-    { key: 'preview', label: t('Preview'), icon: Eye },
-  ]
+  const library = useRouteStrategies()
+  const defaultQuestion = useDefaultQuestion()
   const form = useForm<Policy>({
     resolver: zodResolver(schema),
     defaultValues: {
       ...policy,
-      image_latency: policy.image_latency || 120000,
-      parallel: !!policy.parallel,
-      parallel_limit: policy.parallel_limit || 2,
-      iq: !!policy.iq,
-      iq_minimum: policy.iq_minimum || 3,
-      iq_success: policy.iq_success || 95,
-      ranking: policy.ranking || 'cost',
-      require_latest_iq: policy.require_latest_iq ?? true,
-      hold_minutes: policy.hold_minutes || 10,
-      recovery_probes: policy.recovery_probes || 3,
-      probe_minimum: policy.probe_minimum || Math.min(5, policy.minimum),
-      disable_slow: !!policy.disable_slow,
-      slow_ms: policy.slow_ms || 10000,
-      slow_minimum: policy.slow_minimum || 3,
-      slow_percent: policy.slow_percent || 20,
-      slow_window: policy.slow_window || Math.min(3, policy.window),
-      iq_interval: policy.iq_interval || 5,
-      question:
-        policy.question ||
-        t(
-          'There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.'
-        ),
-      keywords: policy.keywords || '9#',
+      ...strategyDefaults(policy, defaultQuestion),
       rules: channels.map((c) => channelDefaults(c, policy)),
     },
   })
@@ -304,27 +241,28 @@ function RouteEditor({
   const [presets, setPresets] = useState<Preset[]>(() =>
     (policy.presets ?? []).map((p) => ({
       name: p.name,
-      settings: strategy.parse({
-        ...p.settings,
-        hold_minutes: p.settings.hold_minutes || 10,
-        recovery_probes: p.settings.recovery_probes || 3,
-      }),
+      settings: strategyDefaults(p.settings, defaultQuestion),
     }))
   )
+  const [imported, setImported] = useState<SharedStrategy>()
   const [selected, setSelected] = useState(policy.active_preset ?? '')
   const [name, setName] = useState('')
-  const chosen = presets.find((p) => p.name === selected)
+  const localKey = selected ? `local:${selected}` : ''
+  const chosen = imported
+    ? groupCopy(imported, presets)
+    : presets.find((p) => p.name === selected)
   const current = strategy.safeParse(form.watch())
   const matches =
-    chosen &&
-    current.success &&
-    JSON.stringify(current.data) === JSON.stringify(chosen.settings)
+    chosen && current.success && sameStrategy(current.data, chosen.settings)
   function choose(value: string) {
-    const preset = presets.find((p) => p.name === value)
-    if (preset) {
-      form.reset({ ...form.getValues(), ...preset.settings })
-    }
-    setSelected(value)
+    const shared = library.data?.items.find(
+      (item) => `shared:${item.id}` === value
+    )
+    const local = presets.find((item) => `local:${item.name}` === value)
+    const preset = shared ?? local
+    if (preset) form.reset({ ...form.getValues(), ...preset.settings })
+    setImported(shared)
+    setSelected(local?.name ?? '')
   }
   function capture(update: boolean) {
     const key = update ? selected : name.trim()
@@ -344,36 +282,11 @@ function RouteEditor({
         ? presets.map((p) => (p.name === key ? item : p))
         : [...presets, item]
     )
+    setImported(undefined)
     setSelected(key)
     setName('')
   }
   const rules = form.watch('rules')
-  const [parallel, iq] = form.watch(['parallel', 'iq'])
-  const [iqInterval, iqMinimum, windowMinutes] = form.watch([
-    'iq_interval',
-    'iq_minimum',
-    'window',
-  ])
-  const [slowOff, slowWindow, interval, probeMinimum, minimum, auto, ranking] =
-    form.watch([
-      'disable_slow',
-      'slow_window',
-      'interval',
-      'probe_minimum',
-      'minimum',
-      'auto',
-      'ranking',
-    ])
-  const fields = [
-    ['interval', t('Probe interval (min)'), 1, 60],
-    ['window', t('Window (min)'), 1, 120],
-    ['hold_minutes', t('Minimum hold (min)'), 1, 1440],
-    ['recovery_probes', t('Consecutive recovery probes'), 1, 30],
-    ['minimum', t('Minimum samples'), 1, 100000],
-    ['success', t('Minimum success (%)'), 0.01, 100],
-    ['image_latency', t('Maximum image time (ms)'), 1, 600000],
-    ['latency', t('Maximum TTFT (ms)'), 1, 120000],
-  ] as const
   const toggles = [
     ['enabled', t('Enabled')],
     ['auto', t('Automatic failover')],
@@ -402,10 +315,15 @@ function RouteEditor({
           )
           return
         }
-        const active = matches && p.iq === chosen?.settings.iq ? selected : ''
+        const active =
+          chosen && matches && p.iq === chosen.settings.iq ? chosen.name : ''
+        const saved =
+          imported && active && chosen && !presets.includes(chosen)
+            ? [...presets, chosen]
+            : presets
         const { data } = await api.put(
           url,
-          { ...p, presets, active_preset: active },
+          { ...p, presets: saved, active_preset: active },
           { params: { group, revision } }
         )
         if (!data.success) {
@@ -429,6 +347,8 @@ function RouteEditor({
         )
       ) {
         setTab('iq')
+      } else if (errors.cache_minimum || errors.parallel_limit) {
+        setTab('strategy')
       } else {
         setTab('health')
       }
@@ -446,366 +366,129 @@ function RouteEditor({
         void save(e)
       }}
     >
-      <div
-        role='group'
-        aria-label={t('Settings')}
-        className='bg-muted/60 flex flex-wrap gap-1 rounded-xl p-1.5'
-      >
-        {tabs.map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            type='button'
-            aria-pressed={tab === key}
-            onClick={() => setTab(key)}
-            className='text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm aria-pressed:font-semibold aria-pressed:shadow-sm'
-          >
-            <Icon className='size-4' />
-            {label}
-          </button>
-        ))}
-      </div>
-      <div hidden={tab !== 'strategy'}>
-        <section className='space-y-5 rounded-xl border p-5'>
-          <div className='grid gap-4 sm:grid-cols-2'>
-            <label className='space-y-1.5 text-sm font-medium'>
-              {t('Saved strategies')}
-              <select
-                aria-label={t('Saved strategies')}
-                className={selectClass}
-                value={selected}
-                onChange={(e) => choose(e.target.value)}
-              >
-                <option value=''>{t('Custom')}</option>
-                {presets.map((p) => (
-                  <option key={p.name} value={p.name}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className='space-y-1.5 text-sm font-medium'>
-              {t('Ranking')}
-              <select className={selectClass} {...register('ranking')}>
-                {Object.entries(rankings).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {t(label)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className='space-y-2 border-b pb-4'>
-            <div className='flex flex-wrap items-center gap-2'>
-              <Input
-                className='max-w-52'
-                aria-label={t('Strategy name')}
-                placeholder={t('Strategy name')}
-                maxLength={40}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    capture(false)
-                  }
-                }}
-              />
-              <Button
-                type='button'
-                variant='outline'
-                disabled={!name.trim()}
-                onClick={() => capture(false)}
-              >
-                {t('Save as strategy')}
-              </Button>
-              {chosen && (
-                <>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    disabled={!!matches}
-                    onClick={() => capture(true)}
-                  >
-                    {t('Update strategy')}
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    onClick={() => {
-                      setPresets(presets.filter((p) => p.name !== selected))
-                      setSelected('')
-                    }}
-                  >
-                    {t('Delete')}
-                  </Button>
-                </>
-              )}
-            </div>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Save changes to store strategies and apply the selected settings. Channel bindings and costs stay separate.'
-              )}
-            </p>
-            {chosen && !matches && (
-              <p className='text-xs text-amber-600'>
-                {t(
-                  'Edited settings will be saved as custom unless you update the strategy.'
-                )}
-              </p>
-            )}
-          </div>
-          <div className='flex flex-wrap gap-4'>
-            {toggles.map(([key, label]) => (
-              <label key={key} className='flex items-center gap-2'>
-                <input type='checkbox' {...register(key)} />
-                {label}
-              </label>
-            ))}
-          </div>
-          {auto && ranking === 'cost' && (
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
-              )}
-            </p>
-          )}
-          <div className='space-y-4 border-t pt-4'>
-            <div className='flex flex-wrap items-center gap-4'>
-              <label className='flex items-center gap-2 font-medium'>
-                <input type='checkbox' {...register('parallel')} />
-                {t('Share traffic after failover')}
-              </label>
-              {parallel && (
-                <label className='flex items-center gap-3'>
-                  {t('Maximum channels')}
-                  <Input
-                    className='w-24'
-                    type='number'
-                    min={2}
-                    max={100}
-                    required
-                    {...register('parallel_limit', { valueAsNumber: true })}
-                  />
-                </label>
-              )}
-            </div>
-          </div>
-        </section>
-      </div>
-      <div hidden={tab !== 'health'} className='space-y-4'>
-        <section className='space-y-5 rounded-xl border p-5'>
-          <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4'>
-            {fields.map(([key, label, min, max]) => (
-              <label key={key} className='space-y-1 text-xs'>
-                {label}
-                <Input
-                  type='number'
-                  required
-                  min={min}
-                  max={max}
-                  step={key === 'success' ? 0.01 : 1}
-                  {...register(key, { valueAsNumber: true })}
-                />
-              </label>
-            ))}
-          </div>
-          <div className='flex flex-wrap items-center gap-3'>
-            <label className='flex items-center gap-2 text-xs'>
-              {t('Minimum active probes')}
-              <Input
-                className='w-24'
-                type='number'
-                min={1}
-                max={100000}
-                required
-                {...register('probe_minimum', { valueAsNumber: true })}
-              />
-            </label>
-            <span className='text-muted-foreground text-xs'>
-              {t(
-                'Either total samples or active probes can qualify a channel.'
-              )}
-            </span>
-            {Math.min(minimum, probeMinimum) * interval > windowMinutes && (
-              <span className='text-xs text-amber-600'>
-                {t(
-                  'Idle channels may never collect enough probes in this window.'
-                )}
-              </span>
-            )}
-          </div>
-          {auto && (
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.'
-              )}
-            </p>
-          )}
-        </section>
-        <section className='space-y-4 rounded-xl border p-5'>
-          <div className='flex flex-wrap items-center gap-4'>
-            <label className='flex items-center gap-2 font-medium'>
-              <input
-                type='checkbox'
-                checked={!slowOff}
-                onChange={(e) =>
-                  form.setValue('disable_slow', !e.target.checked, {
-                    shouldDirty: true,
-                  })
-                }
-              />
-              {t('Slow first tokens')}
-            </label>
-            {!slowOff && (
-              <span className='text-muted-foreground text-xs'>
-                {t(
-                  'Both the slow count and percentage must reach their limits.'
-                )}
-              </span>
-            )}
-          </div>
-          {!slowOff && (
-            <div className='grid grid-cols-2 gap-3 text-xs sm:grid-cols-4'>
-              <label className='space-y-1'>
-                {t('Window (min)')}
-                <Input
-                  type='number'
-                  min={1}
-                  max={120}
-                  required
-                  {...register('slow_window', { valueAsNumber: true })}
-                />
-                {slowWindow > windowMinutes && (
-                  <small>
-                    {t('Window (min)')} ≤ {windowMinutes}
-                  </small>
-                )}
-              </label>
-              <label className='space-y-1'>
-                {t('First token slower than')}
-                <select
-                  className={selectClass}
-                  {...register('slow_ms', { valueAsNumber: true })}
-                >
-                  {[
-                    1000, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000,
-                    15000, 20000, 30000, 45000, 60000, 90000, 120000,
-                  ].map((ms) => (
-                    <option key={ms} value={ms}>
-                      {ms / 1000} s
+      <StrategyTabs tab={tab} setTab={setTab} channelCount={channels.length} />
+      <StrategyFields
+        form={form}
+        tab={tab}
+        selector={
+          <label className='space-y-1.5 text-sm font-medium'>
+            {t('Saved strategies')}
+            <select
+              aria-label={t('Saved strategies')}
+              className={selectClass}
+              value={imported ? `shared:${imported.id}` : localKey}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value=''>{t('Custom')}</option>
+              {!!library.data?.items.length && (
+                <optgroup label={t('Routing strategy library')}>
+                  {library.data.items.map((item) => (
+                    <option key={item.id} value={`shared:${item.id}`}>
+                      {item.name}
                     </option>
                   ))}
-                </select>
-              </label>
-              <label className='space-y-1'>
-                {t('Minimum slow count')}
-                <Input
-                  type='number'
-                  min={1}
-                  max={100000}
-                  required
-                  {...register('slow_minimum', { valueAsNumber: true })}
-                />
-              </label>
-              <label className='space-y-1'>
-                {t('Slow share (%)')}
-                <Input
-                  type='number'
-                  min={0.01}
-                  max={100}
-                  step={0.01}
-                  required
-                  {...register('slow_percent', { valueAsNumber: true })}
-                />
-              </label>
-            </div>
+                </optgroup>
+              )}
+              {!!presets.length && (
+                <optgroup label={t('This group')}>
+                  {presets.map((p) => (
+                    <option key={p.name} value={`local:${p.name}`}>
+                      {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
+        }
+      >
+        <div className='space-y-2 border-b pb-4'>
+          {library.isError && (
+            <span className={alarm}>
+              {t('Routing strategy library')} · {t('Failed to load')}
+            </span>
           )}
-        </section>
-      </div>
-      <div hidden={tab !== 'iq'}>
-        <section className='space-y-4 rounded-xl border p-5'>
-          <div className='flex flex-wrap items-center gap-4'>
-            <label className='flex items-center gap-2 font-medium'>
-              <input type='checkbox' {...register('iq')} />
-              {t('IQ checks')}
-            </label>
-            {iq && (
-              <label className='flex items-center gap-3'>
-                {t('IQ interval (min)')}
-                <Input
-                  className='w-24'
-                  type='number'
-                  min={1}
-                  max={60}
-                  required
-                  {...register('iq_interval', { valueAsNumber: true })}
-                />
-              </label>
-            )}
-            {iq && (
-              <>
-                <label className='flex items-center gap-2'>
-                  {t('Minimum IQ pass rate (%)')}
-                  <Input
-                    className='w-24'
-                    type='number'
-                    min={0.01}
-                    max={100}
-                    step={0.01}
-                    required
-                    {...register('iq_success', { valueAsNumber: true })}
-                  />
-                </label>
-                <label className='flex items-center gap-2'>
-                  {t('Minimum samples')}
-                  <Input
-                    className='w-20'
-                    type='number'
-                    min={1}
-                    max={30}
-                    required
-                    {...register('iq_minimum', { valueAsNumber: true })}
-                  />
-                </label>
-              </>
-            )}
-          </div>
-          {iq && (
+          {imported ? (
+            <p className='text-muted-foreground text-xs'>
+              {matches
+                ? t(
+                    'Saving this group creates a local copy named “{{name}}”.',
+                    { name: chosen?.name }
+                  )
+                : t('Changes will be saved as custom settings.')}
+            </p>
+          ) : (
             <>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Input
+                  className='max-w-52'
+                  aria-label={t('Strategy name')}
+                  placeholder={t('Strategy name')}
+                  maxLength={40}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      capture(false)
+                    }
+                  }}
+                />
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={!name.trim()}
+                  onClick={() => capture(false)}
+                >
+                  {t('Save as strategy')}
+                </Button>
+                {chosen && (
+                  <>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={!!matches}
+                      onClick={() => capture(true)}
+                    >
+                      {t('Update strategy')}
+                    </Button>
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      onClick={() => {
+                        setPresets(presets.filter((p) => p.name !== selected))
+                        setSelected('')
+                      }}
+                    >
+                      {t('Delete')}
+                    </Button>
+                  </>
+                )}
+              </div>
               <p className='text-muted-foreground text-xs'>
-                {t('Window (min)')} ·{' '}
-                {Math.max(
-                  windowMinutes || 0,
-                  (iqInterval || 0) * Math.max(5, (iqMinimum || 0) + 1)
-                )}{' '}
-                ·{' '}
                 {t(
-                  'IQ checks run independently. Promotion requires a recent result and a passing rate.'
+                  'Save changes to store strategies and apply the selected settings. Channel bindings and costs stay separate.'
                 )}
               </p>
-              <label className='flex items-center gap-2'>
-                <input type='checkbox' {...register('require_latest_iq')} />
-                {t('Require the latest IQ check to pass')}
-              </label>
-              <div className='grid gap-4 sm:grid-cols-2'>
-                <label className='block space-y-2'>
-                  {t('Question')}
-                  <textarea
-                    required
-                    maxLength={1024}
-                    className='block w-full rounded-lg border p-3'
-                    {...register('question')}
-                  />
-                </label>
-                <label className='block space-y-2'>
-                  {t('Accept any keyword (comma-separated)')}
-                  <Input required maxLength={256} {...register('keywords')} />
-                </label>
-              </div>
+              {chosen && !matches && (
+                <p className='text-xs text-amber-600'>
+                  {t(
+                    'Edited settings will be saved as custom unless you update the strategy.'
+                  )}
+                </p>
+              )}
             </>
           )}
-        </section>
-      </div>
+        </div>
+        <div className='flex flex-wrap gap-4'>
+          {toggles.map(([key, label]) => (
+            <label key={key} className='flex items-center gap-2'>
+              <input type='checkbox' {...register(key)} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </StrategyFields>
       <div hidden={tab !== 'preview'} className='space-y-4'>
         <h3 className='font-semibold'>
           {t('Channels')} · {channels.length}{' '}
@@ -976,6 +659,7 @@ function channelDefaults(c: Member, policy: Policy) {
     cost: rule?.cost ?? null,
     image: !!rule?.image,
     balance_source: rule?.balance_source ?? '',
+    balance_currency: rule?.balance_currency || 'USD',
     balance_floor: rule?.balance_floor ?? 0,
     priority: rule?.priority ?? c.priority,
     weight: rule?.weight ?? c.weight,
@@ -1003,6 +687,27 @@ function ChannelFields({
   const { t } = useTranslation()
   const h = snapshot.health?.[c.id]
   const cost = rule?.cost
+  const savedRule = snapshot.policy.rules?.find((item) => item.id === c.id)
+  const preview =
+    rule?.balance_currency !== (savedRule?.balance_currency || 'USD') ||
+    rule?.balance_floor !== (savedRule?.balance_floor ?? 0)
+  let balance =
+    savedRule?.balance_source === rule?.balance_source ? h : undefined
+  if (
+    preview &&
+    balance?.balance_raw != null &&
+    balance.balance_unit !== 'unlimited'
+  ) {
+    const amount =
+      rule.balance_currency === 'CNY'
+        ? balance.balance_raw / 7
+        : balance.balance_raw
+    balance = {
+      ...balance,
+      balance: amount,
+      balance_low: amount <= 0 || amount < rule.balance_floor,
+    }
+  }
   return (
     <section key={c.id} className='bg-card space-y-4 rounded-xl border p-4'>
       <div className='grid grid-cols-2 items-end gap-3 sm:grid-cols-3'>
@@ -1070,7 +775,7 @@ function ChannelFields({
           </small>
         )}
       </div>
-      <div className='grid grid-cols-1 gap-4 sm:grid-cols-3'>
+      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4'>
         <label className='space-y-1 text-xs'>
           {t('Balance source')}
           <select
@@ -1078,17 +783,33 @@ function ChannelFields({
             {...register(`rules.${i}.balance_source`)}
           >
             <option value=''>{t('Disabled')}</option>
-            <option value='newapi'>New API · USD</option>
-            <option value='billing'>New API · {t('Upstream units')}</option>
-            <option value='sub2api'>Sub2API · USD</option>
-            <option value='change2pro'>Change2Pro · USD</option>
-            <option value='apikeyfan'>APIKEY.FAN · USD</option>
+            <option value='newapi'>New API · Token</option>
+            <option value='billing'>New API · Billing</option>
+            <option value='sub2api'>Sub2API</option>
+            <option value='change2pro'>Change2Pro</option>
+            <option value='apikeyfan'>APIKEY.FAN</option>
           </select>
         </label>
         {rule?.balance_source && (
           <>
             <label className='space-y-1 text-xs'>
-              {t('Low balance threshold')}
+              {t('Upstream currency')}
+              <select
+                aria-label={t('Upstream currency')}
+                className={selectClass}
+                {...register(`rules.${i}.balance_currency`)}
+              >
+                <option value='USD'>{t('US dollar')} (USD)</option>
+                <option value='CNY'>{t('Chinese yuan')} (CNY)</option>
+              </select>
+              {rule.balance_currency === 'CNY' && (
+                <small className='text-muted-foreground block'>
+                  7 CNY = 1 USD
+                </small>
+              )}
+            </label>
+            <label className='space-y-1 text-xs'>
+              {t('Low balance threshold')} (USD)
               <Input
                 type='number'
                 required
@@ -1101,8 +822,10 @@ function ChannelFields({
               />
             </label>
             <div className='self-center text-sm'>
-              <span className='text-muted-foreground'>{t('Balance')}</span>{' '}
-              <BalanceReading health={h} />
+              <span className='text-muted-foreground'>
+                {t('Balance')} {preview && t('Preview')}
+              </span>{' '}
+              <BalanceReading health={balance} />
             </div>
           </>
         )}

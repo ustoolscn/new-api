@@ -7,11 +7,25 @@ import (
 	"github.com/QuantumNous/new-api/pkg/availability"
 )
 
-// An IQ request is exactly one transport sample. Incorrect answers are
-// recorded separately so they never distort the availability percentage.
-func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict string, elapsed ...int64) error {
+type RouteIQReply struct {
+	Text      string `json:"text"`
+	Keywords  string `json:"keywords"`
+	Matched   string `json:"matched,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// Exclude legacy "error" rows before counting, picking the latest answer or
+// limiting historical results. Failed requests remain availability samples.
+const gradedIQFilter = "iq_at > 0 AND iq_verdict IN ('pass', 'fail', 'empty')"
+
+// IQAt tracks the paid request for probe deduplication. Only a completed
+// keyword check has a verdict. Gallery requests are availability-only.
+func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict string, details ...RouteSample) error {
 	if rule, exists := s.Rules[id]; !exists || rule.Image {
 		return nil
+	}
+	if !ok || verdict == "error" {
+		verdict = ""
 	}
 	now := time.Now().Unix()
 	row := RouteDelta{Revision: s.SampleRevision, IQKey: s.iqKey(id), ChannelID: id, Stamp: now, Probes: 1, LastProbe: now, ProbeOK: ok, IQAt: now, IQVerdict: verdict}
@@ -26,8 +40,11 @@ func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict st
 	if row.Timed > 0 {
 		sample.TTFT = &ms
 	}
-	if len(elapsed) > 0 {
-		sample.Duration = &elapsed[0]
+	if len(details) > 0 {
+		sample.Duration = details[0].Duration
+		if verdict != "" {
+			sample.IQReply = details[0].IQReply
+		}
 	}
 	row.samples = []RouteSample{sample}
 	row.encodeSamples()
@@ -74,7 +91,8 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 	window := max(p.Window, max(5, minimum+1)*p.IQInterval)
 	var rows []RouteDelta
 	if err := DB.Select("channel_id", "iq_key", "iq_at", "iq_verdict", "sample_data").
-		Where("revision = ? AND stamp > ? AND stamp <= ? AND iq_at > 0 AND iq_verdict <> ''", s.SampleRevision, now-int64(60*window), now).
+		Where("revision = ? AND stamp > ? AND stamp <= ?", s.SampleRevision, now-int64(60*window), now).
+		Where(gradedIQFilter).
 		Order("stamp DESC, id DESC").Find(&rows).Error; err != nil {
 		return err
 	}

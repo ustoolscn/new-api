@@ -83,7 +83,8 @@ func (s *RouteState) DisplayHealth() (map[int]RouteHealth, error) {
 		// gaps. A busy channel must not displace the last checks of an idle one.
 		query := DB.Model(&RouteDelta{}).
 			Select("id, channel_id, stamp, iq_at, iq_verdict, sample_data").
-			Where("revision = ? AND channel_id = ? AND iq_key = ? AND iq_at > 0 AND iq_verdict <> ''", s.SampleRevision, id, s.iqKey(id)).
+			Where("revision = ? AND channel_id = ? AND iq_key = ?", s.SampleRevision, id, s.iqKey(id)).
+			Where(gradedIQFilter).
 			Where("stamp > ? AND stamp <= ?", s.refreshed-RouteIQRetentionSeconds, s.refreshed-int64(h.IQWindow)*60).
 			Order("stamp DESC, id DESC").Limit(routeHistorySize - len(h.IQHistory))
 		queries = append(queries, query)

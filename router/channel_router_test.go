@@ -15,6 +15,9 @@ import (
 func TestGroupRoutingPermissions(t *testing.T) {
 	assertChannelRoutePermission(t, http.MethodGet, "/group-routing", authz.RoutingRead, controller.GetGroupRouting)
 	assertChannelRoutePermission(t, http.MethodPut, "/group-routing", authz.RoutingWrite, controller.SaveGroupRouting)
+	assertChannelRoutePermission(t, http.MethodGet, "/group-routing/strategies", authz.RoutingRead, controller.GetRouteStrategies)
+	assertChannelRoutePermission(t, http.MethodPut, "/group-routing/strategies", authz.RoutingWrite, controller.SaveRouteStrategy)
+	assertChannelRoutePermission(t, http.MethodDelete, "/group-routing/strategies", authz.RoutingWrite, controller.DeleteRouteStrategy)
 }
 
 func TestChannelStatusRoutesUseOperatePermission(t *testing.T) {

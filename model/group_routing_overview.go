@@ -24,6 +24,7 @@ type RouteOverviewRow struct {
 	TodayProfit     *float64    `json:"today_profit"`
 	Minimum         int         `json:"minimum,omitempty"`
 	ProbeMinimum    int         `json:"probe_minimum,omitempty"`
+	CacheMinimum    int         `json:"cache_minimum,omitempty"`
 	ActivePreset    string      `json:"active_preset,omitempty"`
 	Ranking         string      `json:"ranking,omitempty"`
 	Auto            bool        `json:"auto"`
@@ -181,6 +182,9 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 				row.BalanceSource, row.BalanceFloor = rule.BalanceSource, rule.BalanceFloor
 				row.Managed = true
 				row.Minimum, row.ProbeMinimum = s.Policy.Minimum, s.Policy.ProbeMinimum
+				if s.Policy.Ranking == "cache" {
+					row.CacheMinimum = s.Policy.CacheMinimum
+				}
 				row.WindowEnd = s.refreshed
 				row.Priority, row.Weight, row.Window = rule.Priority, rule.Weight, s.Policy.Window
 				row.Health = display[b.RouteGroup][c.Id]

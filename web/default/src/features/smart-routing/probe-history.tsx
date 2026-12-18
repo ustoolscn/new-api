@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { Tooltip } from '@base-ui/react/tooltip'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Activity, Brain, TriangleAlert } from 'lucide-react'
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useEffect, useId, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -45,6 +46,12 @@ type Sample = {
   request_id?: string
   ok: boolean
   verdict?: string
+  iq_reply?: {
+    text: string
+    keywords: string
+    matched?: string
+    truncated?: boolean
+  }
   input?: number
   output?: number
   cached?: number
@@ -61,6 +68,50 @@ export type Check = {
   total?: number
   passed?: number
 }
+
+function IQReply({ row, expanded }: { row: Sample; expanded: boolean }) {
+  const { t } = useTranslation()
+  const reply = row.iq_reply
+  if (!row.ok || !row.verdict || row.verdict === 'error') return null
+  return (
+    <div className='bg-muted/70 space-y-1.5 rounded-md p-2.5 break-normal [overflow-wrap:anywhere]'>
+      <div className='text-muted-foreground flex flex-wrap justify-between gap-1'>
+        <span>{t('Model reply')}</span>
+        {!expanded && reply?.text && (
+          <span>{t('Click to view full details')}</span>
+        )}
+      </div>
+      <div
+        dir='auto'
+        className={`text-sm leading-5 whitespace-pre-wrap select-text ${expanded ? '' : 'line-clamp-5'}`}
+      >
+        {row.verdict === 'empty'
+          ? t('Empty response')
+          : (reply?.text ?? t('No reply was saved for this check'))}
+      </div>
+      {reply?.truncated && (
+        <div className='text-amber-700 dark:text-amber-400'>
+          {t('Stored reply truncated')}
+        </div>
+      )}
+      {reply && (
+        <div className={`border-t pt-1.5 ${expanded ? '' : 'line-clamp-2'}`}>
+          <span className='text-muted-foreground'>
+            {reply.matched ? t('Matched keyword') : t('Expected keywords')}{' '}
+          </span>
+          <strong
+            className={
+              reply.matched ? 'text-emerald-700 dark:text-emerald-400' : alarm
+            }
+          >
+            {reply.matched || reply.keywords}
+          </strong>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function SampleDetails({
   item,
   target,
@@ -73,10 +124,10 @@ function SampleDetails({
   const { t } = useTranslation()
   const [ready, setReady] = useState(expanded)
   useEffect(() => {
-    if (expanded) return
+    if (expanded || item.sample) return
     const timer = setTimeout(() => setReady(true), 200)
     return () => clearTimeout(timer)
-  }, [expanded])
+  }, [expanded, item.sample])
   const query = useInfiniteQuery({
     queryKey: ['routing-samples', target, item.from, item.until],
     enabled: ready && !!item.from && !!item.until,
@@ -113,6 +164,9 @@ function SampleDetails({
   if (!rows.length) {
     if (query.isError) return <span>{t('Failed to load')}</span>
     if (item.from && query.isPending) return <span>{t('Loading')}</span>
+    if (item.verdict) {
+      return <span>{t('No reply was saved for this check')}</span>
+    }
     return <span>{t('No data')}</span>
   }
   return (
@@ -128,22 +182,30 @@ function SampleDetails({
           key={row.key ?? row.at}
         >
           <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
-            <b>{new Date(row.at * 1000).toLocaleTimeString()}</b>
+            {!item.sample && (
+              <b>{new Date(row.at * 1000).toLocaleTimeString()}</b>
+            )}
             <span>{row.probe ? t('Probes') : t('User')}</span>
             <span>{row.model}</span>
             <span>{row.stream ? t('Streaming') : t('Non-stream')}</span>
             <strong className={row.ok ? 'text-emerald-600' : alarm}>
-              {row.ok ? t('Success') : t('Failed')}
+              {t('Request')} · {row.ok ? t('Success') : t('Failed')}
             </strong>
-            {row.verdict && (
-              <strong
-                className={row.verdict === 'pass' ? 'text-emerald-600' : alarm}
-              >
-                {t('IQ checks')} ·{' '}
-                {row.verdict === 'pass' ? t('Passed') : t('Failed')}
-              </strong>
-            )}
+            {!item.sample &&
+              row.ok &&
+              row.verdict &&
+              row.verdict !== 'error' && (
+                <strong
+                  className={
+                    row.verdict === 'pass' ? 'text-emerald-600' : alarm
+                  }
+                >
+                  {t('IQ checks')} ·{' '}
+                  {row.verdict === 'pass' ? t('Passed') : t('Failed')}
+                </strong>
+              )}
           </div>
+          <IQReply row={row} expanded={expanded} />
           <div className='flex flex-wrap items-center gap-x-3'>
             {row.stream && (
               <b>TTFT {row.ttft == null ? '—' : `${row.ttft} ms`}</b>
@@ -242,8 +304,10 @@ function Strip({
     }
   }, [])
   const [opened, setOpened] = useState<Check & { historical: boolean }>()
-  const [selected, setSelected] = useState<Check>()
-  const hovered = selected && history.includes(selected) ? selected : undefined
+  const tooltipId = useId()
+  const [selected, setSelected] = useState<number>()
+  const hovered =
+    selected != null && history[selected]?.at ? history[selected] : undefined
   const current =
     hovered ?? (count ? history.find((item) => item.at) : undefined)
   const range =
@@ -308,6 +372,9 @@ function Strip({
           className='grid h-[14px] w-[178px] max-w-full min-w-0 grid-cols-[repeat(30,minmax(0,1fr))] gap-x-[2px]'
           onMouseLeave={() => setSelected(undefined)}
           onBlur={() => setSelected(undefined)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setSelected(undefined)
+          }}
         >
           {Array.from({ length: 30 }, (_, i) => {
             const index = 29 - i
@@ -334,8 +401,11 @@ function Strip({
                 key={i}
                 type='button'
                 aria-label={description}
-                onMouseEnter={() => setSelected(item)}
-                onFocus={() => setSelected(item)}
+                aria-describedby={
+                  selected === index && !opened ? tooltipId : undefined
+                }
+                onMouseEnter={() => setSelected(index)}
+                onFocus={() => setSelected(index)}
                 onClick={() => {
                   setOpened({ ...item, historical: index >= activeBars })
                   setSelected(undefined)
@@ -354,26 +424,45 @@ function Strip({
         </div>
       </div>
       {hovered && !opened && (
-        <div
-          role='tooltip'
-          className='bg-popover text-popover-foreground pointer-events-none absolute bottom-full left-0 z-30 mb-1 w-full rounded-xl border p-3 shadow-lg'
-        >
-          <div className='mb-1 font-medium'>
-            {label} · {verdict(hovered)} ·{' '}
-            {new Date(hovered.at * 1000).toLocaleString()}
-            {history.indexOf(hovered) >= activeBars && (
-              <div className='text-muted-foreground'>
-                {t('Outside the current window')}
-              </div>
-            )}
-          </div>
-          <SampleDetails
-            key={hovered.at}
-            item={hovered}
-            target={target}
-            expanded={false}
-          />
-        </div>
+        <Tooltip.Root open disableHoverablePopup>
+          <Tooltip.Portal>
+            <Tooltip.Positioner
+              anchor={strip}
+              sideOffset={8}
+              className='pointer-events-none z-50'
+            >
+              <Tooltip.Popup
+                id={tooltipId}
+                className='bg-popover text-popover-foreground pointer-events-none w-[min(23rem,calc(100vw-1.5rem))] rounded-xl border p-3 text-xs shadow-lg'
+              >
+                <div className='mb-1 font-medium'>
+                  {label} ·{' '}
+                  <strong
+                    className={
+                      hovered.verdict && hovered.verdict !== 'pass'
+                        ? alarm
+                        : undefined
+                    }
+                  >
+                    {verdict(hovered)}
+                  </strong>{' '}
+                  · {new Date(hovered.at * 1000).toLocaleString()}
+                  {selected != null && selected >= activeBars && (
+                    <div className='text-muted-foreground'>
+                      {t('Outside the current window')}
+                    </div>
+                  )}
+                </div>
+                <SampleDetails
+                  key={hovered.at}
+                  item={hovered}
+                  target={target}
+                  expanded={false}
+                />
+              </Tooltip.Popup>
+            </Tooltip.Positioner>
+          </Tooltip.Portal>
+        </Tooltip.Root>
       )}
       {opened && (
         <Dialog

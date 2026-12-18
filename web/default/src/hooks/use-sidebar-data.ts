@@ -27,6 +27,7 @@ import {
   FlaskConical,
   Key,
   LayoutDashboard,
+  Library,
   ListTodo,
   MessageSquare,
   Network,
@@ -46,8 +47,8 @@ import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
 import { canVisitAdminPage } from '@/lib/admin-permissions'
-import { useAuthStore } from '@/stores/auth-store'
 import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 function ReferralNavIcon(props: { className?: string }) {
   return createElement(HugeiconsIcon, {
@@ -154,6 +155,11 @@ export function useSidebarData(): SidebarData {
             icon: Radio,
           },
           { title: t('Smart routing'), url: '/smart-routing', icon: Network },
+          {
+            title: t('Routing strategy library'),
+            url: '/smart-routing/strategies',
+            icon: Library,
+          },
           {
             title: t('Models'),
             url: '/models/metadata',

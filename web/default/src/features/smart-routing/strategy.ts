@@ -1,0 +1,133 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { z } from 'zod'
+
+export const strategy = z.object({
+  ranking: z.enum(['cost', 'latency', 'success', 'priority', 'cache']),
+  cache_minimum: z.number().int().min(1).max(100000),
+  require_latest_iq: z.boolean(),
+  hold_minutes: z.number().int().min(1).max(1440),
+  recovery_probes: z.number().int().min(1).max(30),
+  probe_minimum: z.number().int().min(1).max(100000),
+  disable_slow: z.boolean(),
+  slow_ms: z.number().int().positive(),
+  slow_minimum: z.number().int().min(1).max(100000),
+  slow_percent: z.number().min(0.01).max(100),
+  slow_window: z.number().int().min(1).max(120),
+  parallel: z.boolean(),
+  parallel_limit: z.number().int().min(2).max(100),
+  iq: z.boolean(),
+  iq_minimum: z.number().int().min(1).max(30),
+  iq_success: z.number().min(0.01).max(100),
+  iq_interval: z.number().int().min(1).max(60),
+  question: z.string(),
+  keywords: z.string(),
+  interval: z.number().int().min(1).max(60),
+  window: z.number().int().min(1).max(120),
+  minimum: z.number().int().min(1).max(100000),
+  success: z.number().positive().max(100),
+  image_latency: z.number().int().min(1).max(600000),
+  latency: z.number().int().min(1).max(120000),
+})
+export type Preset = { name: string; settings: z.infer<typeof strategy> }
+export const schema = strategy
+  .extend({
+    enabled: z.boolean(),
+    auto: z.boolean(),
+    email: z.boolean(),
+    rules: z.array(
+      z.object({
+        id: z.number(),
+        image: z.boolean(),
+        balance_source: z.enum([
+          '',
+          'newapi',
+          'billing',
+          'sub2api',
+          'apikeyfan',
+          'change2pro',
+        ]),
+        balance_floor: z.number().min(0).max(1e12),
+        balance_currency: z.enum(['USD', 'CNY']),
+        cost: z.number().min(0).max(1000000).nullable(),
+        weight: z.number().int().min(0).max(1000000),
+        priority: z.number().int().min(-1000000).max(1000000),
+        model: z.string(),
+      })
+    ),
+  })
+  .refine((p) => p.window >= p.interval)
+export type Policy = z.infer<typeof schema>
+
+export type SharedStrategy = Preset & { id: number; revision: string }
+export type StrategySource = Preset & { group: string }
+
+export function strategyDefaults(
+  policy: Partial<Preset['settings']>,
+  defaultQuestion: string
+): Preset['settings'] {
+  return {
+    interval: policy.interval || 1,
+    cache_minimum: policy.cache_minimum || 5,
+    window: policy.window || 5,
+    minimum: policy.minimum || 3,
+    latency: policy.latency || 3000,
+    success: policy.success || 95,
+    image_latency: policy.image_latency || 120000,
+    parallel: !!policy.parallel,
+    parallel_limit: policy.parallel_limit || 2,
+    iq: !!policy.iq,
+    iq_minimum: policy.iq_minimum || 3,
+    iq_success: policy.iq_success || 95,
+    ranking: policy.ranking || 'cost',
+    require_latest_iq: policy.require_latest_iq ?? true,
+    hold_minutes: policy.hold_minutes || 10,
+    recovery_probes: policy.recovery_probes || 3,
+    probe_minimum: policy.probe_minimum || Math.min(5, policy.minimum || 3),
+    disable_slow: !!policy.disable_slow,
+    slow_ms: policy.slow_ms || 10000,
+    slow_minimum: policy.slow_minimum || 3,
+    slow_percent: policy.slow_percent || 20,
+    slow_window: policy.slow_window || Math.min(3, policy.window || 5),
+    iq_interval: policy.iq_interval || 5,
+    question: policy.question || defaultQuestion,
+    keywords: policy.keywords || '9#',
+  }
+}
+
+const decisionKeys = strategy.keyof().options
+
+export function sameStrategy(a: Preset['settings'], b: Preset['settings']) {
+  return decisionKeys.every((key) => a[key] === b[key])
+}
+
+// Match an existing copy when possible. A name collision must never replace
+// a group's own strategy, even when the shared original has since changed.
+export function groupCopy(item: Preset, presets: Preset[]): Preset {
+  let name = item.name
+  for (let i = 2; ; i++) {
+    const existing = presets.find((preset) => preset.name === name)
+    if (!existing) return { name, settings: item.settings }
+    if (sameStrategy(existing.settings, item.settings)) {
+      return existing
+    }
+    const suffix = ` (${i})`
+    name = [...item.name].slice(0, 40 - suffix.length).join('') + suffix
+  }
+}

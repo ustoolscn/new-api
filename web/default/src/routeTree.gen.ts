@@ -60,6 +60,7 @@ import { Route as AuthenticatedChatIndexRouteImport } from './routes/_authentica
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
 import { Route as AuthenticatedBillingStatisticsIndexRouteImport } from './routes/_authenticated/billing-statistics/index'
 import { Route as AuthenticatedUsageLogsSectionRouteImport } from './routes/_authenticated/usage-logs/$section'
+import { Route as AuthenticatedSmartRoutingStrategiesRouteImport } from './routes/_authenticated/smart-routing/strategies'
 import { Route as AuthenticatedModelsSectionRouteImport } from './routes/_authenticated/models/$section'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
 import { Route as AuthenticatedDashboardSectionRouteImport } from './routes/_authenticated/dashboard/$section'
@@ -352,6 +353,12 @@ const AuthenticatedUsageLogsSectionRoute =
     path: '/usage-logs/$section',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedSmartRoutingStrategiesRoute =
+  AuthenticatedSmartRoutingStrategiesRouteImport.update({
+    id: '/smart-routing/strategies',
+    path: '/smart-routing/strategies',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedModelsSectionRoute =
   AuthenticatedModelsSectionRouteImport.update({
     id: '/models/$section',
@@ -498,6 +505,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
+  '/smart-routing/strategies': typeof AuthenticatedSmartRoutingStrategiesRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/billing-statistics/': typeof AuthenticatedBillingStatisticsIndexRoute
   '/channels/': typeof AuthenticatedChannelsIndexRoute
@@ -567,6 +575,7 @@ export interface FileRoutesByTo {
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/models/$section': typeof AuthenticatedModelsSectionRoute
+  '/smart-routing/strategies': typeof AuthenticatedSmartRoutingStrategiesRoute
   '/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/billing-statistics': typeof AuthenticatedBillingStatisticsIndexRoute
   '/channels': typeof AuthenticatedChannelsIndexRoute
@@ -640,6 +649,7 @@ export interface FileRoutesById {
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/models/$section': typeof AuthenticatedModelsSectionRoute
+  '/_authenticated/smart-routing/strategies': typeof AuthenticatedSmartRoutingStrategiesRoute
   '/_authenticated/usage-logs/$section': typeof AuthenticatedUsageLogsSectionRoute
   '/_authenticated/billing-statistics/': typeof AuthenticatedBillingStatisticsIndexRoute
   '/_authenticated/channels/': typeof AuthenticatedChannelsIndexRoute
@@ -712,6 +722,7 @@ export interface FileRouteTypes {
     | '/dashboard/$section'
     | '/errors/$error'
     | '/models/$section'
+    | '/smart-routing/strategies'
     | '/usage-logs/$section'
     | '/billing-statistics/'
     | '/channels/'
@@ -781,6 +792,7 @@ export interface FileRouteTypes {
     | '/dashboard/$section'
     | '/errors/$error'
     | '/models/$section'
+    | '/smart-routing/strategies'
     | '/usage-logs/$section'
     | '/billing-statistics'
     | '/channels'
@@ -853,6 +865,7 @@ export interface FileRouteTypes {
     | '/_authenticated/dashboard/$section'
     | '/_authenticated/errors/$error'
     | '/_authenticated/models/$section'
+    | '/_authenticated/smart-routing/strategies'
     | '/_authenticated/usage-logs/$section'
     | '/_authenticated/billing-statistics/'
     | '/_authenticated/channels/'
@@ -1274,6 +1287,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUsageLogsSectionRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/smart-routing/strategies': {
+      id: '/_authenticated/smart-routing/strategies'
+      path: '/smart-routing/strategies'
+      fullPath: '/smart-routing/strategies'
+      preLoaderRoute: typeof AuthenticatedSmartRoutingStrategiesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/models/$section': {
       id: '/_authenticated/models/$section'
       path: '/models/$section'
@@ -1500,6 +1520,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedModelsSectionRoute: typeof AuthenticatedModelsSectionRoute
+  AuthenticatedSmartRoutingStrategiesRoute: typeof AuthenticatedSmartRoutingStrategiesRoute
   AuthenticatedUsageLogsSectionRoute: typeof AuthenticatedUsageLogsSectionRoute
   AuthenticatedBillingStatisticsIndexRoute: typeof AuthenticatedBillingStatisticsIndexRoute
   AuthenticatedChannelsIndexRoute: typeof AuthenticatedChannelsIndexRoute
@@ -1530,6 +1551,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedModelsSectionRoute: AuthenticatedModelsSectionRoute,
+  AuthenticatedSmartRoutingStrategiesRoute:
+    AuthenticatedSmartRoutingStrategiesRoute,
   AuthenticatedUsageLogsSectionRoute: AuthenticatedUsageLogsSectionRoute,
   AuthenticatedBillingStatisticsIndexRoute:
     AuthenticatedBillingStatisticsIndexRoute,

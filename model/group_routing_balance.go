@@ -1,11 +1,21 @@
 package model
 
 import (
-	"gorm.io/gorm/clause"
 	"math"
+
+	"gorm.io/gorm/clause"
 )
 
 const RouteBalanceInterval int64 = 300
+
+// Keep the upstream number in the shared poll. Each group interprets it
+// exactly once, including for already cached polls after a currency edit.
+func (r RouteRule) BalanceUSD(amount float64) float64 {
+	if r.BalanceCurrency == "CNY" {
+		return amount / 7
+	}
+	return amount
+}
 
 type RouteBalance struct {
 	RemainingSeconds *float64
@@ -112,15 +122,21 @@ func (s *RouteState) applyBalances(now int64) error {
 	}
 	for _, id := range ids {
 		b := byID[id]
+		rule := s.Rules[id]
+		amount := rule.BalanceUSD(b.Amount)
 		h := s.Health[id]
 		h.BalanceAt = b.CheckedAt
 		if b.Available && now-b.CheckedAt <= RouteBalanceInterval*2 {
-			h.Balance = &b.Amount
-			h.BalanceUnit = b.Unit
+			h.BalanceRaw = &b.Amount
+			h.Balance = &amount
+			h.BalanceUnit = "USD"
+			if b.Unit == "unlimited" {
+				h.BalanceUnit = b.Unit
+			}
 			h.BalanceSeconds = b.RemainingSeconds
 		}
 		if b.Unit != "" {
-			h.BalanceLow = b.Unit != "unlimited" && (b.Amount <= 0 || b.Amount < s.Rules[id].BalanceFloor)
+			h.BalanceLow = b.Unit != "unlimited" && (amount <= 0 || amount < rule.BalanceFloor)
 			h.Bad = h.Bad || h.BalanceLow
 		}
 		h.Ready = h.Ready && h.Balance != nil && !h.BalanceLow

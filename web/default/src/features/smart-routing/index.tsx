@@ -18,15 +18,17 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import {
   ArrowLeft,
+  Library,
   Radio,
   RefreshCw,
   Settings2,
   Wallet,
   TrendingUp,
   Timer,
+  DatabaseZap,
   AlertTriangle,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -60,6 +62,7 @@ type Row = {
   balance_floor: number
   minimum?: number
   probe_minimum?: number
+  cache_minimum?: number
   auto: boolean
   ranking?: keyof typeof rankings
   active_preset?: string
@@ -178,6 +181,13 @@ export function SmartRouting() {
               )}
         </SectionPageLayout.Description>
         <SectionPageLayout.Actions>
+          <Button
+            variant='outline'
+            render={<Link to='/smart-routing/strategies' />}
+          >
+            <Library />
+            {t('Routing strategy library')}
+          </Button>
           {group ? (
             <Button variant='outline' onClick={close}>
               <ArrowLeft />
@@ -506,7 +516,7 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
           <span className='text-muted-foreground text-sm'>{t('No data')}</span>
         )}
       </div>
-      <div className='text-muted-foreground col-span-2 flex gap-4 text-xs sm:col-span-1 sm:col-start-2 sm:row-start-2 sm:place-self-center xl:col-auto xl:row-auto xl:flex-col xl:place-self-auto xl:border-l xl:pl-4'>
+      <div className='text-muted-foreground col-span-2 flex flex-wrap gap-x-4 gap-y-2 text-xs sm:col-span-1 sm:col-start-2 sm:row-start-2 sm:place-self-center xl:col-auto xl:row-auto xl:flex-col xl:place-self-auto xl:border-l xl:pl-4'>
         <div>
           <div className='flex items-center gap-1'>
             <Timer className='size-3.5' />
@@ -521,6 +531,23 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
           </strong>
           {h.latency_bad && (
             <span className={alarm}>&gt; {h.latency_limit} ms</span>
+          )}
+        </div>
+        <div
+          title={`${t('Cache read tokens divided by total input tokens')} · ${(h.cache_read_tokens ?? 0).toLocaleString()} / ${(h.input_tokens ?? 0).toLocaleString()} · ${t('Requests')} ${h.cache_samples ?? 0}`}
+        >
+          <div className='flex items-center gap-1'>
+            <DatabaseZap className='size-3.5' />
+            {t('Cache hit rate')}
+          </div>
+          <strong className='text-foreground block text-lg'>
+            {h.cache_hit_rate == null ? '—' : `${h.cache_hit_rate.toFixed(2)}%`}
+          </strong>
+          {!!r.cache_minimum && (h.cache_samples ?? 0) < r.cache_minimum && (
+            <span className='text-amber-700 dark:text-amber-400'>
+              {t('Insufficient samples')} {h.cache_samples ?? 0}/
+              {r.cache_minimum}
+            </span>
           )}
         </div>
         <div>
@@ -544,7 +571,7 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
           {h.balance_low && (
             <strong className='text-xs font-bold'>
               {r.balance_floor > 0 ? ' < ' : ' ≤ '}
-              {r.balance_floor}
+              {r.balance_floor} USD
             </strong>
           )}
         </div>

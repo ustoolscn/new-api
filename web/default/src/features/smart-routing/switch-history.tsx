@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+
 import { api } from '@/lib/api'
 
 type Change = {
@@ -48,6 +49,7 @@ export function SwitchHistory({ group }: { group: string }) {
   })
   const reasons: Record<string, string> = {
     prefer_success: t('Highest success rate first'),
+    prefer_cache: t('Highest cache hit rate first'),
     prefer_latency: t('Fastest response first'),
     cost: t('Lowest qualifying cost first'),
     slow: t('Slow first tokens'),
@@ -71,14 +73,14 @@ export function SwitchHistory({ group }: { group: string }) {
       {query.data.map((e) => (
         <article
           key={e.id}
-          className='rounded-xl border p-5 space-y-3 text-sm break-words'
+          className='space-y-3 rounded-xl border p-5 text-sm break-words'
         >
-          <header className='flex gap-3 flex-wrap items-center'>
+          <header className='flex flex-wrap items-center gap-3'>
             <strong>{e.group}</strong>
             <span className='text-muted-foreground'>
               {new Date(e.stamp * 1000).toLocaleString()}
             </span>
-            <span className='ml-auto bg-muted rounded-lg px-3 py-1'>
+            <span className='bg-muted ml-auto rounded-lg px-3 py-1'>
               {reasons[e.reason]}
             </span>
           </header>

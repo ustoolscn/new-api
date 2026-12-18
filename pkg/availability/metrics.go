@@ -4,6 +4,10 @@ import "math"
 
 const BinCount = 38
 
+func ValidInputUsage(input, cached int64) bool {
+	return input > 0 && cached >= 0 && cached <= input
+}
+
 var ttftHistogramUpperBoundsMs = [BinCount]int64{
 	0, 10, 20, 30, 40, 50, 75, 100, 125, 150,
 	200, 250, 300, 400, 500, 750, 1_000, 1_250, 1_500, 2_000,
