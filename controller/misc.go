@@ -44,6 +44,7 @@ func TestStatus(c *gin.Context) {
 func buildStatusResponse() gin.H {
 	cs := console_setting.GetConsoleSetting()
 	common.OptionMapRWMutex.RLock()
+	homeStyle := common.OptionMap["HomePageStyle"]
 	homeDownload := common.OptionMap["HomeDownloadURL"]
 	homeGroup := common.OptionMap["HomeQQGroup"]
 	homeInvite := common.OptionMap["HomeQQInviteURL"]
@@ -72,6 +73,7 @@ func buildStatusResponse() gin.H {
 		"theme":              "default",
 		"system_name":        common.SystemName,
 		"logo":               common.Logo,
+		"home_page_style":    homeStyle,
 		"home_download_url":  homeDownload,
 		"home_qq_group":      homeGroup,
 		"home_qq_invite_url": homeInvite,

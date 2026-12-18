@@ -219,7 +219,7 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 			}
 			if h.TTFT != nil {
 				if h.TTFTSamples > 0 {
-					str += fmt.Sprintf(" request P90 (%d requests)", h.TTFTSamples)
+					str += fmt.Sprintf(" request P75 (%d requests)", h.TTFTSamples)
 				} else {
 					str += " histogram P50"
 				}

@@ -531,10 +531,10 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	h.TTFTSamples = len(d.timings)
 	if h.TTFTSamples > 0 {
 		slices.Sort(d.timings)
-		// Zero-based nearest rank ceil(0.9*n)-1.
+		// Zero-based nearest rank ceil(0.75*n)-1.
 		n := len(d.timings)
-		p90 := d.timings[availability.P90Rank(int64(n))-1]
-		h.TTFT = &p90
+		p75 := d.timings[availability.P75Rank(int64(n))-1]
+		h.TTFT = &p75
 	} else {
 		// Keep idle probe-only channels eligible and preserve image duration.
 		h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)

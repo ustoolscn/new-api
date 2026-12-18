@@ -163,6 +163,11 @@ func UpdateOption(c *gin.Context) {
 		return
 	}
 	switch option.Key {
+	case "HomePageStyle":
+		if option.Value != "whale" && option.Value != "standard" {
+			common.ApiErrorMsg(c, "无效的首页风格")
+			return
+		}
 	case "HomeDownloadURL", "HomeQQInviteURL":
 		value := strings.TrimSpace(option.Value.(string))
 		if value != "" {

@@ -135,6 +135,7 @@ export interface SystemStatus {
     custom_oauth_providers?: CustomOAuthProviderInfo[]
     [key: string]: unknown
   }
+  home_page_style?: 'standard' | 'whale'
   home_download_url?: string
   home_qq_group?: string
   home_qq_invite_url?: string

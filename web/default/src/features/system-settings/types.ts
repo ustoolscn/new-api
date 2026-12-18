@@ -154,6 +154,7 @@ export type SiteSettings = {
   Footer: string
   About: string
   HomePageContent: string
+  HomePageStyle: 'whale' | 'standard'
   HomeDownloadURL: string
   HomeQQGroup: string
   HomeQQInviteURL: string

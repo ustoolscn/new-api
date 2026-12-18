@@ -248,7 +248,7 @@ function LibraryEditor({
               </span>
               <span className='text-muted-foreground flex flex-wrap gap-1.5 text-xs tabular-nums'>
                 <span>≥ {p.settings.success}%</span>
-                <span>· TTFT P90 ≤ {p.settings.latency / 1000} s</span>
+                <span>· TTFT P75 ≤ {p.settings.latency / 1000} s</span>
                 {p.settings.cache_floor > 0 && (
                   <span>
                     · {t('Cache hit rate')} P10 ≥ {p.settings.cache_floor}%

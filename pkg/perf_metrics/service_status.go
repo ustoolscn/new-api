@@ -32,7 +32,7 @@ type ServiceStatusPoint struct {
 	SuccessCount int64    `json:"success_count"`
 	SuccessRate  *float64 `json:"success_rate"`
 	CacheHitRate *float64 `json:"cache_hit_rate"`
-	P90TtftMs    *int64   `json:"p90_ttft_ms"`
+	P75TtftMs    *int64   `json:"p75_ttft_ms"`
 	MedianTtftMs *int64   `json:"median_ttft_ms"`
 }
 
@@ -42,7 +42,7 @@ type ServiceStatusMetric struct {
 	RequestCount int64                `json:"request_count"`
 	SuccessCount int64                `json:"success_count"`
 	SuccessRate  *float64             `json:"success_rate"`
-	P90TtftMs    *int64               `json:"p90_ttft_ms"`
+	P75TtftMs    *int64               `json:"p75_ttft_ms"`
 	MedianTtftMs *int64               `json:"median_ttft_ms"`
 	Series       []ServiceStatusPoint `json:"series"`
 }
@@ -316,7 +316,7 @@ func (acc *serviceStatusAccumulator) periodPercentiles(index int) statusPercenti
 		return p
 	}
 	b := &acc.buckets[index]
-	return statusPercentiles{ttft: b.timings.percentile(availability.P90Rank), cache: b.cacheRates.cacheP10()}
+	return statusPercentiles{ttft: b.timings.percentile(availability.P75Rank), cache: b.cacheRates.cacheP10()}
 }
 
 func (acc *serviceStatusAccumulator) finishPeriod(index int) {
@@ -401,7 +401,7 @@ func serviceStatusMetric(name string, accumulator *serviceStatusAccumulator, per
 		Name:         name,
 		SuccessRate:  serviceStatusPercentage(accumulator.total.requestCount, accumulator.total.successCount),
 		CacheHitRate: accumulator.total.cacheRates.cacheP10(),
-		P90TtftMs:    accumulator.total.timings.percentile(availability.P90Rank),
+		P75TtftMs:    accumulator.total.timings.percentile(availability.P75Rank),
 		MedianTtftMs: serviceStatusMedianTtft(accumulator.total),
 		Series:       make([]ServiceStatusPoint, len(accumulator.buckets)),
 	}
@@ -424,7 +424,7 @@ func serviceStatusMetric(name string, accumulator *serviceStatusAccumulator, per
 			SuccessCount: displayedSuccessCount,
 			SuccessRate:  serviceStatusPercentage(bucket.requestCount, bucket.successCount),
 			CacheHitRate: p.cache,
-			P90TtftMs:    p.ttft,
+			P75TtftMs:    p.ttft,
 			MedianTtftMs: serviceStatusMedianTtft(bucket),
 		}
 	}

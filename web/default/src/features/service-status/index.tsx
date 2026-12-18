@@ -286,9 +286,9 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
             }
           />
           <StatusSummaryMetric
-            label={t('P90 first-token response')}
+            label={t('P75 first-token response')}
             value={formatTtft(
-              props.snapshot.overall.p90_ttft_ms,
+              props.snapshot.overall.p75_ttft_ms,
               t('No data')
             )}
           />

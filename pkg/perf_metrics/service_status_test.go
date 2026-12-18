@@ -20,14 +20,14 @@ func TestNormalizeServiceStatusGranularityDefaultsToHour(t *testing.T) {
 	assert.Equal(t, ServiceStatusGranularityDay, normalizeServiceStatusGranularity("DAY"))
 }
 
-func TestServiceStatusPointExposesP90SeparatelyFromLegacyMedian(t *testing.T) {
+func TestServiceStatusPointExposesP75SeparatelyFromLegacyMedian(t *testing.T) {
 	payload, err := common.Marshal(ServiceStatusPoint{
 		RequestCount: 1,
 		SuccessCount: 1,
-		MedianTtftMs: int64Pointer(100), P90TtftMs: int64Pointer(123),
+		MedianTtftMs: int64Pointer(100), P75TtftMs: int64Pointer(123),
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"request_count":1,"success_count":1,"success_rate":null,"cache_hit_rate":null,"median_ttft_ms":100,"p90_ttft_ms":123}`, string(payload))
+	assert.JSONEq(t, `{"request_count":1,"success_count":1,"success_rate":null,"cache_hit_rate":null,"median_ttft_ms":100,"p75_ttft_ms":123}`, string(payload))
 }
 
 func TestServiceStatusMetricUsesPublicRequestDisplaySettings(t *testing.T) {
@@ -167,7 +167,7 @@ func groupRoutingFixture(t *testing.T) string {
 	return group
 }
 
-func TestRoutingAndPublicRequestP90(t *testing.T) {
+func TestRoutingAndPublicRequestP75(t *testing.T) {
 	group := groupRoutingFixture(t)
 	start := time.Unix(123, 0)
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: start, IsStream: true, RetryIndex: 2}
@@ -192,7 +192,7 @@ func TestRoutingAndPublicRequestP90(t *testing.T) {
 	require.NotNil(t, metric.MedianTtftMs)
 	assert.Equal(t, 66.67, *metric.SuccessRate)
 	assert.Equal(t, int64(125), *metric.MedianTtftMs)
-	require.EqualValues(t, 30000, *metric.P90TtftMs)
+	require.EqualValues(t, 30000, *metric.P75TtftMs)
 	route := model.CurrentRoute(group)
 	require.NotNil(t, route)
 	for _, health := range []model.RouteHealth{route.Overall, route.Health[7]} {
@@ -314,4 +314,16 @@ func TestRoutingRequestPercentiles(t *testing.T) {
 		assert.Equal(t, 55.0, *h.CacheHitRate)
 	}
 	assert.True(t, state.Health[7].LatencyBad)
+}
+
+func TestRequestP75IgnoresSingleSlowOutlier(t *testing.T) {
+	var b atomicBucket
+	for _, ms := range []int64{7488, 5806, 5180, 36999, 7337, 6913, 4936, 9091, 6375} {
+		b.add(Sample{Success: true, HasTtft: true, TtftMs: ms})
+	}
+	acc := newServiceStatusAccumulator(1)
+	acc.add(0, b.snapshot())
+	m := serviceStatusMetric("group", acc, nil, common.PublicDisplaySettings{Multiplier: 1}, "group")
+	require.EqualValues(t, 7488, *m.P75TtftMs)
+	require.EqualValues(t, 7488, *m.Series[0].P75TtftMs)
 }

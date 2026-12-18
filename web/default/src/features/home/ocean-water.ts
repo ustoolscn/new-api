@@ -128,10 +128,15 @@ vec3 daylight(vec3 ray,bool reflection){
   float cloud=smoothstep(-.035,.08,density)*smoothstep(.004,.06,h);
   float shade=.7;
   if(!reflection){
-    float towardLight=cloudDensity(p+vec2(.075,.13),6);
-    shade=clamp(.69+(field-towardLight)*2.8-.9*density,.12,1.);
-    float cirrus=cloudDensity(p*vec2(.42,2.3)+vec2(.6,t*.014),6);
-    col=mix(col,vec3(.89,.944,.98),.115*smoothstep(.51,.72,cirrus)*smoothstep(.11,.38,h));
+    // Keep a margin around the visible edge for mipmap derivatives.
+    if(density>-.08){
+      float towardLight=cloudDensity(p+vec2(.075,.13),6);
+      shade=clamp(.69+(field-towardLight)*2.8-.9*density,.12,1.);
+    }
+    if(h>.11){
+      float cirrus=cloudDensity(p*vec2(.42,2.3)+vec2(.6,t*.014),6);
+      col=mix(col,vec3(.89,.944,.98),.115*smoothstep(.51,.72,cirrus)*smoothstep(.11,.38,h));
+    }
   }
   vec3 litCloud=mix(vec3(.52,.647,.765),vec3(.996,.986,.967),shade);
   col=mix(col,litCloud,cloud*(reflection ? .56 : .66+.23*smoothstep(-.2,.4,ray.x)));

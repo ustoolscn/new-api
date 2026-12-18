@@ -112,6 +112,7 @@ func InitOptionMap(loadFromDatabase ...bool) {
 	common.OptionMap["Notice"] = ""
 	common.OptionMap["About"] = ""
 	common.OptionMap["HomePageContent"] = ""
+	common.OptionMap["HomePageStyle"] = "whale"
 	common.OptionMap["HomeDownloadURL"] = ""
 	common.OptionMap["HomeQQGroup"] = ""
 	common.OptionMap["HomeQQInviteURL"] = ""

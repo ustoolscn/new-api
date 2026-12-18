@@ -189,7 +189,7 @@ function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
       {(h.ttft != null || h.total_ms == null) && (
         <span>
           {h.ttft_samples
-            ? `TTFT P90 · ${t('Requests')} ${h.ttft_samples}`
+            ? `TTFT P75 · ${t('Requests')} ${h.ttft_samples}`
             : h.ttft == null
               ? 'TTFT'
               : t('Bucketed TTFT median')}{' '}

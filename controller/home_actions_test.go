@@ -28,6 +28,7 @@ func TestHomeActionsSettings(t *testing.T) {
 	})
 	model.InitOptionMap()
 	status := buildStatusResponse()["data"].(gin.H)
+	assert.Equal(t, "whale", status["home_page_style"])
 	for _, field := range []string{"home_download_url", "home_qq_group", "home_qq_invite_url"} {
 		assert.Equal(t, "", status[field], field)
 	}
@@ -39,6 +40,10 @@ func TestHomeActionsSettings(t *testing.T) {
 		key, field, input, want string
 		ok                      bool
 	}{
+		{"HomePageStyle", "home_page_style", "standard", "standard", true},
+		{"HomePageStyle", "home_page_style", "whale", "whale", true},
+		{"HomePageStyle", "home_page_style", "standard", "standard", true},
+		{"HomePageStyle", "home_page_style", "unknown", "standard", false},
 		{"HomeDownloadURL", "home_download_url", " https://example.org/d?a=1 ", "https://example.org/d?a=1", true},
 		{"HomeDownloadURL", "home_download_url", "javascript:alert(1)", "https://example.org/d?a=1", false},
 		{"HomeQQInviteURL", "home_qq_invite_url", "https://qm.qq.com/q/demo", "https://qm.qq.com/q/demo", true},
@@ -64,6 +69,7 @@ func TestHomeActionsSettings(t *testing.T) {
 	}
 	model.InitOptionMap()
 	status = buildStatusResponse()["data"].(gin.H)
+	assert.Equal(t, "standard", status["home_page_style"])
 	assert.Equal(t, "", status["home_download_url"])
 	assert.Equal(t, "", status["home_qq_group"])
 	assert.Equal(t, "https://qm.qq.com/q/demo", status["home_qq_invite_url"])

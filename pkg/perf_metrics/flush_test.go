@@ -117,7 +117,7 @@ func TestStatusPercentilesSurviveFlushAndCombineWithHotRequests(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, result.Groups, 1)
 		for _, m := range []ServiceStatusMetric{result.Overall, result.Groups[0]} {
-			require.EqualValues(t, 1521, *m.P90TtftMs)
+			require.EqualValues(t, 1519, *m.P75TtftMs)
 			if show {
 				require.Equal(t, 90.0, *m.CacheHitRate)
 			} else {
@@ -125,12 +125,12 @@ func TestStatusPercentilesSurviveFlushAndCombineWithHotRequests(t *testing.T) {
 			}
 			points := 0
 			for _, point := range m.Series {
-				if point.P90TtftMs == nil {
+				if point.P75TtftMs == nil {
 					require.Nil(t, point.CacheHitRate)
 					continue
 				}
 				points++
-				require.EqualValues(t, 1521, *point.P90TtftMs)
+				require.EqualValues(t, 1519, *point.P75TtftMs)
 				if show {
 					require.Equal(t, 90.0, *point.CacheHitRate)
 				} else {
@@ -154,15 +154,15 @@ func TestStatusPercentilesSurviveFlushAndCombineWithHotRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, daily.Groups, 1)
 	for _, m := range []ServiceStatusMetric{daily.Overall, daily.Groups[0]} {
-		require.EqualValues(t, 999, *m.P90TtftMs)
+		require.EqualValues(t, 999, *m.P75TtftMs)
 		require.Equal(t, 97.5, *m.CacheHitRate)
 		var values []int64
 		for _, point := range m.Series {
-			if point.P90TtftMs != nil {
-				values = append(values, *point.P90TtftMs)
+			if point.P75TtftMs != nil {
+				values = append(values, *point.P75TtftMs)
 			}
 		}
-		require.Equal(t, []int64{999, 1521}, values)
+		require.Equal(t, []int64{999, 1519}, values)
 	}
 	require.NoError(t, model.DeletePerfMetricsBefore(ts+1))
 	var remaining int64

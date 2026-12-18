@@ -25,6 +25,8 @@ function setup(saveData = false, direct = false) {
   const video = Object.assign(new EventTarget(), {
     currentTime: 0,
     duration: 9.43,
+    playbackRate: 1,
+    buffered: { length: 1, end: (): number => 9.43 },
     readyState: 4,
     HAVE_CURRENT_DATA: 2,
     plays: 0,
@@ -141,8 +143,34 @@ describe('Homepage breach', () => {
     }
   })
 
+  test('buffers the splash on a slow connection and plays once at normal speed', () => {
+    const { video, player, home } = setup()
+    video.buffered.end = () => 2.3
+    player.update(0, 1.6, 768, 0, false)
+    player.update(3300, 1.6, 768, 0, false)
+    assert.equal(video.playbackRate, 0)
+    assert.equal(home.dataset.diveReady, undefined)
+    video.buffered.end = () => 4.5
+    player.update(5300, 1.6, 768, 0, false)
+    assert.equal(video.playbackRate, 1)
+    video.currentTime = 0.3
+    assert.equal(player.update(5600, 1.6, 768, 0, false)?.opacity, 1)
+    assert.equal(video.plays, 1)
+    player.dispose()
+  })
+
+  test('a capped preload cannot hold the animation indefinitely', () => {
+    const { video, player } = setup()
+    video.buffered.end = () => 1
+    player.update(0, 1.6, 768, 0, false)
+    player.update(8000, 1.6, 768, 0, false)
+    assert.equal(video.playbackRate, 1)
+    player.dispose()
+  })
+
   test('a stalled download releases the dive cue', () => {
     const { player, video, home } = setup()
+    video.buffered.length = 0
     player.update(0, 1.6, 768, 0, false)
     player.update(3001, 1.6, 768, 0, false)
     assert.equal(player.finished, true)

@@ -46,7 +46,8 @@ export function OceanScene() {
     const stage = canvas?.parentElement
     const home = stage?.parentElement
     if (!canvas || !stage || !home) return
-    let cancelled = false
+    const controller = new AbortController()
+    const { signal } = controller
     let dispose: (() => void) | undefined
 
     const mount = async (): Promise<void> => {
@@ -54,27 +55,26 @@ export function OceanScene() {
         const context = hardwareContext(canvas)
         if (context) {
           const { mountOcean } = await import('./ocean-renderer')
-          if (cancelled) return
-          canvas.hidden = false
-          dispose = mountOcean(canvas, home, context)
+          if (signal.aborted) return
+          dispose = await mountOcean(canvas, home, context, signal)
           return
         }
       } catch {
         // Some browser policies reject context creation instead of returning null.
-        if (cancelled) return
+        if (signal.aborted) return
         canvas.hidden = true
       }
       const { mountFallback } = await import('./ocean-fallback')
-      if (!cancelled) dispose = mountFallback(stage, home)
+      if (!signal.aborted) dispose = mountFallback(stage, home)
     }
 
     void mount().catch(() => {
-      if (cancelled) return
+      if (signal.aborted) return
       canvas.hidden = true
       home.dataset.diveReady = ''
     })
     return () => {
-      cancelled = true
+      controller.abort()
       dispose?.()
     }
   }, [])

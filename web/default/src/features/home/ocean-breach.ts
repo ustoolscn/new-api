@@ -85,6 +85,8 @@ export function createBreach(
     phase: 0,
     feather: 0,
   }
+  let buffering = false
+  let bufferStart = 0
   let started = false
   let finished = false
   let playback = 0
@@ -147,9 +149,19 @@ export function createBreach(
     video.disableRemotePlayback = true
     video.addEventListener('ended', finish)
     video.addEventListener('error', finish)
+    // A paused preload can stop after just the first few hundred KB. Keep
+    // the decoder active at frame zero while building a lead for the spray.
+    video.preload = 'auto'
     video.src = portrait
       ? (direct?.portrait ?? portraitClip)
       : (direct?.landscape ?? landscapeClip)
+    try {
+      video.playbackRate = 0
+      buffering = video.playbackRate === 0
+      bufferStart = now
+    } catch {
+      // Some engines only accept positive playback rates.
+    }
     doc.addEventListener('visibilitychange', visibility)
     play()
   }
@@ -171,6 +183,27 @@ export function createBreach(
     if (finished) return
 
     if (progress > 0.035) reveal()
+    if (buffering) {
+      const ranges = video.buffered
+      const seconds = (now - bufferStart) / 1000
+      const fraction =
+        ranges.length && video.duration > 0 ? ranges.end(0) / video.duration : 0
+      // The wide shot spends nearly half its bytes in seconds 5–8.
+      // Reserve more on slow links, but bound the wait for capped buffers.
+      if (!fraction && !video.currentTime && seconds >= 3) {
+        finish()
+        return
+      }
+      // Fast connections can start before a browser caps its idle preload.
+      const fast = seconds <= 0.7 && fraction >= 0.26
+      const target = Math.max(0.43, seconds / (seconds + 6.5))
+      if (!video.currentTime && seconds < 8 && !fast && fraction < target) {
+        return
+      }
+      buffering = false
+      video.playbackRate = 1
+      lastAdvance = now
+    }
     const elapsed = video.currentTime
     if (elapsed !== lastTime) lastAdvance = now
     lastTime = elapsed

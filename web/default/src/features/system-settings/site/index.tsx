@@ -31,6 +31,7 @@ const defaultSiteSettings: SiteSettings = {
   Footer: '',
   About: '',
   HomePageContent: '',
+  HomePageStyle: 'whale',
   HomeDownloadURL: '',
   HomeQQGroup: '',
   HomeQQInviteURL: '',

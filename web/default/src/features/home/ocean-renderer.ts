@@ -69,12 +69,16 @@ function repeatingTexture(bytes: Uint8Array) {
 
 // Pack the x/z derivatives of one periodic height field into RG. Integer
 // wave vectors keep both the slope and height continuous at tile boundaries.
+let ripplePixels: Uint8Array | undefined
 function windRipples() {
+  if (ripplePixels) return repeatingTexture(ripplePixels)
   const size = 256
   const field = new Float32Array(size * size * 2)
   const cos = Float32Array.from({ length: size }, (_, i) =>
     Math.cos((2 * Math.PI * i) / size)
   )
+  const dx = new Float64Array(size)
+  const dz = new Float64Array(size)
   for (let i = 0; i < 56; i++) {
     const angle = 1.12 + 1.04 * Math.sin(i * 2.39996)
     const frequency = 5 * Math.pow(7, i / 56)
@@ -82,12 +86,18 @@ function windRipples() {
     const z = Math.round(Math.sin(angle) * frequency)
     const phase = (i * i * 73 + 17 * i) & 255
     const amplitude = 1 / Math.hypot(x, z)
+    // Each wave has only 256 distinct phases across the entire tile.
+    for (let k = 0; k < size; k++) {
+      const h = cos[k] * amplitude
+      dx[k] = x * h
+      dz[k] = z * h
+    }
     for (let j = 0; j < size; j++) {
       for (let k = 0; k < size; k++) {
-        const h = cos[(k * x + j * z + phase) & 255] * amplitude
+        const index = (k * x + j * z + phase) & 255
         const offset = (j * size + k) * 2
-        field[offset] += x * h
-        field[offset + 1] += z * h
+        field[offset] += dx[index]
+        field[offset + 1] += dz[index]
       }
     }
   }
@@ -97,7 +107,8 @@ function windRipples() {
     pixels[i * 2 + 1] = 128 + field[i + 1] * 11
     pixels[i * 2 + 3] = 255
   }
-  return repeatingTexture(new Uint8Array(pixels.buffer))
+  ripplePixels = new Uint8Array(pixels.buffer)
+  return repeatingTexture(ripplePixels)
 }
 
 // Concentrate vertices near the lens, extending the same mesh to the horizon.
@@ -139,21 +150,21 @@ function createBubbles() {
   return geometry
 }
 
-export function mountOcean(
+export async function mountOcean(
   canvas: HTMLCanvasElement,
   home: HTMLElement,
-  context: WebGL2RenderingContext
+  context: WebGL2RenderingContext,
+  signal?: AbortSignal
 ) {
   const renderer = new WebGLRenderer({ canvas, context })
   const scene = new Scene()
   const camera = new PerspectiveCamera(63, 1, 0.48, 400)
   const noise = createNoise()
-  const ripples = windRipples()
   const whale = createWhale(camera, home, noise)
   scene.add(whale.mesh)
   const uniforms = {
     ...whale.uniforms,
-    ripples: { value: ripples },
+    ripples: { value: null as DataTexture | null },
     lensDistance: { value: camera.near },
     grain: { value: noise },
     sun: { value: new Vector3() },
@@ -192,6 +203,11 @@ export function mountOcean(
     })
   )
   scene.add(sky, sea, bubbles)
+  // Queue all shaders (including the hidden whale) before generating the
+  // ripple tile. Keep the video clock stopped until the GPU is ready.
+  const ready = renderer.compileAsync(scene, camera)
+  const ripples = windRipples()
+  uniforms.ripples.value = ripples
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let frame = 0,
     last = 0,
@@ -258,19 +274,29 @@ export function mountOcean(
     uniforms.pixels.value = height * scale * 1.65
     scroll()
   }
-  resize()
-  progress = target
-  cancelAnimationFrame(frame)
-  // Include the initially invisible breach and bubble materials. Compiling
-  // the first time a video frame arrives can skip the start of the leap.
-  if (!reduced.matches && progress < 0.16) renderer.compile(scene, camera)
-  draw(performance.now())
+  try {
+    await ready
+    if (signal?.aborted) {
+      dispose()
+      return
+    }
+    canvas.hidden = false
+    resize()
+    progress = target
+    cancelAnimationFrame(frame)
+    draw(performance.now())
+  } catch (error) {
+    dispose()
+    throw error
+  }
   window.addEventListener('resize', resize)
   window.addEventListener('scroll', scroll, { passive: true })
   document.addEventListener('visibilitychange', scroll)
   reduced.addEventListener('change', scroll)
   canvas.addEventListener('webglcontextrestored', resize)
-  return () => {
+  return dispose
+
+  function dispose() {
     cancelAnimationFrame(frame)
     window.removeEventListener('resize', resize)
     window.removeEventListener('scroll', scroll)

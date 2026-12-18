@@ -103,5 +103,5 @@ func CacheBasisPoints(input, read int64) (int64, bool) {
 }
 
 // One-based nearest ranks for nonempty request populations.
-func P90Rank(n int64) int64 { return n - n/10 }
+func P75Rank(n int64) int64 { return n - n/4 }
 func P10Rank(n int64) int64 { return (n-1)/10 + 1 }

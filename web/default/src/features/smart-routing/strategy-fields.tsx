@@ -114,7 +114,7 @@ export function StrategyFields({
     ['minimum', t('Minimum samples'), 1, 100000],
     ['success', t('Minimum success (%)'), 0.01, 100],
     ['image_latency', t('Maximum image time (ms)'), 1, 600000],
-    ['latency', t('Maximum request P90 TTFT (ms)'), 1, 120000],
+    ['latency', t('Maximum request P75 TTFT (ms)'), 1, 120000],
   ] as const
   return (
     <>
@@ -165,7 +165,7 @@ export function StrategyFields({
           </div>
           <p className='text-muted-foreground text-xs'>
             {t(
-              'P90 uses individual request timings. Without request timings, the bucketed median applies.'
+              'P75 uses individual request timings. Without request timings, the bucketed median applies.'
             )}
           </p>
           <div className='flex flex-wrap items-center gap-3'>

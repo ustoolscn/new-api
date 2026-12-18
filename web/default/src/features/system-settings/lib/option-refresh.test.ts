@@ -7,6 +7,10 @@ import {
 } from './option-refresh'
 
 describe('system option status refresh', () => {
+  test('refreshes the public home style after saving', () => {
+    assert.equal(shouldRefreshStatusForOption('HomePageStyle'), true)
+  })
+
   test('refreshes status when system announcements change', () => {
     assert.equal(
       shouldRefreshStatusForOption('console_setting.announcements'),

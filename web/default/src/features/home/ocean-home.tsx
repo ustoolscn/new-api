@@ -79,14 +79,30 @@ function catalog(data: PricingData) {
   ) {
     return []
   }
+  // Only three models per vendor are shown. Keep the same stable ordering
+  // without scanning the entire catalog again for every vendor.
+  const byVendor = new Map<number, string[]>()
+  for (const { vendor_id, model_name } of data.data) {
+    if (vendor_id == null || !model_name) continue
+    const names = byVendor.get(vendor_id)
+    if (!names) {
+      byVendor.set(vendor_id, [model_name])
+      continue
+    }
+    const rank = modelRank(model_name)
+    const index = names.findIndex(
+      (name) =>
+        (rank - modelRank(name) || collator.compare(name, model_name)) < 0
+    )
+    if (index >= 0) names.splice(index, 0, model_name)
+    else if (names.length < 3) names.push(model_name)
+    if (names.length > 3) names.pop()
+  }
   return data.vendors
     .map((v) => {
       const icon = v.icon?.split('.')[0] || v.name
       const rank = order.indexOf(order.includes(v.name) ? v.name : icon)
-      const models = data.data
-        .filter((m) => m.vendor_id === v.id && m.model_name)
-        .map((m) => m.model_name)
-        .sort((a, b) => modelRank(a) - modelRank(b) || collator.compare(b, a))
+      const models = byVendor.get(v.id) ?? []
       return { ...v, icon, models, rank: rank < 0 ? order.length : rank }
     })
     .filter((v) => v.models.length)
@@ -280,7 +296,7 @@ export function OceanHome({ isAuthenticated }: { isAuthenticated: boolean }) {
           {active && (
             <div className='ocean-list' aria-live='polite'>
               <h3 key={active.id}>{active.name}</h3>
-              {active.models.slice(0, 3).map((name) => (
+              {active.models.map((name) => (
                 <Link
                   key={name}
                   to='/pricing/$modelId'

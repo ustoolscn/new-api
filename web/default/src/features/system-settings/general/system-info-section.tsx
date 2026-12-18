@@ -31,6 +31,13 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
@@ -51,6 +58,7 @@ const _systemInfoSchema = z.object({
   Logo: z.string().url().optional().or(z.literal('')),
   Footer: z.string().optional(),
   About: z.string().optional(),
+  HomePageStyle: z.enum(['standard', 'whale']),
   HomePageContent: z.string().optional(),
   HomeDownloadURL: z.string().optional(),
   HomeQQGroup: z.string().optional(),
@@ -77,12 +85,18 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
+  const styles = [
+    { value: 'standard', label: t('Standard homepage') },
+    { value: 'whale', label: t('Whale Leap') },
+  ]
   const normalizedDefaults: SystemInfoFormValues = {
     SystemName: normalizeValue(defaultValues.SystemName),
     ServerAddress: normalizeValue(defaultValues.ServerAddress),
     Logo: normalizeValue(defaultValues.Logo),
     Footer: normalizeValue(defaultValues.Footer),
     About: normalizeValue(defaultValues.About),
+    HomePageStyle:
+      defaultValues.HomePageStyle === 'standard' ? 'standard' : 'whale',
     HomePageContent: normalizeValue(defaultValues.HomePageContent),
     HomeDownloadURL: normalizeValue(defaultValues.HomeDownloadURL),
     HomeQQGroup: normalizeValue(defaultValues.HomeQQGroup),
@@ -121,6 +135,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     Logo: z.string().url().optional().or(z.literal('')),
     Footer: z.string().optional(),
     About: z.string().optional(),
+    HomePageStyle: z.enum(['standard', 'whale']),
     HomePageContent: z.string().optional(),
     HomeDownloadURL: homeLink,
     HomeQQGroup: z
@@ -222,6 +237,38 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     </FormControl>
                     <FormDescription>
                       {t('URL to your logo image (optional)')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='HomePageStyle'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Home page style')}</FormLabel>
+                    <Select
+                      items={styles}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent alignItemWithTrigger={false}>
+                        {styles.map(({ value, label }) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormDescription>
+                      {t('Custom home page content overrides this style.')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

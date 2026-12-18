@@ -117,7 +117,7 @@ func TestRouteUsesRequestP10AcrossBatchesAndModels(t *testing.T) {
 	passive := passiveHealth(totals, row.Name, 1, now)
 	assert.Equal(t, h.CacheHitRate, passive.CacheHitRate)
 	assert.Equal(t, h.CacheP10, passive.CacheP10)
-	// The eleventh of twelve timed requests takes 100 ms.
+	// The ninth of twelve timed requests takes 100 ms.
 	assert.Equal(t, 12, passive.TTFTSamples)
 	assert.Equal(t, h.TTFT, passive.TTFT)
 	require.NotNil(t, passive.TTFT)
@@ -275,7 +275,7 @@ func TestRouteRequestRanksWithinOneBatch(t *testing.T) {
 	totals.merge(batch)
 	h := totals.health(RoutePolicy{}, 0)
 	require.Equal(t, 10, h.TTFTSamples)
-	require.EqualValues(t, 1518, *h.TTFT)
+	require.EqualValues(t, 1517, *h.TTFT)
 	require.EqualValues(t, 10, h.CacheSamples)
 	require.Equal(t, 50.0, *h.CacheHitRate)
 }

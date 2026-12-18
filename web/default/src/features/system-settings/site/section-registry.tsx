@@ -42,6 +42,7 @@ const SITE_SECTIONS = [
           Footer: settings.Footer,
           About: settings.About,
           HomePageContent: settings.HomePageContent,
+          HomePageStyle: settings.HomePageStyle,
           HomeDownloadURL: settings.HomeDownloadURL,
           HomeQQGroup: settings.HomeQQGroup,
           HomeQQInviteURL: settings.HomeQQInviteURL,
