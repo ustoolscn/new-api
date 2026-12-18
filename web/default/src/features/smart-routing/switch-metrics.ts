@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 export type SwitchRecord = {
   id: number
   group: string
+  interval_seconds?: Record<string, number>
   stamp: number
   models: string
   previous: string

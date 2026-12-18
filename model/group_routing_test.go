@@ -904,3 +904,25 @@ func TestSwitchHealthFilterPrecedesLimitAndUsesRecordedReason(t *testing.T) {
 		require.False(t, e.HealthRelated)
 	}
 }
+
+func TestRouteHistoryIntervalsByModel(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&RouteSwitch{}))
+	events := []RouteSwitch{
+		{RouteGroup: "g", Stamp: 10, Models: "a, b", Reason: "rate"},
+		{RouteGroup: "g", Stamp: 70, Models: "b", Reason: "cost"},
+		{RouteGroup: "other", Stamp: 80, Models: "a", Reason: "slow"},
+		{RouteGroup: "g", Stamp: 90, Models: "a", Reason: "reenabled"},
+		{RouteGroup: "g", Stamp: 100, Models: "a, b, c", Reason: "slow"},
+	}
+	require.NoError(t, db.Create(&events).Error)
+	rows, err := FilteredRouteHistory("g", true)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, map[string]int64{"a": 90, "b": 30}, rows[0].Intervals)
+	require.Empty(t, rows[1].Intervals)
+}

@@ -21,6 +21,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
   Timer,
+  TimerReset,
   BrainCircuit,
   Layers,
   Cpu,
@@ -217,6 +218,30 @@ function metricIcon(key: string) {
   }
 }
 
+function intervalText(seconds: number, locale: string) {
+  const units = [
+    ['day', 86400],
+    ['hour', 3600],
+    ['minute', 60],
+    ['second', 1],
+  ] as const
+  return units
+    .flatMap(([unit, size]) => {
+      const count = Math.floor(seconds / size)
+      seconds %= size
+      return count
+        ? [
+            new Intl.NumberFormat(locale, {
+              style: 'unit',
+              unit,
+              unitDisplay: 'narrow',
+            }).format(count),
+          ]
+        : []
+    })
+    .join(' ')
+}
+
 function SwitchEntry({
   event: e,
   search,
@@ -226,7 +251,7 @@ function SwitchEntry({
   search: string
   reason: string
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const rows = switchRows(e)
   const from = rows.filter((r) => r.before && !r.after)
@@ -237,6 +262,11 @@ function SwitchEntry({
   const issue = e.health_related
   const models = e.models.split(', ')
 
+  const displayed =
+    models.find((name) => name.toLowerCase().includes(search)) ?? models[0]
+  const gap = e.interval_seconds?.[displayed]
+
+  const locale = i18n.resolvedLanguage || i18n.language
   const Icon = metricIcon(e.reason)
   const hasData = rows.some((row) => row.metrics)
   const tone = issue
@@ -245,7 +275,7 @@ function SwitchEntry({
       ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
       : 'bg-blue-500/10 text-blue-700 dark:text-blue-300'
   return (
-    <article className='relative min-w-0 pb-3 text-sm last:pb-0 @4xl:pl-32 @4xl:before:absolute @4xl:before:left-[6.25rem] @4xl:before:inset-y-0 @4xl:before:w-px @4xl:before:bg-border first:before:top-10 last:before:bottom-[calc(100%-2.5rem)]'>
+    <article className='relative min-w-0 pb-3 text-sm last:pb-0 @4xl:pl-40 @4xl:before:absolute @4xl:before:left-[8.25rem] @4xl:before:inset-y-0 @4xl:before:w-px @4xl:before:bg-border first:before:top-10 last:before:bottom-[calc(100%-2.5rem)]'>
       <div
         className={
           'overflow-clip rounded-xl border bg-card transition-colors ' +
@@ -260,9 +290,9 @@ function SwitchEntry({
         >
           <time
             dateTime={date.toISOString()}
-            className='flex items-center gap-2 tabular-nums @4xl:absolute @4xl:top-5 @4xl:left-0 @4xl:w-28 @4xl:justify-between'
+            className='flex items-center gap-2 tabular-nums @4xl:absolute @4xl:top-2.5 @4xl:left-0 @4xl:w-36 @4xl:justify-between'
           >
-            <span className='flex items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-0.5'>
+            <span className='flex flex-wrap pr-7 @4xl:pr-0 items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-0.5'>
               <span className='font-semibold'>
                 {date.toLocaleTimeString(undefined, {
                   hourCycle: 'h23',
@@ -274,6 +304,22 @@ function SwitchEntry({
               <span className='text-muted-foreground text-xs'>
                 {date.toLocaleDateString()}
               </span>
+              {e.reason !== 'reenabled' && (
+                <span
+                  className='inline-flex max-w-full items-center gap-1 rounded-md bg-sky-500/10 px-1.5 py-0.5 text-xs font-medium text-sky-800 dark:text-sky-300'
+                  title={
+                    t('Since last switch') +
+                    (gap
+                      ? ' · ' +
+                        new Date((e.stamp - gap) * 1000).toLocaleString()
+                      : '')
+                  }
+                >
+                  <TimerReset className='size-3.5 shrink-0' />
+                  <span className='sr-only'>{t('Since last switch')}</span>
+                  {gap ? intervalText(gap, locale) : '—'}
+                </span>
+              )}
             </span>
             <span
               title={issue ? t('Health issue') : reason}
@@ -305,10 +351,7 @@ function SwitchEntry({
               title={e.models}
             >
               <Cpu className='size-3.5 shrink-0 text-muted-foreground' />
-              <span className='truncate'>
-                {models.find((name) => name.toLowerCase().includes(search)) ??
-                  models[0]}
-              </span>
+              <span className='truncate'>{displayed}</span>
               {models.length > 1 && (
                 <span className='text-muted-foreground'>
                   +{models.length - 1}
@@ -369,10 +412,25 @@ function SwitchEntry({
         {expanded && (
           <div className='border-t bg-muted/20 px-3 py-4 @4xl:px-5'>
             <div className='min-w-0 space-y-3'>
-              {models.length > 1 && (
-                <p className='text-muted-foreground text-xs [overflow-wrap:anywhere]'>
-                  {e.models}
-                </p>
+              {e.reason !== 'reenabled' && (
+                <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
+                  <TimerReset className='size-4' />
+                  {t('Since last switch')}
+                  {models.map((name) => {
+                    const seconds = e.interval_seconds?.[name]
+                    return (
+                      <span
+                        key={name}
+                        className='bg-background inline-flex flex-wrap items-center gap-2 rounded-md border px-2 py-1 [overflow-wrap:anywhere]'
+                      >
+                        {name}
+                        <strong className='text-foreground'>
+                          {seconds ? intervalText(seconds, locale) : '—'}
+                        </strong>
+                      </span>
+                    )
+                  })}
+                </div>
               )}
               {hasData ? (
                 <div className='bg-background overflow-x-auto rounded-lg border'>

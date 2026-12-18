@@ -10,15 +10,16 @@ import (
 )
 
 type RouteSwitch struct {
-	HealthRelated bool   `json:"health_related" gorm:"-"`
-	ID            int64  `json:"id" gorm:"primaryKey"`
-	RouteGroup    string `json:"group" gorm:"size:64;index"`
-	Stamp         int64  `json:"stamp" gorm:"index"`
-	Models        string `json:"models" gorm:"type:text"`
-	Previous      string `json:"previous" gorm:"type:text"`
-	Selected      string `json:"selected" gorm:"type:text"`
-	Reason        string `json:"reason" gorm:"size:32"`
-	Detail        string `json:"detail" gorm:"type:text"`
+	Intervals     map[string]int64 `json:"interval_seconds,omitempty" gorm:"-"`
+	HealthRelated bool             `json:"health_related" gorm:"-"`
+	ID            int64            `json:"id" gorm:"primaryKey"`
+	RouteGroup    string           `json:"group" gorm:"size:64;index"`
+	Stamp         int64            `json:"stamp" gorm:"index"`
+	Models        string           `json:"models" gorm:"type:text"`
+	Previous      string           `json:"previous" gorm:"type:text"`
+	Selected      string           `json:"selected" gorm:"type:text"`
+	Reason        string           `json:"reason" gorm:"size:32"`
+	Detail        string           `json:"detail" gorm:"type:text"`
 }
 
 // Use the recorded cause, never today's thresholds or the metrics of the
@@ -48,17 +49,96 @@ func FilteredRouteHistory(group string, healthOnly bool) ([]RouteSwitch, error) 
 	for i := range rows {
 		rows[i].HealthRelated = slices.Contains(healthSwitchReasons, rows[i].Reason)
 	}
+	if err := attachSwitchIntervals(rows); err != nil {
+		return nil, err
+	}
 	return rows, nil
+}
+
+// Look through unfiltered history, including events outside the result page.
+// A merged switch can have a different predecessor for each model.
+func attachSwitchIntervals(rows []RouteSwitch) error {
+	type key struct{ group, model string }
+	pending := map[key][]*RouteSwitch{}
+	groups := map[string]bool{}
+	var latest int64
+	for i := range rows {
+		r := &rows[i]
+		if r.Reason == "reenabled" {
+			continue
+		}
+		latest = max(latest, r.Stamp)
+		groups[r.RouteGroup] = true
+		for _, name := range strings.Split(r.Models, ", ") {
+			k := key{r.RouteGroup, name}
+			pending[k] = append(pending[k], r)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	var names []string
+	for name := range groups {
+		names = append(names, name)
+	}
+	// Only read the lightweight columns. Stop once every predecessor is found.
+	const size = 512
+	var cursor int64
+	for len(pending) > 0 {
+		var batch []RouteSwitch
+		q := DB.Select("id, route_group, stamp, models").Where("route_group IN ? AND reason <> ?", names, "reenabled")
+		if cursor == 0 {
+			q = q.Where("stamp < ?", latest)
+		} else {
+			q = q.Where("stamp < ? OR (stamp = ? AND id < ?)", latest, latest, cursor)
+		}
+		if err := q.Order("stamp DESC, id DESC").Limit(size).Find(&batch).Error; err != nil {
+			return err
+		}
+		for _, prev := range batch {
+			latest, cursor = prev.Stamp, prev.ID
+			for _, name := range strings.Split(prev.Models, ", ") {
+				k := key{prev.RouteGroup, name}
+				list := pending[k]
+				if len(list) == 0 {
+					continue
+				}
+				rest := list[:0]
+				for _, r := range list {
+					if r.Stamp <= prev.Stamp {
+						rest = append(rest, r)
+						continue
+					}
+					if r.Intervals == nil {
+						r.Intervals = map[string]int64{}
+					}
+					r.Intervals[name] = r.Stamp - prev.Stamp
+				}
+				if len(rest) == 0 {
+					delete(pending, k)
+				} else {
+					pending[k] = rest
+				}
+			}
+		}
+		if len(batch) < size {
+			break
+		}
+	}
+	return nil
 }
 
 // Models with different static priorities can share one actual transition.
 // Keep the newest ID and never conflate separate groups, reasons or metrics.
 func mergeRouteSwitches(rows []RouteSwitch) []RouteSwitch {
 	out := make([]RouteSwitch, 0, len(rows))
-	indices := make(map[RouteSwitch]int)
+	type transition struct {
+		group, previous, selected, reason, detail string
+		stamp                                     int64
+	}
+	indices := make(map[transition]int)
 	for _, row := range rows {
-		key := row
-		key.ID, key.Models = 0, ""
+		key := transition{row.RouteGroup, row.Previous, row.Selected, row.Reason, row.Detail, row.Stamp}
 		if idx, exists := indices[key]; exists {
 			out[idx].Models += ", " + row.Models
 			continue
