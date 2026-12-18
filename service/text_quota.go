@@ -353,6 +353,9 @@ func usagePerformanceSample(usage *dto.Usage) perfmetrics.Sample {
 	if usage == nil {
 		return sample
 	}
+	sample.CacheUnavailable = usage.CacheReadUnavailable || (usage.BillingUsage != nil && usage.BillingUsage.Estimated) ||
+		usage.PromptTokensDetails.CachedTokens < 0 || usage.PromptCacheHitTokens < 0 ||
+		(usage.InputTokensDetails != nil && usage.InputTokensDetails.CachedTokens < 0)
 	_, reads, hit := usageCacheSignals(usage)
 	if reads == 0 {
 		reads = hit
@@ -538,5 +541,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		CaptureRequestSnapshot: summary.Quota == 0 && summary.TotalTokens == 0,
 	})
 	sample := textPerformanceSample(billingUsage, summary, isLegacyClaudeDerivedOpenAIUsage(relayInfo, billingUsage))
+	if common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens) || (originUsage != nil && originUsage.CacheReadUnavailable) {
+		sample.CacheUnavailable = true
+	}
 	perfmetrics.RecordRelaySample(relayInfo, sample)
 }

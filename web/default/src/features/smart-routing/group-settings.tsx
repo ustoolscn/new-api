@@ -34,6 +34,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 
+import { CacheRate } from './cache-rate'
 import { alarm, ProbeHistory, type Check } from './probe-history'
 import { RouteUsageButton } from './route-usage'
 import {
@@ -59,9 +60,12 @@ type Member = {
 }
 export type Health = {
   cache_hit_rate?: number | null
+  cache_users?: number
+  cache_middle?: { input: number; read: number; requests: number }[]
   cache_samples?: number
-  input_tokens?: number
-  cache_read_tokens?: number
+  cache_bad?: boolean
+  cache_floor?: number
+  cache_minimum?: number
   latency_bad: boolean
   latency_limit: number
   success_limit: number
@@ -156,7 +160,7 @@ export function GroupSettings({
   )
 }
 
-function Metrics({ health: h }: { health?: Health }) {
+function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
   const { t } = useTranslation()
   if (!h || (!h.users && !h.probes)) {
     return <span className='text-muted-foreground'>{t('No data')}</span>
@@ -169,15 +173,7 @@ function Metrics({ health: h }: { health?: Health }) {
       <span>
         {t('Probes')} {h.probes}
       </span>
-      <span title={t('Cache read tokens divided by total input tokens')}>
-        {t('Cache hit rate')}{' '}
-        <strong>
-          {h.cache_hit_rate != null ? `${h.cache_hit_rate.toFixed(2)}%` : '—'}
-        </strong>
-        {h.input_tokens
-          ? ` (${(h.cache_read_tokens ?? 0).toLocaleString()}/${h.input_tokens.toLocaleString()})`
-          : ''}
-      </span>
+      <CacheRate inline health={h} minutes={minutes} />
       <span>
         {t('Success rate')}{' '}
         <strong className={h.rate_bad ? alarm : undefined}>
@@ -347,7 +343,7 @@ function RouteEditor({
         )
       ) {
         setTab('iq')
-      } else if (errors.cache_minimum || errors.parallel_limit) {
+      } else if (errors.rank_order || errors.parallel_limit) {
         setTab('strategy')
       } else {
         setTab('health')
@@ -497,7 +493,7 @@ function RouteEditor({
           </span>
         </h3>
         <div className='bg-muted space-y-3 rounded-lg p-3'>
-          <Metrics health={overall} />
+          <Metrics health={overall} minutes={snapshot.policy.window} />
           <label className='flex flex-wrap items-center gap-2'>
             {t('Live priority by model')}
             <select
@@ -589,7 +585,7 @@ function RouteEditor({
         </div>
         {channels.length === 0 && <p>{t('No data')}</p>}
       </div>
-      <div className='bg-background sticky bottom-0 flex items-center justify-end gap-2 border-t py-3'>
+      <div className='bg-background bottom-0 flex items-center justify-end gap-2 border-t py-3 sm:sticky'>
         <span className='text-muted-foreground mr-auto text-xs'>
           {t('Saving keeps the rolling history for each channel ID.')}
         </span>
@@ -831,7 +827,7 @@ function ChannelFields({
         )}
       </div>
       <div className='flex flex-wrap justify-between gap-2'>
-        <Metrics health={h} />
+        <Metrics health={h} minutes={snapshot.policy.window} />
         {cost != null && (
           <span className='text-sm tabular-nums'>
             {t('Gross profit per unit')} ×

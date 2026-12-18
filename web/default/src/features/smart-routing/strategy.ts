@@ -18,8 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import { rankKeys, resolveRankOrder, type RankKey } from './rankings'
+
 export const strategy = z.object({
-  ranking: z.enum(['cost', 'latency', 'success', 'priority', 'cache']),
+  rank_order: z
+    .array(z.enum(rankKeys))
+    .min(1)
+    .max(rankKeys.length)
+    .refine((keys) => new Set(keys).size === keys.length),
+  cache_floor: z.number().min(0).max(100),
   cache_minimum: z.number().int().min(1).max(100000),
   require_latest_iq: z.boolean(),
   hold_minutes: z.number().int().min(1).max(1440),
@@ -79,11 +86,12 @@ export type SharedStrategy = Preset & { id: number; revision: string }
 export type StrategySource = Preset & { group: string }
 
 export function strategyDefaults(
-  policy: Partial<Preset['settings']>,
+  policy: Partial<Preset['settings']> & { ranking?: RankKey },
   defaultQuestion: string
 ): Preset['settings'] {
   return {
     interval: policy.interval || 1,
+    cache_floor: policy.cache_floor ?? 0,
     cache_minimum: policy.cache_minimum || 5,
     window: policy.window || 5,
     minimum: policy.minimum || 3,
@@ -95,7 +103,7 @@ export function strategyDefaults(
     iq: !!policy.iq,
     iq_minimum: policy.iq_minimum || 3,
     iq_success: policy.iq_success || 95,
-    ranking: policy.ranking || 'cost',
+    rank_order: resolveRankOrder(policy),
     require_latest_iq: policy.require_latest_iq ?? true,
     hold_minutes: policy.hold_minutes || 10,
     recovery_probes: policy.recovery_probes || 3,
@@ -114,7 +122,12 @@ export function strategyDefaults(
 const decisionKeys = strategy.keyof().options
 
 export function sameStrategy(a: Preset['settings'], b: Preset['settings']) {
-  return decisionKeys.every((key) => a[key] === b[key])
+  return decisionKeys.every((key) =>
+    key === 'rank_order'
+      ? a.rank_order.length === b.rank_order.length &&
+        a.rank_order.every((k, i) => k === b.rank_order[i])
+      : a[key] === b[key]
+  )
 }
 
 // Match an existing copy when possible. A name collision must never replace

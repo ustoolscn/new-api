@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { moveRank, resolveRankOrder } from './rankings'
 import {
   groupCopy,
   sameStrategy,
@@ -48,7 +49,12 @@ test('selecting a shared cache strategy preserves channel data and group switche
     ],
   }
   const settings = strategyDefaults(
-    { ranking: 'cache', cache_minimum: 7, iq: true },
+    {
+      rank_order: ['cost', 'cache', 'latency'],
+      cache_floor: 72.5,
+      cache_minimum: 7,
+      iq: true,
+    },
     'q'
   )
   const applied = schema.parse({ ...existing, ...settings })
@@ -57,7 +63,8 @@ test('selecting a shared cache strategy preserves channel data and group switche
   assert.equal(applied.email, true)
   assert.equal(applied.enabled, true)
   assert.equal(applied.cache_minimum, 7)
-  assert.equal(applied.ranking, 'cache')
+  assert.equal(applied.cache_floor, 72.5)
+  assert.deepEqual(applied.rank_order, ['cost', 'cache', 'latency'])
   const snapshot = strategy.parse(applied)
   assert.ok(sameStrategy(snapshot, settings))
   assert.equal('rules' in snapshot, false)
@@ -74,7 +81,7 @@ test('copying a shared strategy never overwrites a different local strategy', ()
   }
   const copy = groupCopy(item, [old])
   assert.equal(copy.name, '通用 (2)')
-  assert.equal(old.settings.ranking, 'cost')
+  assert.equal(old.settings.rank_order[0], 'cost')
   assert.equal(copy.settings.cache_minimum, 5)
   assert.equal(groupCopy(item, [old, copy]), copy)
   assert.equal(groupCopy(old, [old]), old)
@@ -82,4 +89,28 @@ test('copying a shared strategy never overwrites a different local strategy', ()
     sameStrategy(item.settings, { ...item.settings, cache_minimum: 7 }),
     false
   )
+})
+
+test('changing one criterion preserves the others and never mutates a stored strategy', () => {
+  const old = strategyDefaults({}, 'q')
+  const moved = moveRank(old.rank_order, 3, 1)
+  assert.deepEqual(moved, ['cost', 'latency', 'priority', 'success'])
+  assert.deepEqual(old.rank_order, ['cost', 'priority', 'success', 'latency'])
+  assert.ok(!sameStrategy(old, { ...old, rank_order: moved }))
+  assert.ok(sameStrategy(old, { ...old, rank_order: [...old.rank_order] }))
+  assert.deepEqual(resolveRankOrder({ ranking: 'success' }), [
+    'success',
+    'priority',
+    'latency',
+  ])
+  assert.deepEqual(
+    resolveRankOrder({ ranking: 'cache', rank_order: ['cost', 'cache'] }),
+    ['cost', 'cache']
+  )
+  for (const rank_order of [[], ['cost', 'cost'], ['bad']]) {
+    assert.equal(strategy.safeParse({ ...old, rank_order }).success, false)
+  }
+  for (const cache_floor of [-1, 100.01]) {
+    assert.equal(strategy.safeParse({ ...old, cache_floor }).success, false)
+  }
 })

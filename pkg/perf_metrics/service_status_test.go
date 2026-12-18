@@ -1,16 +1,17 @@
 package perfmetrics
 
 import (
-	"github.com/QuantumNous/new-api/model"
-	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestNormalizeServiceStatusGranularityDefaultsToHour(t *testing.T) {
@@ -135,7 +136,8 @@ func TestCacheHitRateVisibility(t *testing.T) {
 	}
 }
 
-func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
+func groupRoutingFixture(t *testing.T) string {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&model.GroupRoute{}, &model.RouteDelta{}))
@@ -158,6 +160,11 @@ func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
 	require.NoError(t, db.Create(&model.GroupRoute{Name: group, Config: string(raw), Revision: "revision"}).Error)
 	_, err = model.RefreshRoutes()
 	require.NoError(t, err)
+	return group
+}
+
+func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
+	group := groupRoutingFixture(t)
 	start := time.Unix(123, 0)
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: start, IsStream: true, RetryIndex: 2}
 	for _, sample := range []struct {
@@ -167,7 +174,7 @@ func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
 		info.FirstResponseTime = start.Add(time.Duration(sample.ms)*time.Millisecond + time.Microsecond)
 		RecordRelaySample(info, Sample{Success: sample.ok})
 	}
-	_, err = model.RefreshRoutes()
+	_, err := model.RefreshRoutes()
 	require.NoError(t, err)
 	acc := newServiceStatusAccumulator(1)
 	hotBuckets.Range(func(k, v any) bool {
@@ -199,4 +206,66 @@ func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
 	assert.Equal(t, 80.0, mixed.Rate)
 	require.NotNil(t, mixed.TTFT)
 	assert.Equal(t, int64(312), *mixed.TTFT)
+}
+
+func TestRouteCacheUsesOriginalReadsPerAccountWithoutChangingPublicUsage(t *testing.T) {
+	group := groupRoutingFixture(t)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: time.Now(), UserId: 301, TokenId: 11}
+	info.UsageAdjustment = &dto.UsageAdjustmentAudit{Status: "applied", Records: map[string]dto.UsageAdjustmentRecord{
+		"openai_responses": {Original: dto.MeteredTokens{Input: 1000, CacheRead: 900}, Adjusted: dto.MeteredTokens{Input: 1000, CacheRead: 855}},
+	}}
+	RecordRelaySample(info, Sample{Success: true, InputTokens: 1000, CacheReadTokens: 855})
+	info.TokenId = 12
+	info.UsageAdjustment = nil
+	RecordRelaySample(info, Sample{Success: true, InputTokens: 500}) // same account, real zero
+	info.UserId = 302
+	RecordRelaySample(info, Sample{Success: true, InputTokens: 100, CacheReadTokens: 90})
+	RecordRelaySample(info, Sample{Success: true, InputTokens: 1000, CacheUnavailable: true})
+	info.UserId = 303
+	RecordRelaySample(info, Sample{Success: false, InputTokens: 1000, CacheReadTokens: 1000})
+	info.IsChannelTest = true
+	RecordRelaySample(info, Sample{Success: true, InputTokens: 1000000, CacheReadTokens: 1000000})
+	_, err := model.RefreshRoutes()
+	require.NoError(t, err)
+	state := model.CurrentRoute(group)
+	require.NotNil(t, state)
+	h := state.Health[7]
+	require.NotNil(t, h.CacheHitRate)
+	assert.Equal(t, 75.0, *h.CacheHitRate) // median of 900/1500 and 90/100
+	assert.Equal(t, 2, h.CacheUsers)
+	assert.EqualValues(t, 3, h.CacheSamples)
+	assert.EqualValues(t, 5, h.Users)
+	assert.EqualValues(t, 4, h.Passed)
+	assert.EqualValues(t, 990, h.CacheReadTokens)
+	assert.EqualValues(t, 1600, h.InputTokens)
+	var public counters
+	hotBuckets.Range(func(k, v any) bool {
+		if k.(bucketKey).group == group {
+			mergeCounterValues(&public, v.(*atomicBucket).snapshot())
+		}
+		return true
+	})
+	assert.EqualValues(t, 945, public.cacheReadTokens)
+	assert.EqualValues(t, 2600, public.inputTokens)
+}
+
+func TestRouteSkipsUnreliableCacheAudit(t *testing.T) {
+	sample := Sample{Success: true, InputTokens: 100, CacheReadTokens: 50}
+	audit := &dto.UsageAdjustmentAudit{Status: "no_upstream_usage"}
+	info := &relaycommon.RelayInfo{UserId: 10, UsageAdjustment: audit}
+	_, ok := sample.upstreamCacheRead(info)
+	assert.False(t, ok)
+	audit.Status = "applied"
+	audit.Records = map[string]dto.UsageAdjustmentRecord{
+		"unmatched": {Adjusted: dto.MeteredTokens{Input: 200, CacheRead: 50}},
+	}
+	_, ok = sample.upstreamCacheRead(info)
+	assert.False(t, ok)
+	audit.Records["a"] = dto.UsageAdjustmentRecord{Original: dto.MeteredTokens{Input: 100, CacheRead: 75}, Adjusted: dto.MeteredTokens{Input: 100, CacheRead: 50}}
+	read, ok := sample.upstreamCacheRead(info)
+	assert.True(t, ok)
+	assert.EqualValues(t, 75, read)
+	audit.Records["b"] = dto.UsageAdjustmentRecord{Original: dto.MeteredTokens{Input: 100, CacheRead: 80}, Adjusted: dto.MeteredTokens{Input: 100, CacheRead: 50}}
+	_, ok = sample.upstreamCacheRead(info)
+	assert.False(t, ok, "conflicting matches must not depend on map order")
 }

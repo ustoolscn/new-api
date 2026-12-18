@@ -5,7 +5,15 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/tidwall/gjson"
 )
+
+// Zero-valued Go fields also represent omitted JSON. Only an explicit numeric
+// zero is a cache miss. Inspect the upstream payload only on the zero path.
+func reportedCacheZero(body []byte, path string) bool {
+	value := gjson.GetBytes(body, path)
+	return value.Type == gjson.Number && value.Float() == 0
+}
 
 func applyUsagePostProcessing(info *relaycommon.RelayInfo, usage *dto.Usage, responseBody []byte) {
 	if info == nil || usage == nil {
@@ -47,6 +55,16 @@ func applyUsagePostProcessing(info *relaycommon.RelayInfo, usage *dto.Usage, res
 				usage.PromptTokensDetails.CachedTokens = cachedTokens
 			}
 		}
+	}
+	if usage.PromptTokensDetails.CachedTokens == 0 && usage.PromptCacheHitTokens == 0 &&
+		(usage.InputTokensDetails == nil || usage.InputTokensDetails.CachedTokens == 0) {
+		raw := gjson.GetBytes(responseBody, "usage")
+		details := common.StringToByteSlice(raw.Raw)
+		usage.CacheReadUnavailable = !reportedCacheZero(details, "prompt_tokens_details.cached_tokens") &&
+			!reportedCacheZero(details, "input_tokens_details.cached_tokens") &&
+			!reportedCacheZero(details, "cached_tokens") &&
+			!reportedCacheZero(details, "prompt_cache_hit_tokens") &&
+			!reportedCacheZero(responseBody, "timings.cache_n")
 	}
 }
 

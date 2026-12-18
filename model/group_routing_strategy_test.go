@@ -50,7 +50,7 @@ func TestRouteStrategyLibrary(t *testing.T) {
 	assert.Equal(t, RouteStrategySource{Group: group.Name, RoutePreset: RoutePreset{Settings: settings}}, library.Sources[0])
 	assert.Equal(t, RouteStrategySource{Group: group.Name, RoutePreset: policy.Presets[0]}, library.Sources[1])
 	edit := saved
-	edit.Name, edit.Settings.Ranking = "fast", "latency"
+	edit.Name, edit.Settings.RankOrder, edit.Settings.CacheFloor = "ordered", []string{"latency", "cost", "cache"}, 72.5
 	updated, err := SaveRouteStrategy(edit)
 	require.NoError(t, err)
 	assert.NotEqual(t, saved.Revision, updated.Revision)
@@ -61,6 +61,8 @@ func TestRouteStrategyLibrary(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, library.Items, 1)
 	assert.Equal(t, "latency", library.Items[0].Settings.Ranking)
+	assert.Equal(t, edit.Settings.RankOrder, library.Items[0].Settings.RankOrder)
+	assert.Equal(t, 72.5, library.Items[0].Settings.CacheFloor)
 	assert.Empty(t, library.Sources)
 	require.NoError(t, DeleteRouteStrategy(updated.ID, updated.Revision))
 	library, err = LoadRouteStrategies(true)
@@ -81,6 +83,11 @@ func TestRouteStrategyRejectsInvalidOrGroupSpecificSettings(t *testing.T) {
 		func(p *RoutePolicy) { p.ActivePreset = "nested" },
 		func(p *RoutePolicy) { p.Window = 0 },
 		func(p *RoutePolicy) { p.IQ = true },
+		func(p *RoutePolicy) { p.RankOrder = []string{} },
+		func(p *RoutePolicy) { p.RankOrder = []string{"cost", "cost"} },
+		func(p *RoutePolicy) { p.RankOrder = []string{"bogus"} },
+		func(p *RoutePolicy) { p.CacheFloor = -0.1 },
+		func(p *RoutePolicy) { p.CacheFloor = 100.01 },
 	} {
 		p := RoutePolicy{Interval: 1, Window: 10, Minimum: 3, Success: 95, Latency: 7500}
 		change(&p)

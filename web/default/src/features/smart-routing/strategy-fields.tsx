@@ -23,7 +23,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Input } from '@/components/ui/input'
 
-import { rankings } from './rankings'
+import { RankOrder } from './rank-order'
 import type { Policy } from './strategy'
 
 export const selectClass =
@@ -97,7 +97,7 @@ export function StrategyFields({
     'iq_minimum',
     'window',
   ])
-  const [slowOff, slowWindow, interval, probeMinimum, minimum, auto, ranking] =
+  const [slowOff, slowWindow, interval, probeMinimum, minimum, auto] =
     form.watch([
       'disable_slow',
       'slow_window',
@@ -105,7 +105,6 @@ export function StrategyFields({
       'probe_minimum',
       'minimum',
       'auto',
-      'ranking',
     ])
   const fields = [
     ['interval', t('Probe interval (min)'), 1, 60],
@@ -121,48 +120,9 @@ export function StrategyFields({
     <>
       <div hidden={tab !== 'strategy'}>
         <section className='space-y-5 rounded-xl border p-5'>
-          <div className='grid gap-4 sm:grid-cols-2'>
-            {selector}
-            <label className='space-y-1.5 text-sm font-medium'>
-              {t('Ranking')}
-              <select className={selectClass} {...register('ranking')}>
-                {Object.entries(rankings).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {t(label)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          {selector}
           {children}
-          {ranking === 'cache' && (
-            <div className='bg-muted/50 space-y-2 rounded-lg p-3'>
-              <label className='flex flex-wrap items-center gap-3 font-medium'>
-                {t('Minimum requests with cache data')}
-                <Input
-                  className='w-28'
-                  type='number'
-                  min={1}
-                  max={100000}
-                  required
-                  {...register('cache_minimum', { valueAsNumber: true })}
-                />
-              </label>
-              <p className='text-muted-foreground text-xs'>
-                {t('Cache read tokens divided by total input tokens')} ·{' '}
-                {t(
-                  'Only successful user requests count. If no healthy channel has enough samples, configured priority applies.'
-                )}
-              </p>
-            </div>
-          )}
-          {(library || auto) && ranking === 'cost' && (
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
-              )}
-            </p>
-          )}
+          <RankOrder form={form} />
           <div className='space-y-4 border-t pt-4'>
             <div className='flex flex-wrap items-center gap-4'>
               <label className='flex items-center gap-2 font-medium'>
@@ -235,6 +195,43 @@ export function StrategyFields({
               )}
             </p>
           )}
+        </section>
+        <section className='space-y-3 rounded-xl border p-5'>
+          <h4 className='font-medium'>{t('Cache hit rate')}</h4>
+          <div className='grid gap-3 text-xs sm:grid-cols-2'>
+            <label className='space-y-1'>
+              {t('Minimum cache hit rate (%)')}
+              <Input
+                type='number'
+                required
+                min={0}
+                max={100}
+                step={0.01}
+                {...register('cache_floor', { valueAsNumber: true })}
+              />
+            </label>
+            <label className='space-y-1'>
+              {t('Minimum requests with cache data')}
+              <Input
+                type='number'
+                required
+                min={1}
+                max={100000}
+                {...register('cache_minimum', { valueAsNumber: true })}
+              />
+            </label>
+          </div>
+          <p className='text-muted-foreground text-xs leading-relaxed'>
+            {t(
+              'Set the threshold to 0 to disable it. With enough valid requests, a lower median makes the channel unhealthy regardless of the sorting order.'
+            )}{' '}
+            {t(
+              'For each user, divide upstream cache reads by total input tokens in the window. Take the median across users.'
+            )}{' '}
+            {t(
+              'Only successful user requests with upstream measurements count. Probes and local estimates are excluded.'
+            )}
+          </p>
         </section>
         <section className='space-y-4 rounded-xl border p-5'>
           <div className='flex flex-wrap items-center gap-4'>

@@ -125,8 +125,43 @@ func TestGroupRoutingMasterClaims(t *testing.T) {
 	assert.True(t, claimRouteAction(s, "next_alert", 101, 1800))
 	assert.True(t, claimRouteAction(s, "next_probe", 160, 60))
 	assert.False(t, claimRouteAction(s, "next_alert", 161, 1800))
+	assert.True(t, claimRouteAction(s, "next_fallback_alert", 161, 1800))
+	assert.False(t, claimRouteAction(s, "next_fallback_alert", 1960, 1800))
+	assert.True(t, claimRouteAction(s, "next_fallback_alert", 1961, 1800))
 	s.Revision = "old"
 	assert.False(t, claimRouteAction(s, "next_probe", 250, 60))
+}
+
+func TestFallbackAlertIncludesModelAndCacheGate(t *testing.T) {
+	rate := 57.81
+	s := &model.RouteState{
+		Policy: model.RoutePolicy{Auto: true, Email: false, Rules: []model.RouteRule{{ID: 2, Priority: 9, Weight: 4}}},
+		Health: map[int]model.RouteHealth{2: {Bad: true, CacheBad: true, CacheHitRate: &rate, CacheFloor: 80, CacheSamples: 31, CacheUsers: 7}},
+	}
+	lines := fallbackAlertLines(s, []string{"chat", "<test>"})
+	require.Len(t, lines, 2)
+	assert.Contains(t, lines[0], "chat、&lt;test&gt;")
+	assert.Contains(t, lines[1], "优先级 9，权重 4")
+	assert.Contains(t, lines[1], "57.81%，低于 80.00%")
+	assert.Contains(t, lines[1], "7 位用户，31 次有效用户请求")
+}
+
+func TestFallbackRetryAfterMissingRootMailbox(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.GroupRoute{}, &model.User{}))
+	old := model.DB
+	t.Cleanup(func() { model.DB = old })
+	model.DB = db
+	s := &model.RouteState{GroupRoute: model.GroupRoute{Name: "retry", Revision: "original"}}
+	require.NoError(t, db.Create(&s.GroupRoute).Error)
+	require.NoError(t, db.Create(&model.User{Role: common.RoleRootUser, Username: "root"}).Error)
+	require.True(t, claimRouteAction(s, "next_fallback_alert", 100, 1800))
+	sendFallbackAlert(s, []string{"chat"}, 100)
+	require.False(t, claimRouteAction(s, "next_fallback_alert", 159, 1800))
+	require.True(t, claimRouteAction(s, "next_fallback_alert", 160, 1800))
+	sendFallbackAlert(s, []string{"chat"}, 100)
+	require.False(t, claimRouteAction(s, "next_fallback_alert", 161, 1800), "old failures cannot release newer claims")
 }
 
 func TestRouteIQVisibleOutputOnly(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/availability"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
@@ -47,6 +48,11 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 	sample.TtftMs = ttftMs
 	sample.HasTtft = hasTtft
 	sample.GenerationMs = generationMs
+	// Channel tests can run under a real admin account. Never use their
+	// token counts in either cache metric, even if they report valid usage.
+	if info.IsChannelTest || info.UserId <= 0 {
+		sample.InputTokens, sample.CacheReadTokens = 0, 0
+	}
 	// Feed routing only from the same final outcomes as the public status page.
 	// Its own rolling window remains available if public collection is disabled.
 	if !info.IsChannelTest && info.ChannelMeta != nil && sample.Model != "" {
@@ -54,7 +60,10 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 		if group == "" {
 			group = "default"
 		}
-		meta := model.RouteSample{Model: sample.Model, RequestID: info.RequestId, Stream: info.IsStream, Duration: &latencyMs, Input: sample.InputTokens, Output: sample.OutputTokens, Cached: sample.CacheReadTokens}
+		meta := model.RouteSample{Model: sample.Model, RequestID: info.RequestId, Stream: info.IsStream, Duration: &latencyMs, Input: sample.InputTokens, Output: sample.OutputTokens}
+		if read, measured := sample.upstreamCacheRead(info); measured {
+			meta.UserID, meta.Cached = info.UserId, read
+		}
 		if info.RelayMode == relayconstant.RelayModeImagesGenerations && !info.IsStream {
 			model.ObserveRouteImage(group, info.ChannelId, sample.Success, latencyMs, meta)
 		} else {
@@ -62,6 +71,36 @@ func RecordRelaySample(info *relaycommon.RelayInfo, sample Sample) {
 		}
 	}
 	Record(sample)
+}
+
+// Routing measures upstream performance. Keep the settled counts used by
+// service status and billing intact, even when a channel adjusts cache reads.
+func (sample Sample) upstreamCacheRead(info *relaycommon.RelayInfo) (int64, bool) {
+	if !sample.Success || sample.CacheUnavailable || !sample.hasInputUsage() {
+		return 0, false
+	}
+	audit := info.UsageAdjustment
+	if audit == nil {
+		return sample.CacheReadTokens, true
+	}
+	if audit.Status != "applied" {
+		return 0, false
+	}
+	// An adapter can report multiple representations. Never reverse the
+	// multiplier or pick an arbitrary one when the original is ambiguous.
+	var read int64
+	var matched bool
+	for _, r := range audit.Records {
+		if r.Adjusted.Input != sample.InputTokens || r.Adjusted.CacheRead != sample.CacheReadTokens {
+			continue
+		}
+		if r.Original.Input != sample.InputTokens || !availability.ValidInputUsage(r.Original.Input, r.Original.CacheRead) ||
+			(matched && r.Original.CacheRead != read) {
+			return 0, false
+		}
+		read, matched = r.Original.CacheRead, true
+	}
+	return read, matched
 }
 
 func Record(sample Sample) {

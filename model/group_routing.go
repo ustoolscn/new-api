@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,17 +15,18 @@ import (
 )
 
 type GroupRoute struct {
-	Name             string `gorm:"primaryKey;size:64"`
-	SampleRevision   string `gorm:"size:40"`
-	Revision         string `gorm:"size:40"`
-	Config           string `gorm:"type:text"`
-	NextProbe        int64
-	NextAlert        int64
-	NextBalanceAlert int64  `gorm:"default:0"`
-	NextIQ           int64  `gorm:"default:0"`
-	Decisions        string `gorm:"type:text"`
-	DecisionSince    string `gorm:"type:text"`
-	DecisionVersion  int64  `gorm:"default:0"`
+	Name              string `gorm:"primaryKey;size:64"`
+	SampleRevision    string `gorm:"size:40"`
+	Revision          string `gorm:"size:40"`
+	Config            string `gorm:"type:text"`
+	NextProbe         int64
+	NextAlert         int64
+	NextFallbackAlert int64  `gorm:"default:0"`
+	NextBalanceAlert  int64  `gorm:"default:0"`
+	NextIQ            int64  `gorm:"default:0"`
+	Decisions         string `gorm:"type:text"`
+	DecisionSince     string `gorm:"type:text"`
+	DecisionVersion   int64  `gorm:"default:0"`
 }
 
 type RouteRule struct {
@@ -58,7 +58,9 @@ type RoutePolicy struct {
 	SlowPercent     float64       `json:"slow_percent"`
 	SlowMinimum     int           `json:"slow_minimum"`
 	DisableSlow     bool          `json:"disable_slow"`
-	Ranking         string        `json:"ranking"`
+	Ranking         string        `json:"ranking"` // First criterion for readers of the single-field format.
+	RankOrder       []string      `json:"rank_order,omitempty"`
+	CacheFloor      float64       `json:"cache_floor,omitempty"`
 	CacheMinimum    int           `json:"cache_minimum"`
 	RequireLatestIQ *bool         `json:"require_latest_iq"`
 	IQMinimum       int           `json:"iq_minimum"`
@@ -150,10 +152,11 @@ func LoadGroupPolicyVersion(group string) (RoutePolicy, string, error) {
 }
 
 func validateRouteThresholds(p RoutePolicy) error {
-	switch p.Ranking {
-	case "", "cost", "latency", "success", "priority", "cache":
-	default:
-		return errors.New("invalid channel ranking")
+	if !p.validRankOrder() {
+		return errors.New("invalid or duplicate routing criterion")
+	}
+	if p.CacheFloor < 0 || p.CacheFloor > 100 {
+		return errors.New("invalid cache hit rate threshold")
 	}
 	if p.CacheMinimum < 0 || p.CacheMinimum > 100000 {
 		return errors.New("invalid cache sample count")
@@ -190,8 +193,11 @@ func validateRoutePreset(name string, settings RoutePolicy) error {
 }
 
 func (p *RoutePolicy) resolvePreset() error {
+	p.syncRankOrder()
 	seen := map[string]bool{}
-	for _, preset := range p.Presets {
+	for i := range p.Presets {
+		preset := &p.Presets[i]
+		preset.Settings.syncRankOrder()
 		name, settings := preset.Name, preset.Settings
 		if seen[name] {
 			return errors.New("invalid or duplicate strategy name")
@@ -335,7 +341,8 @@ func SaveGroupPolicyVersion(group string, p RoutePolicy, expected *string) error
 	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns(columns)}).Create(&row).Error
 }
 
-// One delta per group/channel/TTFT bin per second, shared by all nodes.
+// Batch by second, group, channel and latency bin. Measured cache usage is
+// additionally partitioned by account, across all of its API keys.
 type RouteDelta struct {
 	SampleData                                 string `gorm:"type:text" json:"-"`
 	samples                                    []RouteSample
@@ -345,6 +352,7 @@ type RouteDelta struct {
 	ChannelID                                  int
 	Stamp                                      int64 `gorm:"index;index:idx_route_window,priority:2"`
 	Requests, Probes, Passed, Timed            int64
+	CacheUserID                                int   `gorm:"default:0" json:"-"`
 	InputTokens, CacheReadTokens, CacheSamples int64 `gorm:"default:0"`
 	Bin                                        int   `gorm:"default:0"` // 0 means no timing, 1..BinCount are the status histogram bins.
 	LastProbe, LastStream                      int64
@@ -355,6 +363,14 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
+	// Central observations are anonymous. Input and read totals remain available
+	// to existing clients but their ratio is not the per-account median.
+	CacheUsers   int               `json:"cache_users"`
+	CacheMiddle  []RouteCacheUsage `json:"cache_middle,omitempty"`
+	CacheFloor   float64           `json:"cache_floor,omitempty"`
+	CacheMinimum int               `json:"cache_minimum,omitempty"`
+	CacheBad     bool              `json:"cache_bad,omitempty"`
+
 	BalanceRaw      *float64     `json:"balance_raw,omitempty"`
 	CacheHitRate    *float64     `json:"cache_hit_rate"`
 	CacheSamples    int64        `json:"cache_samples"`
@@ -406,9 +422,6 @@ type RouteHealth struct {
 }
 
 func (d *RouteDelta) add(s RouteDelta) {
-	d.InputTokens += s.InputTokens
-	d.CacheReadTokens += s.CacheReadTokens
-	d.CacheSamples += s.CacheSamples
 	d.LastStream = max(d.LastStream, s.LastStream)
 	d.Requests += s.Requests
 	d.Probes += s.Probes
@@ -421,6 +434,7 @@ func (d *RouteDelta) add(s RouteDelta) {
 }
 
 type routeTotals struct {
+	cacheByUser          map[int]RouteCacheUsage
 	lastUserAt           int64
 	lastFailure          int64
 	probeTimes           []int64
@@ -432,6 +446,12 @@ type routeTotals struct {
 
 func (d *routeTotals) merge(row RouteDelta) {
 	d.add(row)
+	// Anonymous pre-upgrade batches still contribute to availability and TTFT.
+	if row.Probes == 0 && row.CacheUserID > 0 && row.CacheSamples > 0 &&
+		row.CacheSamples <= row.Requests && row.CacheSamples <= row.Passed &&
+		availability.ValidInputUsage(row.InputTokens, row.CacheReadTokens) {
+		d.addCache(row.CacheUserID, RouteCacheUsage{Input: row.InputTokens, Read: row.CacheReadTokens, Requests: row.CacheSamples})
+	}
 	if row.Bin > 0 && row.Bin <= len(d.histogram) {
 		d.histogram[row.Bin-1] += row.Timed
 	}
@@ -468,8 +488,7 @@ func (p RoutePolicy) thresholds() RoutePolicy {
 
 func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	h := RouteHealth{LastUserAt: d.lastUserAt, Passed: d.Passed, History: d.history, Users: d.Requests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
-	h.InputTokens, h.CacheReadTokens, h.CacheSamples = d.InputTokens, d.CacheReadTokens, d.CacheSamples
-	h.CacheHitRate = availability.Percentage(d.InputTokens, d.CacheReadTokens)
+	d.applyCacheMedian(&h)
 	total := d.Requests + d.Probes
 	if rate := availability.Percentage(total, d.Passed); rate != nil {
 		h.Rate = *rate
@@ -537,11 +556,12 @@ func CurrentRoute(group string) *RouteState {
 }
 
 type routeKey struct {
-	image    bool
-	revision string
-	id       int
-	bin      int
-	stamp    int64
+	image       bool
+	revision    string
+	id          int
+	bin         int
+	stamp       int64
+	cacheUserID int
 }
 
 var deltaMu, refreshMu sync.Mutex
@@ -585,7 +605,17 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 	if hasTTFT && ms >= 0 {
 		bin = availability.BinIndex(ms) + 1
 	}
-	k := routeKey{image, revision, id, bin, now}
+	var sample RouteSample
+	if len(meta) > 0 {
+		sample = meta[0]
+	}
+	k := routeKey{image: image, revision: revision, id: id, bin: bin, stamp: now}
+	sample.CacheMeasured = ok && !probe && sample.UserID > 0 && availability.ValidInputUsage(sample.Input, sample.Cached)
+	if sample.CacheMeasured {
+		k.cacheUserID = sample.UserID
+	} else {
+		sample.Cached = 0
+	}
 	deltaMu.Lock()
 	defer deltaMu.Unlock()
 	// Keep individual samples together within the existing per-second batch.
@@ -594,10 +624,6 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 		batch = append(batch, RouteDelta{})
 	}
 	d := &batch[len(batch)-1]
-	var sample RouteSample
-	if len(meta) > 0 {
-		sample = meta[0]
-	}
 	sample.At, sample.Probe, sample.OK, sample.Image = now, probe, ok, image
 	if len(sample.Model) > 384 {
 		sample.Model = ""
@@ -621,7 +647,8 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 		d.ProbeOK = ok
 	} else {
 		d.Requests++
-		if ok && availability.ValidInputUsage(sample.Input, sample.Cached) {
+		if sample.CacheMeasured {
+			d.CacheUserID = k.cacheUserID
 			d.InputTokens += sample.Input
 			d.CacheReadTokens += sample.Cached
 			d.CacheSamples++
@@ -724,42 +751,24 @@ func (p RoutePolicy) ImageLimit() int {
 	return 120000
 }
 
-func (s *RouteState) latencyRatio(id int) float64 {
-	h := s.Health[id]
-	if h.TotalMS != nil {
-		return float64(*h.TotalMS) / float64(s.Policy.ImageLimit())
-	}
-	return float64(*h.TTFT) / float64(s.Policy.Latency)
-}
-
-func (p RoutePolicy) cheapestFirst() bool { return p.Ranking == "" || p.Ranking == "cost" }
-
-// Unknown or under-sampled channels stay eligible for failover, but a real
-// measurement wins under cache ranking. No cache data means static priority.
-func (p RoutePolicy) cacheRank(h RouteHealth) float64 {
-	if h.CacheHitRate == nil || h.CacheSamples < int64(p.CacheMinimum) {
-		return -1
-	}
-	return *h.CacheHitRate
-}
-
 type routeDecision struct {
 	levels   map[int]int
 	selected []int
 	changed  bool
+	fallback bool
 }
 
 // The sole selection path for request routing, preview, history and disabled probes.
 // Only the master publishes a new ranking. Serving nodes keep a usable published
 // choice until the next snapshot, but can bypass an unavailable one for safety.
 func (s *RouteState) decide(items []Ability, serving bool) routeDecision {
-	levels := s.rankCandidates(items, serving)
+	levels, fallback := s.rankCandidates(items, serving)
 	selected := s.firstTier(items, levels)
 	var previous []int
 	if len(items) > 0 {
 		previous = s.preferred[items[0].Model]
 	}
-	return routeDecision{levels: levels, selected: selected, changed: !slices.Equal(previous, selected)}
+	return routeDecision{levels: levels, selected: selected, fallback: fallback, changed: !slices.Equal(previous, selected)}
 }
 
 func (s *RouteState) priorities(items []Ability) map[int]int {
@@ -767,7 +776,7 @@ func (s *RouteState) priorities(items []Ability) map[int]int {
 }
 
 // Without a viable alternative all original priorities remain available.
-func (s *RouteState) rankCandidates(items []Ability, serving bool) map[int]int {
+func (s *RouteState) rankCandidates(items []Ability, serving bool) (map[int]int, bool) {
 	levels := map[int]int{}
 	var top int
 	for i, a := range items {
@@ -783,96 +792,59 @@ func (s *RouteState) rankCandidates(items []Ability, serving bool) map[int]int {
 			top = v
 		}
 	}
-	if !s.Policy.Auto || time.Now().Unix()-s.refreshed > 30 {
-		return levels
-	}
-	// Hold the whole preferred set only while every member remains eligible.
-	// Missing members (including request-path exclusions) must never be reintroduced.
-	if len(items) > 0 {
-		name := items[0].Model
-		ids, since := s.preferred[name], s.since[name]
-		holding := len(ids) > 0 && ((serving && s.DecisionVersion > 0) || (since > 0 && s.refreshed-since < int64(s.Policy.HoldMinutes)*60))
-		for _, id := range ids {
-			_, present := levels[id]
-			if !present || !s.Health[id].Ready || s.Health[id].Bad {
-				holding = false
-				break
-			}
-		}
-		if holding {
-			for _, id := range ids {
-				levels[id] = top + 1
-			}
-			return levels
-		}
+	if !s.Policy.Auto || time.Now().Unix()-s.refreshed > 30 || len(levels) == 0 {
+		return levels, false
 	}
 	var healthy []int
-	priced := false
-	cacheReady := false
-	impaired := false
+	order := s.Policy.rankOrder()
+	allBad, impaired, measured := true, false, false
 	for id, level := range levels {
 		h := s.Health[id]
+		allBad = allBad && h.Bad
 		if level == top && (h.Bad || (s.Policy.IQ && !h.Ready)) {
 			impaired = true
 		}
 		if h.Ready && !h.Bad {
 			healthy = append(healthy, id)
-			priced = priced || s.Rules[id].Cost != nil
-			cacheReady = cacheReady || (s.Policy.Ranking == "cache" && s.Policy.cacheRank(h) >= 0)
+			_, known := s.rankValue(order[0], id, level)
+			measured = measured || known
 		}
 	}
-	compareCosts := priced && s.Policy.cheapestFirst()
-	performance := s.Policy.Ranking == "latency" || s.Policy.Ranking == "success" || cacheReady
-	if len(healthy) == 0 || (!compareCosts && !performance && !impaired) {
-		return levels
+	// Keep manual priority tiers and weights when no replacement qualifies.
+	// Missing data during warm-up must not trigger an all-failed alert.
+	if len(healthy) == 0 {
+		return levels, allBad
 	}
-	// Health is a gate, never a premium that can outweigh a cheaper qualified channel.
-	better := func(a, b int) bool {
-		if compareCosts {
-			x, y := s.Rules[a].Cost, s.Rules[b].Cost
-			if x == nil || y == nil {
-				if x != y {
-					return x != nil
-				}
-			} else if *x != *y {
-				return *x < *y
+	// A published choice or an unexpired hold pins the entire first tier.
+	// Still order the rest by the configured keys for retries.
+	var held []int
+	name := items[0].Model
+	ids, since := s.preferred[name], s.since[name]
+	if len(ids) > 0 && ((serving && s.DecisionVersion > 0) || (since > 0 && s.refreshed-since < int64(s.Policy.HoldMinutes)*60)) {
+		held = ids
+		for _, id := range ids {
+			if _, present := levels[id]; !present || !s.Health[id].Ready || s.Health[id].Bad {
+				held = nil
+				break
 			}
 		}
-		if s.Policy.Ranking == "latency" && s.latencyRatio(a) != s.latencyRatio(b) {
-			return s.latencyRatio(a) < s.latencyRatio(b)
-		}
-		if s.Policy.Ranking == "success" && s.Health[a].Rate != s.Health[b].Rate {
-			return s.Health[a].Rate > s.Health[b].Rate
-		}
-		if cacheReady {
-			x, y := s.Policy.cacheRank(s.Health[a]), s.Policy.cacheRank(s.Health[b])
-			if x != y {
-				return x > y
-			}
-		}
-		if levels[a] != levels[b] {
-			return levels[a] > levels[b]
-		}
-		x, y := s.Health[a], s.Health[b]
-		if x.Rate != y.Rate {
-			return x.Rate > y.Rate
-		}
-		return s.latencyRatio(a) < s.latencyRatio(b)
 	}
-	sort.Slice(healthy, func(i, j int) bool {
-		a, b := healthy[i], healthy[j]
-		if better(a, b) {
-			return true
+	// Preserve existing manual tiers on legacy policies without a usable
+	// primary metric. Explicit orders always continue to their next key.
+	if len(s.Policy.RankOrder) == 0 && !impaired && (!measured || order[0] == "priority") {
+		for _, id := range held {
+			levels[id] = top + 1
 		}
-		if better(b, a) {
-			return false
-		}
-		return a < b
+		return levels, false
+	}
+	slices.SortFunc(healthy, func(a, b int) int {
+		result, _ := s.compareRoute(order, levels, a, b)
+		return result
 	})
 	limit := 1
 	if s.Policy.Parallel {
 		limit = min(len(healthy), max(2, s.Policy.ParallelLimit))
-		if compareCosts {
+		if order[0] == "cost" && measured {
 			cheapest := *s.Rules[healthy[0]].Cost
 			for i, id := range healthy[:limit] {
 				if c := s.Rules[id].Cost; c == nil || *c != cheapest {
@@ -882,16 +854,21 @@ func (s *RouteState) rankCandidates(items []Ability, serving bool) map[int]int {
 			}
 		}
 	}
+	if len(held) == 0 {
+		held = healthy[:limit]
+	}
 	rank := top + 1
 	for i := len(healthy) - 1; i >= 0; i-- {
 		id := healthy[i]
-		nextTier := i >= limit
-		levels[id] = rank
-		if nextTier {
+		if !slices.Contains(held, id) {
+			levels[id] = rank
 			rank++
 		}
 	}
-	return levels
+	for _, id := range held {
+		levels[id] = rank
+	}
+	return levels, false
 }
 
 func (s *RouteState) Preview(members []RouteMember, modelName string) map[int]int {
@@ -972,7 +949,8 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 	for revision := range groups {
 		revisions = append(revisions, revision)
 	}
-	// Aggregate traffic by bin and time slot. Keep probe seconds distinct even in long windows.
+	// Keep account totals separate until every bin and time slot in the window
+	// has been merged. Probe seconds stay distinct even in long windows.
 	var deltas []struct {
 		RouteDelta
 		LastFailure int64
@@ -988,11 +966,11 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 	width := int64(max(routeHistorySize, window) * 60 / routeHistorySize)
 	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, MAX(CASE WHEN requests > 0 THEN stamp ELSE 0 END) AS last_user_at, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
- SUM(input_tokens) AS input_tokens, SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_samples) AS cache_samples,
+ cache_user_id, SUM(input_tokens) AS input_tokens, SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_samples) AS cache_samples,
  MAX(CASE WHEN requests + probes > passed OR (probes > 0 AND bin = 0) THEN stamp ELSE 0 END) AS last_failure, MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
  MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`, now, now, width, cutoff).
 		Where("revision IN ? AND stamp > ? AND stamp <= ?", revisions, now-int64(window*60), now).
-		Group("revision, channel_id, image, bin, route_slot, CASE WHEN probes > 0 THEN stamp ELSE 0 END").Scan(&deltas).Error; err != nil {
+		Group("revision, channel_id, image, bin, route_slot, cache_user_id, CASE WHEN probes > 0 THEN stamp ELSE 0 END").Scan(&deltas).Error; err != nil {
 		return nil, err
 	}
 	totals := map[routeKey]routeTotals{}
@@ -1069,13 +1047,16 @@ func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error
 			cfg.Latency = p.ImageLimit()
 			agg = &images
 		}
-		agg.add(total.RouteDelta)
+		agg.combineTraffic(&total)
 		agg.slowTimed += total.slowTimed
 		agg.slowCount += total.slowCount
 		for j, count := range total.histogram {
 			agg.histogram[j] += count
 		}
 		h := total.health(cfg, now)
+		// This is a channel gate. A pooled group median can hide a failing
+		// channel or trigger a false alarm across several under-sampled ones.
+		h.applyCacheThreshold(cfg)
 		if r.Image {
 			h.TotalMS, h.TTFT = h.TTFT, nil
 		}
@@ -1092,7 +1073,7 @@ func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error
 	imagePolicy.DisableSlow = true
 	imagePolicy.Latency = p.ImageLimit()
 	image := images.health(imagePolicy, now)
-	all.add(images.RouteDelta)
+	all.combineTraffic(&images)
 	s.Overall = all.health(p, now)
 	s.Overall.TTFT, s.Overall.TotalMS = text.TTFT, image.TTFT
 	s.Overall.Bad = s.Overall.RateBad || text.Bad || image.Bad

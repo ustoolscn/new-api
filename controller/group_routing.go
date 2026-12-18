@@ -204,8 +204,10 @@ func refreshGroupRouting() {
 	}
 	scheduleRouteBalances(states, now)
 	for _, s := range states {
+		var fallback []string
 		if s.Policy.Auto {
-			if err := s.RecordSwitches(now); err != nil {
+			fallback, err = s.PublishRouteDecisions(now)
+			if err != nil {
 				common.SysError("routing history: " + err.Error())
 			}
 		}
@@ -226,7 +228,13 @@ func refreshGroupRouting() {
 				go sendRouteAlert(s, low)
 			}
 		}
-		if s.Policy.Email && s.NextAlert <= now {
+		if len(fallback) > 0 {
+			// Never suppress an all-failed alert because ordinary health mail
+			// is disabled or another alert was recently sent.
+			if s.NextFallbackAlert <= now && claimRouteAction(s, "next_fallback_alert", now, 1800) {
+				go sendFallbackAlert(s, fallback, now)
+			}
+		} else if s.Policy.Email && s.NextAlert <= now {
 			var details []string
 			if s.Overall.Bad {
 				details = append(details, healthLine("分组整体", s.Overall))
@@ -241,6 +249,35 @@ func refreshGroupRouting() {
 			}
 		}
 	}
+}
+
+func sendFallbackAlert(s *model.RouteState, models []string, now int64) {
+	if sendRouteAlert(s, fallbackAlertLines(s, models)) {
+		return
+	}
+	// A missing mailbox or failed SMTP delivery must not consume the entire
+	// cooldown. Only shorten our own lease, never one claimed by another node.
+	err := model.DB.Model(&model.GroupRoute{}).
+		Where("name = ? AND revision = ? AND next_fallback_alert = ?", s.Name, s.Revision, now+1800).
+		Update("next_fallback_alert", now+60).Error
+	if err != nil {
+		common.SysError("group routing alert retry: " + err.Error())
+	}
+}
+
+func fallbackAlertLines(s *model.RouteState, models []string) []string {
+	lines := []string{fmt.Sprintf("以下模型的所有启用渠道均未达到健康门槛，已按分组手动设置的优先级和权重分流。<br>受影响的模型为 %s。", html.EscapeString(strings.Join(models, "、")))}
+	for _, rule := range s.Policy.Rules {
+		h := s.Health[rule.ID]
+		if h.Bad {
+			label := fmt.Sprintf("渠道 #%d（优先级 %d，权重 %d）", rule.ID, rule.Priority, rule.Weight)
+			if h.BalanceLow {
+				label += "（余额不足）"
+			}
+			lines = append(lines, healthLine(label, h))
+		}
+	}
+	return lines
 }
 
 // Compare and update in the shared database so multiple masters cannot dispatch the same round.
@@ -261,6 +298,9 @@ func healthLine(label string, h model.RouteHealth) string {
 	if h.SlowBad {
 		label += fmt.Sprintf("（近 %d 分钟首字超过 %d ms 的请求 %d/%d，%.2f%%）", h.SlowWindow, h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate)
 	}
+	if h.CacheBad && h.CacheHitRate != nil {
+		label += fmt.Sprintf("（缓存命中率中位数 %.2f%%，低于 %.2f%%，%d 位用户，%d 次有效用户请求）", *h.CacheHitRate, h.CacheFloor, h.CacheUsers, h.CacheSamples)
+	}
 	if h.IQLatestBad {
 		label += "（最近一次智商检测未通过）"
 	} else if h.IQBad {
@@ -278,16 +318,18 @@ func healthLine(label string, h model.RouteHealth) string {
 	return fmt.Sprintf("%s：成功率 %.2f%%，%s，用户请求 %d 次，主动探测 %d 次", label, h.Rate, timing, h.Users, h.Probes)
 }
 
-func sendRouteAlert(s *model.RouteState, details []string) {
+func sendRouteAlert(s *model.RouteState, details []string) bool {
 	root := model.GetRootUser()
 	if root == nil || root.Email == "" {
 		common.SysError("group routing: missing root email")
-		return
+		return false
 	}
 	body := fmt.Sprintf("分组 %s 最近 %d 分钟出现波动。成功率下限 %.2f%%，首字响应中位数上限 %d ms，生图总耗时中位数上限 %d ms。<br>%s", html.EscapeString(s.Name), s.Policy.Window, s.Policy.Success, s.Policy.Latency, s.Policy.ImageLimit(), strings.Join(details, "<br>"))
 	if err := common.SendEmail("分组路由健康告警", root.Email, body); err != nil {
 		common.SysError("group routing email: " + err.Error())
+		return false
 	}
+	return true
 }
 
 // Preserve the original upstream status before the channel test wraps it as a 500.

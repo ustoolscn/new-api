@@ -55,6 +55,7 @@ type Sample = {
   input?: number
   output?: number
   cached?: number
+  cache_measured?: boolean
 }
 type Target = { group: string; id: number }
 export const alarm =
@@ -225,11 +226,23 @@ function SampleDetails({
                 {t('Output tokens')} {row.output}
               </span>
             )}
-            {row.cached != null && (
-              <span>
-                {t('Cache Read')} {row.cached}
-              </span>
-            )}
+            {!row.probe &&
+              (row.cache_measured ||
+                row.cached != null ||
+                (row.ok && !!row.input)) && (
+                <span>
+                  {row.cache_measured
+                    ? t('Upstream cache reads')
+                    : t('Cache Read')}{' '}
+                  {row.cached ?? (row.cache_measured ? 0 : '—')}
+                  {row.cache_measured && !!row.input && (
+                    <strong>
+                      {' '}
+                      · {(((row.cached ?? 0) / row.input) * 100).toFixed(2)}%
+                    </strong>
+                  )}
+                </span>
+              )}
           </div>
           {expanded && row.request_id && (
             <div className='text-muted-foreground select-all'>

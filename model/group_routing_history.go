@@ -84,11 +84,17 @@ func (s *RouteState) firstTier(items []Ability, levels map[int]int) []int {
 	return ids
 }
 
-// Record a change of the preferred channel set, never individual weighted draws.
 func (s *RouteState) RecordSwitches(now int64) error {
+	_, err := s.PublishRouteDecisions(now)
+	return err
+}
+
+// Report every model using its manual fallback, even if the selected channel
+// did not change. Only changes of the preferred set create history entries.
+func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 	members, err := RouteMembers(s.Name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	old := s.preferred
 	since := map[string]int64{}
@@ -113,15 +119,20 @@ func (s *RouteState) RecordSwitches(now int64) error {
 	}
 	current := map[string][]int{}
 	var events []RouteSwitch
+	var fallback []string
 	static := *s
 	static.Policy.Auto = false
 	for name, items := range models {
-		base := static.decide(items, false).selected
+		manual := static.decide(items, false)
+		base := manual.selected
 		prev, ok := old[name]
 		if !ok {
 			prev = base
 		}
 		decision := s.decide(items, false)
+		if decision.fallback {
+			fallback = append(fallback, name)
+		}
 		next := decision.selected
 		current[name] = next
 		if !decision.changed || (!ok && slices.Equal(base, next)) {
@@ -132,17 +143,26 @@ func (s *RouteState) RecordSwitches(now int64) error {
 		}
 		since[name] = now
 		reason := "ranking"
-		if s.Policy.Ranking == "latency" || s.Policy.Ranking == "success" {
-			reason = "prefer_" + s.Policy.Ranking
-		}
-		if s.Policy.cheapestFirst() && slices.ContainsFunc(next, func(id int) bool { return s.Rules[id].Cost != nil }) {
-			reason = "cost"
-		}
 		if slices.Equal(base, next) {
 			reason = "restore"
 		}
-		if s.Policy.Ranking == "cache" && slices.ContainsFunc(next, func(id int) bool { return s.Policy.cacheRank(s.Health[id]) >= 0 }) {
-			reason = "prefer_cache"
+		order := s.Policy.rankOrder()
+		// Identify the first differing key, not merely the first configured one.
+		for _, from := range prev {
+			if slices.Contains(next, from) || !s.Health[from].Ready {
+				continue
+			}
+			for _, to := range next {
+				if slices.Contains(prev, to) {
+					continue
+				}
+				if cmp, key := s.compareRoute(order, manual.levels, to, from); cmp < 0 && key != "" && !(key == "priority" && reason == "restore") {
+					reason = "prefer_" + key
+					if key == "cost" {
+						reason = "cost"
+					}
+				}
+			}
 		}
 		var detail []string
 		if s.Policy.ActivePreset != "" {
@@ -155,6 +175,8 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			h := s.Health[id]
 			if h.BalanceLow {
 				reason = "balance"
+			} else if h.CacheBad {
+				reason = "cache_low"
 			} else if h.IQLatestBad {
 				reason = "iq_latest"
 			} else if h.IQBad {
@@ -172,6 +194,9 @@ func (s *RouteState) RecordSwitches(now int64) error {
 				reason = "samples"
 			}
 		}
+		if decision.fallback {
+			reason = "manual_fallback"
+		}
 		ids := slices.Concat(prev, next)
 		slices.Sort(ids)
 		for _, id := range slices.Compact(ids) {
@@ -180,8 +205,11 @@ func (s *RouteState) RecordSwitches(now int64) error {
 			if h.Users+h.Probes > 0 {
 				str += fmt.Sprintf(" %.2f%%", h.Rate)
 			}
-			if s.Policy.Ranking == "cache" && h.CacheHitRate != nil {
-				str += fmt.Sprintf(" cache %.2f%% (%d/%d, n=%d)", *h.CacheHitRate, h.CacheReadTokens, h.InputTokens, h.CacheSamples)
+			if (s.Policy.CacheFloor > 0 || slices.Contains(order, "cache")) && h.CacheHitRate != nil {
+				str += fmt.Sprintf(" cache P50 %.2f%% (%d users, %d requests)", *h.CacheHitRate, h.CacheUsers, h.CacheSamples)
+				if h.CacheBad {
+					str += fmt.Sprintf(" < %.2f%%", h.CacheFloor)
+				}
 			}
 			if h.SlowTimed > 0 {
 				str += fmt.Sprintf(" >%dms %d/%d (%.2f%%, %dmin)", h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate, h.SlowWindow)
@@ -205,18 +233,19 @@ func (s *RouteState) RecordSwitches(now int64) error {
 		}
 		events = append(events, RouteSwitch{RouteGroup: s.Name, Stamp: now, Models: name, Previous: label(prev), Selected: label(next), Reason: reason, Detail: strings.Join(detail, " · ")})
 	}
+	slices.Sort(fallback)
 	raw, err := common.Marshal(current)
 	if err != nil {
-		return err
+		return fallback, err
 	}
 	if string(raw) == s.Decisions {
-		return nil
+		return fallback, nil
 	}
 	rawSince, err := common.Marshal(since)
 	if err != nil {
-		return err
+		return fallback, err
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
+	return fallback, DB.Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).Updates(map[string]any{"decisions": string(raw), "decision_since": string(rawSince), "decision_version": s.DecisionVersion + 1})
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error

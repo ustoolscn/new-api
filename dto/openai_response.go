@@ -221,6 +221,8 @@ type CompletionsStreamResponse struct {
 }
 
 type Usage struct {
+	// Internal metadata for routing. An omitted read count is not a measured zero.
+	CacheReadUnavailable bool          `json:"-"`
 	PromptTokens         int           `json:"prompt_tokens"`
 	CompletionTokens     int           `json:"completion_tokens"`
 	TotalTokens          int           `json:"total_tokens"`

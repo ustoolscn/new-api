@@ -379,7 +379,9 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		Group:            relayInfo.UsingGroup,
 		Other:            other,
 	})
-	perfmetrics.RecordRelaySample(relayInfo, usagePerformanceSample(usage))
+	sample := usagePerformanceSample(usage)
+	sample.CacheUnavailable = sample.CacheUnavailable || common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens)
+	perfmetrics.RecordRelaySample(relayInfo, sample)
 }
 
 func PreConsumeTokenQuota(relayInfo *relaycommon.RelayInfo, quota int) error {

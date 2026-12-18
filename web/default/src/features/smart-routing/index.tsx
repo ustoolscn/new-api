@@ -28,7 +28,6 @@ import {
   Wallet,
   TrendingUp,
   Timer,
-  DatabaseZap,
   AlertTriangle,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -40,8 +39,10 @@ import { Input } from '@/components/ui/input'
 import { hasPermission } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
+import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { CacheRate } from './cache-rate'
 import {
   ChannelEditor,
   BalanceReading,
@@ -49,22 +50,23 @@ import {
   type Health,
 } from './group-settings'
 import { alarm, ProbeHistory } from './probe-history'
-import { rankings } from './rankings'
+import { rankings, resolveRankOrder, type RankKey } from './rankings'
 import { RouteUsageButton, RouteUsageProvider } from './route-usage'
 import { SwitchHistory } from './switch-history'
 
 type Row = {
   traffic_at?: number
   preferred_models?: string[]
+  fallback_models?: string[]
   today_cost?: number | null
   today_billed?: number | null
   today_profit?: number | null
   balance_floor: number
   minimum?: number
   probe_minimum?: number
-  cache_minimum?: number
   auto: boolean
-  ranking?: keyof typeof rankings
+  ranking?: RankKey
+  rank_order?: RankKey[]
   active_preset?: string
   group: string
   group_ratio: number
@@ -93,6 +95,9 @@ const hasResult = (row: Row) =>
 export function SmartRouting() {
   const { t } = useTranslation()
   const { group } = route.useSearch()
+  const needsAlertEmail = useAuthStore(
+    (s) => s.auth.user?.role === ROLE.SUPER_ADMIN && s.auth.user.email === ''
+  )
   const canEdit = useAuthStore((s) =>
     hasPermission(s.auth.user, 'routing', 'write')
   )
@@ -136,6 +141,13 @@ export function SmartRouting() {
     Number(activeGroups.has(b)) - Number(activeGroups.has(a)) ||
     a.localeCompare(b)
   const groups = [...usage.keys()].sort(compareGroups)
+  const fallbacks = new Map<string, Set<string>>()
+  for (const row of rows) {
+    if (!row.fallback_models?.length) continue
+    const models = fallbacks.get(row.group) ?? new Set<string>()
+    for (const model of row.fallback_models) models.add(model)
+    fallbacks.set(row.group, models)
+  }
   const readyGroups = new Set(
     rows
       .filter((r) => r.enabled && r.health.ready && !r.health.bad)
@@ -309,8 +321,11 @@ export function SmartRouting() {
                           <h3 className='font-semibold break-all'>{name}</h3>
                           {list[0].auto && (
                             <span className='text-primary text-xs font-medium'>
-                              {list[0].active_preset ||
-                                t(rankings[list[0].ranking || 'cost'])}
+                              {list[0].active_preset &&
+                                `${list[0].active_preset} · `}
+                              {resolveRankOrder(list[0])
+                                .map((key) => t(rankings[key]))
+                                .join(' → ')}
                             </span>
                           )}
                           <span className='text-muted-foreground text-sm'>
@@ -360,16 +375,44 @@ export function SmartRouting() {
                             </span>
                           )}
                         </div>
-                        {blockedGroups.has(name) && (
+                        {fallbacks.has(name) ? (
                           <div
-                            role='status'
-                            className='flex items-center gap-2 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300'
+                            role='alert'
+                            className='flex items-start gap-2 bg-red-500/10 px-4 py-2 text-sm font-bold text-red-700 dark:text-red-400'
                           >
-                            <AlertTriangle className='size-4 shrink-0' />
-                            {t(
-                              'No eligible channel. Using configured priorities.'
-                            )}
+                            <AlertTriangle className='mt-0.5 size-4 shrink-0' />
+                            <span className='break-all'>
+                              {t(
+                                'All channels failed the health checks. Using manual priorities and weights.'
+                              )}{' '}
+                              ·{' '}
+                              {[...(fallbacks.get(name) ?? [])]
+                                .sort()
+                                .join(', ')}
+                              {needsAlertEmail && (
+                                <Link
+                                  to='/profile'
+                                  className='mt-1 block underline underline-offset-2'
+                                >
+                                  {t(
+                                    'Bind an email address to your account to receive routing alerts.'
+                                  )}
+                                </Link>
+                              )}
+                            </span>
                           </div>
+                        ) : (
+                          blockedGroups.has(name) && (
+                            <div
+                              role='status'
+                              className='flex items-center gap-2 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300'
+                            >
+                              <AlertTriangle className='size-4 shrink-0' />
+                              {t(
+                                'No eligible channel. Using configured priorities.'
+                              )}
+                            </div>
+                          )
                         )}
                         {list
                           .sort(
@@ -533,22 +576,8 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
             <span className={alarm}>&gt; {h.latency_limit} ms</span>
           )}
         </div>
-        <div
-          title={`${t('Cache read tokens divided by total input tokens')} · ${(h.cache_read_tokens ?? 0).toLocaleString()} / ${(h.input_tokens ?? 0).toLocaleString()} · ${t('Requests')} ${h.cache_samples ?? 0}`}
-        >
-          <div className='flex items-center gap-1'>
-            <DatabaseZap className='size-3.5' />
-            {t('Cache hit rate')}
-          </div>
-          <strong className='text-foreground block text-lg'>
-            {h.cache_hit_rate == null ? '—' : `${h.cache_hit_rate.toFixed(2)}%`}
-          </strong>
-          {!!r.cache_minimum && (h.cache_samples ?? 0) < r.cache_minimum && (
-            <span className='text-amber-700 dark:text-amber-400'>
-              {t('Insufficient samples')} {h.cache_samples ?? 0}/
-              {r.cache_minimum}
-            </span>
-          )}
+        <div>
+          <CacheRate health={h} minutes={r.window} />
         </div>
         <div>
           {t('Cost multiplier')}

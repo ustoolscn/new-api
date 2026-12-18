@@ -17,6 +17,7 @@ func viewRevision(group string) string {
 }
 
 type RouteOverviewRow struct {
+	FallbackModels  []string    `json:"fallback_models,omitempty"`
 	PreferredModels []string    `json:"preferred_models,omitempty"`
 	TrafficAt       int64       `json:"traffic_at,omitempty"`
 	TodayCost       *float64    `json:"today_cost"`
@@ -27,6 +28,7 @@ type RouteOverviewRow struct {
 	CacheMinimum    int         `json:"cache_minimum,omitempty"`
 	ActivePreset    string      `json:"active_preset,omitempty"`
 	Ranking         string      `json:"ranking,omitempty"`
+	RankOrder       []string    `json:"rank_order,omitempty"`
 	Auto            bool        `json:"auto"`
 	BalanceSource   string      `json:"balance_source"`
 	BalanceFloor    float64     `json:"balance_floor"`
@@ -49,7 +51,9 @@ func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now in
 	images := totals[routeKey{revision: group, id: id, image: true}]
 	h := text.health(RoutePolicy{}, now)
 	ih := images.health(RoutePolicy{}, now)
-	text.add(images.RouteDelta)
+	var traffic routeTotals
+	traffic.combineTraffic(&text)
+	traffic.combineTraffic(&images)
 	if text.history == nil {
 		text.history = images.history
 	} else if images.history != nil {
@@ -64,7 +68,8 @@ func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now in
 		}
 		text.history = merged
 	}
-	combined := text.health(RoutePolicy{}, now)
+	traffic.history = text.history
+	combined := traffic.health(RoutePolicy{}, now)
 	combined.TTFT, combined.TotalMS = h.TTFT, ih.TTFT
 	combined.LastUserAt = max(text.lastUserAt, images.lastUserAt)
 	combined.Bad, combined.Ready = false, false
@@ -110,14 +115,19 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 	}
 	// Ask the serving selector for the first tier before per-request retries.
 	preferred := map[binding][]string{}
+	fallback := map[binding][]string{}
 	for k, items := range candidates {
 		state := states[k.group]
 		if state == nil {
 			state = &RouteState{}
 		}
-		for _, id := range state.decide(items, true).selected {
+		decision := state.decide(items, true)
+		for _, id := range decision.selected {
 			b := binding{k.group, id}
 			preferred[b] = append(preferred[b], k.model)
+			if decision.fallback {
+				fallback[b] = append(fallback[b], k.model)
+			}
 		}
 	}
 	const window = 5
@@ -176,18 +186,19 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		}
 		row := RouteOverviewRow{WindowEnd: now, GroupRatio: ratio, Cost: saved[b.RouteGroup][c.Id], Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: active[b], PreferredModels: preferred[b], TrafficAt: dispatched[b], Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
 		sort.Strings(row.PreferredModels)
+		row.FallbackModels = fallback[b]
+		sort.Strings(row.FallbackModels)
 		if s := states[b.RouteGroup]; s != nil {
 			row.ActivePreset, row.Ranking, row.Auto = s.Policy.ActivePreset, s.Policy.Ranking, s.Policy.Auto
+			row.RankOrder = s.Policy.rankOrder()
 			if rule, ok := s.Rules[c.Id]; ok {
 				row.BalanceSource, row.BalanceFloor = rule.BalanceSource, rule.BalanceFloor
 				row.Managed = true
 				row.Minimum, row.ProbeMinimum = s.Policy.Minimum, s.Policy.ProbeMinimum
-				if s.Policy.Ranking == "cache" {
-					row.CacheMinimum = s.Policy.CacheMinimum
-				}
 				row.WindowEnd = s.refreshed
 				row.Priority, row.Weight, row.Window = rule.Priority, rule.Weight, s.Policy.Window
 				row.Health = display[b.RouteGroup][c.Id]
+				row.CacheMinimum = row.Health.CacheMinimum
 			}
 		}
 		if !row.Managed {

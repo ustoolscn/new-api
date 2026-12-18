@@ -66,6 +66,7 @@ var ErrStrategyChanged = errors.New("strategy changed or deleted, reload before 
 var ErrStrategyNameTaken = errors.New("strategy name already exists")
 
 func SaveRouteStrategy(item RouteStrategy) (RouteStrategy, error) {
+	item.Settings.syncRankOrder()
 	if item.ID < 0 || (item.ID == 0) != (item.Revision == "") {
 		return item, ErrStrategyChanged
 	}

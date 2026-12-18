@@ -198,7 +198,7 @@ function LibraryEditor({
         )
       ) {
         setTab('iq')
-      } else if (errors.parallel_limit || errors.cache_minimum) {
+      } else if (errors.parallel_limit || errors.rank_order) {
         setTab('strategy')
       } else {
         setTab('health')
@@ -254,11 +254,18 @@ function LibraryEditor({
             >
               <span className='block font-medium break-all'>{p.name}</span>
               <span className='text-muted-foreground block text-xs'>
-                {t(rankings[p.settings.ranking])}
+                {p.settings.rank_order
+                  .map((key) => t(rankings[key]))
+                  .join(' → ')}
               </span>
               <span className='text-muted-foreground flex flex-wrap gap-1.5 text-xs tabular-nums'>
                 <span>≥ {p.settings.success}%</span>
                 <span>· TTFT ≤ {p.settings.latency / 1000} s</span>
+                {p.settings.cache_floor > 0 && (
+                  <span>
+                    · {t('Cache hit rate')} ≥ {p.settings.cache_floor}%
+                  </span>
+                )}
                 {p.settings.iq && <span>· IQ ≥ {p.settings.iq_success}%</span>}
               </span>
             </button>
@@ -370,7 +377,7 @@ function LibraryEditor({
               {t('This strategy changed. Reselect it or save a copy.')}
             </div>
           )}
-          <div className='bg-background sticky bottom-0 flex flex-wrap items-center gap-3 border-t py-3'>
+          <div className='bg-background bottom-0 flex flex-wrap items-center gap-3 border-t py-3 sm:sticky'>
             <p className='text-muted-foreground min-w-48 flex-1 text-xs'>
               {t(
                 'Library changes do not affect strategies already applied to groups.'

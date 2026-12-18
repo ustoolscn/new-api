@@ -48,10 +48,13 @@ export function SwitchHistory({ group }: { group: string }) {
     },
   })
   const reasons: Record<string, string> = {
-    prefer_success: t('Highest success rate first'),
-    prefer_cache: t('Highest cache hit rate first'),
-    prefer_latency: t('Fastest response first'),
-    cost: t('Lowest qualifying cost first'),
+    prefer_success: t('Success rate'),
+    prefer_cache: t('Cache hit rate'),
+    prefer_priority: t('Priority'),
+    cache_low: t('Cache hit rate below threshold'),
+    manual_fallback: t('Manual priority and weight fallback'),
+    prefer_latency: t('Latency'),
+    cost: t('Cost multiplier'),
     slow: t('Slow first tokens'),
     iq_latest: t('Latest IQ check failed'),
     iq: t('Minimum IQ pass rate (%)'),

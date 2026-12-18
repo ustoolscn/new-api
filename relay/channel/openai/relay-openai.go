@@ -251,6 +251,9 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	}
 
 	applyUsagePostProcessing(info, &simpleResponse.Usage, responseBody)
+	if usageModified {
+		simpleResponse.Usage.CacheReadUnavailable = true
+	}
 
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:

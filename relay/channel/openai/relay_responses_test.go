@@ -11,8 +11,37 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestResponsesCacheMeasurementRequiresExplicitReadCount(t *testing.T) {
+	for _, tc := range []struct {
+		name, details string
+		unavailable   bool
+	}{
+		{"missing", "", true},
+		{"unrelated detail", `,"input_tokens_details":{"text_tokens":100}`, true},
+		{"null", `,"input_tokens_details":{"cached_tokens":null}`, true},
+		{"zero", `,"input_tokens_details":{"cached_tokens":0}`, false},
+		{"positive", `,"input_tokens_details":{"cached_tokens":90}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"usage":{"input_tokens":100,"output_tokens":10` + tc.details + `}}`
+			ctx, _, resp, info := newResponsesChatTestContext(t, body, false)
+			usage, apiErr := OaiResponsesHandler(ctx, info, resp)
+			require.Nil(t, apiErr)
+			assert.Equal(t, tc.unavailable, usage.CacheReadUnavailable)
+			assert.Equal(t, 100, usage.PromptTokens)
+			event := `data: {"type":"response.completed","response":` + body + "}\n\n"
+			ctx, _, resp, info = newResponsesChatTestContext(t, event, true)
+			usage, apiErr = OaiResponsesStreamHandler(ctx, info, resp)
+			require.Nil(t, apiErr)
+			assert.Equal(t, tc.unavailable, usage.CacheReadUnavailable)
+			assert.Equal(t, 100, usage.PromptTokens)
+		})
+	}
+}
 
 func TestOaiResponsesStreamUsageSettlement(t *testing.T) {
 	service.InitTokenEncoders()

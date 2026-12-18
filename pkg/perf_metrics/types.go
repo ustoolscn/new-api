@@ -23,6 +23,9 @@ type Sample struct {
 	CacheReadTokens int64
 	OutputTokens    int64
 	GenerationMs    int64
+
+	// Exclude estimated or unreported reads from routing only.
+	CacheUnavailable bool
 }
 
 func (sample Sample) hasInputUsage() bool {
