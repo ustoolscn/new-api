@@ -20,7 +20,16 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
-  ArrowRight,
+  Timer,
+  BrainCircuit,
+  Layers,
+  Cpu,
+  Wallet,
+  Gauge,
+  History,
+  Database,
+  CircleCheck,
+  MoveRight,
   ArrowDownUp,
   ChevronDown,
   CircleDollarSign,
@@ -86,14 +95,15 @@ export function SwitchHistory({ group }: { group: string }) {
   )
   return (
     <section className='@container min-w-0 space-y-3'>
-      <div className='flex flex-wrap items-center gap-3'>
-        <h3 className='mr-auto flex items-baseline gap-2 text-base font-semibold'>
+      <div className='flex flex-wrap items-center gap-2 pb-2'>
+        <h3 className='mr-auto flex w-full @2xl:w-auto items-center gap-2 text-base font-semibold'>
+          <History className='size-5 text-primary' />
           {t('Switch history')}
-          <span className='text-muted-foreground text-sm font-normal tabular-nums'>
+          <span className='bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-xs tabular-nums'>
             {entries?.length}
           </span>
         </h3>
-        <label className='bg-background focus-within:ring-ring/40 flex h-9 w-full items-center gap-2 rounded-lg border px-3 focus-within:ring-2 sm:w-56'>
+        <label className='bg-background focus-within:ring-ring/40 flex h-9 flex-1 min-w-0 @2xl:flex-none items-center gap-2 rounded-lg border px-3 focus-within:ring-2 @2xl:w-56'>
           <Search
             aria-hidden
             className='text-muted-foreground size-4 shrink-0'
@@ -119,7 +129,7 @@ export function SwitchHistory({ group }: { group: string }) {
           type='button'
           aria-pressed={healthOnly}
           onClick={() => setHealthOnly((v) => !v)}
-          className='hover:bg-muted aria-pressed:border-rose-500/25 aria-pressed:bg-rose-500/10 inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm font-medium aria-pressed:text-rose-700 dark:aria-pressed:text-rose-300'
+          className='hover:bg-muted aria-pressed:border-rose-500/25 aria-pressed:bg-rose-500/10 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium aria-pressed:text-rose-700 dark:aria-pressed:text-rose-300'
         >
           <Activity aria-hidden className='size-4 text-rose-500' />
           {t('Health issues only')}
@@ -134,23 +144,7 @@ export function SwitchHistory({ group }: { group: string }) {
           {t('No data')}
         </p>
       ) : (
-        <div className='bg-card divide-y overflow-clip rounded-xl border'>
-          <div
-            className={
-              columns +
-              ' text-muted-foreground bg-muted/50 hidden py-2.5 text-xs font-medium @4xl:grid'
-            }
-          >
-            <span>{t('Time')}</span>
-            <span>
-              {t('Model')} / {t('Group')}
-            </span>
-            <span>
-              {t('Switched from')}{' '}
-              <ArrowRight className='mx-1 inline size-3.5' /> {t('Switched to')}
-            </span>
-            <span>{t('Reason')}</span>
-          </div>
+        <div>
           {entries.map((e) => (
             <SwitchEntry
               key={e.id}
@@ -165,33 +159,62 @@ export function SwitchHistory({ group }: { group: string }) {
   )
 }
 
-const columns =
-  'grid-cols-[6rem_minmax(8rem,0.95fr)_minmax(13rem,1.6fr)_minmax(12rem,1fr)_1rem] gap-x-4 px-4 @6xl:gap-x-6 @6xl:px-6'
-
-function ChannelLabel({
-  name,
-  selected = false,
-}: {
-  name: string
-  selected?: boolean
-}) {
+const tones = [
+  'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+  'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
+  'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300',
+  'bg-violet-500/15 text-violet-700 dark:text-violet-300',
+  'bg-teal-500/15 text-teal-800 dark:text-teal-300',
+  'bg-orange-500/15 text-orange-800 dark:text-orange-300',
+  'bg-sky-500/15 text-sky-800 dark:text-sky-300',
+]
+function ChannelLabel({ name }: { name: string }) {
   const parts = name.match(/^(#\d+)\s+(.+)$/)
+  const label = parts?.[2] ?? name
   return (
-    <span className='inline-flex min-w-0 items-baseline gap-1.5' title={name}>
+    <span className='flex min-w-0 items-center gap-2' title={name}>
       <span
+        aria-hidden
         className={
-          'truncate ' + (selected ? 'font-semibold' : 'text-muted-foreground')
+          'grid size-8 shrink-0 place-items-center rounded-lg text-sm font-bold ' +
+          tones[Number(parts?.[1].slice(1) ?? 0) % tones.length]
         }
       >
-        {parts?.[2] ?? name}
+        {Array.from(label)[0]}
       </span>
-      {parts && (
-        <span className='text-muted-foreground/80 shrink-0 text-xs tabular-nums'>
-          {parts[1]}
+      <span className='min-w-0'>
+        <span className='block truncate font-semibold'>{label}</span>
+        <span className='text-muted-foreground block truncate text-xs tabular-nums'>
+          {parts?.[1]}
         </span>
-      )}
+      </span>
     </span>
   )
+}
+function metricIcon(key: string) {
+  switch (key) {
+    case 'rate':
+    case 'prefer_success':
+      return CircleCheck
+    case 'duration':
+    case 'latency':
+    case 'prefer_latency':
+      return Timer
+    case 'slow':
+      return Gauge
+    case 'balance':
+      return Wallet
+    case 'iq':
+    case 'iq_latest':
+      return BrainCircuit
+    case 'cache_low':
+    case 'prefer_cache':
+      return Database
+    case 'cost':
+      return CircleDollarSign
+    default:
+      return ArrowDownUp
+  }
 }
 
 function SwitchEntry({
@@ -213,204 +236,265 @@ function SwitchEntry({
   const date = new Date(e.stamp * 1000)
   const issue = e.health_related
   const models = e.models.split(', ')
-  const Icon = issue
-    ? Activity
-    : e.reason === 'cost'
-      ? CircleDollarSign
-      : ArrowDownUp
+
+  const Icon = metricIcon(e.reason)
   const hasData = rows.some((row) => row.metrics)
+  const tone = issue
+    ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+    : e.reason === 'cost'
+      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+      : 'bg-blue-500/10 text-blue-700 dark:text-blue-300'
   return (
-    <article className='min-w-0 text-sm'>
-      <button
-        type='button'
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
+    <article className='relative min-w-0 pb-3 text-sm last:pb-0 @4xl:pl-32 @4xl:before:absolute @4xl:before:left-[6.25rem] @4xl:before:inset-y-0 @4xl:before:w-px @4xl:before:bg-border first:before:top-10 last:before:bottom-[calc(100%-2.5rem)]'>
+      <div
         className={
-          columns +
-          ' hover:bg-muted/35 focus-visible:ring-ring aria-expanded:bg-muted/35 relative flex w-full cursor-pointer flex-col items-stretch gap-y-2.5 py-3 text-left focus-visible:ring-2 focus-visible:ring-inset @4xl:grid @4xl:items-center'
+          'overflow-clip rounded-xl border bg-card transition-colors ' +
+          (expanded ? 'border-primary/35' : 'hover:border-muted-foreground/40')
         }
       >
-        <time
-          dateTime={date.toISOString()}
-          className='flex gap-2 text-xs tabular-nums @4xl:flex-col @4xl:gap-0.5'
+        <button
+          type='button'
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className='grid w-full min-w-0 cursor-pointer items-center gap-3 px-3 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary @4xl:min-h-20 @4xl:grid-cols-[minmax(8rem,1fr)_minmax(18rem,2fr)_minmax(11rem,1.15fr)_1.5rem] @4xl:px-5'
         >
-          <span className='font-medium @4xl:text-sm'>
-            {date.toLocaleTimeString(undefined, {
-              hourCycle: 'h23',
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            })}
-          </span>
-          <span className='text-muted-foreground'>
-            {date.toLocaleDateString()}
-          </span>
-        </time>
-        <span className='flex min-w-0 items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-0.5'>
-          <span className='max-w-full truncate font-medium' title={e.models}>
-            {models.find((name) => name.toLowerCase().includes(search)) ??
-              models[0]}
-            {models.length > 1 && ' +' + (models.length - 1)}
-          </span>
-          <span
-            className='text-muted-foreground max-w-full truncate text-xs'
-            title={e.group}
+          <time
+            dateTime={date.toISOString()}
+            className='flex items-center gap-2 tabular-nums @4xl:absolute @4xl:top-5 @4xl:left-0 @4xl:w-28 @4xl:justify-between'
           >
-            {e.group}
-          </span>
-        </span>
-        <span className='flex min-w-0 items-center gap-2 @5xl:gap-3'>
-          <ChannelLabel name={e.previous} />
-          <ArrowRight
-            aria-hidden
-            className='text-muted-foreground/60 size-4 shrink-0'
-          />
-          <ChannelLabel name={e.selected} selected />
-        </span>
-        <span className='flex min-w-0 items-center gap-2.5'>
-          <span
-            title={issue ? t('Health issue') : reason}
-            className={
-              'grid size-8 shrink-0 place-items-center rounded-full ' +
-              (issue
-                ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                : e.reason === 'cost'
-                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-sky-500/10 text-sky-600 dark:text-sky-400')
-            }
-          >
-            <Icon className='size-4' aria-hidden />
-          </span>
-          <span className='flex min-w-0 flex-col gap-0.5 text-xs'>
+            <span className='flex items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-0.5'>
+              <span className='font-semibold'>
+                {date.toLocaleTimeString(undefined, {
+                  hourCycle: 'h23',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                })}
+              </span>
+              <span className='text-muted-foreground text-xs'>
+                {date.toLocaleDateString()}
+              </span>
+            </span>
             <span
+              title={issue ? t('Health issue') : reason}
+              className='hidden @4xl:grid bg-background size-6 place-items-center rounded-full ring-4 ring-background'
+            >
+              <span
+                className={
+                  'grid size-6 place-items-center rounded-full ' + tone
+                }
+              >
+                {issue ? (
+                  <Activity className='size-4' />
+                ) : (
+                  <Icon className='size-4' />
+                )}
+              </span>
+            </span>
+          </time>
+          <span className='flex min-w-0 items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-1.5'>
+            <span
+              className='inline-flex max-w-[45%] items-center gap-1 rounded-md bg-violet-500/10 px-2 py-0.5 text-xs font-medium text-violet-700 dark:text-violet-300 @4xl:max-w-full'
+              title={e.group}
+            >
+              <Layers className='size-3 shrink-0' />
+              <span className='truncate'>{e.group}</span>
+            </span>
+            <span
+              className='flex min-w-0 max-w-full items-center gap-1.5 text-xs font-medium @5xl:text-sm'
+              title={e.models}
+            >
+              <Cpu className='size-3.5 shrink-0 text-muted-foreground' />
+              <span className='truncate'>
+                {models.find((name) => name.toLowerCase().includes(search)) ??
+                  models[0]}
+              </span>
+              {models.length > 1 && (
+                <span className='text-muted-foreground'>
+                  +{models.length - 1}
+                </span>
+              )}
+            </span>
+          </span>
+          <span className='grid min-w-0 grid-cols-[1fr_2rem_1fr] items-center gap-1.5 @5xl:grid-cols-[1fr_3rem_1fr] @5xl:gap-3'>
+            <span className='min-w-0'>
+              <span className='sr-only'>{t('Switched from')}</span>
+              <ChannelLabel name={e.previous} />
+            </span>
+            <span className='flex items-center justify-center text-primary'>
+              <span className='flex-1 border-t border-dashed border-primary/50' />
+              <MoveRight className='size-5 shrink-0' />
+            </span>
+            <span className='min-w-0'>
+              <span className='sr-only'>{t('Switched to')}</span>
+              <ChannelLabel name={e.selected} />
+            </span>
+          </span>
+          <span className='flex flex-wrap items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-1.5'>
+            <span
+              title={issue ? t('Health issue') : reason}
               className={
-                issue
-                  ? 'font-medium text-rose-700 dark:text-rose-300'
-                  : 'font-medium'
+                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ' +
+                tone
               }
             >
-              {issue && <span className='sr-only'>{t('Health issue')} · </span>}
+              <Icon className='size-3.5 shrink-0' />
               {reason}
             </span>
             {before && (
-              <span className='text-muted-foreground tabular-nums'>
+              <span className='flex flex-wrap items-center gap-1 text-xs font-medium tabular-nums @4xl:pl-1'>
                 {before}
-                {e.reason === 'latency' &&
-                  from[0]?.metrics?.samples &&
-                  ' · ' + t('Requests') + ' ' + from[0].metrics.samples}
-                {!issue && after && ' → ' + after}
+                {e.reason === 'latency' && from[0]?.metrics?.samples && (
+                  <span className='text-muted-foreground'>
+                    · {t('Requests')} {from[0].metrics.samples}
+                  </span>
+                )}
+                {!issue && after && (
+                  <>
+                    <MoveRight className='size-3 text-muted-foreground' />
+                    {after}
+                  </>
+                )}
               </span>
             )}
           </span>
-        </span>
-        <ChevronDown
-          aria-hidden
-          className={
-            'text-muted-foreground absolute top-3 right-4 size-4 transition-transform @4xl:static ' +
-            (expanded ? 'rotate-180' : '')
-          }
-        />
-      </button>
-      {expanded && (
-        <div className='bg-muted/20 border-t px-3 py-4 @4xl:px-6'>
-          <div className='mx-auto max-w-4xl space-y-3'>
-            {models.length > 1 && (
-              <p className='text-muted-foreground text-xs [overflow-wrap:anywhere]'>
-                {e.models}
-              </p>
-            )}
-            {hasData ? (
-              <div className='bg-background overflow-x-auto rounded-lg border'>
-                <table
-                  className='w-full table-fixed text-left text-xs tabular-nums @2xl:text-sm'
-                  style={{
-                    minWidth:
-                      rows.length > 2 ? 120 + rows.length * 160 : undefined,
-                  }}
-                >
-                  <thead>
-                    <tr className='border-b'>
-                      <th className='text-muted-foreground w-[27%] p-2 font-medium @2xl:px-4'>
-                        {t('Channel')}
-                      </th>
-                      {rows.map((row) => (
-                        <th
-                          key={row.id}
-                          className='p-2 align-top font-medium [overflow-wrap:anywhere] @2xl:px-4'
-                        >
-                          <span className='text-muted-foreground block text-xs font-normal'>
-                            {row.before && row.after
-                              ? t('Unchanged')
-                              : row.before
-                                ? t('Switched from')
-                                : t('Switched to')}
-                          </span>
-                          {row.name}
+          <span className='absolute right-3 top-3 grid size-6 place-items-center rounded-full bg-muted text-muted-foreground @4xl:static'>
+            <ChevronDown
+              className={
+                'size-4 transition-transform ' + (expanded ? 'rotate-180' : '')
+              }
+            />
+          </span>
+        </button>
+        {expanded && (
+          <div className='border-t bg-muted/20 px-3 py-4 @4xl:px-5'>
+            <div className='min-w-0 space-y-3'>
+              {models.length > 1 && (
+                <p className='text-muted-foreground text-xs [overflow-wrap:anywhere]'>
+                  {e.models}
+                </p>
+              )}
+              {hasData ? (
+                <div className='bg-background overflow-x-auto rounded-lg border'>
+                  <table
+                    className='w-full table-fixed text-left text-xs tabular-nums @2xl:text-sm'
+                    style={{
+                      minWidth:
+                        rows.length > 2 ? 120 + rows.length * 160 : undefined,
+                    }}
+                  >
+                    <thead>
+                      <tr className='border-b'>
+                        <th className='text-muted-foreground w-[27%] p-2 font-medium @2xl:px-4'>
+                          {t('Channel')}
                         </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className='divide-y'>
-                    {comparisonRows(rows, t).map(({ label, values, match }) => (
-                      <tr
-                        key={label}
-                        className={
-                          match.includes(e.reason)
-                            ? 'bg-muted/45 font-medium'
-                            : ''
-                        }
-                      >
-                        <th className='text-muted-foreground px-2 py-2 font-normal @2xl:px-4'>
-                          {label}
-                        </th>
-                        {values.map(({ value, note }, i) => (
-                          <td
-                            key={rows[i].id}
-                            className={
-                              'px-2 py-2 [overflow-wrap:anywhere] @2xl:px-4 ' +
-                              (match.includes(e.reason)
-                                ? issue && rows[i].before && !rows[i].after
-                                  ? 'text-rose-700 dark:text-rose-300'
-                                  : rows[i].after
-                                    ? 'text-primary'
-                                    : ''
-                                : '')
-                            }
+                        {rows.map((row) => (
+                          <th
+                            key={row.id}
+                            className='p-2 align-top font-medium [overflow-wrap:anywhere] @2xl:px-4'
                           >
-                            {value || '—'}
-                            {note && (
-                              <span className='text-muted-foreground block text-xs font-normal @2xl:ml-2 @2xl:inline'>
-                                {note}
-                              </span>
-                            )}
-                          </td>
+                            <span className='text-muted-foreground block text-xs font-normal'>
+                              {row.before && row.after
+                                ? t('Unchanged')
+                                : row.before
+                                  ? t('Switched from')
+                                  : t('Switched to')}
+                            </span>
+                            {row.name}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className='text-sm [overflow-wrap:anywhere]'>
-                {e.previous} → {e.selected}
-              </div>
-            )}
-            {e.detail && (
-              <details
-                open={!hasData}
-                className='text-muted-foreground text-xs'
-              >
-                <summary className='w-fit cursor-pointer'>
-                  {t('Original record')}
-                </summary>
-                <p className='mt-2 leading-relaxed [overflow-wrap:anywhere]'>
-                  {e.detail}
-                </p>
-              </details>
-            )}
+                    </thead>
+                    <tbody className='divide-y'>
+                      {comparisonRows(rows, t).map(
+                        ({ label, values, match }) => {
+                          const Metric = metricIcon(match[0])
+                          return (
+                            <tr
+                              key={label}
+                              className={
+                                match.includes(e.reason)
+                                  ? 'bg-muted/45 font-medium'
+                                  : ''
+                              }
+                            >
+                              <th className='text-muted-foreground px-2 py-2 font-normal @2xl:px-4'>
+                                <span className='flex items-center gap-2'>
+                                  <Metric className='hidden size-4 @lg:block' />
+                                  {label}
+                                </span>
+                              </th>
+                              {values.map(({ value, note, width }, i) => (
+                                <td
+                                  key={rows[i].id}
+                                  className={
+                                    'px-2 py-2 [overflow-wrap:anywhere] @2xl:px-4 ' +
+                                    (match.includes(e.reason)
+                                      ? issue &&
+                                        rows[i].before &&
+                                        !rows[i].after
+                                        ? 'text-rose-700 dark:text-rose-300'
+                                        : rows[i].after
+                                          ? 'text-primary'
+                                          : ''
+                                      : '')
+                                  }
+                                >
+                                  {value || '—'}
+                                  {note && (
+                                    <span className='text-muted-foreground block text-xs font-normal @2xl:ml-2 @2xl:inline'>
+                                      {note}
+                                    </span>
+                                  )}
+                                  {width !== undefined && (
+                                    <span
+                                      aria-hidden
+                                      className='mt-1.5 block h-1.5 overflow-hidden rounded-full bg-muted'
+                                    >
+                                      <span
+                                        className={
+                                          'block h-full rounded-full ' +
+                                          (rows[i].after
+                                            ? 'bg-teal-500'
+                                            : match.includes(e.reason) && issue
+                                              ? 'bg-rose-500'
+                                              : 'bg-slate-400')
+                                        }
+                                        style={{ width: width + '%' }}
+                                      />
+                                    </span>
+                                  )}
+                                </td>
+                              ))}
+                            </tr>
+                          )
+                        }
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className='text-sm [overflow-wrap:anywhere]'>
+                  {e.previous} → {e.selected}
+                </div>
+              )}
+              {e.detail && (
+                <details
+                  open={!hasData}
+                  className='text-muted-foreground text-xs'
+                >
+                  <summary className='w-fit cursor-pointer'>
+                    {t('Original record')}
+                  </summary>
+                  <p className='mt-2 leading-relaxed [overflow-wrap:anywhere]'>
+                    {e.detail}
+                  </p>
+                </details>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </article>
   )
 }
@@ -425,6 +509,7 @@ function comparisonRows(
       {
         label: t('Success rate'),
         value: m?.rate && Number(m.rate) + '%',
+        amount: Number(m?.rate),
         match: ['rate', 'prefer_success'],
       },
       {
@@ -435,11 +520,13 @@ function comparisonRows(
         note: m?.bucket
           ? t('Bucketed TTFT median')
           : m?.samples && t('Requests') + ' ' + m.samples,
+        amount: Number(m?.duration ?? m?.latency),
         match: ['latency', 'duration', 'prefer_latency'],
       },
       {
         label: t('Cost multiplier'),
         value: m?.cost && '×' + m.cost,
+        amount: Number(m?.cost),
         match: ['cost'],
       },
       {
@@ -451,6 +538,7 @@ function comparisonRows(
             seconds(m.slow.ms) +
             ' · ' +
             t('Last {{minutes}} min', { minutes: Number(m.slow.minutes) }),
+        amount: Number(m?.slow?.rate),
         match: ['slow'],
       },
       {
@@ -462,6 +550,7 @@ function comparisonRows(
             ' · ≥' +
             Number(m.iq.limit) +
             '%',
+        amount: Number(m?.iq?.rate),
         match: ['iq', 'iq_latest'],
       },
       {
@@ -470,6 +559,7 @@ function comparisonRows(
           m?.balance &&
           Number(m.balance.value).toFixed(2) + ' ' + m.balance.unit,
         note: m?.balance && '≥' + m.balance.floor + ' ' + m.balance.unit,
+        amount: Number(m?.balance?.value),
         match: ['balance'],
       },
       ...(rows.some((r) => r.metrics?.cache)
@@ -478,18 +568,31 @@ function comparisonRows(
               label: t('Cache hit rate') + ' P10',
               value: m?.cache && m.cache + '%',
               note: '',
+              amount: Number(m?.cache),
               match: ['cache_low', 'prefer_cache'],
             },
           ]
         : []),
     ]
   })
-  return cells[0].map(({ label, match }, index) => ({
-    label,
-    match,
-    values: cells.map((items) => ({
-      note: 'note' in items[index] ? items[index].note : undefined,
-      value: items[index].value,
-    })),
-  }))
+  return cells[0].map(({ label, match }, index) => {
+    const max = ['rate', 'slow', 'iq', 'cache_low'].includes(match[0])
+      ? 100
+      : Math.max(0, ...cells.map((items) => items[index].amount || 0))
+    return {
+      label,
+      match,
+      values: cells.map((items) => {
+        const item = items[index]
+        return {
+          note: 'note' in item ? item.note : undefined,
+          value: item.value,
+          width:
+            Number.isFinite(item.amount) && max > 0
+              ? Math.max(0, Math.min(100, (100 * item.amount) / max))
+              : undefined,
+        }
+      }),
+    }
+  })
 }
