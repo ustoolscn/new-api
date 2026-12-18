@@ -11,11 +11,12 @@ import (
 // A saved list is authoritative. Missing keys are deliberately not compared.
 func (p RoutePolicy) rankOrder() []string {
 	if len(p.RankOrder) > 0 {
+		p.syncRankOrder()
 		return p.RankOrder
 	}
 	switch p.Ranking {
 	case "cache":
-		return []string{"cache", "priority", "success", "latency"}
+		return []string{"priority", "success", "latency"}
 	case "success":
 		return []string{"success", "priority", "latency"}
 	case "latency":
@@ -28,6 +29,17 @@ func (p RoutePolicy) rankOrder() []string {
 }
 
 func (p *RoutePolicy) syncRankOrder() {
+	// Old presets may still request cache ordering. Never mutate a shared slice.
+	if slices.Contains(p.RankOrder, "cache") {
+		p.RankOrder = slices.DeleteFunc(slices.Clone(p.RankOrder), func(k string) bool { return k == "cache" })
+		if len(p.RankOrder) == 0 {
+			p.RankOrder = []string{"priority", "success", "latency"}
+		}
+	}
+	if p.Ranking == "cache" {
+		p.Ranking = "priority"
+	}
+
 	if len(p.RankOrder) > 0 {
 		p.Ranking = p.RankOrder[0]
 	}
@@ -41,12 +53,12 @@ func (p RoutePolicy) validRankOrder() bool {
 	if keys == nil {
 		keys = []string{p.Ranking}
 	}
-	if len(keys) == 0 || len(keys) > 5 {
+	if len(keys) == 0 || len(keys) > 4 {
 		return false
 	}
 	for i, key := range keys {
 		switch key {
-		case "cost", "cache", "success", "latency", "priority":
+		case "cost", "success", "latency", "priority":
 		default:
 			return false
 		}
@@ -70,10 +82,6 @@ func (s *RouteState) rankValue(key string, id, priority int) (float64, bool) {
 		}
 		if cost := s.Rules[id].Cost; cost != nil {
 			return *cost, true
-		}
-	case "cache":
-		if h.measuredCache(s.Policy.CacheMinimum) {
-			return -*h.CacheHitRate, true
 		}
 	case "success":
 		return -h.Rate, true

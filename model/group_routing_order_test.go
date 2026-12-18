@@ -17,7 +17,7 @@ func TestOrderedRouteUsesOnlyTheFirstDifference(t *testing.T) {
 	low, high := 70.0, 99.0
 	slow, fast := int64(7500), int64(500)
 	s := RouteState{
-		Policy:    RoutePolicy{Auto: true, RankOrder: []string{"cost", "cache", "success", "latency", "priority"}, CacheMinimum: 5, CacheFloor: 65, HoldMinutes: 10},
+		Policy:    RoutePolicy{Auto: true, RankOrder: []string{"cost", "cache", "success", "latency", "priority"}, HoldMinutes: 10},
 		refreshed: now,
 		Rules:     map[int]RouteRule{1: {Cost: &cheap, Priority: 1}, 2: {Cost: &expensive, Priority: 2}, 3: {Priority: 3}},
 		Health: map[int]RouteHealth{
@@ -31,11 +31,11 @@ func TestOrderedRouteUsesOnlyTheFirstDifference(t *testing.T) {
 	assert.Equal(t, []int{1}, first(), "cost wins even with a much lower qualifying hit rate")
 	assert.Equal(t, 2, s.pick(items, 1, map[int]bool{1: true}))
 	expensive = cheap
-	assert.Equal(t, []int{2}, first(), "cache is used only when the costs match")
+	assert.Equal(t, []int{2}, first(), "success breaks the cost tie")
 	h := s.Health[2]
 	h.CacheSamples = 4
 	s.Health[2] = h
-	assert.Equal(t, []int{1}, first(), "under-sampled cache usage is unknown")
+	assert.Equal(t, []int{2}, first(), "sample count has no effect")
 	h.CacheSamples, h.CacheHitRate = 8, &low
 	s.Health[2] = h
 	assert.Equal(t, []int{2}, first(), "success breaks a double tie")
@@ -58,22 +58,10 @@ func TestOrderedRouteUsesOnlyTheFirstDifference(t *testing.T) {
 	s.preferred, s.since = map[string][]int{"chat": {3}}, map[string]int64{"chat": now - 20}
 	assert.Equal(t, []int{3}, first())
 	assert.Equal(t, 1, s.pick(items, 1, map[int]bool{3: true}), "a hold must not replace the retry order with manual priority")
-	h = s.Health[3]
-	h.Recovered, h.CacheHitRate = true, &low
-	s.Policy.CacheFloor = 75
-	h.applyCacheThreshold(s.Policy)
-	s.Health[3] = h
-	h = s.Health[1]
-	h.applyCacheThreshold(s.Policy)
-	s.Health[1] = h
-	h = s.Health[2]
-	h.CacheHitRate = &high
-	s.Health[2] = h
-	assert.Equal(t, []int{2}, first(), "a breached threshold breaks a hold even after probe recovery")
 	s.Policy.RankOrder = []string{"cache", "cost"}
-	s.Policy.CacheFloor = 0
-	s.Health[1] = RouteHealth{Ready: true, CacheSamples: 8, CacheHitRate: &low}
-	assert.Equal(t, []int{2}, first(), "an administrator may reorder the keys")
+	require.Equal(t, []int{3}, first(), "cache cannot break a healthy hold")
+	s.since["chat"] = now - 600
+	require.Equal(t, []int{1}, first(), "legacy cache order is ignored")
 }
 
 func TestManualFallbackIsModelScopedAndDoesNotRequireASwitch(t *testing.T) {
@@ -86,10 +74,9 @@ func TestManualFallbackIsModelScopedAndDoesNotRequireASwitch(t *testing.T) {
 	now := time.Now().Unix()
 	row := GroupRoute{Name: "fallback", Revision: "r"}
 	require.NoError(t, db.Create(&row).Error)
-	below, above := 60.0, 95.0
 	s := &RouteState{
 		GroupRoute: row, refreshed: now,
-		Policy: RoutePolicy{Auto: true, RankOrder: []string{"cost", "cache"}, CacheMinimum: 1, CacheFloor: 80},
+		Policy: RoutePolicy{Auto: true, RankOrder: []string{"cost", "cache"}},
 		Rules:  map[int]RouteRule{1: {Priority: 9, Weight: 0}, 2: {Priority: 9, Weight: 10}, 3: {Priority: 2, Weight: 100}},
 		Health: map[int]RouteHealth{},
 	}
@@ -103,12 +90,7 @@ func TestManualFallbackIsModelScopedAndDoesNotRequireASwitch(t *testing.T) {
 			require.NoError(t, db.Create(&a).Error)
 			items = append(items, a)
 		}
-		h := RouteHealth{Ready: true, CacheSamples: 5, CacheHitRate: &below}
-		if id == 3 {
-			h.CacheHitRate = &above
-		}
-		h.applyCacheThreshold(s.Policy)
-		s.Health[id] = h
+		s.Health[id] = RouteHealth{Ready: id == 3, Bad: id != 3, RateBad: id != 3}
 	}
 	assert.True(t, s.decide(items, false).fallback)
 	assert.Equal(t, []int{2}, s.decide(items, true).selected)
@@ -121,8 +103,7 @@ func TestManualFallbackIsModelScopedAndDoesNotRequireASwitch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	assert.Equal(t, "shared", history[0].Models)
-	assert.Equal(t, "cache_low", history[0].Reason)
-	assert.Contains(t, history[0].Detail, "< 80.00%")
+	assert.Equal(t, "rate", history[0].Reason)
 	assert.Equal(t, "#3 demo", history[0].Selected)
 	require.NoError(t, db.First(&s.GroupRoute).Error)
 	require.NoError(t, common.UnmarshalJsonStr(s.Decisions, &s.preferred))

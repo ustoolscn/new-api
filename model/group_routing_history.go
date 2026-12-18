@@ -178,8 +178,6 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 			h := view.Health[id]
 			if h.BalanceLow {
 				reason = "balance"
-			} else if h.CacheBad {
-				reason = "cache_low"
 			} else if h.IQLatestBad {
 				reason = "iq_latest"
 			} else if h.IQBad {
@@ -207,12 +205,6 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 			str := fmt.Sprintf("#%d", id)
 			if h.ChannelUsers+h.Probes > 0 {
 				str += fmt.Sprintf(" %.2f%%", h.Rate)
-			}
-			if (s.Policy.CacheFloor > 0 || slices.Contains(order, "cache")) && h.CacheHitRate != nil {
-				str += fmt.Sprintf(" cache P10 %.2f%% (%d requests)", *h.CacheHitRate, h.CacheSamples)
-				if h.CacheBad {
-					str += fmt.Sprintf(" < %.2f%%", h.CacheFloor)
-				}
 			}
 			if h.SlowTimed > 0 {
 				str += fmt.Sprintf(" >%dms %d/%d (%.2f%%, %dmin)", h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate, h.SlowWindow)

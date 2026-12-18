@@ -69,9 +69,6 @@ export type Health = {
   ttft_samples?: number
   cache_samples?: number
   cache_ignored?: number
-  cache_bad?: boolean
-  cache_floor?: number
-  cache_minimum?: number
   latency_bad: boolean
   latency_limit: number
   success_limit: number

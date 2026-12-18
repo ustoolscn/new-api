@@ -2,7 +2,6 @@ package model
 
 import (
 	"cmp"
-
 	"slices"
 
 	"github.com/QuantumNous/new-api/pkg/availability"
@@ -16,22 +15,6 @@ type RouteCacheUsage struct {
 
 func (u RouteCacheUsage) ratio() float64 {
 	return float64(u.Read) / float64(u.Input)
-}
-
-func (h RouteHealth) measuredCache(minimum int) bool {
-	if minimum == 0 {
-		minimum = 5
-	}
-	return h.CacheHitRate != nil && h.CacheSamples >= int64(minimum)
-}
-
-func (h *RouteHealth) applyCacheThreshold(p RoutePolicy) {
-	if p.CacheFloor > 0 || slices.Contains(p.rankOrder(), "cache") {
-		h.CacheFloor, h.CacheMinimum = p.CacheFloor, p.CacheMinimum
-	}
-	if p.CacheFloor > 0 && h.measuredCache(p.CacheMinimum) && *h.CacheHitRate < p.CacheFloor {
-		h.CacheBad, h.Bad, h.Ready = true, true, false
-	}
 }
 
 func (d *routeTotals) addCache(input, read int64) {

@@ -29,7 +29,7 @@ import {
   strategyDefaults,
 } from './strategy'
 
-test('selecting a shared cache strategy preserves channel data and group switches', () => {
+test('selecting a shared strategy preserves channel data and group switches', () => {
   const existing = {
     ...strategyDefaults({}, 'q'),
     enabled: true,
@@ -51,9 +51,7 @@ test('selecting a shared cache strategy preserves channel data and group switche
   }
   const settings = strategyDefaults(
     {
-      rank_order: ['cost', 'cache', 'latency'],
-      cache_floor: 72.5,
-      cache_minimum: 7,
+      rank_order: ['cost', 'latency'],
       iq: true,
     },
     'q'
@@ -63,9 +61,7 @@ test('selecting a shared cache strategy preserves channel data and group switche
   assert.equal(applied.auto, false)
   assert.equal(applied.email, true)
   assert.equal(applied.enabled, true)
-  assert.equal(applied.cache_minimum, 7)
-  assert.equal(applied.cache_floor, 72.5)
-  assert.deepEqual(applied.rank_order, ['cost', 'cache', 'latency'])
+  assert.deepEqual(applied.rank_order, ['cost', 'latency'])
   const snapshot = strategy.parse(applied)
   assert.ok(sameStrategy(snapshot, settings))
   assert.equal('rules' in snapshot, false)
@@ -78,16 +74,15 @@ test('copying a shared strategy never overwrites a different local strategy', ()
   const old = { name: '通用', settings: strategyDefaults({}, 'q') }
   const item = {
     name: old.name,
-    settings: strategyDefaults({ ranking: 'cache' }, 'q'),
+    settings: strategyDefaults({ ranking: 'latency' }, 'q'),
   }
   const copy = groupCopy(item, [old])
   assert.equal(copy.name, '通用 (2)')
   assert.equal(old.settings.rank_order[0], 'cost')
-  assert.equal(copy.settings.cache_minimum, 5)
   assert.equal(groupCopy(item, [old, copy]), copy)
   assert.equal(groupCopy(old, [old]), old)
   assert.equal(
-    sameStrategy(item.settings, { ...item.settings, cache_minimum: 7 }),
+    sameStrategy(item.settings, { ...item.settings, hold_minutes: 7 }),
     false
   )
 })
@@ -106,24 +101,31 @@ test('changing one criterion preserves the others and never mutates a stored str
   ])
   assert.deepEqual(
     resolveRankOrder({ ranking: 'cache', rank_order: ['cost', 'cache'] }),
-    ['cost', 'cache']
+    ['cost']
   )
   for (const rank_order of [[], ['cost', 'cost'], ['bad']]) {
     assert.equal(strategy.safeParse({ ...old, rank_order }).success, false)
   }
-  for (const cache_floor of [-1, 100.01]) {
-    assert.equal(strategy.safeParse({ ...old, cache_floor }).success, false)
-  }
+  assert.deepEqual(resolveRankOrder({ rank_order: ['cache'] }), [
+    'priority',
+    'success',
+    'latency',
+  ])
+  assert.equal(
+    strategy.safeParse({ ...old, rank_order: ['cache'] }).success,
+    false
+  )
 })
 
 test('balanced defaults keep explicit zero and reject invalid bands', () => {
   const existing = strategyDefaults({ cost_band_percent: 0 }, 'q')
   assert.equal(existing.cost_band_percent, 0)
   const balanced = strategy.parse({ ...existing, ...balancedStrategy() })
-  assert.deepEqual(balanced.rank_order, ['cost', 'latency', 'cache', 'success'])
+  assert.deepEqual(balanced.rank_order, ['cost', 'latency', 'success'])
   assert.equal(balanced.cost_band_percent, 50)
   assert.equal(balanced.slow_ms, 15000)
-  assert.equal(balanced.cache_floor, 80)
+  assert.equal('cache_floor' in balanced, false)
+  assert.equal('cache_minimum' in balanced, false)
   assert.equal(balanced.iq, existing.iq)
   assert.ok(!sameStrategy(balanced, { ...balanced, cost_band_percent: 0 }))
   for (const cost_band_percent of [-1, 101]) {

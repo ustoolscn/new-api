@@ -82,7 +82,6 @@ func (s *RouteState) buildModelHealth(totals map[routeKey]routeTotals, now int64
 			a.probeTimes = t.probeTimes
 			a.lastFailure = max(a.lastFailure, probes.lastFailure)
 			h := a.health(s.Policy, now)
-			h.applyCacheThreshold(s.Policy)
 			h.IQBad, h.IQLatestBad, h.BalanceLow = base.IQBad, base.IQLatestBad, base.BalanceLow
 			h.IQCount, h.IQPassed, h.IQRate, h.IQSuccess, h.IQVerdict = base.IQCount, base.IQPassed, base.IQRate, base.IQSuccess, base.IQVerdict
 			h.Balance, h.BalanceUnit = base.Balance, base.BalanceUnit

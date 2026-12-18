@@ -36,6 +36,7 @@ func LoadRouteStrategies(includeSources bool) (RouteStrategyLibrary, error) {
 		if err := common.UnmarshalJsonStr(item.Config, &item.Settings); err != nil {
 			return library, err
 		}
+		item.Settings.syncRankOrder()
 	}
 	if !includeSources {
 		return library, nil
@@ -51,11 +52,13 @@ func LoadRouteStrategies(includeSources bool) (RouteStrategyLibrary, error) {
 		if err := common.UnmarshalJsonStr(group.Config, &p); err != nil {
 			return library, err
 		}
+		p.syncRankOrder()
 		presets := p.Presets
 		p.Enabled, p.Auto, p.Email = false, false, false
 		p.ActivePreset, p.Presets, p.Rules = "", nil, nil
 		library.Sources = append(library.Sources, RouteStrategySource{Group: group.Name, RoutePreset: RoutePreset{Settings: p}})
 		for _, preset := range presets {
+			preset.Settings.syncRankOrder()
 			library.Sources = append(library.Sources, RouteStrategySource{Group: group.Name, RoutePreset: preset})
 		}
 	}

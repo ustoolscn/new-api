@@ -19,7 +19,7 @@ func TestRoutingCacheHitRateAndSelection(t *testing.T) {
 	t.Cleanup(func() { DB, pendingRoutes = old, pending })
 	require.NoError(t, db.AutoMigrate(&RouteDelta{}))
 	row := GroupRoute{Name: "cache", SampleRevision: "stable"}
-	p := RoutePolicy{Auto: true, Window: 5, Interval: 1, Latency: 3000, Success: 50, Minimum: 1, Ranking: "cache", CacheMinimum: 2,
+	p := RoutePolicy{Auto: true, Window: 5, Interval: 1, Latency: 3000, Success: 50, Minimum: 1, Ranking: "cache",
 		Rules: []RouteRule{{ID: 1, Priority: 9}, {ID: 2, Priority: 5}, {ID: 3, Priority: 1}}}
 	items := []Ability{{ChannelId: 1, Model: "chat"}, {ChannelId: 2, Model: "chat"}, {ChannelId: 3, Model: "chat"}}
 	add := func(id int, ok bool, input, cached int64) {
@@ -51,19 +51,8 @@ func TestRoutingCacheHitRateAndSelection(t *testing.T) {
 	assert.EqualValues(t, 2, h.CacheIgnored)
 	assert.EqualValues(t, 1050, h.CacheReadTokens)
 	assert.Equal(t, int64(2000), h.InputTokens)
-	assert.Equal(t, []int{2}, s.decide(items, false).selected, "the single 100%% sample must not outrank 60%%")
-	s.Policy.CacheMinimum = 4
-	assert.Equal(t, []int{1}, s.decide(items, false).selected, "no qualified samples preserves configured priority")
-	s.Policy.CacheMinimum = 1
-	assert.Equal(t, []int{3}, s.decide(items, false).selected)
-	s.preferred = map[string][]int{"chat": {1}}
-	s.since = map[string]int64{"chat": now - 599}
-	assert.Equal(t, []int{1}, s.decide(items, false).selected, "cache cannot override the hold")
-	s.since["chat"] = now - 600
-	s.Health[3] = RouteHealth{Bad: true, CacheHitRate: s.Health[3].CacheHitRate, CacheSamples: 10}
-	assert.Equal(t, []int{2}, s.decide(items, false).selected, "cache cannot override health")
-	s.Policy.Ranking = "priority"
-	assert.Equal(t, []int{1}, s.decide(items, false).selected)
+	require.Equal(t, []int{1}, s.decide(items, false).selected, "higher cache cannot override priority")
+	require.True(t, h.Ready)
 	p.Window = 6
 	wider, err := evaluateRoute(row, p, now)
 	require.NoError(t, err)
@@ -79,7 +68,7 @@ func TestRouteUsesRequestP10AcrossBatchesAndModels(t *testing.T) {
 	t.Cleanup(func() { DB, pendingRoutes = old, pending })
 	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}))
 	row := GroupRoute{Name: "median", SampleRevision: "stable"}
-	p := RoutePolicy{Auto: true, Window: 10, Interval: 1, Latency: 3000, Minimum: 1, Ranking: "cache", CacheMinimum: 1,
+	p := RoutePolicy{Auto: true, Window: 10, Interval: 1, Latency: 3000, Minimum: 1, Ranking: "cache",
 		Rules: []RouteRule{{ID: 1, Priority: 2}, {ID: 2, Priority: 1}}}
 	// A single large account would push the pooled rate above 99%.
 	// P10 selects the second of eleven requests.
@@ -109,7 +98,7 @@ func TestRouteUsesRequestP10AcrossBatchesAndModels(t *testing.T) {
 	require.NotNil(t, h.CacheHitRate)
 	assert.Equal(t, 55.0, *h.CacheHitRate)
 	assert.Equal(t, &RouteCacheUsage{Input: 100, Read: 55}, h.CacheP10)
-	assert.Equal(t, []int{2}, s.decide([]Ability{{ChannelId: 1}, {ChannelId: 2}}, false).selected)
+	assert.Equal(t, []int{1}, s.decide([]Ability{{ChannelId: 1}, {ChannelId: 2}}, false).selected)
 	require.NotNil(t, s.Overall.CacheHitRate)
 	assert.Equal(t, 55.0, *s.Overall.CacheHitRate)
 	totals, err := loadRouteTotals(policyScopes(row, p.Rules), p.Window, now)
@@ -117,7 +106,7 @@ func TestRouteUsesRequestP10AcrossBatchesAndModels(t *testing.T) {
 	passive := passiveHealth(totals, row.Name, 1, now)
 	assert.Equal(t, h.CacheHitRate, passive.CacheHitRate)
 	assert.Equal(t, h.CacheP10, passive.CacheP10)
-	// The ninth of twelve timed requests takes 100 ms.
+	// The median of twelve timed requests takes 100 ms.
 	assert.Equal(t, 12, passive.TTFTSamples)
 	assert.Equal(t, h.TTFT, passive.TTFT)
 	require.NotNil(t, passive.TTFT)
@@ -152,7 +141,7 @@ func TestRouteCacheP10CombinesRequestsAcrossModalitiesOnlyForPassiveAndOverall(t
 	assert.Equal(t, 50.0, *single.CacheHitRate)
 }
 
-func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
+func TestRouteCacheIsDisplayOnlyAndExcludesProbes(t *testing.T) {
 	old, pending := DB, pendingRoutes
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -160,7 +149,7 @@ func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
 	t.Cleanup(func() { DB, pendingRoutes = old, pending })
 	require.NoError(t, db.AutoMigrate(&RouteDelta{}))
 	row := GroupRoute{Name: "probes", SampleRevision: "monitor"}
-	p := RoutePolicy{Window: 10, Interval: 1, Minimum: 1, Latency: 3000, RankOrder: []string{"cost", "cache"}, CacheFloor: 80, CacheMinimum: 2,
+	p := RoutePolicy{Window: 10, Interval: 1, Minimum: 1, Latency: 3000, RankOrder: []string{"cost", "cache"},
 		Rules: []RouteRule{{ID: 1, Model: "chat"}, {ID: 2, Image: true, Model: "image"}}}
 	state, err := evaluateRoute(row, p, time.Now().Unix())
 	require.NoError(t, err)
@@ -180,7 +169,6 @@ func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
 		assert.Zero(t, h.InputTokens)
 		assert.Zero(t, h.CacheReadTokens)
 		assert.Empty(t, h.CacheP10)
-		assert.False(t, h.CacheBad)
 	}
 	ObserveRouteUser(row.Name, 1, true, 40, true, RouteSample{UserID: 1, Input: 200, Cached: 50})
 	require.NoError(t, FlushRoutes())
@@ -190,7 +178,6 @@ func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
 		assert.Nil(t, h.CacheHitRate)
 		assert.EqualValues(t, 1, h.CacheIgnored)
 		assert.Zero(t, h.CacheSamples)
-		assert.False(t, h.CacheBad)
 		assert.EqualValues(t, 40, *h.TTFT)
 	}
 	ObserveRouteUser(row.Name, 1, true, 40, true, RouteSample{UserID: 1, Input: 200, Cached: 125})
@@ -203,21 +190,13 @@ func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
 		assert.EqualValues(t, 1, h.CacheSamples)
 		assert.EqualValues(t, 200, h.InputTokens)
 		assert.EqualValues(t, 125, h.CacheReadTokens)
-		assert.False(t, h.measuredCache(p.CacheMinimum), "probes cannot satisfy a two-request minimum")
-		assert.False(t, h.CacheBad)
 	}
 	ObserveRouteUser(row.Name, 1, true, 40, true, RouteSample{UserID: 1, Input: 200, Cached: 150})
 	require.NoError(t, FlushRoutes())
 	state, err = evaluateRoute(row, p, time.Now().Unix())
 	require.NoError(t, err)
-	assert.True(t, state.Health[1].CacheBad)
-	assert.True(t, state.Health[1].Bad)
-	assert.False(t, state.Health[1].Ready)
-	assert.False(t, state.Overall.CacheBad, "only individual channels are gated")
-	p.CacheFloor = 62.5
-	state, err = evaluateRoute(row, p, time.Now().Unix())
-	require.NoError(t, err)
-	assert.False(t, state.Health[1].CacheBad, "equality qualifies")
+	require.Equal(t, 62.5, *state.Health[1].CacheHitRate)
+	require.False(t, state.Health[1].Bad)
 	assert.True(t, state.Health[1].Ready)
 }
 
@@ -298,4 +277,36 @@ func TestActiveProbesCannotInflateRealMedianSampleCount(t *testing.T) {
 	require.True(t, a.health(p, now).RateBad)
 	p.Minimum = 1
 	require.True(t, a.health(p, now).LatencyBad)
+}
+
+func TestLegacyCachePolicyCannotAffectHealthOrSelection(t *testing.T) {
+	var policy RoutePolicy
+	require.NoError(t, common.UnmarshalJsonStr(`{"auto":true,"window":5,"interval":1,"minimum":3,"latency":10000,"success":95,"cache_minimum":10,"cache_floor":99,"ranking":"cache","rank_order":["cache","latency","success"]}`, &policy))
+	policy = policy.thresholds()
+	require.Equal(t, []string{"latency", "success"}, policy.rankOrder())
+	require.Equal(t, "latency", policy.Ranking)
+	now := time.Now().Unix()
+	s := RouteState{Policy: policy, refreshed: now, Health: map[int]RouteHealth{}}
+	items := []Ability{{ChannelId: 1, Model: "chat"}, {ChannelId: 2, Model: "chat"}}
+	for _, read := range []int64{50, 0, 100} {
+		for id := 1; id <= 2; id++ {
+			totals := routeTotals{RouteDelta: RouteDelta{Requests: 12, Passed: 12, LastStream: now}}
+			for i := 0; i < 12; i++ {
+				totals.timings = append(totals.timings, int64(1000*id))
+				if id == 1 {
+					totals.addCache(100, read)
+				} else {
+					totals.addCache(100, 100)
+				}
+			}
+			h := totals.health(policy, now)
+			require.True(t, h.Ready)
+			require.False(t, h.Bad)
+			s.Health[id] = h
+		}
+		require.Equal(t, []int{1}, s.decide(items, false).selected)
+	}
+	raw, err := common.Marshal(policy)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "cache")
 }

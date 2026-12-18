@@ -132,18 +132,18 @@ func TestGroupRoutingMasterClaims(t *testing.T) {
 	assert.False(t, claimRouteAction(s, "next_probe", 250, 60))
 }
 
-func TestFallbackAlertIncludesModelAndCacheGate(t *testing.T) {
+func TestFallbackAlertOmitsDisplayOnlyCache(t *testing.T) {
 	rate := 57.81
 	s := &model.RouteState{
 		Policy: model.RoutePolicy{Auto: true, Email: false, Rules: []model.RouteRule{{ID: 2, Priority: 9, Weight: 4}}},
-		Health: map[int]model.RouteHealth{2: {Bad: true, CacheBad: true, CacheHitRate: &rate, CacheFloor: 80, CacheSamples: 31}},
+		Health: map[int]model.RouteHealth{2: {Bad: true, RateBad: true, CacheHitRate: &rate, CacheSamples: 31}},
 	}
 	lines := fallbackAlertLines(s, []string{"chat", "<test>"})
 	require.Len(t, lines, 2)
 	assert.Contains(t, lines[0], "chat、&lt;test&gt;")
 	assert.Contains(t, lines[1], "优先级 9，权重 4")
-	assert.Contains(t, lines[1], "57.81%，低于 80.00%")
-	assert.Contains(t, lines[1], "31 次有效用户请求")
+	assert.NotContains(t, lines[1], "57.81%")
+	assert.NotContains(t, lines[1], "缓存")
 }
 
 func TestFallbackRetryAfterMissingRootMailbox(t *testing.T) {

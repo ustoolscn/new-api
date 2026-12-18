@@ -153,6 +153,10 @@ func RouteEditor(group string) (RoutePolicy, string, []RouteMember, error) {
 	} else if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
 		return p, "", nil, err
 	}
+	p.syncRankOrder()
+	for i := range p.Presets {
+		p.Presets[i].Settings.syncRankOrder()
+	}
 	members, err := RouteMembers(group)
 	if err != nil {
 		return p, "", nil, err

@@ -235,46 +235,6 @@ export function StrategyFields({
             </p>
           )}
         </section>
-        <section className='space-y-3 rounded-xl border p-5'>
-          <h4 className='font-medium'>{t('Cache hit rate')} P10</h4>
-          <div className='grid gap-3 text-xs sm:grid-cols-2'>
-            <label className='space-y-1'>
-              {t('Minimum cache hit rate (%)')}
-              <Input
-                type='number'
-                required
-                min={0}
-                max={100}
-                step={0.01}
-                {...register('cache_floor', { valueAsNumber: true })}
-              />
-            </label>
-            <label className='space-y-1'>
-              {t('Minimum requests with cache data')}
-              <Input
-                type='number'
-                required
-                min={1}
-                max={100000}
-                {...register('cache_minimum', { valueAsNumber: true })}
-              />
-            </label>
-          </div>
-          <p className='text-muted-foreground text-xs leading-relaxed'>
-            {t(
-              'With enough valid requests, P10 below the threshold marks the channel unhealthy. Set 0 to disable.'
-            )}{' '}
-            {t(
-              'Requests below 50% cache hit rate are excluded from P10 and the sample count.'
-            )}{' '}
-            {t(
-              'About 90% of eligible requests reach or exceed the P10 cache hit rate.'
-            )}{' '}
-            {t(
-              'Only successful user requests with upstream measurements count. Probes and local estimates are excluded.'
-            )}
-          </p>
-        </section>
         <section className='space-y-4 rounded-xl border p-5'>
           <div className='flex flex-wrap items-center gap-4'>
             <label className='flex items-center gap-2 font-medium'>

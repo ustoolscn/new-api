@@ -27,8 +27,6 @@ export const strategy = z.object({
     .max(rankKeys.length)
     .refine((keys) => new Set(keys).size === keys.length),
   cost_band_percent: z.number().min(0).max(100),
-  cache_floor: z.number().min(0).max(100),
-  cache_minimum: z.number().int().min(1).max(100000),
   require_latest_iq: z.boolean(),
   hold_minutes: z.number().int().min(1).max(1440),
   recovery_probes: z.number().int().min(1).max(30),
@@ -93,8 +91,6 @@ export function strategyDefaults(
   return {
     cost_band_percent: policy.cost_band_percent ?? 0,
     interval: policy.interval || 1,
-    cache_floor: policy.cache_floor ?? 0,
-    cache_minimum: policy.cache_minimum || 5,
     window: policy.window || 5,
     minimum: policy.minimum || 3,
     latency: policy.latency || 3000,
@@ -150,7 +146,7 @@ export function groupCopy(item: Preset, presets: Preset[]): Preset {
 // Preserve opt-in probes, billing settings and group-specific IQ prompts.
 export function balancedStrategy(): Partial<Preset['settings']> {
   return {
-    rank_order: ['cost', 'latency', 'cache', 'success'],
+    rank_order: ['cost', 'latency', 'success'],
     cost_band_percent: 50,
     window: 5,
     minimum: 10,
@@ -164,8 +160,6 @@ export function balancedStrategy(): Partial<Preset['settings']> {
     slow_ms: 15000,
     slow_minimum: 3,
     slow_percent: 20,
-    cache_floor: 80,
-    cache_minimum: 10,
     iq_minimum: 3,
     iq_success: 90,
     require_latest_iq: true,

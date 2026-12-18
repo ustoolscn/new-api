@@ -29,7 +29,6 @@ import {
 } from '@/components/ui/popover'
 
 import type { Health } from './group-settings'
-import { alarm } from './probe-history'
 
 export function CacheRate(props: {
   health: Health
@@ -67,7 +66,7 @@ export function CacheRate(props: {
         </span>
         <span className='flex flex-wrap items-baseline gap-x-1.5'>
           <strong
-            className={`${props.inline ? '' : 'text-lg'} ${h.cache_bad ? alarm : 'text-foreground'}`}
+            className={`${props.inline ? '' : 'text-lg'} text-foreground`}
           >
             {value}
           </strong>
@@ -77,12 +76,6 @@ export function CacheRate(props: {
             </span>
           )}
         </span>
-        {h.cache_bad && <span className={alarm}>&lt; {h.cache_floor}%</span>}
-        {!!h.cache_minimum && (h.cache_samples ?? 0) < h.cache_minimum && (
-          <span className='text-xs text-amber-700 dark:text-amber-400'>
-            {t('Insufficient samples')} {h.cache_samples ?? 0}/{h.cache_minimum}
-          </span>
-        )}
       </PopoverTrigger>
       <PopoverContent
         sideOffset={6}
@@ -91,9 +84,7 @@ export function CacheRate(props: {
       >
         <PopoverTitle className='flex items-center justify-between gap-2 text-sm'>
           {t('Cache hit rate')} P10
-          <strong className={`text-lg ${h.cache_bad ? alarm : ''}`}>
-            {value}
-          </strong>
+          <strong className='text-lg'>{value}</strong>
         </PopoverTitle>
         <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1'>
           <span>{t('Last {{minutes}} min', { minutes: props.minutes })}</span>
@@ -106,14 +97,6 @@ export function CacheRate(props: {
             <span>{t('Requests excluded below 50%')}</span>
             <strong>{h.cache_ignored.toLocaleString()}</strong>
           </div>
-        )}
-        {!!h.cache_floor && (
-          <span className={h.cache_bad ? alarm : 'text-muted-foreground'}>
-            {h.cache_bad
-              ? t('Cache hit rate below threshold')
-              : t('Minimum cache hit rate (%)')}{' '}
-            · {h.cache_floor}%
-          </span>
         )}
         {entry ? (
           <div className='bg-muted/70 space-y-1.5 rounded-md p-2.5'>
@@ -139,6 +122,9 @@ export function CacheRate(props: {
           <span>{t('No measured cache usage in this window.')}</span>
         )}
         <PopoverDescription className='leading-relaxed'>
+          {t(
+            'Requests below 50% cache hit rate are excluded from P10 and the sample count.'
+          )}{' '}
           {t(
             'Only successful user requests with upstream measurements count. Probes and local estimates are excluded.'
           )}

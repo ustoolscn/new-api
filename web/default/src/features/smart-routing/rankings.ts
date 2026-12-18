@@ -16,29 +16,28 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export const rankKeys = [
-  'cost',
-  'cache',
-  'success',
-  'latency',
-  'priority',
-] as const
+export const rankKeys = ['cost', 'success', 'latency', 'priority'] as const
 export type RankKey = (typeof rankKeys)[number]
 
 export const rankings = {
   cost: 'Cost multiplier',
   latency: 'Latency',
   success: 'Success rate',
-  cache: 'Cache hit rate',
   priority: 'Priority',
 } as const
 
 // Mirror RoutePolicy.rankOrder for policies saved before ordered criteria.
 export function resolveRankOrder(policy: {
-  rank_order?: RankKey[]
-  ranking?: RankKey
+  rank_order?: (RankKey | 'cache')[]
+  ranking?: RankKey | 'cache'
 }): RankKey[] {
-  if (policy.rank_order?.length) return [...policy.rank_order]
+  if (policy.rank_order?.length) {
+    const keys = policy.rank_order.filter(
+      (key): key is RankKey => key !== 'cache'
+    )
+    return keys.length ? keys : ['priority', 'success', 'latency']
+  }
+  if (policy.ranking === 'cache') return ['priority', 'success', 'latency']
   const first = policy.ranking || 'cost'
   return [
     first,

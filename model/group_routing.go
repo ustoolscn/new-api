@@ -62,8 +62,6 @@ type RoutePolicy struct {
 	Ranking         string        `json:"ranking"` // First criterion for readers of the single-field format.
 	CostBandPercent float64       `json:"cost_band_percent"`
 	RankOrder       []string      `json:"rank_order,omitempty"`
-	CacheFloor      float64       `json:"cache_floor,omitempty"`
-	CacheMinimum    int           `json:"cache_minimum"`
 	RequireLatestIQ *bool         `json:"require_latest_iq"`
 	IQMinimum       int           `json:"iq_minimum"`
 	IQSuccess       float64       `json:"iq_success"`
@@ -153,12 +151,6 @@ func validateRouteThresholds(p RoutePolicy) error {
 	}
 	if !p.validRankOrder() {
 		return errors.New("invalid or duplicate routing criterion")
-	}
-	if p.CacheFloor < 0 || p.CacheFloor > 100 {
-		return errors.New("invalid cache hit rate threshold")
-	}
-	if p.CacheMinimum < 0 || p.CacheMinimum > 100000 {
-		return errors.New("invalid cache sample count")
 	}
 	if p.HoldMinutes < 0 || p.HoldMinutes > 1440 || p.RecoveryProbes < 0 || p.RecoveryProbes > 30 {
 		return errors.New("invalid hold time or recovery probe count")
@@ -388,10 +380,7 @@ type RouteHealth struct {
 	ChannelUsers                                         int64 `json:"channel_users"`
 	// Percentile observations are anonymous. Input and read totals remain available
 	// to existing clients but their ratio is not the per-request P10.
-	CacheP10     *RouteCacheUsage `json:"cache_p10,omitempty"`
-	CacheFloor   float64          `json:"cache_floor,omitempty"`
-	CacheMinimum int              `json:"cache_minimum,omitempty"`
-	CacheBad     bool             `json:"cache_bad,omitempty"`
+	CacheP10 *RouteCacheUsage `json:"cache_p10,omitempty"`
 
 	BalanceRaw      *float64     `json:"balance_raw,omitempty"`
 	CacheHitRate    *float64     `json:"cache_hit_rate"`
@@ -499,9 +488,7 @@ func (d *routeTotals) merge(row RouteDelta) {
 }
 
 func (p RoutePolicy) thresholds() RoutePolicy {
-	if p.CacheMinimum == 0 {
-		p.CacheMinimum = 5
-	}
+	p.syncRankOrder()
 	if p.HoldMinutes == 0 {
 		p.HoldMinutes = 10
 	}
@@ -1138,9 +1125,6 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 			agg.histogram[j] += count
 		}
 		h := total.health(cfg, now)
-		// This is a channel gate. A pooled group percentile can hide a failing
-		// channel or trigger a false alarm across several under-sampled ones.
-		h.applyCacheThreshold(cfg)
 		if r.Image {
 			h.TotalMS, h.TTFT = h.TTFT, nil
 		}
