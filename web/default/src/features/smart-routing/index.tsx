@@ -167,7 +167,7 @@ export function SmartRouting() {
   for (const r of rows) {
     if (
       (filter && filter !== r.group) ||
-      (warnings && !r.health.bad) ||
+      (warnings && !r.health.bad && !r.health.pending_models) ||
       !`@${r.group} #${r.id} ${r.name}`.toLowerCase().includes(term)
     ) {
       continue
@@ -330,7 +330,9 @@ export function SmartRouting() {
                       {t('Warning')} ·{' '}
                       {
                         rows.filter(
-                          (r) => (!filter || r.group === filter) && r.health.bad
+                          (r) =>
+                            (!filter || r.group === filter) &&
+                            (r.health.bad || r.health.pending_models)
                         ).length
                       }
                     </Button>
@@ -502,6 +504,15 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
   let color = 'text-muted-foreground'
   if (!r.enabled) {
     status = t('Disabled')
+  } else if (h.recovery_pending) {
+    statusBg = 'bg-amber-500/10'
+    status =
+      t('Awaiting recovery') +
+      ' ' +
+      h.recovery_count +
+      '/' +
+      h.recovery_required
+    color = 'text-amber-800 dark:text-amber-300'
   } else if (h.bad) {
     statusBg = 'bg-rose-500/10'
     status = t('Warning')
@@ -544,6 +555,24 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
             {status}
           </span>
         </div>
+        {h.pending_models && (
+          <details className='text-xs text-amber-800 dark:text-amber-300'>
+            <summary className='cursor-pointer font-medium'>
+              {t('Awaiting recovery')} · {t('Models')}{' '}
+              {Object.keys(h.pending_models).length}
+            </summary>
+            <div className='mt-1 flex flex-wrap gap-1'>
+              {Object.entries(h.pending_models).map(([name, n]) => (
+                <span
+                  key={name}
+                  className='rounded bg-amber-500/10 px-1.5 py-1 break-all'
+                >
+                  {name} · {n}/{h.recovery_required}
+                </span>
+              ))}
+            </div>
+          </details>
+        )}
         {r.preferred_models?.length ? (
           <details className='text-xs'>
             <summary className='text-primary cursor-pointer font-medium'>

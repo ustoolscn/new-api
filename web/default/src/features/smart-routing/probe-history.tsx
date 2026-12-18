@@ -582,7 +582,7 @@ export function ProbeHistory({
           {t('Requests')} {h.users} · {t('Channel requests')} {h.channel_users}{' '}
           · {t('Probes')} {h.probes}
         </span>
-        {h.rate_bad && h.recovery_count != null && (
+        {(h.rate_bad || h.recovery_pending) && h.recovery_count != null && (
           <span
             className={
               h.recovered
@@ -590,7 +590,8 @@ export function ProbeHistory({
                 : 'text-amber-700 dark:text-amber-400'
             }
           >
-            {t('Consecutive recovery probes')} {h.recovery_count}{' '}
+            {t('Consecutive recovery probes')} {h.recovery_count}
+            {!!h.recovery_required && '/' + h.recovery_required}{' '}
             {h.recovered && t('Passed')}
           </span>
         )}

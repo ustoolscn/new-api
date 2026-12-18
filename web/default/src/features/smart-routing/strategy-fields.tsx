@@ -199,7 +199,7 @@ export function StrategyFields({
           </div>
           <p className='text-muted-foreground text-xs'>
             {t(
-              'P50 measures each channel attempt separately by model. Without request timings, the bucketed median applies.'
+              'P50 includes user requests and matching probes with a measured first token.'
             )}
           </p>
           <div className='flex flex-wrap items-center gap-3'>
@@ -230,7 +230,7 @@ export function StrategyFields({
           {(library || auto) && (
             <p className='text-muted-foreground text-xs'>
               {t(
-                'Healthy channels stay selected during the hold. Recovery only overrides the rolling success rate.'
+                'After a health failure, consecutive successful probes are required even if old samples expire. Other health checks still apply.'
               )}
             </p>
           )}

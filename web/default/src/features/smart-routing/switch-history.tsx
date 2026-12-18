@@ -82,6 +82,7 @@ export function SwitchHistory({ group }: { group: string }) {
     iq: t('IQ pass rate below threshold'),
     balance: t('Low balance'),
     reenabled: t('Re-enabled site-wide after successful probe'),
+    recovering: t('Awaiting recovery'),
     rate: t('Success rate below threshold'),
     duration: t('Image duration above threshold'),
     latency: t('First token above threshold'),

@@ -26,7 +26,7 @@ type RouteSwitch struct {
 // replacement. A manual fallback means all candidates failed their gates.
 var healthSwitchReasons = []string{
 	"latency", "duration", "slow", "rate", "iq", "iq_latest", "balance",
-	"manual_fallback", "cache_low", // historical cache gate, no longer emitted
+	"manual_fallback", "recovering", "cache_low", // historical cache gate, no longer emitted
 }
 
 func RouteHistory(group string) ([]RouteSwitch, error) {
@@ -287,6 +287,8 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 				reason = "slow"
 			} else if h.RateBad && !h.Recovered {
 				reason = "rate"
+			} else if h.RecoveryPending && !h.LatencyBad {
+				reason = "recovering"
 			} else if h.Bad {
 				reason = "latency"
 				if s.Rules[id].Image {
@@ -339,7 +341,15 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 	if err != nil {
 		return fallback, err
 	}
-	if string(raw) == s.Decisions {
+	recovery := ""
+	if len(s.recovery) > 0 {
+		data, err := common.Marshal(s.recovery)
+		if err != nil {
+			return fallback, err
+		}
+		recovery = string(data)
+	}
+	if string(raw) == s.Decisions && recovery == s.RecoveryState {
 		return fallback, nil
 	}
 	rawSince, err := common.Marshal(since)
@@ -347,7 +357,7 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 		return fallback, err
 	}
 	return fallback, DB.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).Updates(map[string]any{"decisions": string(raw), "decision_since": string(rawSince), "decision_version": s.DecisionVersion + 1})
+		res := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).Updates(map[string]any{"recovery_state": recovery, "decisions": string(raw), "decision_since": string(rawSince), "decision_version": s.DecisionVersion + 1})
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}

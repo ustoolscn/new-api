@@ -178,7 +178,7 @@ func TestRouteMixedModelBatchesAndFailureIsolation(t *testing.T) {
 	require.False(t, s.ModelHealth(1, "unseen").Ready)
 }
 
-func TestModelDecisionsUseUntimedAttemptsWithProbeFallback(t *testing.T) {
+func TestModelDecisionsMergeTimedProbesAndAttempts(t *testing.T) {
 	old, pending := DB, pendingRoutes
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -196,9 +196,10 @@ func TestModelDecisionsUseUntimedAttemptsWithProbeFallback(t *testing.T) {
 	s, err := evaluateRoute(row, p, time.Now().Unix())
 	require.NoError(t, err)
 	require.True(t, s.ModelHealth(1, "busy").RateBad)
-	require.Zero(t, s.ModelHealth(1, "busy").TTFTSamples)
+	require.Equal(t, 3, s.ModelHealth(1, "busy").TTFTSamples)
 	require.True(t, s.ModelHealth(1, "fast").Ready)
-	require.EqualValues(t, 3500, *s.ModelHealth(1, "fast").TTFT)
+	require.Equal(t, 6, s.ModelHealth(1, "fast").TTFTSamples)
+	require.EqualValues(t, 2000, *s.ModelHealth(1, "fast").TTFT)
 	require.True(t, s.ModelHealth(1, "unused").Ready)
 	require.Zero(t, s.ModelHealth(1, "unused").ChannelUsers)
 }

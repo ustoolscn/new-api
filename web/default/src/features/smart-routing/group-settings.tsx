@@ -81,6 +81,9 @@ export type Health = {
   slow_bad: boolean
   iq_latest_bad: boolean
   recovered?: boolean
+  recovery_pending?: boolean
+  recovery_required?: number
+  pending_models?: Record<string, number>
   recovery_count?: number
   enough: boolean
   iq_window: number
@@ -205,7 +208,13 @@ function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
           </strong>
         </span>
       )}
-      {h.bad && <strong className='text-destructive'>{t('Warning')}</strong>}{' '}
+      {h.recovery_pending ? (
+        <strong className='text-amber-600'>
+          {t('Awaiting recovery')} {h.recovery_count}/{h.recovery_required}
+        </strong>
+      ) : (
+        h.bad && <strong className='text-destructive'>{t('Warning')}</strong>
+      )}{' '}
       {h.ready && <strong className='text-emerald-600'>{t('Healthy')}</strong>}
     </div>
   )

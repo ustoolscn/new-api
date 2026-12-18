@@ -1,7 +1,5 @@
 package model
 
-import "github.com/QuantumNous/new-api/pkg/availability"
-
 // A per-second batch may contain several models. Split only the decision
 // counters, retaining pooled traffic and history for the channel overview.
 func (t *routeTotals) collectModels(d RouteDelta, scope routeScope, p RoutePolicy, cutoff int64) {
@@ -10,7 +8,17 @@ func (t *routeTotals) collectModels(d RouteDelta, scope routeScope, p RoutePolic
 			t.probesOnly = &routeTotals{}
 		}
 		t.probesOnly.merge(d)
-		if d.Passed < d.Probes || d.Bin == 0 || d.Bin > availability.BinIndex(int64(p.Latency))+1 {
+		if d.Stamp > cutoff {
+			for _, x := range d.samples {
+				if x.Probe && x.TTFT != nil && *x.TTFT >= 0 {
+					t.probesOnly.slowTimed++
+					if *x.TTFT > int64(p.SlowMS) {
+						t.probesOnly.slowCount++
+					}
+				}
+			}
+		}
+		if !d.goodRecoveryProbe(p.Latency, p) {
 			t.probesOnly.lastFailure = max(t.probesOnly.lastFailure, d.Stamp)
 		}
 		return
@@ -65,6 +73,23 @@ func (s *RouteState) buildModelHealth(totals map[routeKey]routeTotals, now int64
 			continue
 		}
 		t := totals[routeKey{revision: s.Name, id: id}]
+		// Keep an isolated decision view after the last request for a blocked
+		// model expires. Never substitute another model's successful requests.
+		if prior := s.recovery[id]; prior != nil && len(prior.Models) > 0 {
+			if t.models == nil {
+				t.models = map[string]*routeTotals{}
+			}
+			for name := range prior.Models {
+				if t.models[name] == nil {
+					t.models[name] = &routeTotals{}
+				}
+			}
+			totals[routeKey{revision: s.Name, id: id}] = t
+		}
+		if len(t.models) == 0 && t.probesOnly != nil && t.Requests == 0 && r.Model != "" {
+			t.models = map[string]*routeTotals{"": {}}
+			totals[routeKey{revision: s.Name, id: id}] = t
+		}
 		if len(t.models) == 0 {
 			continue
 		}
@@ -76,13 +101,17 @@ func (s *RouteState) buildModelHealth(totals map[routeKey]routeTotals, now int64
 		result := map[string]RouteHealth{}
 		t.models[""] = &routeTotals{}
 		for name, a := range t.models {
-			// Retain the configured probe as a readiness signal and fallback timing.
+			// Merge every matching timed probe once, alongside this model’s attempts.
 			a.add(probes.RouteDelta)
+			a.timings = append(a.timings, probes.timings...)
+			a.slowTimed += probes.slowTimed
+			a.slowCount += probes.slowCount
 			a.histogram = probes.histogram
 			a.probeTimes = t.probeTimes
 			a.lastFailure = max(a.lastFailure, probes.lastFailure)
 			h := a.health(s.Policy, now)
 			h.IQBad, h.IQLatestBad, h.BalanceLow = base.IQBad, base.IQLatestBad, base.BalanceLow
+			h.IQAt, h.IQMinimum = base.IQAt, base.IQMinimum
 			h.IQCount, h.IQPassed, h.IQRate, h.IQSuccess, h.IQVerdict = base.IQCount, base.IQPassed, base.IQRate, base.IQSuccess, base.IQVerdict
 			h.Balance, h.BalanceUnit = base.Balance, base.BalanceUnit
 			h.Bad = h.Bad || base.IQBad || base.BalanceLow

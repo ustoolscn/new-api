@@ -305,6 +305,13 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 	require.Len(t, history, 2, "do not restore the old top channel during a healthy hold")
 	expireHold()
 	s = refresh(now)
+	require.True(t, s.Health[1].RecoveryPending, "one IQ pass cannot undo a recorded failure")
+	for i := 1; i <= 3; i++ {
+		now += 60
+		require.NoError(t, db.Create(&RouteDelta{Revision: s.SampleRevision, ChannelID: 1, Stamp: now, LastProbe: now, Probes: 1, Passed: 1, ProbeOK: true, Bin: availability.BinIndex(100) + 1, Timed: 1}).Error)
+		s = refresh(now)
+	}
+	require.True(t, s.Health[1].Ready)
 	require.NoError(t, s.RecordSwitches(now))
 	history, err = RouteHistory(group)
 	require.NoError(t, err)

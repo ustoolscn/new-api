@@ -178,7 +178,8 @@ func TestRouteCacheIsDisplayOnlyAndExcludesProbes(t *testing.T) {
 		assert.Nil(t, h.CacheHitRate)
 		assert.EqualValues(t, 1, h.CacheIgnored)
 		assert.Zero(t, h.CacheSamples)
-		assert.EqualValues(t, 40, *h.TTFT)
+		assert.EqualValues(t, 60, *h.TTFT) // median of user 40, ordinary 50, IQ 70 and gallery 80
+		assert.Equal(t, 4, h.TTFTSamples)
 	}
 	ObserveRouteUser(row.Name, 1, true, 40, true, RouteSample{UserID: 1, Input: 200, Cached: 125})
 	require.NoError(t, FlushRoutes())
@@ -259,7 +260,7 @@ func TestRouteRequestRanksWithinOneBatch(t *testing.T) {
 	require.Equal(t, 50.0, *h.CacheHitRate)
 }
 
-func TestActiveProbesCannotInflateRealMedianSampleCount(t *testing.T) {
+func TestUntimedProbesCannotInflateMedianSampleCount(t *testing.T) {
 	now := time.Now().Unix()
 	p := RoutePolicy{Minimum: 10, ProbeMinimum: 3, Interval: 1, Latency: 10000, Success: 95}
 	a := routeTotals{RouteDelta: RouteDelta{Probes: 5, Passed: 5, LastProbe: now, ProbeOK: true}}
@@ -270,7 +271,7 @@ func TestActiveProbesCannotInflateRealMedianSampleCount(t *testing.T) {
 		h := a.health(p, now)
 		require.EqualValues(t, 10065, *h.TTFT)
 		require.Equal(t, n >= 3, h.LatencyBad)
-		require.Equal(t, n < 3, h.Ready)
+		require.False(t, h.Ready, "insufficient timings or a high median cannot promote a channel")
 	}
 	a.timings = a.timings[:1]
 	a.Passed--

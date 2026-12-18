@@ -317,6 +317,9 @@ func healthLine(label string, h model.RouteHealth) string {
 	if h.TTFT != nil {
 		latency = fmt.Sprintf("%d ms", *h.TTFT)
 	}
+	if h.RecoveryPending {
+		label += fmt.Sprintf("（待恢复，连续探测 %d/%d）", h.RecoveryCount, h.RecoveryRequired)
+	}
 	if h.SlowBad {
 		label += fmt.Sprintf("（近 %d 分钟首字超过 %d ms 的请求 %d/%d，%.2f%%）", h.SlowWindow, h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate)
 	}
@@ -327,7 +330,7 @@ func healthLine(label string, h model.RouteHealth) string {
 	}
 	timing := "首字响应分桶中位数 " + latency
 	if h.TTFTSamples > 0 {
-		timing = fmt.Sprintf("首字响应请求 P50 %s（%d 次请求）", latency, h.TTFTSamples)
+		timing = fmt.Sprintf("首字响应请求 P50 %s（%d 次有效计时，含探测）", latency, h.TTFTSamples)
 	}
 	if h.TotalMS != nil {
 		if h.TTFT == nil {
@@ -465,7 +468,7 @@ func probeBatch(s *model.RouteState, iq, image bool, answering map[probeTargetKe
 					common.SysError(err.Error())
 					return
 				}
-				if busy {
+				if busy && !s.NeedsRecoveryProbe(r.ID) {
 					return
 				}
 				recent, err := s.HasRecentIQ(r.ID, time.Now().Unix())
