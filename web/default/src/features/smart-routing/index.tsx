@@ -589,7 +589,13 @@ function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
         <div>
           <div className='flex items-center gap-1'>
             <Timer className='size-3.5' />
-            {h.total_ms != null ? t('Median image time') : 'TTFT'}
+            {h.total_ms != null
+              ? t('Median image time')
+              : h.ttft_samples
+                ? `TTFT P90 · ${t('Requests')} ${h.ttft_samples}`
+                : h.ttft == null
+                  ? 'TTFT'
+                  : t('Bucketed TTFT median')}
           </div>
           <strong
             className={`block text-lg ${h.latency_bad ? alarm : 'text-foreground'}`}

@@ -303,14 +303,17 @@ func healthLine(label string, h model.RouteHealth) string {
 		label += fmt.Sprintf("（近 %d 分钟首字超过 %d ms 的请求 %d/%d，%.2f%%）", h.SlowWindow, h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate)
 	}
 	if h.CacheBad && h.CacheHitRate != nil {
-		label += fmt.Sprintf("（缓存命中率中位数 %.2f%%，低于 %.2f%%，%d 位用户，%d 次有效用户请求）", *h.CacheHitRate, h.CacheFloor, h.CacheUsers, h.CacheSamples)
+		label += fmt.Sprintf("（请求缓存命中率 P10 %.2f%%，低于 %.2f%%，%d 次有效用户请求）", *h.CacheHitRate, h.CacheFloor, h.CacheSamples)
 	}
 	if h.IQLatestBad {
 		label += "（最近一次智商检测未通过）"
 	} else if h.IQBad {
 		label += fmt.Sprintf("（智商检测通过 %d/%d，%.2f%%，低于 %.2f%%）", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess)
 	}
-	timing := "首字响应中位数 " + latency
+	timing := "首字响应分桶中位数 " + latency
+	if h.TTFTSamples > 0 {
+		timing = fmt.Sprintf("首字响应请求 P90 %s（%d 次请求）", latency, h.TTFTSamples)
+	}
 	if h.TotalMS != nil {
 		if h.TTFT == nil {
 			timing = ""
@@ -328,7 +331,7 @@ func sendRouteAlert(s *model.RouteState, details []string) bool {
 		common.SysError("group routing: missing root email")
 		return false
 	}
-	body := fmt.Sprintf("分组 %s 最近 %d 分钟出现波动。成功率下限 %.2f%%，首字响应中位数上限 %d ms，生图总耗时中位数上限 %d ms。<br>%s", html.EscapeString(s.Name), s.Policy.Window, s.Policy.Success, s.Policy.Latency, s.Policy.ImageLimit(), strings.Join(details, "<br>"))
+	body := fmt.Sprintf("分组 %s 最近 %d 分钟出现波动。成功率下限 %.2f%%，首字响应上限 %d ms，生图总耗时中位数上限 %d ms。<br>%s", html.EscapeString(s.Name), s.Policy.Window, s.Policy.Success, s.Policy.Latency, s.Policy.ImageLimit(), strings.Join(details, "<br>"))
 	if err := common.SendEmail("分组路由健康告警", root.Email, body); err != nil {
 		common.SysError("group routing email: " + err.Error())
 		return false

@@ -67,7 +67,9 @@ func Flush() {
 				SampleCount: sampleCount,
 			})
 		}
-		err := model.UpsertPerfMetricWithTtftBins(metric, ttftBins)
+		err := model.FlushPerfMetric(metric, ttftBins, model.PerfMetricDistribution{
+			Timings: drained.timings.encode(), CacheRates: drained.cacheRates.encode(),
+		})
 		if err != nil {
 			bucket.addCounters(drained)
 			common.SysError(fmt.Sprintf("failed to flush perf metric bucket model=%s group=%s bucket=%d: %s", k.model, k.group, k.bucketTs, err.Error()))

@@ -356,8 +356,8 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 	})
 }
 
-// Batch by second, group, channel and latency bin. Measured cache usage is
-// additionally partitioned by account, across all of its API keys.
+// Batch by second, group, channel and latency bin. SampleData preserves
+// the individual observations needed for request percentiles.
 type RouteDelta struct {
 	ProbeModel                                 string `gorm:"size:40" json:"-"`
 	SampleData                                 string `gorm:"type:text" json:"-"`
@@ -382,16 +382,16 @@ type RouteHealth struct {
 	// A dashboard read may have a newer poll than the routing snapshot.
 	balanceApplied, badBeforeBalance, readyBeforeBalance bool
 	ChannelUsers                                         int64 `json:"channel_users"`
-	// Central observations are anonymous. Input and read totals remain available
-	// to existing clients but their ratio is not the per-account median.
-	CacheUsers   int               `json:"cache_users"`
-	CacheMiddle  []RouteCacheUsage `json:"cache_middle,omitempty"`
-	CacheFloor   float64           `json:"cache_floor,omitempty"`
-	CacheMinimum int               `json:"cache_minimum,omitempty"`
-	CacheBad     bool              `json:"cache_bad,omitempty"`
+	// Percentile observations are anonymous. Input and read totals remain available
+	// to existing clients but their ratio is not the per-request P10.
+	CacheP10     *RouteCacheUsage `json:"cache_p10,omitempty"`
+	CacheFloor   float64          `json:"cache_floor,omitempty"`
+	CacheMinimum int              `json:"cache_minimum,omitempty"`
+	CacheBad     bool             `json:"cache_bad,omitempty"`
 
 	BalanceRaw      *float64     `json:"balance_raw,omitempty"`
 	CacheHitRate    *float64     `json:"cache_hit_rate"`
+	CacheIgnored    int64        `json:"cache_ignored"`
 	CacheSamples    int64        `json:"cache_samples"`
 	InputTokens     int64        `json:"input_tokens"`
 	CacheReadTokens int64        `json:"cache_read_tokens"`
@@ -433,6 +433,7 @@ type RouteHealth struct {
 	Users           int64        `json:"users"`
 	Probes          int64        `json:"probes"`
 	Rate            float64      `json:"rate"`
+	TTFTSamples     int          `json:"ttft_samples"`
 	TTFT            *int64       `json:"ttft"`
 	LastProbe       int64        `json:"last_probe"`
 	ProbeOK         bool         `json:"probe_ok"`
@@ -454,7 +455,9 @@ func (d *RouteDelta) add(s RouteDelta) {
 
 type routeTotals struct {
 	localRequests        int64
-	cacheByUser          map[int]RouteCacheUsage
+	timings              []int64
+	cacheIgnored         int64
+	cacheRates           []RouteCacheUsage
 	lastUserAt           int64
 	lastFailure          int64
 	probeTimes           []int64
@@ -466,11 +469,23 @@ type routeTotals struct {
 
 func (d *routeTotals) merge(row RouteDelta) {
 	d.add(row)
-	// Anonymous pre-upgrade batches still contribute to availability and TTFT.
-	if row.Probes == 0 && row.CacheUserID > 0 && row.CacheSamples > 0 &&
-		row.CacheSamples <= row.Requests && row.CacheSamples <= row.Passed &&
-		availability.ValidInputUsage(row.InputTokens, row.CacheReadTokens) {
-		d.addCache(row.CacheUserID, RouteCacheUsage{Input: row.InputTokens, Read: row.CacheReadTokens, Requests: row.CacheSamples})
+	if row.Probes == 0 && row.Requests > 0 {
+		for _, sample := range row.samples {
+			if sample.Probe {
+				continue
+			}
+			if !row.Image && sample.TTFT != nil && *sample.TTFT >= 0 {
+				d.timings = append(d.timings, *sample.TTFT)
+			}
+			if sample.OK && sample.CacheMeasured {
+				d.addCache(sample.Input, sample.Cached)
+			}
+		}
+		// A legacy single measurement is unambiguous. Never treat a batch
+		// average as an individual request.
+		if len(row.samples) == 0 && row.CacheSamples == 1 && row.Passed > 0 && row.CacheUserID > 0 {
+			d.addCache(row.InputTokens, row.CacheReadTokens)
+		}
 	}
 	if row.Bin > 0 && row.Bin <= len(d.histogram) {
 		d.histogram[row.Bin-1] += row.Timed
@@ -508,12 +523,22 @@ func (p RoutePolicy) thresholds() RoutePolicy {
 
 func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	h := RouteHealth{LastUserAt: d.lastUserAt, Passed: d.Passed, History: d.history, ChannelUsers: d.Requests, Users: d.localRequests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
-	d.applyCacheMedian(&h)
+	d.applyCacheP10(&h)
 	total := d.Requests + d.Probes
 	if rate := availability.Percentage(total, d.Passed); rate != nil {
 		h.Rate = *rate
 	}
-	h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)
+	h.TTFTSamples = len(d.timings)
+	if h.TTFTSamples > 0 {
+		slices.Sort(d.timings)
+		// Zero-based nearest rank ceil(0.9*n)-1.
+		n := len(d.timings)
+		p90 := d.timings[availability.P90Rank(int64(n))-1]
+		h.TTFT = &p90
+	} else {
+		// Keep idle probe-only channels eligible and preserve image duration.
+		h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)
+	}
 	p = p.thresholds()
 	enough := total >= int64(p.Minimum) || (p.ProbeMinimum > 0 && d.Probes >= int64(p.ProbeMinimum))
 	h.Enough = enough
@@ -575,13 +600,12 @@ func CurrentRoute(group string) *RouteState {
 }
 
 type routeKey struct {
-	probeModel  string
-	image       bool
-	revision    string
-	id          int
-	bin         int
-	stamp       int64
-	cacheUserID int
+	probeModel string
+	image      bool
+	revision   string
+	id         int
+	bin        int
+	stamp      int64
 }
 
 var deltaMu, refreshMu sync.Mutex
@@ -634,9 +658,7 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 		k.probeModel = viewRevision(sample.Model)
 	}
 	sample.CacheMeasured = ok && !probe && sample.UserID > 0 && availability.ValidInputUsage(sample.Input, sample.Cached)
-	if sample.CacheMeasured {
-		k.cacheUserID = sample.UserID
-	} else {
+	if !sample.CacheMeasured {
 		sample.Cached = 0
 	}
 	deltaMu.Lock()
@@ -672,7 +694,6 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 	} else {
 		d.Requests++
 		if sample.CacheMeasured {
-			d.CacheUserID = k.cacheUserID
 			d.InputTokens += sample.Input
 			d.CacheReadTokens += sample.Cached
 			d.CacheSamples++
@@ -985,75 +1006,74 @@ func loadTimedRouteTotals(groups routeScopes, policy RoutePolicy, now int64) (ma
 	if len(groups) == 0 {
 		return map[routeKey]routeTotals{}, nil
 	}
-	// Keep account totals separate until every bin and time slot in the window
-	// has been merged. Probe seconds stay distinct even in long windows.
-	var deltas []struct {
-		RouteDelta
-		LastFailure int64
-		LastUserAt  int64
-		LastSuccess int64
-		RecentTimed int64
-		RouteSlot   int64
-		LastAt      int64
-	}
-	// The selection query only sees the policy window. Short windows use
-	// minute-wide bars so the dashboard can prepend whole minutes of history.
-	// Modulo keeps interval boundaries identical on SQLite, MySQL and PostgreSQL.
+	// Stream batches so request metadata is decoded once per row and never
+	// retained across the window. Never fetch IQ replies or probe payloads.
 	width := int64(max(routeHistorySize, window) * 60 / routeHistorySize)
-	if err := DB.Model(&RouteDelta{}).Select(`revision,probe_model,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, MAX(CASE WHEN requests > 0 THEN stamp ELSE 0 END) AS last_user_at, SUM(requests) AS requests,
- SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
- cache_user_id, SUM(input_tokens) AS input_tokens, SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_samples) AS cache_samples,
- MAX(CASE WHEN requests + probes > passed OR (probes > 0 AND bin = 0) THEN stamp ELSE 0 END) AS last_failure, MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
- MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`, now, now, width, cutoff).
-		Where("channel_id IN ? AND stamp > ? AND stamp <= ?", groups.ids(), now-int64(window*60), now).
-		Group("revision, probe_model, channel_id, image, bin, route_slot, cache_user_id, CASE WHEN probes > 0 THEN stamp ELSE 0 END").Scan(&deltas).Error; err != nil {
+	rows, err := DB.Model(&RouteDelta{}).Select(`revision, probe_model, channel_id, image, bin, stamp, requests, probes, passed, timed,
+        last_probe, last_stream, probe_ok, cache_user_id, input_tokens, cache_read_tokens, cache_samples,
+        CASE WHEN requests > 0 AND (timed > 0 OR cache_samples > 0) THEN sample_data ELSE '' END AS sample_data`).
+		Where("channel_id IN ? AND stamp > ? AND stamp <= ?", groups.ids(), now-int64(window*60), now).Rows()
+	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	totals := map[routeKey]routeTotals{}
-
-	for _, d := range deltas {
-		d.ProbeOK = d.LastProbe > 0 && d.LastSuccess == d.LastProbe
+	for rows.Next() {
+		var d RouteDelta
+		if err := DB.ScanRows(rows, &d); err != nil {
+			return nil, err
+		}
+		if d.SampleData != "" {
+			if err := common.UnmarshalJsonStr(d.SampleData, &d.samples); err != nil {
+				d.samples = nil
+			}
+		}
+		slotIndex := (now - d.Stamp) / width
 		for _, scope := range groups[d.ChannelID] {
 			if !scope.includes(d.Revision, d.ProbeModel, d.Probes, d.Image) {
 				continue
 			}
 			key := routeKey{image: d.Image, revision: scope.group, id: d.ChannelID}
 			t := totals[key]
-			t.merge(d.RouteDelta)
+			t.merge(d)
 			if d.Revision == scope.users {
 				t.localRequests += d.Requests
-				t.lastUserAt = max(t.lastUserAt, d.LastUserAt)
+				if d.Requests > 0 {
+					t.lastUserAt = max(t.lastUserAt, d.Stamp)
+				}
 			}
-			t.lastFailure = max(t.lastFailure, d.LastFailure)
+			if d.Requests+d.Probes > d.Passed || (d.Probes > 0 && d.Bin == 0) {
+				t.lastFailure = max(t.lastFailure, d.Stamp)
+			}
 			limit := policy.Latency
 			if d.Image {
 				limit = policy.ImageLimit()
 			}
-			if d.LastSuccess > 0 && d.Bin > availability.BinIndex(int64(limit))+1 {
-				t.lastFailure = max(t.lastFailure, d.LastSuccess)
-			} else if d.LastSuccess > 0 && d.Bin > 0 {
-				t.probeTimes = append(t.probeTimes, d.LastSuccess)
+			if d.ProbeOK && d.LastProbe > 0 && d.Bin > availability.BinIndex(int64(limit))+1 {
+				t.lastFailure = max(t.lastFailure, d.LastProbe)
+			} else if d.ProbeOK && d.LastProbe > 0 && d.Bin > 0 {
+				t.probeTimes = append(t.probeTimes, d.LastProbe)
 			}
-			if !d.Image {
-				t.slowTimed += d.RecentTimed
+			if !d.Image && d.Stamp > cutoff {
+				t.slowTimed += d.Timed
 				if d.Bin > availability.BinIndex(int64(policy.SlowMS))+1 {
-					t.slowCount += d.RecentTimed
+					t.slowCount += d.Timed
 				}
 			}
 			if t.history == nil {
 				t.history = make([]RouteCheck, routeHistorySize)
 			}
-			slot := &t.history[d.RouteSlot/width]
-			slot.Until = now - d.RouteSlot
+			slot := &t.history[slotIndex]
+			slot.Until = now - slotIndex*width
 			slot.From = slot.Until - width
-			slot.At = max(slot.At, d.LastAt)
+			slot.At = max(slot.At, d.Stamp)
 			slot.Total += d.Requests + d.Probes
 			slot.Passed += d.Passed
 			totals[key] = t
 		}
 	}
 
-	return totals, nil
+	return totals, rows.Err()
 }
 
 func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error) {
@@ -1096,13 +1116,14 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 			agg = &images
 		}
 		agg.combineTraffic(&total)
+		agg.timings = append(agg.timings, total.timings...)
 		agg.slowTimed += total.slowTimed
 		agg.slowCount += total.slowCount
 		for j, count := range total.histogram {
 			agg.histogram[j] += count
 		}
 		h := total.health(cfg, now)
-		// This is a channel gate. A pooled group median can hide a failing
+		// This is a channel gate. A pooled group percentile can hide a failing
 		// channel or trigger a false alarm across several under-sampled ones.
 		h.applyCacheThreshold(cfg)
 		if r.Image {
@@ -1119,8 +1140,11 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 	imagePolicy.DisableSlow = true
 	imagePolicy.Latency = p.ImageLimit()
 	image := images.health(imagePolicy, now)
+	all.timings = nil
 	all.combineTraffic(&images)
 	s.Overall = all.health(p, now)
+	s.Overall.LatencyBad = text.LatencyBad || image.LatencyBad
+	s.Overall.TTFTSamples = text.TTFTSamples
 	s.Overall.TTFT, s.Overall.TotalMS = text.TTFT, image.TTFT
 	s.Overall.Bad = s.Overall.RateBad || text.Bad || image.Bad
 	s.Overall.Ready = !s.Overall.Bad && (text.Ready || image.Ready)

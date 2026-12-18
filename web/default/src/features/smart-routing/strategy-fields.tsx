@@ -114,7 +114,7 @@ export function StrategyFields({
     ['minimum', t('Minimum samples'), 1, 100000],
     ['success', t('Minimum success (%)'), 0.01, 100],
     ['image_latency', t('Maximum image time (ms)'), 1, 600000],
-    ['latency', t('Maximum TTFT (ms)'), 1, 120000],
+    ['latency', t('Maximum request P90 TTFT (ms)'), 1, 120000],
   ] as const
   return (
     <>
@@ -163,6 +163,11 @@ export function StrategyFields({
               </label>
             ))}
           </div>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'P90 uses individual request timings. Without request timings, the bucketed median applies.'
+            )}
+          </p>
           <div className='flex flex-wrap items-center gap-3'>
             <label className='flex items-center gap-2 text-xs'>
               {t('Minimum active probes')}
@@ -197,7 +202,7 @@ export function StrategyFields({
           )}
         </section>
         <section className='space-y-3 rounded-xl border p-5'>
-          <h4 className='font-medium'>{t('Cache hit rate')}</h4>
+          <h4 className='font-medium'>{t('Cache hit rate')} P10</h4>
           <div className='grid gap-3 text-xs sm:grid-cols-2'>
             <label className='space-y-1'>
               {t('Minimum cache hit rate (%)')}
@@ -223,10 +228,13 @@ export function StrategyFields({
           </div>
           <p className='text-muted-foreground text-xs leading-relaxed'>
             {t(
-              'Set the threshold to 0 to disable it. With enough valid requests, a lower median makes the channel unhealthy regardless of the sorting order.'
+              'With enough valid requests, P10 below the threshold marks the channel unhealthy. Set 0 to disable.'
             )}{' '}
             {t(
-              'For each user, divide upstream cache reads by total input tokens in the window. Take the median across users.'
+              'Requests below 50% cache hit rate are excluded from P10 and the sample count.'
+            )}{' '}
+            {t(
+              'About 90% of eligible requests reach or exceed the P10 cache hit rate.'
             )}{' '}
             {t(
               'Only successful user requests with upstream measurements count. Probes and local estimates are excluded.'

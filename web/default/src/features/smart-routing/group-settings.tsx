@@ -64,9 +64,10 @@ type Member = {
 }
 export type Health = {
   cache_hit_rate?: number | null
-  cache_users?: number
-  cache_middle?: { input: number; read: number; requests: number }[]
+  cache_p10?: { input: number; read: number }
+  ttft_samples?: number
   cache_samples?: number
+  cache_ignored?: number
   cache_bad?: boolean
   cache_floor?: number
   cache_minimum?: number
@@ -187,7 +188,11 @@ function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
       </span>
       {(h.ttft != null || h.total_ms == null) && (
         <span>
-          {t('Median first-token response')}{' '}
+          {h.ttft_samples
+            ? `TTFT P90 · ${t('Requests')} ${h.ttft_samples}`
+            : h.ttft == null
+              ? 'TTFT'
+              : t('Bucketed TTFT median')}{' '}
           <strong className={h.latency_bad ? alarm : undefined}>
             {h.ttft !== null ? `${Math.round(h.ttft)} ms` : '—'}
           </strong>

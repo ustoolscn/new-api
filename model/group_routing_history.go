@@ -206,7 +206,7 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 				str += fmt.Sprintf(" %.2f%%", h.Rate)
 			}
 			if (s.Policy.CacheFloor > 0 || slices.Contains(order, "cache")) && h.CacheHitRate != nil {
-				str += fmt.Sprintf(" cache P50 %.2f%% (%d users, %d requests)", *h.CacheHitRate, h.CacheUsers, h.CacheSamples)
+				str += fmt.Sprintf(" cache P10 %.2f%% (%d requests)", *h.CacheHitRate, h.CacheSamples)
 				if h.CacheBad {
 					str += fmt.Sprintf(" < %.2f%%", h.CacheFloor)
 				}
@@ -218,6 +218,11 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 				str += fmt.Sprintf(" total %dms", *h.TotalMS)
 			}
 			if h.TTFT != nil {
+				if h.TTFTSamples > 0 {
+					str += fmt.Sprintf(" request P90 (%d requests)", h.TTFTSamples)
+				} else {
+					str += " histogram P50"
+				}
 				str += fmt.Sprintf(" %dms", *h.TTFT)
 			}
 			if cost := s.Rules[id].Cost; cost != nil {

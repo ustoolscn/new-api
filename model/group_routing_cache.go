@@ -2,16 +2,16 @@ package model
 
 import (
 	"cmp"
-	"math"
+
 	"slices"
+
+	"github.com/QuantumNous/new-api/pkg/availability"
 )
 
-// RouteCacheUsage covers one account over the entire rolling window. Only
-// the anonymous middle observation(s) are returned for inspecting the median.
+// RouteCacheUsage represents a single measured request.
 type RouteCacheUsage struct {
-	Input    int64 `json:"input"`
-	Read     int64 `json:"read"`
-	Requests int64 `json:"requests"`
+	Input int64 `json:"input"`
+	Read  int64 `json:"read"`
 }
 
 func (u RouteCacheUsage) ratio() float64 {
@@ -34,53 +34,42 @@ func (h *RouteHealth) applyCacheThreshold(p RoutePolicy) {
 	}
 }
 
-func (d *routeTotals) addCache(userID int, usage RouteCacheUsage) {
-	if d.cacheByUser == nil {
-		d.cacheByUser = make(map[int]RouteCacheUsage)
+func (d *routeTotals) addCache(input, read int64) {
+	if !availability.ValidInputUsage(input, read) {
+		return
 	}
-	u := d.cacheByUser[userID]
-	u.Input += usage.Input
-	u.Read += usage.Read
-	u.Requests += usage.Requests
-	d.cacheByUser[userID] = u
+	// Compare before rounding, without doubling large token counts.
+	if _, eligible := availability.CacheBasisPoints(input, read); !eligible {
+		d.cacheIgnored++
+		return
+	}
+	d.cacheRates = append(d.cacheRates, RouteCacheUsage{Input: input, Read: read})
 }
 
-// A user can span channels, models and request types. Combine their token
-// counts before taking a median, including for the group-wide summary.
 func (d *routeTotals) combineTraffic(other *routeTotals) {
 	d.localRequests += other.localRequests
+	d.cacheIgnored += other.cacheIgnored
 	d.add(other.RouteDelta)
-	for id, usage := range other.cacheByUser {
-		d.addCache(id, usage)
-	}
+	d.cacheRates = append(d.cacheRates, other.cacheRates...)
 }
 
-func (d *routeTotals) applyCacheMedian(h *RouteHealth) {
-	n := len(d.cacheByUser)
+func (d *routeTotals) applyCacheP10(h *RouteHealth) {
+	h.CacheIgnored = d.cacheIgnored
+	n := len(d.cacheRates)
 	if n == 0 {
 		return
 	}
-	users := make([]RouteCacheUsage, 0, n)
-	for _, usage := range d.cacheByUser {
+	h.CacheSamples = int64(n)
+	for _, usage := range d.cacheRates {
 		h.InputTokens += usage.Input
 		h.CacheReadTokens += usage.Read
-		h.CacheSamples += usage.Requests
-		users = append(users, usage)
 	}
-	// Keep equal-rate examples stable across nodes without exposing account IDs.
-	slices.SortFunc(users, func(a, b RouteCacheUsage) int {
-		return cmp.Or(
-			cmp.Compare(a.ratio(), b.ratio()),
-			cmp.Compare(a.Input, b.Input),
-			cmp.Compare(a.Requests, b.Requests),
-			cmp.Compare(a.Read, b.Read),
-		)
+	slices.SortFunc(d.cacheRates, func(a, b RouteCacheUsage) int {
+		return cmp.Or(cmp.Compare(a.ratio(), b.ratio()), cmp.Compare(a.Input, b.Input), cmp.Compare(a.Read, b.Read))
 	})
-	lo, hi := (n-1)/2, n/2
-	// Round once, after averaging both central rates for an even population.
-	median := (users[lo].ratio() + users[hi].ratio()) / 2
-	percent := math.Round(median*10000) / 100
+	selected := d.cacheRates[availability.P10Rank(int64(n))-1]
+	bp, _ := availability.CacheBasisPoints(selected.Input, selected.Read)
+	percent := float64(bp) / 100
 	h.CacheHitRate = &percent
-	h.CacheUsers = n
-	h.CacheMiddle = slices.Clone(users[lo : hi+1])
+	h.CacheP10 = &selected
 }

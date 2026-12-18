@@ -63,7 +63,7 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	require.NoError(t, err)
 	s = CurrentRoute(group)
 	require.NotNil(t, s.Health[1].TTFT)
-	assert.Equal(t, int64(6000), *s.Health[1].TTFT)
+	assert.Equal(t, int64(8000), *s.Health[1].TTFT)
 	assert.Equal(t, float64(50), s.Health[2].Rate)
 	assert.True(t, s.Health[1].Bad)
 	assert.True(t, s.Health[2].Bad)

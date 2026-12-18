@@ -68,15 +68,15 @@ export function StatusTimeline(props: StatusTimelineProps) {
               ? t('No data')
               : `${point.cache_hit_rate.toFixed(2)}%`
           const ttftLabel =
-            point.median_ttft_ms == null
+            point.p90_ttft_ms == null
               ? t('No data')
-              : `${point.median_ttft_ms.toLocaleString()} ms`
+              : `${point.p90_ttft_ms.toLocaleString()} ms`
           const detail = [
             period?.bucket_label,
             `${t('Requests')}: ${point.request_count.toLocaleString()}`,
             `${t('Success rate')}: ${rateLabel}`,
-            props.showCacheHitRate && `${t('Cache hit rate')}: ${cacheLabel}`,
-            `${t('Median first-token response')}: ${ttftLabel}`,
+            props.showCacheHitRate && `${t('Cache hit rate P10')}: ${cacheLabel}`,
+            `${t('P90 first-token response')}: ${ttftLabel}`,
           ]
             .filter(Boolean)
             .join(' · ')

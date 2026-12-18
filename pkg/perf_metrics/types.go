@@ -1,6 +1,7 @@
 package perfmetrics
 
 import (
+	"maps"
 	"math"
 	"sync"
 
@@ -24,8 +25,10 @@ type Sample struct {
 	OutputTokens    int64
 	GenerationMs    int64
 
-	// Exclude estimated or unreported reads from routing only.
-	CacheUnavailable bool
+	// Exclude estimates and unreported reads from both request percentiles.
+	originalCacheRead *int64
+	channelTest       bool
+	CacheUnavailable  bool
 }
 
 func (sample Sample) hasInputUsage() bool {
@@ -81,6 +84,8 @@ type bucketKey struct {
 }
 
 type counters struct {
+	timings         frequencies
+	cacheRates      frequencies
 	requestCount    int64
 	successCount    int64
 	totalLatencyMs  int64
@@ -109,6 +114,13 @@ func (b *atomicBucket) add(sample Sample) {
 		if sample.hasInputUsage() {
 			v.inputTokens += sample.InputTokens
 			v.cacheReadTokens += sample.CacheReadTokens
+			read := sample.CacheReadTokens
+			if sample.originalCacheRead != nil {
+				read = *sample.originalCacheRead
+			}
+			if bp, ok := availability.CacheBasisPoints(sample.InputTokens, read); ok && !sample.CacheUnavailable && !sample.channelTest {
+				v.cacheRates.add(bp, 1)
+			}
 		}
 	}
 	if sample.LatencyMs > 0 {
@@ -117,6 +129,9 @@ func (b *atomicBucket) add(sample Sample) {
 	if sample.HasTtft && sample.TtftMs >= 0 {
 		v.ttftSumMs += sample.TtftMs
 		v.ttftCount++
+		if !sample.channelTest {
+			v.timings.add(sample.TtftMs, 1)
+		}
 		addTtftHistogramSample(&v.ttftHistogram, sample.TtftMs)
 	}
 	if sample.OutputTokens > 0 && sample.GenerationMs > 0 {
@@ -128,7 +143,19 @@ func (b *atomicBucket) add(sample Sample) {
 func (b *atomicBucket) snapshot() counters {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.values
+	v := b.values
+	v.timings = maps.Clone(v.timings)
+	v.cacheRates = maps.Clone(v.cacheRates)
+	return v
+}
+
+// Other performance endpoints only need aggregates.
+func (b *atomicBucket) totals() counters {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v := b.values
+	v.timings, v.cacheRates = nil, nil
+	return v
 }
 
 func (b *atomicBucket) drain() counters {
@@ -149,6 +176,8 @@ func mergeCounterValues(current *counters, value counters) {
 	if current == nil {
 		return
 	}
+	current.timings.merge(value.timings)
+	current.cacheRates.merge(value.cacheRates)
 	current.requestCount += value.requestCount
 	current.successCount += value.successCount
 	current.totalLatencyMs += value.totalLatencyMs

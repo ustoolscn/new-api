@@ -60,7 +60,7 @@ func GetPerfMetricTtftHistogramModelSeries(startTs int64, endTs int64, buckets [
 }
 
 func GetPerfMetricTtftHistogramGroupSeries(startTs int64, endTs int64, buckets []PerfMetricStatusBucketRange, groups []string) ([]PerfMetricTtftHistogramSeries, error) {
-	return getPerfMetricTtftHistogramStatusSeries(startTs, endTs, buckets, commonGroupCol, groups)
+	return getPerfMetricTtftHistogramStatusSeries(startTs, endTs, buckets, DB.Statement.Quote("group"), groups)
 }
 
 func getPerfMetricTtftHistogramStatusSeries(startTs int64, endTs int64, buckets []PerfMetricStatusBucketRange, dimensionColumn string, names []string) ([]PerfMetricTtftHistogramSeries, error) {

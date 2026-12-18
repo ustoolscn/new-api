@@ -38,12 +38,13 @@ export function CacheRate(props: {
 }) {
   const { t } = useTranslation()
   const h = props.health
-  const users = h.cache_users ?? 0
-  const middle = h.cache_middle ?? []
+  const samples = h.cache_samples ?? 0
+  const entry = h.cache_p10
+  const rank = Math.ceil(samples / 10)
   const value =
     h.cache_hit_rate == null ? '—' : `${h.cache_hit_rate.toFixed(2)}%`
   // A rolling upgrade can still serve a snapshot from the preceding release.
-  if (h.cache_users == null) {
+  if (h.cache_ignored == null || (samples > 0 && !entry)) {
     return (
       <span>
         {t('Cache hit rate')} <strong>{value}</strong>
@@ -61,7 +62,7 @@ export function CacheRate(props: {
       >
         <span className='flex items-center gap-1'>
           {!props.inline && <DatabaseZap className='size-3.5 shrink-0' />}
-          {t('Cache hit rate')}
+          {t('Cache hit rate')} P10
           <Info className='size-3 shrink-0' />
         </span>
         <span className='flex flex-wrap items-baseline gap-x-1.5'>
@@ -70,9 +71,9 @@ export function CacheRate(props: {
           >
             {value}
           </strong>
-          {users > 0 && (
+          {samples > 0 && (
             <span className='text-muted-foreground text-xs'>
-              {t('Users')} {users.toLocaleString()}
+              {t('Requests')} {samples.toLocaleString()}
             </span>
           )}
         </span>
@@ -89,7 +90,7 @@ export function CacheRate(props: {
         className='w-80 max-w-[calc(100vw-1.5rem)] gap-3 p-4 text-xs tabular-nums'
       >
         <PopoverTitle className='flex items-center justify-between gap-2 text-sm'>
-          {t('Median cache hit rate')}
+          {t('Cache hit rate')} P10
           <strong className={`text-lg ${h.cache_bad ? alarm : ''}`}>
             {value}
           </strong>
@@ -97,12 +98,15 @@ export function CacheRate(props: {
         <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1'>
           <span>{t('Last {{minutes}} min', { minutes: props.minutes })}</span>
           <span>
-            {t('Users')} {users.toLocaleString()}
-          </span>
-          <span>
             {t('Valid user requests')} {(h.cache_samples ?? 0).toLocaleString()}
           </span>
         </div>
+        {h.cache_ignored != null && (
+          <div className='text-muted-foreground flex justify-between gap-2'>
+            <span>{t('Requests excluded below 50%')}</span>
+            <strong>{h.cache_ignored.toLocaleString()}</strong>
+          </div>
+        )}
         {!!h.cache_floor && (
           <span className={h.cache_bad ? alarm : 'text-muted-foreground'}>
             {h.cache_bad
@@ -111,36 +115,25 @@ export function CacheRate(props: {
             · {h.cache_floor}%
           </span>
         )}
-        {middle.length > 0 ? (
+        {entry ? (
           <div className='bg-muted/70 space-y-1.5 rounded-md p-2.5'>
             <div className='text-muted-foreground'>
-              {t('Upstream cache reads / total input per user')}
+              {t('Upstream cache reads / total input for this request')}
             </div>
-            {middle.map((entry, i) => {
-              const rank = Math.ceil(users / 2) + i
-              return (
-                <div key={rank} className='border-border/60 border-t pt-1.5'>
-                  <div className='text-muted-foreground flex items-center gap-x-1.5'>
-                    {t('Rank {{rank}}', { rank })} · {t('Requests')}{' '}
-                    {entry.requests.toLocaleString()}
-                  </div>
-                  <div className='flex flex-wrap items-center justify-between gap-x-2'>
-                    <span>
-                      {entry.read.toLocaleString()} /{' '}
-                      {entry.input.toLocaleString()}
-                    </span>
-                    <strong>
-                      {((entry.read / entry.input) * 100).toFixed(2)}%
-                    </strong>
-                  </div>
-                </div>
-              )
-            })}
-            {middle.length === 2 && (
-              <div className='text-muted-foreground'>
-                {t('The median is the average of the two middle rates.')}
+            <div className='border-border/60 border-t pt-1.5'>
+              {t('Rank {{rank}}', { rank })}
+              <div className='flex justify-between gap-2'>
+                <span>
+                  {entry.read.toLocaleString()} / {entry.input.toLocaleString()}
+                </span>
+                <strong>{value}</strong>
               </div>
-            )}
+            </div>
+            <div>
+              {t(
+                'About 90% of eligible requests reach or exceed the P10 cache hit rate.'
+              )}
+            </div>
           </div>
         ) : (
           <span>{t('No measured cache usage in this window.')}</span>

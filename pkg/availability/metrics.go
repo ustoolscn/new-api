@@ -91,3 +91,17 @@ func Percentage(total int64, part int64) *float64 {
 	rate = math.Round(rate*100) / 100
 	return &rate
 }
+
+// CacheBasisPoints applies the request cutoff before rounding. Percentiles
+// select observed values, so rounding eligible rates to display precision
+// before counting preserves the displayed P10.
+func CacheBasisPoints(input, read int64) (int64, bool) {
+	if !ValidInputUsage(input, read) || read < input-read {
+		return 0, false
+	}
+	return int64(math.Round(float64(read) / float64(input) * 10000)), true
+}
+
+// One-based nearest ranks for nonempty request populations.
+func P90Rank(n int64) int64 { return n - n/10 }
+func P10Rank(n int64) int64 { return (n-1)/10 + 1 }

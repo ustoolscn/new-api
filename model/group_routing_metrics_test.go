@@ -25,17 +25,19 @@ func TestRoutingCacheHitRateAndSelection(t *testing.T) {
 	add := func(id int, ok bool, input, cached int64) {
 		ObserveRouteUser(row.Name, id, ok, 100, true, RouteSample{UserID: 17, Input: input, Cached: cached})
 	}
-	// Token weighting gives 10%, while averaging request percentages would give 50%.
+	// Keep each measurement of at least 50% as a separate request.
 	add(1, true, 100, 100)
-	add(1, true, 900, 0)
+	add(1, true, 900, 450)
+	add(1, true, 101, 50)
+	add(1, true, 100, 0)
 	add(1, true, 0, 0)
 	add(1, true, 100, 101)
 	add(1, true, 100, -1)
 	add(1, false, 1000, 1000)
-	add(2, true, 500, 200)
-	add(2, true, 500, 200)
+	add(2, true, 500, 300)
+	add(2, true, 500, 300)
 	add(3, true, 100, 100)
-	ObserveRouteUser("other", 1, true, 100, true, RouteSample{UserID: 17, Input: 1000, Cached: 100})
+	ObserveRouteUser("other", 1, true, 100, true, RouteSample{UserID: 17, Input: 1000, Cached: 500})
 	observeRouteDelta(row.SampleRevision, 1, true, true, 100, true, false, RouteSample{UserID: 18, Input: 10000, Cached: 10000})
 	require.NoError(t, FlushRoutes())
 	now := time.Now().Unix()
@@ -44,12 +46,12 @@ func TestRoutingCacheHitRateAndSelection(t *testing.T) {
 	require.NoError(t, err)
 	h := s.Health[1]
 	require.NotNil(t, h.CacheHitRate)
-	assert.Equal(t, 10.0, *h.CacheHitRate)
-	assert.Equal(t, 1, h.CacheUsers)
+	assert.Equal(t, 50.0, *h.CacheHitRate)
 	assert.Equal(t, int64(3), h.CacheSamples)
-	assert.Equal(t, int64(200), h.CacheReadTokens)
+	assert.EqualValues(t, 2, h.CacheIgnored)
+	assert.EqualValues(t, 1050, h.CacheReadTokens)
 	assert.Equal(t, int64(2000), h.InputTokens)
-	assert.Equal(t, []int{2}, s.decide(items, false).selected, "the single 100%% sample must not outrank 40%%")
+	assert.Equal(t, []int{2}, s.decide(items, false).selected, "the single 100%% sample must not outrank 60%%")
 	s.Policy.CacheMinimum = 4
 	assert.Equal(t, []int{1}, s.decide(items, false).selected, "no qualified samples preserves configured priority")
 	s.Policy.CacheMinimum = 1
@@ -65,11 +67,11 @@ func TestRoutingCacheHitRateAndSelection(t *testing.T) {
 	p.Window = 6
 	wider, err := evaluateRoute(row, p, now)
 	require.NoError(t, err)
-	assert.Equal(t, 74.29, *wider.Health[1].CacheHitRate)
+	assert.Equal(t, 50.0, *wider.Health[1].CacheHitRate)
 	assert.Nil(t, (routeTotals{}).health(p, now).CacheHitRate)
 }
 
-func TestRouteUsesMedianOfTenAccountsAcrossBatchesAndModels(t *testing.T) {
+func TestRouteUsesRequestP10AcrossBatchesAndModels(t *testing.T) {
 	old, pending := DB, pendingRoutes
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -80,8 +82,8 @@ func TestRouteUsesMedianOfTenAccountsAcrossBatchesAndModels(t *testing.T) {
 	p := RoutePolicy{Auto: true, Window: 10, Interval: 1, Latency: 3000, Minimum: 1, Ranking: "cache", CacheMinimum: 1,
 		Rules: []RouteRule{{ID: 1, Priority: 2}, {ID: 2, Priority: 1}}}
 	// A single large account would push the pooled rate above 99%.
-	// The middle two users instead have 40% and 60%.
-	for i, read := range []int64{0, 10, 20, 30, 0, 60, 70, 80, 90, 100} {
+	// P10 selects the second of eleven requests.
+	for i, read := range []int64{50, 55, 58, 59, 60, 61, 70, 80, 90, 100} {
 		input := int64(100)
 		if i == 9 {
 			input, read = 1000000, 1000000
@@ -91,7 +93,7 @@ func TestRouteUsesMedianOfTenAccountsAcrossBatchesAndModels(t *testing.T) {
 	require.NoError(t, FlushRoutes())
 	// Same account after a separate flush, two latency bins and multiple models.
 	ObserveRouteUser(row.Name, 1, true, 600, true, RouteSample{UserID: 10005, Input: 150, Cached: 100, Model: "b"})
-	ObserveRouteUser(row.Name, 2, true, 100, true, RouteSample{UserID: 10005, Input: 100, Cached: 55})
+	ObserveRouteUser(row.Name, 2, true, 100, true, RouteSample{UserID: 10005, Input: 100, Cached: 56})
 	ObserveRouteUser(row.Name, 1, true, 100, true, RouteSample{Input: 100000, Cached: 100000})
 	ObserveRouteUser(row.Name, 1, false, 100, false, RouteSample{UserID: 10011, Input: 100, Cached: 100})
 	require.NoError(t, FlushRoutes())
@@ -103,20 +105,24 @@ func TestRouteUsesMedianOfTenAccountsAcrossBatchesAndModels(t *testing.T) {
 	h := s.Health[1]
 	assert.Equal(t, int64(16), h.Users)
 	assert.Equal(t, int64(15), h.Passed)
-	assert.Equal(t, 10, h.CacheUsers)
 	assert.Equal(t, int64(11), h.CacheSamples)
 	require.NotNil(t, h.CacheHitRate)
-	assert.Equal(t, 50.0, *h.CacheHitRate)
-	assert.Equal(t, []RouteCacheUsage{{Input: 250, Read: 100, Requests: 2}, {Input: 100, Read: 60, Requests: 1}}, h.CacheMiddle)
+	assert.Equal(t, 55.0, *h.CacheHitRate)
+	assert.Equal(t, &RouteCacheUsage{Input: 100, Read: 55}, h.CacheP10)
 	assert.Equal(t, []int{2}, s.decide([]Ability{{ChannelId: 1}, {ChannelId: 2}}, false).selected)
-	assert.Equal(t, 10, s.Overall.CacheUsers)
 	require.NotNil(t, s.Overall.CacheHitRate)
-	assert.Equal(t, 52.14, *s.Overall.CacheHitRate) // (155/350 + 60/100) / 2
+	assert.Equal(t, 55.0, *s.Overall.CacheHitRate)
 	totals, err := loadRouteTotals(policyScopes(row, p.Rules), p.Window, now)
 	require.NoError(t, err)
 	passive := passiveHealth(totals, row.Name, 1, now)
 	assert.Equal(t, h.CacheHitRate, passive.CacheHitRate)
-	assert.Equal(t, h.CacheMiddle, passive.CacheMiddle)
+	assert.Equal(t, h.CacheP10, passive.CacheP10)
+	// The eleventh of twelve timed requests takes 100 ms.
+	assert.Equal(t, 12, passive.TTFTSamples)
+	assert.Equal(t, h.TTFT, passive.TTFT)
+	require.NotNil(t, passive.TTFT)
+	assert.EqualValues(t, 100, *passive.TTFT)
+	assert.Equal(t, 13, s.Overall.TTFTSamples)
 	page, err := RouteSamples(row.Name, 1, now-60, now, 0)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 13)
@@ -128,24 +134,22 @@ func TestRouteUsesMedianOfTenAccountsAcrossBatchesAndModels(t *testing.T) {
 	assert.NotContains(t, string(raw), "10005")
 }
 
-func TestRouteCacheMedianMergesUsersAcrossModalitiesOnlyForPassiveAndOverall(t *testing.T) {
+func TestRouteCacheP10CombinesRequestsAcrossModalitiesOnlyForPassiveAndOverall(t *testing.T) {
 	var text, image routeTotals
-	text.merge(RouteDelta{Requests: 2, Passed: 2, CacheUserID: 1, InputTokens: 300, CacheReadTokens: 0, CacheSamples: 2})
+	text.merge(RouteDelta{Requests: 2, Passed: 2, CacheUserID: 1, samples: []RouteSample{{OK: true, CacheMeasured: true, Input: 100, Cached: 50}, {OK: true, CacheMeasured: true, Input: 200, Cached: 100}}})
 	image.merge(RouteDelta{Requests: 1, Passed: 1, CacheUserID: 1, InputTokens: 100, CacheReadTokens: 100, CacheSamples: 1})
 	image.merge(RouteDelta{Requests: 1, Passed: 1, CacheUserID: 2, InputTokens: 100, CacheReadTokens: 80, CacheSamples: 1})
-	image.merge(RouteDelta{Requests: 1, Passed: 1, CacheUserID: 3, InputTokens: 100, CacheReadTokens: 60, CacheSamples: 1})
+	image.merge(RouteDelta{Requests: 1, Passed: 1, CacheUserID: 3, InputTokens: 100, CacheReadTokens: 70, CacheSamples: 1})
 	totals := map[routeKey]routeTotals{{id: 1}: text, {id: 1, image: true}: image}
 	h := passiveHealth(totals, "", 1, 0)
-	assert.Equal(t, 3, h.CacheUsers)
 	assert.Equal(t, int64(5), h.CacheSamples)
 	require.NotNil(t, h.CacheHitRate)
-	assert.Equal(t, 60.0, *h.CacheHitRate)
-	assert.Equal(t, []RouteCacheUsage{{Read: 60, Input: 100, Requests: 1}}, h.CacheMiddle)
+	assert.Equal(t, 50.0, *h.CacheHitRate)
+	assert.Equal(t, &RouteCacheUsage{Read: 50, Input: 100}, h.CacheP10)
 	// Reading the combined view must not modify the separate channel aggregates.
-	zero := text.health(RoutePolicy{}, 0)
-	require.NotNil(t, zero.CacheHitRate)
-	assert.Zero(t, *zero.CacheHitRate)
-	assert.Equal(t, 1, zero.CacheUsers)
+	single := text.health(RoutePolicy{}, 0)
+	require.NotNil(t, single.CacheHitRate)
+	assert.Equal(t, 50.0, *single.CacheHitRate)
 }
 
 func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
@@ -172,11 +176,10 @@ func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
 	assert.EqualValues(t, 4, state.Overall.Probes)
 	for _, h := range []RouteHealth{state.Health[1], state.Health[2], state.Overall} {
 		assert.Nil(t, h.CacheHitRate)
-		assert.Zero(t, h.CacheUsers)
 		assert.Zero(t, h.CacheSamples)
 		assert.Zero(t, h.InputTokens)
 		assert.Zero(t, h.CacheReadTokens)
-		assert.Empty(t, h.CacheMiddle)
+		assert.Empty(t, h.CacheP10)
 		assert.False(t, h.CacheBad)
 	}
 	ObserveRouteUser(row.Name, 1, true, 40, true, RouteSample{UserID: 1, Input: 200, Cached: 50})
@@ -184,12 +187,22 @@ func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
 	state, err = evaluateRoute(row, p, time.Now().Unix())
 	require.NoError(t, err)
 	for _, h := range []RouteHealth{state.Health[1], state.Overall} {
+		assert.Nil(t, h.CacheHitRate)
+		assert.EqualValues(t, 1, h.CacheIgnored)
+		assert.Zero(t, h.CacheSamples)
+		assert.False(t, h.CacheBad)
+		assert.EqualValues(t, 40, *h.TTFT)
+	}
+	ObserveRouteUser(row.Name, 1, true, 40, true, RouteSample{UserID: 1, Input: 200, Cached: 125})
+	require.NoError(t, FlushRoutes())
+	state, err = evaluateRoute(row, p, time.Now().Unix())
+	require.NoError(t, err)
+	for _, h := range []RouteHealth{state.Health[1], state.Overall} {
 		require.NotNil(t, h.CacheHitRate)
-		assert.Equal(t, 25.0, *h.CacheHitRate)
+		assert.Equal(t, 62.5, *h.CacheHitRate)
 		assert.EqualValues(t, 1, h.CacheSamples)
-		assert.Equal(t, 1, h.CacheUsers)
 		assert.EqualValues(t, 200, h.InputTokens)
-		assert.EqualValues(t, 50, h.CacheReadTokens)
+		assert.EqualValues(t, 125, h.CacheReadTokens)
 		assert.False(t, h.measuredCache(p.CacheMinimum), "probes cannot satisfy a two-request minimum")
 		assert.False(t, h.CacheBad)
 	}
@@ -201,7 +214,7 @@ func TestRouteProbesCannotSupplyCacheRateOrTriggerCacheThreshold(t *testing.T) {
 	assert.True(t, state.Health[1].Bad)
 	assert.False(t, state.Health[1].Ready)
 	assert.False(t, state.Overall.CacheBad, "only individual channels are gated")
-	p.CacheFloor = 50
+	p.CacheFloor = 62.5
 	state, err = evaluateRoute(row, p, time.Now().Unix())
 	require.NoError(t, err)
 	assert.False(t, state.Health[1].CacheBad, "equality qualifies")
@@ -250,4 +263,19 @@ func TestBalanceCurrencyUsesSharedRawAmount(t *testing.T) {
 	assert.Equal(t, "unlimited", unlimited.BalanceUnit)
 	assert.True(t, unlimited.Ready)
 	assert.False(t, unlimited.BalanceLow)
+}
+
+func TestRouteRequestRanksWithinOneBatch(t *testing.T) {
+	var totals routeTotals
+	batch := RouteDelta{Requests: 10, Passed: 10, Timed: 10}
+	for i := int64(0); i < 10; i++ {
+		ms := 1510 + (9 - i)
+		batch.samples = append(batch.samples, RouteSample{UserID: 1, OK: true, TTFT: &ms, CacheMeasured: true, Input: 100, Cached: 50 + i})
+	}
+	totals.merge(batch)
+	h := totals.health(RoutePolicy{}, 0)
+	require.Equal(t, 10, h.TTFTSamples)
+	require.EqualValues(t, 1518, *h.TTFT)
+	require.EqualValues(t, 10, h.CacheSamples)
+	require.Equal(t, 50.0, *h.CacheHitRate)
 }

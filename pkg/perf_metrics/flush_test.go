@@ -7,6 +7,8 @@ import (
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/availability"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,7 +35,8 @@ func TestFlushPersistsCurrentBucketExactlyOnce(t *testing.T) {
 	Flush()
 	require.Equal(t, int64(1), b.snapshot().requestCount)
 	require.Equal(t, int64(1), availability.SampleCount(b.snapshot().ttftHistogram))
-	require.NoError(t, db.AutoMigrate(&model.PerfMetricTtftBin{}))
+	require.Equal(t, frequencies{123: 1}, b.snapshot().timings)
+	require.NoError(t, db.AutoMigrate(&model.PerfMetricTtftBin{}, &model.PerfMetricDistribution{}))
 	Flush()
 	require.Zero(t, b.snapshot().requestCount)
 	b.add(sample)
@@ -73,4 +76,105 @@ func TestConcurrentDrainKeepsSamplesWhole(t *testing.T) {
 	wg.Wait()
 	mergeCounterValues(&total, b.drain())
 	assert.Equal(t, int64(10000), total.requestCount)
+	assert.EqualValues(t, 10000, total.timings[100])
+}
+
+func TestStatusPercentilesSurviveFlushAndCombineWithHotRequests(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.PerfMetric{}, &model.PerfMetricTtftBin{}, &model.PerfMetricDistribution{}))
+	oldDB := model.DB
+	model.DB = db
+	settings := config.GlobalConfig.Get("perf_metrics_setting").(*perf_metrics_setting.PerfMetricsSetting)
+	original := *settings
+	settings.ShowCacheHitRate = true
+	ts := time.Now().Add(-2 * time.Hour).Truncate(time.Hour).Unix()
+	key := bucketKey{model: "m", group: "primary", bucketTs: ts}
+	b := &atomicBucket{}
+	hotBuckets.Store(key, b)
+	t.Cleanup(func() {
+		hotBuckets.Delete(key)
+		*settings = original
+		model.DB = oldDB
+		conn, _ := db.DB()
+		conn.Close()
+	})
+	add := func(ms, read int64) {
+		b.add(Sample{Success: true, HasTtft: true, TtftMs: ms, InputTokens: 100, CacheReadTokens: read})
+	}
+	add(1511, 49)
+	add(1512, 50)
+	Flush()
+	for i := int64(3); i <= 10; i++ {
+		add(1510+i, 90)
+	}
+	Flush()
+	add(1521, 91)
+	add(1522, 92)
+	check := func(granularity string, show bool) {
+		settings.ShowCacheHitRate = show
+		result, err := QueryServiceStatus(granularity, 0)
+		require.NoError(t, err)
+		require.Len(t, result.Groups, 1)
+		for _, m := range []ServiceStatusMetric{result.Overall, result.Groups[0]} {
+			require.EqualValues(t, 1521, *m.P90TtftMs)
+			if show {
+				require.Equal(t, 90.0, *m.CacheHitRate)
+			} else {
+				require.Nil(t, m.CacheHitRate)
+			}
+			points := 0
+			for _, point := range m.Series {
+				if point.P90TtftMs == nil {
+					require.Nil(t, point.CacheHitRate)
+					continue
+				}
+				points++
+				require.EqualValues(t, 1521, *point.P90TtftMs)
+				if show {
+					require.Equal(t, 90.0, *point.CacheHitRate)
+				} else {
+					require.Nil(t, point.CacheHitRate)
+				}
+			}
+			require.Equal(t, 1, points)
+		}
+	}
+	check("hour", true)
+	check("day", false)
+	Flush()
+	check("day", true)
+	// Another model and an earlier day with much higher volume must dominate
+	// the whole-period ranks without changing today's point.
+	prior := time.Unix(ts, 0).AddDate(0, 0, -60).Unix()
+	require.NoError(t, model.FlushPerfMetric(&model.PerfMetric{ModelName: "other", Group: key.group, BucketTs: prior, RequestCount: 200, SuccessCount: 200, TtftCount: 200}, nil, model.PerfMetricDistribution{
+		Timings: frequencies{999: 200}.encode(), CacheRates: frequencies{9750: 200}.encode(),
+	}))
+	daily, err := QueryServiceStatus("day", 0)
+	require.NoError(t, err)
+	require.Len(t, daily.Groups, 1)
+	for _, m := range []ServiceStatusMetric{daily.Overall, daily.Groups[0]} {
+		require.EqualValues(t, 999, *m.P90TtftMs)
+		require.Equal(t, 97.5, *m.CacheHitRate)
+		var values []int64
+		for _, point := range m.Series {
+			if point.P90TtftMs != nil {
+				values = append(values, *point.P90TtftMs)
+			}
+		}
+		require.Equal(t, []int64{999, 1521}, values)
+	}
+	require.NoError(t, model.DeletePerfMetricsBefore(ts+1))
+	var remaining int64
+	require.NoError(t, db.Model(&model.PerfMetricDistribution{}).Count(&remaining).Error)
+	require.Zero(t, remaining)
+}
+
+func TestDistributionRoundTrip(t *testing.T) {
+	f := frequencies{0: 1, 1511: 5000, 1593: 2, 1234567: 99}
+	got, err := decodeFrequencies(f.encode())
+	require.NoError(t, err)
+	require.Equal(t, f, got)
+	_, err = decodeFrequencies([]byte{0x80})
+	require.Error(t, err)
 }

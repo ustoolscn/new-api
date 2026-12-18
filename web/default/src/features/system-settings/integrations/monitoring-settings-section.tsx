@@ -331,6 +331,9 @@ export function MonitoringSettingsSection({
                   </FormLabel>
                   <FormDescription>
                     {t(
+                      'Requests below 50% cache hit rate are excluded from P10 and the sample count.'
+                    )}{' '}
+                    {t(
                       'Hiding rates keeps collecting statistics and preserves historical data.'
                     )}
                   </FormDescription>

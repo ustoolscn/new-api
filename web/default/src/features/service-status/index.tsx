@@ -265,7 +265,14 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
             </p>
           </div>
         </div>
-        <dl className='grid grid-cols-2 gap-y-2 min-[380px]:grid-cols-[1fr_1fr_1.4fr_1fr] min-[380px]:divide-x lg:border-l'>
+        <dl
+          className={cn(
+            'grid grid-cols-2 gap-y-2 lg:border-l',
+            props.snapshot.show_cache_hit_rate
+              ? 'sm:grid-cols-5 sm:divide-x'
+              : 'min-[380px]:grid-cols-[1fr_1fr_1.4fr_1fr] min-[380px]:divide-x'
+          )}
+        >
           <StatusSummaryMetric
             label={t('Requests')}
             value={formatCompactNumber(props.snapshot.overall.request_count)}
@@ -279,12 +286,22 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
             }
           />
           <StatusSummaryMetric
-            label={t('Median first-token response')}
+            label={t('P90 first-token response')}
             value={formatTtft(
-              props.snapshot.overall.median_ttft_ms,
+              props.snapshot.overall.p90_ttft_ms,
               t('No data')
             )}
           />
+          {props.snapshot.show_cache_hit_rate && (
+            <StatusSummaryMetric
+              label={t('Cache hit rate P10')}
+              value={
+                props.snapshot.overall.cache_hit_rate == null
+                  ? t('No data')
+                  : `${props.snapshot.overall.cache_hit_rate.toFixed(2)}%`
+              }
+            />
+          )}
           <StatusSummaryMetric
             label={t('Active groups')}
             value={props.snapshot.groups_total.toLocaleString()}

@@ -38,7 +38,44 @@ func UpsertPerfMetric(metric *PerfMetric) error {
 	return upsertPerfMetricTx(DB, metric)
 }
 
+// Each flush appends independent frequency counts, so workers never
+// overwrite another worker's distribution for the same hour.
+type PerfMetricDistribution struct {
+	ID         int64  `gorm:"primaryKey"`
+	GroupName  string `gorm:"size:64"`
+	BucketTs   int64  `gorm:"index"`
+	Timings    []byte `gorm:"size:16777215"`
+	CacheRates []byte `gorm:"size:16777215"`
+}
+
+func WalkPerfMetricDistributions(start, end int64, includeCache bool, visit func(PerfMetricDistribution) error) error {
+	columns := "group_name, bucket_ts, timings, NULL"
+	if includeCache {
+		columns = "group_name, bucket_ts, timings, cache_rates"
+	}
+	rows, err := DB.Model(&PerfMetricDistribution{}).Select(columns).
+		Where("bucket_ts >= ? AND bucket_ts < ?", start, end).Order("bucket_ts ASC").Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d PerfMetricDistribution
+		if err := rows.Scan(&d.GroupName, &d.BucketTs, &d.Timings, &d.CacheRates); err != nil {
+			return err
+		}
+		if err := visit(d); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func UpsertPerfMetricWithTtftBins(metric *PerfMetric, bins []PerfMetricTtftBin) error {
+	return FlushPerfMetric(metric, bins, PerfMetricDistribution{})
+}
+
+func FlushPerfMetric(metric *PerfMetric, bins []PerfMetricTtftBin, distribution PerfMetricDistribution) error {
 	if metric == nil || metric.RequestCount == 0 {
 		return nil
 	}
@@ -46,7 +83,14 @@ func UpsertPerfMetricWithTtftBins(metric *PerfMetric, bins []PerfMetricTtftBin) 
 		if err := upsertPerfMetricTx(tx, metric); err != nil {
 			return err
 		}
-		return upsertPerfMetricTtftBinsTx(tx, bins)
+		if err := upsertPerfMetricTtftBinsTx(tx, bins); err != nil {
+			return err
+		}
+		if len(distribution.Timings) == 0 && len(distribution.CacheRates) == 0 {
+			return nil
+		}
+		distribution.BucketTs, distribution.GroupName = metric.BucketTs, metric.Group
+		return tx.Create(&distribution).Error
 	})
 }
 
@@ -163,7 +207,8 @@ func GetPerfMetricStatusSeries(startTs int64, endTs int64, buckets []PerfMetricS
 	}
 
 	const fieldsPerBucket = 5
-	selectParts := []string{commonGroupCol}
+	groupColumn := DB.Statement.Quote("group")
+	selectParts := []string{groupColumn}
 	for _, bucket := range buckets {
 		condition := "bucket_ts >= " + strconv.FormatInt(bucket.Start, 10) + " AND bucket_ts < " + strconv.FormatInt(bucket.End, 10)
 		selectParts = append(selectParts,
@@ -178,7 +223,7 @@ func GetPerfMetricStatusSeries(startTs int64, endTs int64, buckets []PerfMetricS
 	rows, err := DB.Model(&PerfMetric{}).
 		Select(strings.Join(selectParts, ", ")).
 		Where("bucket_ts >= ? AND bucket_ts < ?", startTs, endTs).
-		Where("model_name <> '' AND " + commonGroupCol + " <> ''").
+		Where("model_name <> '' AND " + groupColumn + " <> ''").
 		Group("group").
 		Rows()
 	if err != nil {
@@ -223,6 +268,9 @@ func DeletePerfMetricsBefore(cutoffTs int64) error {
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("bucket_ts < ?", cutoffTs).Delete(&PerfMetricTtftBin{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("bucket_ts < ?", cutoffTs).Delete(&PerfMetricDistribution{}).Error; err != nil {
 			return err
 		}
 		return tx.Where("bucket_ts < ?", cutoffTs).Delete(&PerfMetric{}).Error

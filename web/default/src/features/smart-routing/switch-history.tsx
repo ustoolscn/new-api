@@ -62,7 +62,7 @@ export function SwitchHistory({ group }: { group: string }) {
     reenabled: t('Re-enabled site-wide after successful probe'),
     rate: t('Success rate'),
     duration: t('Median image time'),
-    latency: t('Median first-token response'),
+    latency: 'TTFT',
     ranking: t('Cost and health ranking'),
     restore: t('Configured priority restored'),
     samples: t('Insufficient recent samples'),

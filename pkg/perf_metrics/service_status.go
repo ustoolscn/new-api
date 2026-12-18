@@ -32,6 +32,7 @@ type ServiceStatusPoint struct {
 	SuccessCount int64    `json:"success_count"`
 	SuccessRate  *float64 `json:"success_rate"`
 	CacheHitRate *float64 `json:"cache_hit_rate"`
+	P90TtftMs    *int64   `json:"p90_ttft_ms"`
 	MedianTtftMs *int64   `json:"median_ttft_ms"`
 }
 
@@ -41,6 +42,7 @@ type ServiceStatusMetric struct {
 	RequestCount int64                `json:"request_count"`
 	SuccessCount int64                `json:"success_count"`
 	SuccessRate  *float64             `json:"success_rate"`
+	P90TtftMs    *int64               `json:"p90_ttft_ms"`
 	MedianTtftMs *int64               `json:"median_ttft_ms"`
 	Series       []ServiceStatusPoint `json:"series"`
 }
@@ -59,9 +61,15 @@ type ServiceStatusResult struct {
 	GroupsTruncated  bool                  `json:"groups_truncated"`
 }
 
+type statusPercentiles struct {
+	ttft  *int64
+	cache *float64
+}
+
 type serviceStatusAccumulator struct {
-	total   counters
-	buckets []counters
+	completed map[int]statusPercentiles
+	total     counters
+	buckets   []counters
 }
 
 func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*ServiceStatusResult, error) {
@@ -139,10 +147,61 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 	addServiceStatusHistogramSeries(overall, overallTtft)
 	addServiceStatusHistogramSeriesByName(groupAccumulators, groupTtft)
 
-	groups = serviceStatusMetrics(groupAccumulators, periods, displaySettings, "group")
-	if groupsTruncated {
-		groups = groups[:serviceStatusMaxGroups]
+	// Combine frequency counts before ranking, including for daily points,
+	// whole-period summaries and groups outside the visible top 100.
+	visible := make(map[string]*serviceStatusAccumulator, len(groupNames))
+	for _, name := range groupNames {
+		visible[name] = groupAccumulators[name]
 	}
+	showCache := perf_metrics_setting.GetSetting().ShowCacheHitRate
+	// Process one time period at a time. A 90-day query only retains
+	// whole-window frequencies and the current day's frequencies.
+	previous := -1
+	finish := func() {
+		if previous < 0 {
+			return
+		}
+		overall.finishPeriod(previous)
+		for _, acc := range visible {
+			acc.finishPeriod(previous)
+		}
+	}
+	err = model.WalkPerfMetricDistributions(start.Unix(), end.Unix(), showCache, func(row model.PerfMetricDistribution) error {
+		index := serviceStatusBucketIndex(row.BucketTs, bucketRanges)
+		if index < 0 {
+			return nil
+		}
+		if index != previous {
+			finish()
+			previous = index
+		}
+		timings, err := decodeFrequencies(row.Timings)
+		if err != nil {
+			return err
+		}
+		var rates frequencies
+		if showCache {
+			rates, err = decodeFrequencies(row.CacheRates)
+			if err != nil {
+				return err
+			}
+		}
+		for _, acc := range []*serviceStatusAccumulator{overall, visible[row.GroupName]} {
+			if acc == nil {
+				continue
+			}
+			acc.total.timings.merge(timings)
+			acc.buckets[index].timings.merge(timings)
+			acc.total.cacheRates.merge(rates)
+			acc.buckets[index].cacheRates.merge(rates)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	finish()
+	groups = serviceStatusMetrics(visible, periods, displaySettings, "group")
 
 	result := &ServiceStatusResult{
 		GeneratedAt:     now.Unix(),
@@ -156,7 +215,7 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 		GroupsTotal:     groupsTotal,
 		GroupsTruncated: groupsTruncated,
 	}
-	result.setCacheHitRateVisibility(perf_metrics_setting.GetSetting().ShowCacheHitRate)
+	result.setCacheHitRateVisibility(showCache)
 	return result, nil
 }
 
@@ -252,6 +311,26 @@ func (accumulator *serviceStatusAccumulator) add(index int, value counters) {
 	mergeCounterValues(&accumulator.buckets[index], value)
 }
 
+func (acc *serviceStatusAccumulator) periodPercentiles(index int) statusPercentiles {
+	if p, ok := acc.completed[index]; ok {
+		return p
+	}
+	b := &acc.buckets[index]
+	return statusPercentiles{ttft: b.timings.percentile(availability.P90Rank), cache: b.cacheRates.cacheP10()}
+}
+
+func (acc *serviceStatusAccumulator) finishPeriod(index int) {
+	b := &acc.buckets[index]
+	if len(b.timings) == 0 && len(b.cacheRates) == 0 {
+		return
+	}
+	if acc.completed == nil {
+		acc.completed = make(map[int]statusPercentiles)
+	}
+	acc.completed[index] = acc.periodPercentiles(index)
+	b.timings, b.cacheRates = nil, nil
+}
+
 func (accumulator *serviceStatusAccumulator) addTtftBin(bucketIndex int, binIndex int, sampleCount int64) {
 	if accumulator == nil || bucketIndex < 0 || bucketIndex >= len(accumulator.buckets) || binIndex < 0 || binIndex >= ttftHistogramBinCount || sampleCount <= 0 {
 		return
@@ -321,7 +400,8 @@ func serviceStatusMetric(name string, accumulator *serviceStatusAccumulator, per
 	metric := ServiceStatusMetric{
 		Name:         name,
 		SuccessRate:  serviceStatusPercentage(accumulator.total.requestCount, accumulator.total.successCount),
-		CacheHitRate: serviceStatusPercentage(accumulator.total.inputTokens, accumulator.total.cacheReadTokens),
+		CacheHitRate: accumulator.total.cacheRates.cacheP10(),
+		P90TtftMs:    accumulator.total.timings.percentile(availability.P90Rank),
 		MedianTtftMs: serviceStatusMedianTtft(accumulator.total),
 		Series:       make([]ServiceStatusPoint, len(accumulator.buckets)),
 	}
@@ -338,11 +418,13 @@ func serviceStatusMetric(name string, accumulator *serviceStatusAccumulator, per
 		displayedSuccessCount := serviceStatusDisplayedSuccessCount(bucket.requestCount, bucket.successCount, displayedRequestCount)
 		metric.RequestCount = serviceStatusSaturatingAdd(metric.RequestCount, displayedRequestCount)
 		metric.SuccessCount = serviceStatusSaturatingAdd(metric.SuccessCount, displayedSuccessCount)
+		p := accumulator.periodPercentiles(index)
 		metric.Series[index] = ServiceStatusPoint{
 			RequestCount: displayedRequestCount,
 			SuccessCount: displayedSuccessCount,
 			SuccessRate:  serviceStatusPercentage(bucket.requestCount, bucket.successCount),
-			CacheHitRate: serviceStatusPercentage(bucket.inputTokens, bucket.cacheReadTokens),
+			CacheHitRate: p.cache,
+			P90TtftMs:    p.ttft,
 			MedianTtftMs: serviceStatusMedianTtft(bucket),
 		}
 	}

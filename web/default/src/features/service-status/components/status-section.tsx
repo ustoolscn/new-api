@@ -175,18 +175,18 @@ export function StatusSection({
                             : `${metric.cache_hit_rate.toFixed(2)}%`}
                         </div>
                         <div className='text-muted-foreground text-xs'>
-                          {t('Cache hit rate')}
+                          {t('Cache hit rate P10')}
                         </div>
                       </div>
                     )}
                     <div>
                       <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
-                        {metric.median_ttft_ms == null
+                        {metric.p90_ttft_ms == null
                           ? t('No data')
-                          : `${metric.median_ttft_ms.toLocaleString()} ms`}
+                          : `${metric.p90_ttft_ms.toLocaleString()} ms`}
                       </div>
                       <div className='text-muted-foreground text-xs'>
-                        {t('Median first-token response')}
+                        {t('P90 first-token response')}
                       </div>
                     </div>
                   </div>

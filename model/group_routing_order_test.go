@@ -103,7 +103,7 @@ func TestManualFallbackIsModelScopedAndDoesNotRequireASwitch(t *testing.T) {
 			require.NoError(t, db.Create(&a).Error)
 			items = append(items, a)
 		}
-		h := RouteHealth{Ready: true, CacheSamples: 5, CacheUsers: 1, CacheHitRate: &below}
+		h := RouteHealth{Ready: true, CacheSamples: 5, CacheHitRate: &below}
 		if id == 3 {
 			h.CacheHitRate = &above
 		}

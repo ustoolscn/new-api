@@ -11,7 +11,7 @@ import (
 // User traffic and ordinary probes carry operational metadata only. IQReply
 // belongs exclusively to a completed, dedicated routing question.
 type RouteSample struct {
-	// Grouping only. Neither the saved sample nor the details API contains an account ID.
+	// Cache eligibility only. Neither the saved sample nor the details API contains an account ID.
 	UserID        int  `json:"-"`
 	CacheMeasured bool `json:"cache_measured,omitempty"`
 

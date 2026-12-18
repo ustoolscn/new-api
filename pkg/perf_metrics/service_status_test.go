@@ -20,14 +20,14 @@ func TestNormalizeServiceStatusGranularityDefaultsToHour(t *testing.T) {
 	assert.Equal(t, ServiceStatusGranularityDay, normalizeServiceStatusGranularity("DAY"))
 }
 
-func TestServiceStatusPointUsesMedianTtftResponseField(t *testing.T) {
+func TestServiceStatusPointExposesP90SeparatelyFromLegacyMedian(t *testing.T) {
 	payload, err := common.Marshal(ServiceStatusPoint{
 		RequestCount: 1,
 		SuccessCount: 1,
-		MedianTtftMs: int64Pointer(100),
+		MedianTtftMs: int64Pointer(100), P90TtftMs: int64Pointer(123),
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"request_count":1,"success_count":1,"success_rate":null,"cache_hit_rate":null,"median_ttft_ms":100}`, string(payload))
+	assert.JSONEq(t, `{"request_count":1,"success_count":1,"success_rate":null,"cache_hit_rate":null,"median_ttft_ms":100,"p90_ttft_ms":123}`, string(payload))
 }
 
 func TestServiceStatusMetricUsesPublicRequestDisplaySettings(t *testing.T) {
@@ -100,21 +100,25 @@ func int64Pointer(value int64) *int64 {
 	return &value
 }
 
-func TestServiceStatusCacheRateWeightsInputsAcrossBuckets(t *testing.T) {
+func TestServiceStatusCacheP10FiltersBeforeRankingRequests(t *testing.T) {
 	acc := newServiceStatusAccumulator(3)
 	acc.add(0, counters{requestCount: 2, inputTokens: 200, cacheReadTokens: 70})
 	var hot atomicBucket
 	hot.add(Sample{Success: true, InputTokens: 800, CacheReadTokens: 30})
 	hot.add(Sample{Success: false, InputTokens: 200, CacheReadTokens: 200})
 	hot.add(Sample{Success: true, InputTokens: 20, CacheReadTokens: 30})
+	hot.add(Sample{Success: true, InputTokens: 101, CacheReadTokens: 50})
+	hot.add(Sample{Success: true, InputTokens: 100, CacheReadTokens: 51, CacheUnavailable: true})
+	hot.add(Sample{Success: true, InputTokens: 100, CacheReadTokens: 50})
+	hot.add(Sample{Success: true, InputTokens: 100000, CacheReadTokens: 96000})
 	acc.add(1, hot.snapshot())
-	acc.add(2, counters{requestCount: 100})
+	acc.add(2, counters{requestCount: 100, cacheRates: frequencies{9300: 100}})
 	m := serviceStatusMetric("group", acc, nil, common.PublicDisplaySettings{Multiplier: 5}, "group")
 	require.NotNil(t, m.CacheHitRate)
-	require.Equal(t, 10.0, *m.CacheHitRate)
-	require.Equal(t, 35.0, *m.Series[0].CacheHitRate)
-	require.Equal(t, 3.75, *m.Series[1].CacheHitRate)
-	require.Nil(t, m.Series[2].CacheHitRate)
+	require.Equal(t, 93.0, *m.CacheHitRate)
+	require.Nil(t, m.Series[0].CacheHitRate)
+	require.Equal(t, 50.0, *m.Series[1].CacheHitRate)
+	require.Equal(t, 93.0, *m.Series[2].CacheHitRate)
 	require.Equal(t, 0.0, *serviceStatusPercentage(100, 0))
 }
 
@@ -163,7 +167,7 @@ func groupRoutingFixture(t *testing.T) string {
 	return group
 }
 
-func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
+func TestRoutingAndPublicRequestP90(t *testing.T) {
 	group := groupRoutingFixture(t)
 	start := time.Unix(123, 0)
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: start, IsStream: true, RetryIndex: 2}
@@ -188,13 +192,14 @@ func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
 	require.NotNil(t, metric.MedianTtftMs)
 	assert.Equal(t, 66.67, *metric.SuccessRate)
 	assert.Equal(t, int64(125), *metric.MedianTtftMs)
+	require.EqualValues(t, 30000, *metric.P90TtftMs)
 	route := model.CurrentRoute(group)
 	require.NotNil(t, route)
 	for _, health := range []model.RouteHealth{route.Overall, route.Health[7]} {
 		assert.Equal(t, int64(3), health.Users)
 		assert.Equal(t, *metric.SuccessRate, health.Rate)
-		assert.Equal(t, metric.MedianTtftMs, health.TTFT)
-		assert.False(t, health.Bad)
+		assert.EqualValues(t, 30000, *health.TTFT)
+		assert.True(t, health.LatencyBad)
 	}
 	// A non-streaming success contributes only to availability.
 	info.IsStream = false
@@ -205,10 +210,10 @@ func TestGroupRoutingMatchesServiceStatusFinalSamples(t *testing.T) {
 	mixed := model.CurrentRoute(group).Health[7]
 	assert.Equal(t, 80.0, mixed.Rate)
 	require.NotNil(t, mixed.TTFT)
-	assert.Equal(t, int64(312), *mixed.TTFT)
+	assert.Equal(t, int64(30000), *mixed.TTFT)
 }
 
-func TestRouteCacheUsesOriginalReadsPerAccountWithoutChangingPublicUsage(t *testing.T) {
+func TestRouteCacheUsesOriginalReadsPerRequestWithoutChangingPublicUsage(t *testing.T) {
 	group := groupRoutingFixture(t)
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: time.Now(), UserId: 301, TokenId: 11}
 	info.UsageAdjustment = &dto.UsageAdjustmentAudit{Status: "applied", Records: map[string]dto.UsageAdjustmentRecord{
@@ -231,13 +236,13 @@ func TestRouteCacheUsesOriginalReadsPerAccountWithoutChangingPublicUsage(t *test
 	require.NotNil(t, state)
 	h := state.Health[7]
 	require.NotNil(t, h.CacheHitRate)
-	assert.Equal(t, 75.0, *h.CacheHitRate) // median of 900/1500 and 90/100
-	assert.Equal(t, 2, h.CacheUsers)
-	assert.EqualValues(t, 3, h.CacheSamples)
+	assert.Equal(t, 90.0, *h.CacheHitRate) // The zero-read request is excluded before ranking.
+	assert.EqualValues(t, 1, h.CacheIgnored)
+	assert.EqualValues(t, 2, h.CacheSamples)
 	assert.EqualValues(t, 5, h.Users)
 	assert.EqualValues(t, 4, h.Passed)
 	assert.EqualValues(t, 990, h.CacheReadTokens)
-	assert.EqualValues(t, 1600, h.InputTokens)
+	assert.EqualValues(t, 1100, h.InputTokens)
 	var public counters
 	hotBuckets.Range(func(k, v any) bool {
 		if k.(bucketKey).group == group {
@@ -245,6 +250,7 @@ func TestRouteCacheUsesOriginalReadsPerAccountWithoutChangingPublicUsage(t *test
 		}
 		return true
 	})
+	require.Equal(t, *h.CacheHitRate, *public.cacheRates.cacheP10())
 	assert.EqualValues(t, 945, public.cacheReadTokens)
 	assert.EqualValues(t, 2600, public.inputTokens)
 }
@@ -268,4 +274,44 @@ func TestRouteSkipsUnreliableCacheAudit(t *testing.T) {
 	audit.Records["b"] = dto.UsageAdjustmentRecord{Original: dto.MeteredTokens{Input: 100, CacheRead: 80}, Adjusted: dto.MeteredTokens{Input: 100, CacheRead: 50}}
 	_, ok = sample.upstreamCacheRead(info)
 	assert.False(t, ok, "conflicting matches must not depend on map order")
+}
+
+func TestRoutingRequestPercentiles(t *testing.T) {
+	group := groupRoutingFixture(t)
+	start := time.Now().Add(-time.Minute)
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", StartTime: start, IsStream: true}
+	record := func(id int, ms int64, sample Sample) {
+		info.UserId = id
+		info.FirstResponseTime = start.Add(time.Duration(ms)*time.Millisecond + time.Microsecond)
+		RecordRelaySample(info, sample)
+	}
+	// Eleven eligible cache requests. P10 is the second rate.
+	for id := 1; id <= 11; id++ {
+		info.IsStream = id <= 8
+		record(id, int64(id*50), Sample{Success: true, InputTokens: 100, CacheReadTokens: int64(50 + (id-1)*5)})
+	}
+	info.IsStream = true
+	missing := Sample{Success: true, InputTokens: 100, CacheUnavailable: true}
+	record(9, 501, missing)
+	require.NoError(t, model.FlushRoutes())
+	info.OriginModelName = "other"
+	record(9, 506, missing)
+	// Every request from the tenth user has the same weight as any other.
+	for i := 0; i < 32; i++ {
+		record(10, 9100, missing)
+	}
+	record(0, 9999, missing)
+	model.CurrentRoute(group).Observe(7, true, true, 10000, true)
+	_, err := model.RefreshRoutes()
+	require.NoError(t, err)
+	state := model.CurrentRoute(group)
+	for _, h := range []model.RouteHealth{state.Health[7], state.Overall} {
+		require.NotNil(t, h.TTFT)
+		assert.Equal(t, 43, h.TTFTSamples)
+		assert.EqualValues(t, 9100, *h.TTFT)
+		require.NotNil(t, h.CacheHitRate)
+		assert.EqualValues(t, 11, h.CacheSamples)
+		assert.Equal(t, 55.0, *h.CacheHitRate)
+	}
+	assert.True(t, state.Health[7].LatencyBad)
 }

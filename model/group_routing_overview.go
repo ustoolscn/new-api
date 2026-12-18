@@ -71,6 +71,7 @@ func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now in
 	}
 	traffic.history = text.history
 	combined := traffic.health(RoutePolicy{}, now)
+	combined.TTFTSamples = h.TTFTSamples
 	combined.TTFT, combined.TotalMS = h.TTFT, ih.TTFT
 	combined.LastUserAt = max(text.lastUserAt, images.lastUserAt)
 	combined.Bad, combined.Ready = false, false
