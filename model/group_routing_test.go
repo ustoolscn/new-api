@@ -53,6 +53,7 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	}
 	check(1, 0, nil)
 	s.Observe(1, false, true, 8000, true)
+	s.Observe(1, false, true, 8000, true)
 	s.Observe(1, true, true, 2000, true)
 	s.Observe(2, false, false, 0, false)
 	s.Observe(2, true, true, 100, true)

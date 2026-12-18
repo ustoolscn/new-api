@@ -575,7 +575,10 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 		h.Recovered = h.RecoveryCount >= p.RecoveryProbes && last > 0 && max(last, d.LastStream) >= now-2*interval
 	}
 	h.LatencyLimit, h.SuccessLimit, h.SlowLimit = p.Latency, p.Success, p.SlowPercent
-	h.LatencyBad = enough && h.TTFT != nil && *h.TTFT > int64(p.Latency)
+	// Probe successes qualify an idle channel, but they cannot make one
+	// measured user request a representative median. Other gates stay live.
+	latencyEnough := h.TTFTSamples == 0 || h.TTFTSamples >= min(3, p.Minimum)
+	h.LatencyBad = enough && latencyEnough && h.TTFT != nil && *h.TTFT > int64(p.Latency)
 	h.Bad = h.SlowBad || (h.RateBad && !h.Recovered) || h.LatencyBad
 	recent := now - int64(p.Interval*120)
 	h.Ready = enough && !h.Bad && h.TTFT != nil && ((h.ProbeOK && h.LastProbe >= recent) || (d.LastStream > h.LastProbe && d.LastStream >= recent))

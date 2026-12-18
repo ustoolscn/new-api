@@ -279,3 +279,23 @@ func TestRouteRequestRanksWithinOneBatch(t *testing.T) {
 	require.EqualValues(t, 10, h.CacheSamples)
 	require.Equal(t, 50.0, *h.CacheHitRate)
 }
+
+func TestActiveProbesCannotInflateRealMedianSampleCount(t *testing.T) {
+	now := time.Now().Unix()
+	p := RoutePolicy{Minimum: 10, ProbeMinimum: 3, Interval: 1, Latency: 10000, Success: 95}
+	a := routeTotals{RouteDelta: RouteDelta{Probes: 5, Passed: 5, LastProbe: now, ProbeOK: true}}
+	for n := 1; n <= 3; n++ {
+		a.timings = append(a.timings, 10065)
+		a.Requests++
+		a.Passed++
+		h := a.health(p, now)
+		require.EqualValues(t, 10065, *h.TTFT)
+		require.Equal(t, n >= 3, h.LatencyBad)
+		require.Equal(t, n < 3, h.Ready)
+	}
+	a.timings = a.timings[:1]
+	a.Passed--
+	require.True(t, a.health(p, now).RateBad)
+	p.Minimum = 1
+	require.True(t, a.health(p, now).LatencyBad)
+}
