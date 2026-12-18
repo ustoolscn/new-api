@@ -30,6 +30,7 @@ type RouteOverviewRow struct {
 	Ranking         string      `json:"ranking,omitempty"`
 	RankOrder       []string    `json:"rank_order,omitempty"`
 	Auto            bool        `json:"auto"`
+	BalanceCurrency string      `json:"balance_currency"`
 	BalanceSource   string      `json:"balance_source"`
 	BalanceFloor    float64     `json:"balance_floor"`
 	WindowEnd       int64       `json:"window_end"`
@@ -145,9 +146,17 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 	if err := DB.Select("name", "config", "revision", "sample_revision").Find(&configs).Error; err != nil {
 		return nil, err
 	}
+	settings, err := readRouteSettings(DB, configs)
+	if err != nil {
+		return nil, err
+	}
+	balances, err := settings.balances()
+	if err != nil {
+		return nil, err
+	}
 	windows := map[string]int{}
 	revisions := map[string]string{}
-	saved := map[string]map[int]*float64{}
+	saved := map[string]map[int]RouteRule{}
 	for _, cfg := range configs {
 		var p RoutePolicy
 		if err := common.UnmarshalJsonStr(cfg.Config, &p); err != nil {
@@ -158,12 +167,12 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		if cfg.SampleRevision == "" {
 			revisions[cfg.Name] = cfg.Revision
 		}
-		saved[cfg.Name] = map[int]*float64{}
+		saved[cfg.Name] = map[int]RouteRule{}
 		for _, r := range p.Rules {
-			saved[cfg.Name][r.ID] = r.Cost
+			saved[cfg.Name][r.ID] = r
 		}
 	}
-	passive := map[int]map[string]string{}
+	passive := map[int]routeScopes{}
 	display := map[string]map[int]RouteHealth{}
 	for group, s := range states {
 		if s != nil {
@@ -184,7 +193,7 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		if !ok {
 			ratio = 1
 		}
-		row := RouteOverviewRow{WindowEnd: now, GroupRatio: ratio, Cost: saved[b.RouteGroup][c.Id], Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: active[b], PreferredModels: preferred[b], TrafficAt: dispatched[b], Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
+		row := RouteOverviewRow{WindowEnd: now, GroupRatio: ratio, Cost: settings[c.Id].Cost, Group: b.RouteGroup, ID: c.Id, Name: c.Name, Enabled: active[b], PreferredModels: preferred[b], TrafficAt: dispatched[b], Priority: int(c.GetPriority()), Weight: c.GetWeight(), Window: window}
 		sort.Strings(row.PreferredModels)
 		row.FallbackModels = fallback[b]
 		sort.Strings(row.FallbackModels)
@@ -192,7 +201,6 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 			row.ActivePreset, row.Ranking, row.Auto = s.Policy.ActivePreset, s.Policy.Ranking, s.Policy.Auto
 			row.RankOrder = s.Policy.rankOrder()
 			if rule, ok := s.Rules[c.Id]; ok {
-				row.BalanceSource, row.BalanceFloor = rule.BalanceSource, rule.BalanceFloor
 				row.Managed = true
 				row.Minimum, row.ProbeMinimum = s.Policy.Minimum, s.Policy.ProbeMinimum
 				row.WindowEnd = s.refreshed
@@ -206,12 +214,11 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 				row.Window = windows[b.RouteGroup]
 			}
 			if passive[row.Window] == nil {
-				passive[row.Window] = map[string]string{}
+				passive[row.Window] = routeScopes{}
 			}
-			passive[row.Window][viewRevision(b.RouteGroup)] = b.RouteGroup
-			if rev := revisions[b.RouteGroup]; rev != "" {
-				passive[row.Window][rev] = b.RouteGroup
-			}
+			r := saved[b.RouteGroup][c.Id]
+			r.ID = c.Id
+			passive[row.Window].add(b.RouteGroup, revisions[b.RouteGroup], r)
 		}
 		rows = append(rows, row)
 	}
@@ -233,6 +240,9 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 	// cover groups without an active probe schedule. Never count a probe.
 	for i := range rows {
 		r := &rows[i]
+		v := settings[r.ID]
+		r.BalanceSource, r.BalanceCurrency, r.BalanceFloor = v.BalanceSource, v.BalanceCurrency, v.BalanceFloor
+		r.Health = balances[r.ID].apply(r.Health, v.RouteBalanceConfig, now)
 		if at := r.Health.LastUserAt; at > now-60 && at <= now {
 			r.TrafficAt = max(at, r.TrafficAt)
 		}
@@ -241,15 +251,15 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 }
 
 func PassiveRouteHealth(group string, window int, members []RouteMember) (map[int]RouteHealth, error) {
-	var cfg GroupRoute
-	if err := DB.Select("revision", "sample_revision").Where("name = ?", group).Find(&cfg).Error; err != nil {
+	cfg, rules, err := storedRouteRules(group)
+	if err != nil {
 		return nil, err
 	}
-	revisions := map[string]string{viewRevision(group): group}
-	if cfg.SampleRevision != "" {
-		revisions[cfg.SampleRevision] = group
-	} else if cfg.Revision != "" {
-		revisions[cfg.Revision] = group
+	revisions := routeScopes{}
+	for _, m := range members {
+		r := rules[m.ID]
+		r.ID = m.ID
+		revisions.add(group, cfg.SampleRevision, r)
 	}
 	now := time.Now().Unix()
 	totals, err := loadRouteTotals(revisions, window, now)
@@ -262,7 +272,7 @@ func PassiveRouteHealth(group string, window int, members []RouteMember) (map[in
 		h.HistoryMinutes = max(routeHistorySize, window)
 		health[m.ID] = h
 	}
-	return health, nil
+	return memberBalances(health, members, now)
 }
 
 // Use the same recorded, cost-covered quota as channel usage, scoped to the binding.

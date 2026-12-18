@@ -8,7 +8,7 @@ import (
 )
 
 // Immutable lookup refreshed alongside the route table, even for manual groups.
-type channelCostTable map[string]map[int]float64
+type channelCostTable map[int]*float64
 
 var channelCosts atomic.Pointer[channelCostTable]
 
@@ -26,13 +26,13 @@ func (m *ChannelMargin) add(row ChannelMargin) {
 	m.CostQuota += row.CostQuota
 }
 
-func channelMargin(group string, id, quota int, other map[string]any, test bool) ChannelMargin {
+func channelMargin(id, quota int, other map[string]any, test bool) ChannelMargin {
 	costs := channelCosts.Load()
 	if costs == nil || quota < 0 {
 		return ChannelMargin{}
 	}
-	cost, ok := (*costs)[group][id]
-	if !ok {
+	cost := (*costs)[id]
+	if cost == nil {
 		return ChannelMargin{}
 	}
 	ratio, ok := other["group_ratio"].(float64)
@@ -45,7 +45,7 @@ func channelMargin(group string, id, quota int, other map[string]any, test bool)
 			basis = *audit.OriginalQuota
 		}
 	}
-	amount := float64(basis) / ratio * cost
+	amount := float64(basis) / ratio * *cost
 	if math.IsInf(amount, 0) || math.IsNaN(amount) || amount < 0 {
 		return ChannelMargin{}
 	}

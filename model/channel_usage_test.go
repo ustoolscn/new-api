@@ -210,8 +210,8 @@ func TestChannelUsageMarginSnapshots(t *testing.T) {
 	require.NoError(t, DB.Create(&Channel{Id: 601, Name: "A", Key: "mock", Tag: &tag}).Error)
 	const hour = int64(1735689600)
 	record := func(cost float64, group string, quota int, test bool) {
-		channelCosts.Store(&channelCostTable{"pro": {601: cost}})
-		m := channelMargin(group, 601, quota, map[string]any{"group_ratio": 1.5}, test)
+		channelCosts.Store(&channelCostTable{601: &cost})
+		m := channelMargin(601, quota, map[string]any{"group_ratio": 1.5}, test)
 		LogQuotaData(QuotaDataLogParams{ChannelID: 601, UseGroup: group, CreatedAt: hour, ModelName: "img", Quota: quota, Margin: m})
 	}
 	record(0.3, "pro", 150, false)
@@ -222,7 +222,7 @@ func TestChannelUsageMarginSnapshots(t *testing.T) {
 	record(1.8, "pro", 150, false)
 	report, err := GetTagChannelUsageReport(tag, hour, hour+3600)
 	require.NoError(t, err)
-	want := ChannelMargin{CostedCount: 3, CostedQuota: 300, CostQuota: 270}
+	want := ChannelMargin{CostedCount: 4, CostedQuota: 1000, CostQuota: 410}
 	require.Equal(t, int64(4), report.TotalRequests)
 	require.Equal(t, want, report.ChannelMargin)
 	require.Equal(t, want, report.Models[0].ChannelMargin)

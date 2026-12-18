@@ -65,19 +65,14 @@ func GetGroupRouting(c *gin.Context) {
 		common.ApiSuccess(c, events)
 		return
 	}
-	p, revision, err := model.LoadGroupPolicyVersion(group)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	members, err := model.RouteMembers(group)
+	p, revision, members, err := model.RouteEditor(group)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	data := gin.H{"revision": revision, "group_ratio": ratio_setting.GetGroupRatio(group), "policy": p, "channels": members}
 	if s := model.CurrentRoute(group); s != nil {
-		health, err := s.DisplayHealth()
+		health, err := s.DisplayMemberHealth(members)
 		if err != nil {
 			common.ApiError(c, err)
 			return
@@ -117,7 +112,8 @@ func SaveGroupRouting(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
-		if p.Enabled && slices.ContainsFunc(p.Rules, func(r model.RouteRule) bool { return (p.Auto && r.Model != "") || r.BalanceSource != "" }) && !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate) {
+		operate := authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate)
+		if p.Enabled && slices.ContainsFunc(p.Rules, func(r model.RouteRule) bool { return (p.Auto && r.Model != "") || r.BalanceSource != "" }) && !operate {
 			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Channel operation permission required for automatic recovery"})
 			return
 		}
@@ -125,7 +121,7 @@ func SaveGroupRouting(c *gin.Context) {
 		if revision, ok := c.GetQuery("revision"); ok {
 			expected = &revision
 		}
-		if err := model.SaveGroupPolicyVersion(c.Query("group"), p, expected); err != nil {
+		if err := model.SaveGroupPolicyAs(c.Query("group"), p, expected, operate); err != nil {
 			common.ApiError(c, err)
 			return
 		}
@@ -195,6 +191,9 @@ func refreshGroupRouting() {
 	}
 	now := time.Now().Unix()
 	if now%600 < 10 {
+		if err := model.DB.Where("started < ?", now-86400).Delete(&model.RouteProbeLease{}).Error; err != nil {
+			common.SysError(err.Error())
+		}
 		if err := model.DB.Where("stamp < ?", now-30*86400).Delete(&model.RouteSwitch{}).Error; err != nil {
 			common.SysError(err.Error())
 		}
@@ -203,6 +202,13 @@ func refreshGroupRouting() {
 		}
 	}
 	scheduleRouteBalances(states, now)
+	// A due keyword check also measures availability for the same text model.
+	type batch struct {
+		s            *model.RouteState
+		iq, ordinary bool
+	}
+	var batches []batch
+	answering := map[probeTargetKey]bool{}
 	for _, s := range states {
 		var fallback []string
 		if s.Policy.Auto {
@@ -214,18 +220,13 @@ func refreshGroupRouting() {
 		iq := s.Policy.IQ && s.NextIQ <= now && claimRouteAction(s, "next_iq", now, int64(s.Policy.IQInterval*60))
 		ordinary := s.NextProbe <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Model != "" }) && claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60))
 		if iq || ordinary {
-			go probeGroup(s, iq, ordinary)
-		}
-		if s.NextBalanceAlert <= now {
-			var low []string
-			for _, r := range s.Policy.Rules {
-				h := s.Health[r.ID]
-				if h.BalanceLow && h.Balance != nil {
-					low = append(low, fmt.Sprintf("渠道 #%d 余额 %g %s，预警下限 %g", r.ID, *h.Balance, html.EscapeString(h.BalanceUnit), r.BalanceFloor))
+			batches = append(batches, batch{s, iq, ordinary})
+			if iq {
+				for _, r := range s.Policy.Rules {
+					if !r.Image && r.Model != "" {
+						answering[probeTargetKey{r.ID, r.Model}] = true
+					}
 				}
-			}
-			if len(low) > 0 && claimRouteAction(s, "next_balance_alert", now, 1800) {
-				go sendRouteAlert(s, low)
 			}
 		}
 		if len(fallback) > 0 {
@@ -248,6 +249,9 @@ func refreshGroupRouting() {
 				go sendRouteAlert(s, details)
 			}
 		}
+	}
+	for _, b := range batches {
+		go probeGroup(b.s, b.iq, b.ordinary, answering)
 	}
 }
 
@@ -315,7 +319,7 @@ func healthLine(label string, h model.RouteHealth) string {
 		}
 		timing += fmt.Sprintf("生图总耗时中位数 %d ms", *h.TotalMS)
 	}
-	return fmt.Sprintf("%s：成功率 %.2f%%，%s，用户请求 %d 次，主动探测 %d 次", label, h.Rate, timing, h.Users, h.Probes)
+	return fmt.Sprintf("%s：成功率 %.2f%%，%s，本组用户请求 %d 次，跨组用户样本 %d 次，主动探测 %d 次", label, h.Rate, timing, h.Users, h.ChannelUsers, h.Probes)
 }
 
 func sendRouteAlert(s *model.RouteState, details []string) bool {
@@ -354,16 +358,21 @@ var probeSlots = make(chan struct{}, 16)
 
 var runningImageGroups sync.Map
 
-func probeGroup(s *model.RouteState, iqRound, ordinary bool) {
-	if ordinary && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Image && r.Model != "" }) {
-		if _, busy := runningImageGroups.LoadOrStore(s.Name, true); !busy {
-			go func() { defer runningImageGroups.Delete(s.Name); probeBatch(s, false, true) }()
-		}
-	}
-	probeBatch(s, iqRound, false)
+type probeTargetKey struct {
+	id    int
+	model string
 }
 
-func probeBatch(s *model.RouteState, iq, image bool) {
+func probeGroup(s *model.RouteState, iqRound, ordinary bool, answering map[probeTargetKey]bool) {
+	if ordinary && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Image && r.Model != "" }) {
+		if _, busy := runningImageGroups.LoadOrStore(s.Name, true); !busy {
+			go func() { defer runningImageGroups.Delete(s.Name); probeBatch(s, false, true, nil) }()
+		}
+	}
+	probeBatch(s, iqRound, false, answering)
+}
+
+func probeBatch(s *model.RouteState, iq, image bool, answering map[probeTargetKey]bool) {
 	if !slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Image == image && r.Model != "" }) {
 		return
 	}
@@ -392,7 +401,7 @@ func probeBatch(s *model.RouteState, iq, image bool) {
 		for target := range recovery {
 			candidates[target.Channel.Id] = target
 		}
-		changed, err := s.RecoverProbes(candidates)
+		changed, err := s.RecoverSharedProbes(candidates)
 		if err != nil {
 			common.SysError("group routing recovery: " + err.Error())
 		}
@@ -402,7 +411,7 @@ func probeBatch(s *model.RouteState, iq, image bool) {
 		}
 	}()
 	for _, r := range s.Policy.Rules {
-		if r.Model == "" || image != r.Image {
+		if r.Model == "" || image != r.Image || (!iq && !image && answering[probeTargetKey{r.ID, r.Model}]) {
 			continue
 		}
 		select {
@@ -467,6 +476,15 @@ func probeBatch(s *model.RouteState, iq, image bool) {
 			if image {
 				endpoint = constant.EndpointTypeImageGeneration
 			}
+			release, err := s.ClaimProbe(r.ID, iq, time.Now().Unix(), timeout)
+			if err != nil {
+				common.SysError(err.Error())
+				return
+			}
+			if release == nil {
+				return
+			}
+			defer release()
 			start := time.Now()
 			result := runChannelTest(ctx, ch, uid, r.Model, string(endpoint), !image, s.Name, request)
 			elapsed := time.Since(start).Milliseconds()
@@ -475,7 +493,8 @@ func probeBatch(s *model.RouteState, iq, image bool) {
 				if count {
 					s.Observe(r.ID, true, ok, elapsed, ok)
 				}
-				if s.Policy.Auto && ch.Status != common.ChannelStatusEnabled && ok && elapsed <= int64(s.Policy.ImageLimit()) {
+				if ch.Status != common.ChannelStatusEnabled && ok {
+					target.MeasuredMS = elapsed
 					recovery <- target
 				}
 				return
@@ -494,7 +513,8 @@ func probeBatch(s *model.RouteState, iq, image bool) {
 				} else {
 					s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT, model.RouteSample{Duration: &elapsed, Stream: true})
 				}
-				if s.Policy.Auto && ch.Status != common.ChannelStatusEnabled && ok && result.ttft <= int64(s.Policy.Latency) {
+				if ch.Status != common.ChannelStatusEnabled && ok {
+					target.MeasuredMS = result.ttft
 					recovery <- target
 				}
 			}

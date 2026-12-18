@@ -19,31 +19,35 @@ import (
 var balanceSlots = make(chan struct{}, 8)
 var errBalanceUnavailable = errors.New("upstream balance unavailable")
 
-// Only the scheduler claims work. Active groups can share a balance even when
-// each has its own low-balance threshold.
+// Both poll and low-balance alert are shared by every binding.
 func scheduleRouteBalances(states []*model.RouteState, now int64) {
-	type key struct {
-		id     int
-		source string
-	}
-	seen := map[key]bool{}
+	seen := map[int]bool{}
+	var low []string
 	for _, s := range states {
 		for _, r := range s.Policy.Rules {
 			if r.BalanceSource == "" {
 				continue
 			}
-			k := key{r.ID, r.BalanceSource}
-			if seen[k] {
+			if seen[r.ID] {
 				continue
 			}
-			seen[k] = true
+			seen[r.ID] = true
+			h := s.Health[r.ID]
+			if h.BalanceLow && h.Balance != nil {
+				claimed, err := model.ClaimLowBalanceAlert(r.ID, r.BalanceSource, h.BalanceAt, now)
+				if err != nil {
+					common.SysError(err.Error())
+				} else if claimed {
+					low = append(low, fmt.Sprintf("渠道 #%d 余额 %g USD，预警下限 %g USD", r.ID, *h.Balance, r.BalanceFloor))
+				}
+			}
 			if now-s.Health[r.ID].BalanceAt < model.RouteBalanceInterval {
 				continue
 			}
 			select {
 			case balanceSlots <- struct{}{}:
 			default:
-				return
+				continue
 			}
 			claimed, err := model.ClaimRouteBalance(r.ID, r.BalanceSource, now)
 			if err != nil {
@@ -66,10 +70,24 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 				if seconds, saveErr := model.StoreBalanceEstimate(r.ID, r.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
 					common.SysError(saveErr.Error())
 				} else if seconds != nil {
-					sendRouteAlert(s, []string{fmt.Sprintf("渠道 #%d 余额 %.6g USD，按上游余额变化预估仅可使用 %.1f 分钟，低于 30 分钟，请及时检查或充值。", r.ID, r.BalanceUSD(amount), *seconds/60)})
+					sendBalanceAlert([]string{fmt.Sprintf("渠道 #%d 余额 %.6g USD，按上游余额变化预估仅可使用 %.1f 分钟，低于 30 分钟，请及时检查或充值。", r.ID, r.BalanceUSD(amount), *seconds/60)})
 				}
 			}()
 		}
+	}
+	if len(low) > 0 {
+		go sendBalanceAlert(low)
+	}
+}
+
+func sendBalanceAlert(lines []string) {
+	root := model.GetRootUser()
+	if root == nil || root.Email == "" {
+		common.SysError("route balance: missing root email")
+		return
+	}
+	if err := common.SendEmail("渠道余额预警", root.Email, strings.Join(lines, "<br>")); err != nil {
+		common.SysError("route balance email: " + err.Error())
 	}
 }
 

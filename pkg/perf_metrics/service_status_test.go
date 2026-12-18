@@ -140,7 +140,7 @@ func groupRoutingFixture(t *testing.T) string {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.GroupRoute{}, &model.RouteDelta{}))
+	require.NoError(t, db.AutoMigrate(&model.GroupRoute{}, &model.RouteChannelSettings{}, &model.RouteDelta{}))
 	previous := model.DB
 	model.DB = db
 	group := t.Name()

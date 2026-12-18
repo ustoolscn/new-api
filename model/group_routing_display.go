@@ -14,36 +14,42 @@ const (
 
 // For windows shorter than 30 minutes, only the dashboard reads the missing
 // minutes. The first older bucket ends at the policy's exclusive lower bound.
-func earlierRouteHistory(groups map[string]string, window int, now int64) (map[routeKey][]RouteCheck, error) {
+func earlierRouteHistory(groups routeScopes, window int, now int64) (map[routeKey][]RouteCheck, error) {
 	if window <= 0 || window >= routeHistorySize || len(groups) == 0 {
 		return nil, nil
 	}
 	var rows []struct {
-		Revision                         string
+		Revision, ProbeModel             string
+		Probes                           int64
 		ChannelID                        int
 		Image                            bool
 		RouteSlot, LastAt, Total, Passed int64
 	}
 	err := DB.Model(&RouteDelta{}).
-		Select(`revision, channel_id, image, (? - stamp) - ((? - stamp) % 60) AS route_slot,
+		Select(`revision, probe_model, SUM(probes) AS probes, channel_id, image, (? - stamp) - ((? - stamp) % 60) AS route_slot,
 			MAX(stamp) AS last_at, SUM(requests + probes) AS total, SUM(passed) AS passed`, now, now).
-		Where("revision IN ? AND stamp > ? AND stamp <= ?", slices.Collect(maps.Keys(groups)), now-routeHistorySize*60, now-int64(window)*60).
-		Group("revision, channel_id, image, route_slot").Scan(&rows).Error
+		Where("channel_id IN ? AND stamp > ? AND stamp <= ?", groups.ids(), now-routeHistorySize*60, now-int64(window)*60).
+		Group("revision, probe_model, channel_id, image, route_slot").Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	history := make(map[routeKey][]RouteCheck)
 	for _, row := range rows {
-		k := routeKey{revision: groups[row.Revision], id: row.ChannelID, image: row.Image}
-		if history[k] == nil {
-			history[k] = make([]RouteCheck, routeHistorySize)
+		for _, scope := range groups[row.ChannelID] {
+			if !scope.includes(row.Revision, row.ProbeModel, row.Probes, row.Image) {
+				continue
+			}
+			k := routeKey{revision: scope.group, id: row.ChannelID, image: row.Image}
+			if history[k] == nil {
+				history[k] = make([]RouteCheck, routeHistorySize)
+			}
+			slot := &history[k][row.RouteSlot/60]
+			slot.Until = now - row.RouteSlot
+			slot.From = slot.Until - 60
+			slot.At = max(slot.At, row.LastAt)
+			slot.Total += row.Total
+			slot.Passed += row.Passed
 		}
-		slot := &history[k][row.RouteSlot/60]
-		slot.Until = now - row.RouteSlot
-		slot.From = slot.Until - 60
-		slot.At = max(slot.At, row.LastAt)
-		slot.Total += row.Total
-		slot.Passed += row.Passed
 	}
 	return history, nil
 }
@@ -61,7 +67,7 @@ func mergeRouteHistory(recent, earlier []RouteCheck, window int) []RouteCheck {
 // DisplayHealth extends only the two strips of a snapshot. Old measurements
 // never affect eligibility, latest verdict, recovery, traffic or alerts.
 func (s *RouteState) DisplayHealth() (map[int]RouteHealth, error) {
-	groups := map[string]string{s.SampleRevision: s.Name, viewRevision(s.Name): s.Name}
+	groups := policyScopes(s.GroupRoute, s.Policy.Rules)
 	earlier, err := earlierRouteHistory(groups, s.Policy.Window, s.refreshed)
 	if err != nil {
 		return nil, err
@@ -83,7 +89,7 @@ func (s *RouteState) DisplayHealth() (map[int]RouteHealth, error) {
 		// gaps. A busy channel must not displace the last checks of an idle one.
 		query := DB.Model(&RouteDelta{}).
 			Select("id, channel_id, stamp, iq_at, iq_verdict, sample_data").
-			Where("revision = ? AND channel_id = ? AND iq_key = ?", s.SampleRevision, id, s.iqKey(id)).
+			Where("channel_id = ? AND iq_key = ?", id, s.iqKey(id)).
 			Where(gradedIQFilter).
 			Where("stamp > ? AND stamp <= ?", s.refreshed-RouteIQRetentionSeconds, s.refreshed-int64(h.IQWindow)*60).
 			Order("stamp DESC, id DESC").Limit(routeHistorySize - len(h.IQHistory))

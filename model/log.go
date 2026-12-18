@@ -440,7 +440,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			Quota:     params.Quota,
 			CreatedAt: createdAt,
 			TokenUsed: tokenUsed,
-			Margin:    channelMargin(params.Group, params.ChannelId, params.Quota, params.Other, params.ChannelTest),
+			Margin:    channelMargin(params.ChannelId, params.Quota, params.Other, params.ChannelTest),
 			UseGroup:  params.Group,
 			TokenID:   params.TokenId,
 			ChannelID: params.ChannelId,
@@ -507,7 +507,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 			TokenID:   params.TokenId,
 			ChannelID: params.ChannelId,
 			NodeName:  nodeName,
-			Margin:    channelMargin(params.Group, params.ChannelId, params.Quota, params.Other, false),
+			Margin:    channelMargin(params.ChannelId, params.Quota, params.Other, false),
 		})
 	}
 }

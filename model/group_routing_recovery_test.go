@@ -13,7 +13,7 @@ func TestRouteDisabledRecoveryAndBalance(t *testing.T) {
 	oldDB, oldCol, oldTable := DB, commonGroupCol, routes.Load()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteDelta{}, &RouteSwitch{}, &RouteBalance{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &RouteChannelSettings{}, &GroupRoute{}, &RouteDelta{}, &RouteSwitch{}, &RouteBalance{}))
 	DB, commonGroupCol = db, "`group`"
 	routes.Store(nil)
 	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol; routes.Store(oldTable) })
@@ -80,7 +80,14 @@ func TestRouteDisabledRecoveryAndBalance(t *testing.T) {
 	require.True(t, s.Health[3].Ready)
 	require.Nil(t, s.Health[3].TTFT)
 	require.NotNil(t, s.Health[3].TotalMS)
-	changed, err = s.RecoverProbes(targets)
+	// A manual group can win the lease. The automatic group's limits still apply.
+	source := RouteState{GroupRoute: GroupRoute{Name: "other"}, Rules: s.Rules}
+	targets[3].MeasuredMS = int64(s.Policy.ImageLimit() + 1)
+	changed, err = source.RecoverSharedProbes(targets)
+	require.NoError(t, err)
+	require.False(t, changed)
+	targets[3].MeasuredMS = 750
+	changed, err = source.RecoverSharedProbes(targets)
 	require.NoError(t, err)
 	require.True(t, changed)
 	ch, err = GetChannelById(3, true)

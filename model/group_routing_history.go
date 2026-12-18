@@ -202,7 +202,7 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 		for _, id := range slices.Compact(ids) {
 			h := s.Health[id]
 			str := fmt.Sprintf("#%d", id)
-			if h.Users+h.Probes > 0 {
+			if h.ChannelUsers+h.Probes > 0 {
 				str += fmt.Sprintf(" %.2f%%", h.Rate)
 			}
 			if (s.Policy.CacheFloor > 0 || slices.Contains(order, "cache")) && h.CacheHitRate != nil {

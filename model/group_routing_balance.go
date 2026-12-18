@@ -2,15 +2,17 @@ package model
 
 import (
 	"math"
+	"time"
 
 	"gorm.io/gorm/clause"
 )
 
 const RouteBalanceInterval int64 = 300
 
-// Keep the upstream number in the shared poll. Each group interprets it
-// exactly once, including for already cached polls after a currency edit.
-func (r RouteRule) BalanceUSD(amount float64) float64 {
+// Store the upstream amount and apply the channel currency once at read time.
+func (r RouteRule) BalanceUSD(amount float64) float64 { return r.balanceConfig().usd(amount) }
+
+func (r RouteBalanceConfig) usd(amount float64) float64 {
 	if r.BalanceCurrency == "CNY" {
 		return amount / 7
 	}
@@ -19,6 +21,7 @@ func (r RouteRule) BalanceUSD(amount float64) float64 {
 
 type RouteBalance struct {
 	RemainingSeconds *float64
+	NextLowAlert     int64  `gorm:"default:0"`
 	NextTimeAlert    int64  `gorm:"default:0"`
 	ChannelID        int    `gorm:"primaryKey;autoIncrement:false"`
 	Source           string `gorm:"primaryKey;size:32"`
@@ -74,7 +77,7 @@ func StoreRouteBalance(id int, source string, started int64, amount float64, uni
 }
 
 // Return an alert only to the node committing this poll. The cooldown is per
-// channel/source, independent of the group's absolute low balance warning.
+// channel/source, independent of the channel's absolute low balance warning.
 func StoreBalanceEstimate(id int, source string, started int64, amount float64, unit string, available bool) (*float64, error) {
 	var prev RouteBalance
 	if err := DB.Where("channel_id = ? AND source = ?", id, source).Take(&prev).Error; err != nil {
@@ -100,47 +103,104 @@ func StoreBalanceEstimate(id int, source string, started int64, amount float64, 
 	return alert, res.Error
 }
 
-func (s *RouteState) applyBalances(now int64) error {
-	var ids []int
-	for id, r := range s.Rules {
-		if r.BalanceSource != "" {
+// Only one low-balance message per channel, including across scheduler nodes.
+func ClaimLowBalanceAlert(id int, source string, at, now int64) (bool, error) {
+	result := DB.Model(&RouteBalance{}).Where("channel_id = ? AND source = ? AND checked_at = ? AND available = ? AND next_low_alert <= ?", id, source, at, true, now).Update("next_low_alert", now+1800)
+	return result.RowsAffected == 1, result.Error
+}
+
+type routeBalances map[int]RouteBalance
+
+func loadRouteBalances(sources map[int]string) (routeBalances, error) {
+	ids := make([]int, 0, len(sources))
+	for id, source := range sources {
+		if source != "" {
 			ids = append(ids, id)
 		}
 	}
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	var rows []RouteBalance
 	if err := DB.Where("channel_id IN ?", ids).Find(&rows).Error; err != nil {
-		return err
+		return nil, err
 	}
-	byID := map[int]RouteBalance{}
+	result := routeBalances{}
 	for _, b := range rows {
-		if s.Rules[b.ChannelID].BalanceSource == b.Source {
-			byID[b.ChannelID] = b
+		if sources[b.ChannelID] == b.Source {
+			result[b.ChannelID] = b
 		}
 	}
-	for _, id := range ids {
-		b := byID[id]
-		rule := s.Rules[id]
-		amount := rule.BalanceUSD(b.Amount)
-		h := s.Health[id]
-		h.BalanceAt = b.CheckedAt
-		if b.Available && now-b.CheckedAt <= RouteBalanceInterval*2 {
-			h.BalanceRaw = &b.Amount
-			h.Balance = &amount
-			h.BalanceUnit = "USD"
-			if b.Unit == "unlimited" {
-				h.BalanceUnit = b.Unit
-			}
-			h.BalanceSeconds = b.RemainingSeconds
-		}
-		if b.Unit != "" {
-			h.BalanceLow = b.Unit != "unlimited" && (amount <= 0 || amount < rule.BalanceFloor)
-			h.Bad = h.Bad || h.BalanceLow
-		}
-		h.Ready = h.Ready && h.Balance != nil && !h.BalanceLow
-		s.Health[id] = h
+	return result, nil
+}
+
+func (settings routeSettings) balances() (routeBalances, error) {
+	sources := map[int]string{}
+	for id, v := range settings {
+		sources[id] = v.BalanceSource
 	}
-	return nil
+	return loadRouteBalances(sources)
+}
+
+// Include newly bound channels even before the active policy has a rule.
+func (s *RouteState) DisplayMemberHealth(members []RouteMember) (map[int]RouteHealth, error) {
+	health, err := s.DisplayHealth()
+	if err != nil {
+		return nil, err
+	}
+	return memberBalances(health, members, time.Now().Unix())
+}
+
+func memberBalances(health map[int]RouteHealth, members []RouteMember, now int64) (map[int]RouteHealth, error) {
+	sources := map[int]string{}
+	for _, m := range members {
+		sources[m.ID] = m.BalanceSource
+	}
+	balances, err := loadRouteBalances(sources)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range members {
+		health[m.ID] = balances[m.ID].apply(health[m.ID], m.RouteBalanceConfig, now)
+	}
+	return health, nil
+}
+
+func (s *RouteState) applyBalanceSnapshot(balances routeBalances, now int64) {
+	for id, r := range s.Rules {
+		if r.BalanceSource != "" {
+			s.Health[id] = balances[id].apply(s.Health[id], r.balanceConfig(), now)
+		}
+	}
+}
+
+func (b RouteBalance) apply(h RouteHealth, config RouteBalanceConfig, now int64) RouteHealth {
+	if h.balanceApplied {
+		h.Bad, h.Ready = h.badBeforeBalance, h.readyBeforeBalance
+	} else {
+		h.badBeforeBalance, h.readyBeforeBalance = h.Bad, h.Ready
+		h.balanceApplied = true
+	}
+	h.Balance, h.BalanceRaw, h.BalanceSeconds = nil, nil, nil
+	h.BalanceUnit, h.BalanceLow, h.BalanceAt = "", false, 0
+	if config.BalanceSource == "" {
+		return h
+	}
+	amount := config.usd(b.Amount)
+	h.BalanceAt = b.CheckedAt
+	if b.Available && now-b.CheckedAt <= RouteBalanceInterval*2 {
+		h.BalanceRaw = &b.Amount
+		h.Balance = &amount
+		h.BalanceUnit = "USD"
+		if b.Unit == "unlimited" {
+			h.BalanceUnit = b.Unit
+		}
+		h.BalanceSeconds = b.RemainingSeconds
+	}
+	if b.Unit != "" {
+		h.BalanceLow = b.Unit != "unlimited" && (amount <= 0 || amount < config.BalanceFloor)
+		h.Bad = h.Bad || h.BalanceLow
+	}
+	h.Ready = h.Ready && h.Balance != nil && !h.BalanceLow
+	return h
 }

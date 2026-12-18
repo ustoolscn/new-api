@@ -51,6 +51,10 @@ import { StrategyFields, StrategyTabs, selectClass } from './strategy-fields'
 import { useDefaultQuestion, useRouteStrategies } from './use-route-strategies'
 
 type Member = {
+  balance_source: Policy['rules'][number]['balance_source']
+  balance_currency: Policy['rules'][number]['balance_currency'] | ''
+  balance_floor: number
+  cost?: number | null
   id: number
   name: string
   models: string[]
@@ -92,6 +96,7 @@ export type Health = {
   passed: number
   iq_at: number
   iq_verdict: string
+  channel_users: number
   users: number
   probes: number
   total_ms: number | null
@@ -162,13 +167,13 @@ export function GroupSettings({
 
 function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
   const { t } = useTranslation()
-  if (!h || (!h.users && !h.probes)) {
+  if (!h || (!h.channel_users && !h.probes)) {
     return <span className='text-muted-foreground'>{t('No data')}</span>
   }
   return (
     <div className='flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums'>
       <span>
-        {t('Requests')} {h.users}
+        {t('Requests')} {h.users} · {t('Channel requests')} {h.channel_users}
       </span>
       <span>
         {t('Probes')} {h.probes}
@@ -568,7 +573,7 @@ function RouteEditor({
             </p>
             <p className='bg-muted rounded-lg p-4 text-sm'>
               {t(
-                'Skip a probe if this channel received a user request in this group during the last interval.'
+                'Skip a probe if any group used this channel during the last interval.'
               )}
             </p>
             <p>
@@ -652,11 +657,11 @@ function channelDefaults(c: Member, policy: Policy) {
   const rule = policy.rules?.find((r) => r.id === c.id)
   return {
     id: c.id,
-    cost: rule?.cost ?? null,
+    cost: rule?.cost ?? c.cost ?? null,
     image: !!rule?.image,
-    balance_source: rule?.balance_source ?? '',
-    balance_currency: rule?.balance_currency || 'USD',
-    balance_floor: rule?.balance_floor ?? 0,
+    balance_source: rule?.balance_source ?? c.balance_source ?? '',
+    balance_currency: rule?.balance_currency || c.balance_currency || 'USD',
+    balance_floor: rule?.balance_floor ?? c.balance_floor ?? 0,
     priority: rule?.priority ?? c.priority,
     weight: rule?.weight ?? c.weight,
     model: rule && c.models.includes(rule.model) ? rule.model : '',
@@ -683,12 +688,15 @@ function ChannelFields({
   const { t } = useTranslation()
   const h = snapshot.health?.[c.id]
   const cost = rule?.cost
-  const savedRule = snapshot.policy.rules?.find((item) => item.id === c.id)
+  const savedRule = channelDefaults(
+    snapshot.channels.find((item) => item.id === c.id) ?? c,
+    snapshot.policy
+  )
   const preview =
-    rule?.balance_currency !== (savedRule?.balance_currency || 'USD') ||
-    rule?.balance_floor !== (savedRule?.balance_floor ?? 0)
+    rule?.balance_currency !== savedRule.balance_currency ||
+    rule?.balance_floor !== savedRule.balance_floor
   let balance =
-    savedRule?.balance_source === rule?.balance_source ? h : undefined
+    savedRule.balance_source === rule?.balance_source ? h : undefined
   if (
     preview &&
     balance?.balance_raw != null &&
@@ -736,7 +744,7 @@ function ChannelFields({
           />
         </label>
         <label className='text-xs'>
-          {t('Cost multiplier')}
+          {t('Cost multiplier (all groups)')}
           <Input
             type='number'
             min={0}
@@ -771,6 +779,13 @@ function ChannelFields({
           </small>
         )}
       </div>
+      {!compact && (
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Cost and balance settings apply to every group using this channel.'
+          )}
+        </p>
+      )}
       <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4'>
         <label className='space-y-1 text-xs'>
           {t('Balance source')}
@@ -896,7 +911,9 @@ export function ChannelEditor({
             {t('Edit channel routing')} · {group}
           </DialogTitle>
           <DialogDescription>
-            {t('Only this channel in this group will be updated.')}
+            {t(
+              'Cost and balance settings apply to every group using this channel.'
+            )}
           </DialogDescription>
         </DialogHeader>
         {query.data && c ? (

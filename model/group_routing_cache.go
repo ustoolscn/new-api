@@ -48,6 +48,7 @@ func (d *routeTotals) addCache(userID int, usage RouteCacheUsage) {
 // A user can span channels, models and request types. Combine their token
 // counts before taking a median, including for the group-wide summary.
 func (d *routeTotals) combineTraffic(other *routeTotals) {
+	d.localRequests += other.localRequests
 	d.add(other.RouteDelta)
 	for id, usage := range other.cacheByUser {
 		d.addCache(id, usage)

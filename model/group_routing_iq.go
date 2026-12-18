@@ -1,6 +1,8 @@
 package model
 
 import (
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -28,7 +30,7 @@ func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict st
 		verdict = ""
 	}
 	now := time.Now().Unix()
-	row := RouteDelta{Revision: s.SampleRevision, IQKey: s.iqKey(id), ChannelID: id, Stamp: now, Probes: 1, LastProbe: now, ProbeOK: ok, IQAt: now, IQVerdict: verdict}
+	row := RouteDelta{Revision: s.SampleRevision, ProbeModel: viewRevision(s.Rules[id].Model), IQKey: s.iqKey(id), ChannelID: id, Stamp: now, Probes: 1, LastProbe: now, ProbeOK: ok, IQAt: now, IQVerdict: verdict}
 	if ok {
 		row.Passed = 1
 	}
@@ -53,7 +55,7 @@ func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict st
 
 func (s *RouteState) HasRecentIQ(id int, now int64) (bool, error) {
 	var count int64
-	err := DB.Model(&RouteDelta{}).Where("revision = ? AND channel_id = ? AND stamp > ? AND iq_at > 0", s.SampleRevision, id, now-int64(s.Policy.Interval*60)).Count(&count).Error
+	err := DB.Model(&RouteDelta{}).Where("channel_id = ? AND (probe_model = ? OR ((probe_model IS NULL OR probe_model = '') AND revision = ?)) AND stamp > ? AND iq_at > 0", id, viewRevision(s.Rules[id].Model), s.SampleRevision, now-int64(s.Policy.Interval*60)).Count(&count).Error
 	return count > 0, err
 }
 
@@ -91,7 +93,7 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 	window := max(p.Window, max(5, minimum+1)*p.IQInterval)
 	var rows []RouteDelta
 	if err := DB.Select("channel_id", "iq_key", "iq_at", "iq_verdict", "sample_data").
-		Where("revision = ? AND stamp > ? AND stamp <= ?", s.SampleRevision, now-int64(60*window), now).
+		Where("channel_id IN ? AND stamp > ? AND stamp <= ?", slices.Collect(maps.Keys(s.Rules)), now-int64(60*window), now).
 		Where(gradedIQFilter).
 		Order("stamp DESC, id DESC").Find(&rows).Error; err != nil {
 		return err

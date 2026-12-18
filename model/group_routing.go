@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/availability"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -22,7 +23,7 @@ type GroupRoute struct {
 	NextProbe         int64
 	NextAlert         int64
 	NextFallbackAlert int64  `gorm:"default:0"`
-	NextBalanceAlert  int64  `gorm:"default:0"`
+	NextBalanceAlert  int64  `gorm:"default:0"` // Legacy group cooldown, retained for rollback.
 	NextIQ            int64  `gorm:"default:0"`
 	Decisions         string `gorm:"type:text"`
 	DecisionSince     string `gorm:"type:text"`
@@ -84,6 +85,8 @@ type RoutePolicy struct {
 }
 
 type RouteMember struct {
+	RouteBalanceConfig
+	Cost     *float64 `json:"cost"`
 	ID       int      `json:"id"`
 	Name     string   `json:"name"`
 	Models   []string `json:"models"`
@@ -139,16 +142,8 @@ func LoadGroupPolicy(group string) (RoutePolicy, error) {
 }
 
 func LoadGroupPolicyVersion(group string) (RoutePolicy, string, error) {
-	var row GroupRoute
-	var p RoutePolicy
-	if err := DB.Where("name = ?", group).Find(&row).Error; err != nil {
-		return p, row.Revision, err
-	}
-	if row.Config == "" {
-		return RoutePolicy{Interval: 1, Window: 5, Minimum: 3, Success: 95, Latency: 3000, Rules: []RouteRule{}}, "", nil
-	}
-	err := common.UnmarshalJsonStr(row.Config, &p)
-	return p, row.Revision, err
+	p, revision, _, err := RouteEditor(group)
+	return p, revision, err
 }
 
 func validateRouteThresholds(p RoutePolicy) error {
@@ -220,6 +215,7 @@ func (p *RoutePolicy) resolvePreset() error {
 
 func SaveGroupPolicy(group string, p RoutePolicy) error { return SaveGroupPolicyVersion(group, p, nil) }
 
+var ErrRouteOperate = errors.New("channel operation permission required")
 var ErrRouteChanged = errors.New("routing settings changed, reload before saving")
 
 // A channel edit never accepts group settings or other channels from the client.
@@ -232,7 +228,7 @@ func SaveGroupRule(group string, rule RouteRule, revision string, operate bool) 
 		return ErrRouteChanged
 	}
 	if p.Enabled && (rule.BalanceSource != "" || (p.Auto && rule.Model != "")) && !operate {
-		return errors.New("channel operation permission required")
+		return ErrRouteOperate
 	}
 	idx := slices.IndexFunc(p.Rules, func(r RouteRule) bool { return r.ID == rule.ID })
 	if idx < 0 {
@@ -240,10 +236,14 @@ func SaveGroupRule(group string, rule RouteRule, revision string, operate bool) 
 	} else {
 		p.Rules[idx] = rule
 	}
-	return SaveGroupPolicyVersion(group, p, &revision)
+	return SaveGroupPolicyAs(group, p, &revision, operate)
 }
 
 func SaveGroupPolicyVersion(group string, p RoutePolicy, expected *string) error {
+	return SaveGroupPolicyAs(group, p, expected, true)
+}
+
+func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bool) error {
 	if group == "" {
 		return errors.New("group required")
 	}
@@ -322,35 +322,51 @@ func SaveGroupPolicyVersion(group string, p RoutePolicy, expected *string) error
 	if !old.Enabled || !old.Auto || !p.Auto || !p.Enabled {
 		columns = append(columns, "decisions", "decision_version", "decision_since")
 	}
-	if expected != nil {
-		if prior.Revision != *expected {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		// Serialize edits across groups that share channels, including first-time costs.
+		ids := make([]int, 0, len(members))
+		for _, m := range members {
+			ids = append(ids, m.ID)
+		}
+		var locked []int
+		if err := tx.Model(&Channel{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("id").Pluck("id", &locked).Error; err != nil {
+			return err
+		}
+		settings, err := readRouteSettings(tx, nil)
+		if err != nil {
+			return err
+		}
+		if expected != nil && settings.revision(prior.Revision, members) != *expected {
 			return ErrRouteChanged
 		}
-		if *expected == "" {
-			return DB.Create(&row).Error
+		if prior.Revision == "" {
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		} else {
+			result := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ?", group, prior.Revision).Select(columns).Updates(&row)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrRouteChanged
+			}
 		}
-		result := DB.Model(&GroupRoute{}).Where("name = ? AND revision = ?", group, *expected).Select(columns).Updates(&row)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrRouteChanged
-		}
-		return nil
-	}
-	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns(columns)}).Create(&row).Error
+		return settings.save(tx, p.Rules, operate)
+	})
 }
 
 // Batch by second, group, channel and latency bin. Measured cache usage is
 // additionally partitioned by account, across all of its API keys.
 type RouteDelta struct {
+	ProbeModel                                 string `gorm:"size:40" json:"-"`
 	SampleData                                 string `gorm:"type:text" json:"-"`
 	samples                                    []RouteSample
 	Image                                      bool   `gorm:"default:false"`
 	ID                                         int64  `gorm:"primaryKey"`
 	Revision                                   string `gorm:"size:40;index:idx_route_window,priority:1"`
-	ChannelID                                  int
-	Stamp                                      int64 `gorm:"index;index:idx_route_window,priority:2"`
+	ChannelID                                  int    `gorm:"index:idx_route_channel_time,priority:1"`
+	Stamp                                      int64  `gorm:"index;index:idx_route_channel_time,priority:2;index:idx_route_window,priority:2"`
 	Requests, Probes, Passed, Timed            int64
 	CacheUserID                                int   `gorm:"default:0" json:"-"`
 	InputTokens, CacheReadTokens, CacheSamples int64 `gorm:"default:0"`
@@ -363,6 +379,9 @@ type RouteDelta struct {
 }
 
 type RouteHealth struct {
+	// A dashboard read may have a newer poll than the routing snapshot.
+	balanceApplied, badBeforeBalance, readyBeforeBalance bool
+	ChannelUsers                                         int64 `json:"channel_users"`
 	// Central observations are anonymous. Input and read totals remain available
 	// to existing clients but their ratio is not the per-account median.
 	CacheUsers   int               `json:"cache_users"`
@@ -434,6 +453,7 @@ func (d *RouteDelta) add(s RouteDelta) {
 }
 
 type routeTotals struct {
+	localRequests        int64
 	cacheByUser          map[int]RouteCacheUsage
 	lastUserAt           int64
 	lastFailure          int64
@@ -487,7 +507,7 @@ func (p RoutePolicy) thresholds() RoutePolicy {
 }
 
 func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
-	h := RouteHealth{LastUserAt: d.lastUserAt, Passed: d.Passed, History: d.history, Users: d.Requests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
+	h := RouteHealth{LastUserAt: d.lastUserAt, Passed: d.Passed, History: d.history, ChannelUsers: d.Requests, Users: d.localRequests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
 	d.applyCacheMedian(&h)
 	total := d.Requests + d.Probes
 	if rate := availability.Percentage(total, d.Passed); rate != nil {
@@ -541,7 +561,6 @@ type RouteState struct {
 	Health    map[int]RouteHealth
 	Overall   RouteHealth
 	refreshed int64
-	activity  map[int]*atomic.Int64
 }
 
 type routeTable map[string]*RouteState
@@ -556,6 +575,7 @@ func CurrentRoute(group string) *RouteState {
 }
 
 type routeKey struct {
+	probeModel  string
 	image       bool
 	revision    string
 	id          int
@@ -610,6 +630,9 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 		sample = meta[0]
 	}
 	k := routeKey{image: image, revision: revision, id: id, bin: bin, stamp: now}
+	if probe && sample.Model != "" {
+		k.probeModel = viewRevision(sample.Model)
+	}
 	sample.CacheMeasured = ok && !probe && sample.UserID > 0 && availability.ValidInputUsage(sample.Input, sample.Cached)
 	if sample.CacheMeasured {
 		k.cacheUserID = sample.UserID
@@ -642,6 +665,7 @@ func observeRouteDelta(revision string, id int, probe, ok bool, ms int64, hasTTF
 	d.Revision = revision
 	d.ChannelID = id
 	if probe {
+		d.ProbeModel = k.probeModel
 		d.Probes++
 		d.LastProbe = now
 		d.ProbeOK = ok
@@ -711,7 +735,14 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 		return nil, err
 	}
 	table := routeTable{}
-	costs := channelCostTable{}
+	settings, err := readRouteSettings(DB, rows)
+	if err != nil {
+		return nil, err
+	}
+	balances, err := settings.balances()
+	if err != nil {
+		return nil, err
+	}
 	list := []*RouteState{}
 	for _, row := range rows {
 		if row.SampleRevision == "" {
@@ -721,25 +752,31 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 		if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
 			return nil, err
 		}
-		for _, rule := range p.Rules {
-			if rule.Cost != nil {
-				if costs[row.Name] == nil {
-					costs[row.Name] = map[int]float64{}
-				}
-				costs[row.Name][rule.ID] = *rule.Cost
-			}
-		}
+		settings.apply(p)
 		if !p.Enabled {
 			continue
 		}
-		s, err := evaluateRoute(row, p, now)
+		s, err := evaluateRouteWithBalances(row, p, now, balances)
 		if err != nil {
 			return nil, err
 		}
 		table[row.Name] = s
 		list = append(list, s)
 	}
+	monitored := map[int]bool{}
+	for _, s := range list {
+		for _, r := range s.Rules {
+			if r.Model != "" {
+				monitored[r.ID] = true
+			}
+		}
+	}
+	monitoredChannels.Store(&monitored)
 	routes.Store(&table)
+	costs := channelCostTable{}
+	for id, v := range settings {
+		costs[id] = v.Cost
+	}
 	channelCosts.Store(&costs)
 	return list, nil
 }
@@ -921,7 +958,7 @@ func (s *RouteState) pick(items []Ability, retry int, excluded map[int]bool) int
 	return 0
 }
 
-func loadRouteTotals(groups map[string]string, window int, now int64) (map[routeKey]routeTotals, error) {
+func loadRouteTotals(groups routeScopes, window int, now int64) (map[routeKey]routeTotals, error) {
 	totals, err := loadTimedRouteTotals(groups, RoutePolicy{Window: window, DisableSlow: true}, now)
 	if err != nil {
 		return nil, err
@@ -938,16 +975,15 @@ func loadRouteTotals(groups map[string]string, window int, now int64) (map[route
 	return totals, nil
 }
 
-func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int64) (map[routeKey]routeTotals, error) {
+func loadTimedRouteTotals(groups routeScopes, policy RoutePolicy, now int64) (map[routeKey]routeTotals, error) {
 	policy = policy.thresholds()
 	window := policy.Window
 	cutoff := now - int64(policy.SlowWindow)*60
 	if policy.DisableSlow {
 		cutoff = now
 	}
-	revisions := make([]string, 0, len(groups))
-	for revision := range groups {
-		revisions = append(revisions, revision)
+	if len(groups) == 0 {
+		return map[routeKey]routeTotals{}, nil
 	}
 	// Keep account totals separate until every bin and time slot in the window
 	// has been merged. Probe seconds stay distinct even in long windows.
@@ -964,58 +1000,77 @@ func loadTimedRouteTotals(groups map[string]string, policy RoutePolicy, now int6
 	// minute-wide bars so the dashboard can prepend whole minutes of history.
 	// Modulo keeps interval boundaries identical on SQLite, MySQL and PostgreSQL.
 	width := int64(max(routeHistorySize, window) * 60 / routeHistorySize)
-	if err := DB.Model(&RouteDelta{}).Select(`revision,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, MAX(CASE WHEN requests > 0 THEN stamp ELSE 0 END) AS last_user_at, SUM(requests) AS requests,
+	if err := DB.Model(&RouteDelta{}).Select(`revision,probe_model,channel_id, image, bin, (? - stamp) - ((? - stamp) % ?) AS route_slot, SUM(CASE WHEN stamp > ? THEN timed ELSE 0 END) AS recent_timed, MAX(stamp) AS last_at, MAX(CASE WHEN requests > 0 THEN stamp ELSE 0 END) AS last_user_at, SUM(requests) AS requests,
  SUM(probes) AS probes, SUM(passed) AS passed, SUM(timed) AS timed,
  cache_user_id, SUM(input_tokens) AS input_tokens, SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_samples) AS cache_samples,
  MAX(CASE WHEN requests + probes > passed OR (probes > 0 AND bin = 0) THEN stamp ELSE 0 END) AS last_failure, MAX(last_probe) AS last_probe, MAX(last_stream) AS last_stream,
  MAX(CASE WHEN probe_ok THEN last_probe ELSE 0 END) AS last_success`, now, now, width, cutoff).
-		Where("revision IN ? AND stamp > ? AND stamp <= ?", revisions, now-int64(window*60), now).
-		Group("revision, channel_id, image, bin, route_slot, cache_user_id, CASE WHEN probes > 0 THEN stamp ELSE 0 END").Scan(&deltas).Error; err != nil {
+		Where("channel_id IN ? AND stamp > ? AND stamp <= ?", groups.ids(), now-int64(window*60), now).
+		Group("revision, probe_model, channel_id, image, bin, route_slot, cache_user_id, CASE WHEN probes > 0 THEN stamp ELSE 0 END").Scan(&deltas).Error; err != nil {
 		return nil, err
 	}
 	totals := map[routeKey]routeTotals{}
 
 	for _, d := range deltas {
 		d.ProbeOK = d.LastProbe > 0 && d.LastSuccess == d.LastProbe
-		key := routeKey{image: d.Image, revision: groups[d.Revision], id: d.ChannelID}
-		t := totals[key]
-		t.merge(d.RouteDelta)
-		t.lastUserAt = max(t.lastUserAt, d.LastUserAt)
-		t.lastFailure = max(t.lastFailure, d.LastFailure)
-		limit := policy.Latency
-		if d.Image {
-			limit = policy.ImageLimit()
-		}
-		if d.LastSuccess > 0 && d.Bin > availability.BinIndex(int64(limit))+1 {
-			t.lastFailure = max(t.lastFailure, d.LastSuccess)
-		} else if d.LastSuccess > 0 && d.Bin > 0 {
-			t.probeTimes = append(t.probeTimes, d.LastSuccess)
-		}
-		if !d.Image {
-			t.slowTimed += d.RecentTimed
-			if d.Bin > availability.BinIndex(int64(policy.SlowMS))+1 {
-				t.slowCount += d.RecentTimed
+		for _, scope := range groups[d.ChannelID] {
+			if !scope.includes(d.Revision, d.ProbeModel, d.Probes, d.Image) {
+				continue
 			}
+			key := routeKey{image: d.Image, revision: scope.group, id: d.ChannelID}
+			t := totals[key]
+			t.merge(d.RouteDelta)
+			if d.Revision == scope.users {
+				t.localRequests += d.Requests
+				t.lastUserAt = max(t.lastUserAt, d.LastUserAt)
+			}
+			t.lastFailure = max(t.lastFailure, d.LastFailure)
+			limit := policy.Latency
+			if d.Image {
+				limit = policy.ImageLimit()
+			}
+			if d.LastSuccess > 0 && d.Bin > availability.BinIndex(int64(limit))+1 {
+				t.lastFailure = max(t.lastFailure, d.LastSuccess)
+			} else if d.LastSuccess > 0 && d.Bin > 0 {
+				t.probeTimes = append(t.probeTimes, d.LastSuccess)
+			}
+			if !d.Image {
+				t.slowTimed += d.RecentTimed
+				if d.Bin > availability.BinIndex(int64(policy.SlowMS))+1 {
+					t.slowCount += d.RecentTimed
+				}
+			}
+			if t.history == nil {
+				t.history = make([]RouteCheck, routeHistorySize)
+			}
+			slot := &t.history[d.RouteSlot/width]
+			slot.Until = now - d.RouteSlot
+			slot.From = slot.Until - width
+			slot.At = max(slot.At, d.LastAt)
+			slot.Total += d.Requests + d.Probes
+			slot.Passed += d.Passed
+			totals[key] = t
 		}
-		if t.history == nil {
-			t.history = make([]RouteCheck, routeHistorySize)
-		}
-		slot := &t.history[d.RouteSlot/width]
-		slot.Until = now - d.RouteSlot
-		slot.From = slot.Until - width
-		slot.At = max(slot.At, d.LastAt)
-		slot.Total += d.Requests + d.Probes
-		slot.Passed += d.Passed
-		totals[key] = t
 	}
 
 	return totals, nil
 }
 
 func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error) {
+	sources := map[int]string{}
+	for _, r := range p.Rules {
+		sources[r.ID] = r.BalanceSource
+	}
+	balances, err := loadRouteBalances(sources)
+	if err != nil {
+		return nil, err
+	}
+	return evaluateRouteWithBalances(row, p, now, balances)
+}
+
+func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balances routeBalances) (*RouteState, error) {
 	p = p.thresholds()
-	prev := CurrentRoute(row.Name)
-	s := &RouteState{GroupRatio: ratio_setting.GetGroupRatio(row.Name), activity: map[int]*atomic.Int64{}, refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
+	s := &RouteState{GroupRatio: ratio_setting.GetGroupRatio(row.Name), refreshed: now, GroupRoute: row, Policy: p, Rules: map[int]RouteRule{}, Health: map[int]RouteHealth{}}
 	if row.Decisions != "" {
 		if err := common.UnmarshalJsonStr(row.Decisions, &s.preferred); err != nil {
 			return nil, err
@@ -1026,20 +1081,13 @@ func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error
 			return nil, err
 		}
 	}
-	totals, err := loadTimedRouteTotals(map[string]string{row.SampleRevision: row.Name, viewRevision(row.Name): row.Name}, p, now)
+	totals, err := loadTimedRouteTotals(policyScopes(row, p.Rules), p, now)
 	if err != nil {
 		return nil, err
 	}
 	var all, images routeTotals
 	for _, r := range p.Rules {
 		s.Rules[r.ID] = r
-		if r.Model != "" {
-			a := new(atomic.Int64)
-			if prev != nil && prev.activity[r.ID] != nil {
-				a = prev.activity[r.ID]
-			}
-			s.activity[r.ID] = a
-		}
 		total := totals[routeKey{image: r.Image, revision: row.Name, id: r.ID}]
 		cfg, agg := p, &all
 		if r.Image {
@@ -1065,9 +1113,7 @@ func evaluateRoute(row GroupRoute, p RoutePolicy, now int64) (*RouteState, error
 	if err := s.applyProbeHistory(now); err != nil {
 		return nil, err
 	}
-	if err := s.applyBalances(now); err != nil {
-		return nil, err
-	}
+	s.applyBalanceSnapshot(balances, now)
 	text := all.health(p, now)
 	imagePolicy := p
 	imagePolicy.DisableSlow = true

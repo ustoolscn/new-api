@@ -548,7 +548,7 @@ export function ProbeHistory({
   windowMinutes: number
 }) {
   const { t } = useTranslation()
-  if (!h.users && !h.probes && !h.iq_window && !h.history?.length) {
+  if (!h.channel_users && !h.probes && !h.iq_window && !h.history?.length) {
     return null
   }
   return (
@@ -560,7 +560,7 @@ export function ProbeHistory({
         passed={h.passed ?? 0}
         bad={h.rate_bad}
         threshold={h.success_limit}
-        count={h.users + h.probes}
+        count={h.channel_users + h.probes}
         minutes={windowMinutes}
         historyMinutes={h.history_minutes}
       />
@@ -579,7 +579,8 @@ export function ProbeHistory({
       )}
       <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs'>
         <span>
-          {t('Requests')} {h.users} · {t('Probes')} {h.probes}
+          {t('Requests')} {h.users} · {t('Channel requests')} {h.channel_users}{' '}
+          · {t('Probes')} {h.probes}
         </span>
         {h.rate_bad && h.recovery_count != null && (
           <span

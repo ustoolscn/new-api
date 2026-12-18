@@ -35,7 +35,7 @@ func TestRoutingCacheHitRateAndSelection(t *testing.T) {
 	add(2, true, 500, 200)
 	add(2, true, 500, 200)
 	add(3, true, 100, 100)
-	ObserveRouteUser("other", 1, true, 100, true, RouteSample{UserID: 17, Input: 1000, Cached: 900})
+	ObserveRouteUser("other", 1, true, 100, true, RouteSample{UserID: 17, Input: 1000, Cached: 100})
 	observeRouteDelta(row.SampleRevision, 1, true, true, 100, true, false, RouteSample{UserID: 18, Input: 10000, Cached: 10000})
 	require.NoError(t, FlushRoutes())
 	now := time.Now().Unix()
@@ -46,11 +46,11 @@ func TestRoutingCacheHitRateAndSelection(t *testing.T) {
 	require.NotNil(t, h.CacheHitRate)
 	assert.Equal(t, 10.0, *h.CacheHitRate)
 	assert.Equal(t, 1, h.CacheUsers)
-	assert.Equal(t, int64(2), h.CacheSamples)
-	assert.Equal(t, int64(100), h.CacheReadTokens)
-	assert.Equal(t, int64(1000), h.InputTokens)
+	assert.Equal(t, int64(3), h.CacheSamples)
+	assert.Equal(t, int64(200), h.CacheReadTokens)
+	assert.Equal(t, int64(2000), h.InputTokens)
 	assert.Equal(t, []int{2}, s.decide(items, false).selected, "the single 100%% sample must not outrank 40%%")
-	s.Policy.CacheMinimum = 3
+	s.Policy.CacheMinimum = 4
 	assert.Equal(t, []int{1}, s.decide(items, false).selected, "no qualified samples preserves configured priority")
 	s.Policy.CacheMinimum = 1
 	assert.Equal(t, []int{3}, s.decide(items, false).selected)
@@ -65,7 +65,7 @@ func TestRoutingCacheHitRateAndSelection(t *testing.T) {
 	p.Window = 6
 	wider, err := evaluateRoute(row, p, now)
 	require.NoError(t, err)
-	assert.Equal(t, 85.0, *wider.Health[1].CacheHitRate)
+	assert.Equal(t, 74.29, *wider.Health[1].CacheHitRate)
 	assert.Nil(t, (routeTotals{}).health(p, now).CacheHitRate)
 }
 
@@ -112,7 +112,7 @@ func TestRouteUsesMedianOfTenAccountsAcrossBatchesAndModels(t *testing.T) {
 	assert.Equal(t, 10, s.Overall.CacheUsers)
 	require.NotNil(t, s.Overall.CacheHitRate)
 	assert.Equal(t, 52.14, *s.Overall.CacheHitRate) // (155/350 + 60/100) / 2
-	totals, err := loadRouteTotals(map[string]string{viewRevision(row.Name): row.Name}, p.Window, now)
+	totals, err := loadRouteTotals(policyScopes(row, p.Rules), p.Window, now)
 	require.NoError(t, err)
 	passive := passiveHealth(totals, row.Name, 1, now)
 	assert.Equal(t, h.CacheHitRate, passive.CacheHitRate)
@@ -225,7 +225,9 @@ func TestBalanceCurrencyUsesSharedRawAmount(t *testing.T) {
 	}
 	read := func(currency string, floor float64) RouteHealth {
 		s := RouteState{Health: map[int]RouteHealth{1: {Ready: true}}, Rules: map[int]RouteRule{1: {ID: 1, BalanceSource: "billing", BalanceCurrency: currency, BalanceFloor: floor}}}
-		require.NoError(t, s.applyBalances(now))
+		balances, e := loadRouteBalances(map[int]string{1: "billing"})
+		require.NoError(t, e)
+		s.applyBalanceSnapshot(balances, now)
 		return s.Health[1]
 	}
 	cny := read("CNY", 11)

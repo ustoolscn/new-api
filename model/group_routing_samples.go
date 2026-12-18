@@ -54,23 +54,24 @@ func RouteSamples(group string, id int, from, until, before int64) (RouteSamples
 	if group == "" || id <= 0 || from < now-7500 || until > now+30 || from >= until || until-from > 240 || before < 0 {
 		return page, errors.New("invalid routing interval")
 	}
-	var cfg GroupRoute
-	if err := DB.Select("sample_revision", "revision").Where("name = ?", group).Find(&cfg).Error; err != nil {
+	cfg, rules, err := storedRouteRules(group)
+	if err != nil {
 		return page, err
 	}
-	if cfg.SampleRevision == "" {
-		cfg.SampleRevision = cfg.Revision
-	}
-	revisions := []string{viewRevision(group)}
-	if cfg.SampleRevision != "" {
-		revisions = append(revisions, cfg.SampleRevision)
-	}
-	q := DB.Model(&RouteDelta{}).Select("id", "sample_data").Where("revision IN ? AND channel_id = ? AND stamp > ? AND stamp <= ? AND sample_data <> ''", revisions, id, from, until)
+	r := rules[id]
+	q := DB.Model(&RouteDelta{}).Select("id", "sample_data").Where("channel_id = ? AND stamp > ? AND stamp <= ? AND sample_data <> ''", id, from, until)
 	if s := CurrentRoute(group); s != nil {
-		if rule, ok := s.Rules[id]; ok {
-			q = q.Where("image = ?", rule.Image)
+		if active, ok := s.Rules[id]; ok {
+			r = active
+			cfg.SampleRevision = s.SampleRevision
+			q = q.Where("image = ?", r.Image)
 		}
 	}
+	model := ""
+	if r.Model != "" {
+		model = viewRevision(r.Model)
+	}
+	q = q.Where("(probes = 0 OR ((probe_model IS NULL OR probe_model = '') AND revision = ?) OR (probe_model <> '' AND probe_model = ? AND image = ?))", cfg.SampleRevision, model, r.Image)
 	if before > 0 {
 		q = q.Where("id < ?", before)
 	}

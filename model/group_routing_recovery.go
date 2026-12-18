@@ -14,9 +14,10 @@ import (
 // A probe has its own channel copy. Never make a key available to live traffic
 // just to run a test, and never move the live polling cursor for a disabled key.
 type RouteProbe struct {
-	Channel  *Channel
-	original Channel
-	keyIndex int
+	MeasuredMS int64
+	Channel    *Channel
+	original   Channel
+	keyIndex   int
 }
 
 func (s *RouteState) ProbeTarget(id int) (*RouteProbe, error) {
@@ -121,6 +122,44 @@ func (s *RouteState) recoveryWinners(members []RouteMember, targets map[int]*Rou
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// Only the worker that paid for a shared probe has the tested key snapshot.
+// Let each automatic policy evaluate it against its own limits and ranking.
+func (s *RouteState) RecoverSharedProbes(targets map[int]*RouteProbe) (bool, error) {
+	table := routes.Load()
+	if table == nil {
+		return false, nil
+	}
+	changed := false
+	for _, state := range *table {
+		if !state.Policy.Auto || (state.Name == s.Name && state.Revision != s.Revision) {
+			continue
+		}
+		matched := map[int]*RouteProbe{}
+		for id, target := range targets {
+			src, r := s.Rules[id], state.Rules[id]
+			if r.Model == "" || src.Model != r.Model || src.Image != r.Image {
+				continue
+			}
+			limit := state.Policy.Latency
+			if r.Image {
+				limit = state.Policy.ImageLimit()
+			}
+			if target.MeasuredMS <= int64(limit) {
+				matched[id] = target
+			}
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		ok, err := state.RecoverProbes(matched)
+		changed = changed || ok
+		if err != nil {
+			return changed, err
+		}
+	}
+	return changed, nil
 }
 
 func (s *RouteState) RecoverProbes(targets map[int]*RouteProbe) (bool, error) {

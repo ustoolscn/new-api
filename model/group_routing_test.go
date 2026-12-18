@@ -16,7 +16,7 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	oldDB, oldCol, oldTable := DB, commonGroupCol, routes.Load()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteDelta{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &RouteChannelSettings{}, &GroupRoute{}, &RouteDelta{}))
 	DB, commonGroupCol = db, "`group`"
 	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol; routes.Store(oldTable) })
 	const group = "fast"
@@ -99,7 +99,7 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	oldDB, oldCol, oldTable := DB, commonGroupCol, routes.Load()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteDelta{}, &RouteActivity{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &RouteChannelSettings{}, &GroupRoute{}, &RouteDelta{}, &RouteActivity{}))
 	DB, commonGroupCol = db, "`group`"
 	routes.Store(nil)
 	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol; routes.Store(oldTable) })
@@ -122,14 +122,14 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	assert.Zero(t, rows[1].TrafficAt)
 	assert.Equal(t, []string{"chat", "code"}, rows[0].PreferredModels)
 	assert.Equal(t, []string{"chat", "code"}, rows[1].PreferredModels)
-	assert.Equal(t, float64(100), rows[0].Health.Rate)
+	assert.Equal(t, float64(50), rows[0].Health.Rate)
 	assert.NotNil(t, rows[0].Health.TTFT)
 	assert.Zero(t, rows[1].Health.Users)
 	require.Len(t, rows[1].Health.History, 30)
 	assert.Equal(t, int64(11), rows[1].Health.History[12].Total)
 	assert.Equal(t, 30, rows[1].Health.HistoryMinutes)
 	assert.Equal(t, int64(1), rows[2].Health.Users)
-	assert.Zero(t, rows[2].Health.Rate)
+	assert.Equal(t, 50.0, rows[2].Health.Rate)
 	assert.Nil(t, CurrentRoute("a"))
 	p, err := LoadGroupPolicy("a")
 	require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	assert.True(t, busy)
 	busy, err = s.HasRouteActivity(2, now)
 	require.NoError(t, err)
-	assert.False(t, busy)
+	assert.True(t, busy)
 	busy, err = s.HasRouteActivity(1, now+1)
 	require.NoError(t, err)
 	assert.False(t, busy)
@@ -161,6 +161,9 @@ func TestRoutingOverviewAndProbeActivity(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, rows[0].Managed)
 	assert.Equal(t, &cost, rows[0].Cost)
+	assert.Equal(t, &cost, rows[2].Cost)
+	assert.EqualValues(t, 3, rows[0].Health.ChannelUsers)
+	assert.EqualValues(t, 3, rows[2].Health.ChannelUsers)
 	assert.Equal(t, int64(2), rows[0].Health.Users)
 	assert.Equal(t, int64(1), rows[1].Health.Probes)
 	assert.Equal(t, int64(9), rows[1].Health.History[12].Passed)
@@ -209,7 +212,7 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 	oldDB, oldCol, oldTable := DB, commonGroupCol, routes.Load()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteDelta{}, &RouteSwitch{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &RouteChannelSettings{}, &GroupRoute{}, &RouteDelta{}, &RouteSwitch{}))
 	DB, commonGroupCol = db, "`group`"
 	routes.Store(nil)
 	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol; routes.Store(oldTable) })
@@ -375,7 +378,7 @@ func TestIQTransportFailuresDoNotReplaceLatestAnswer(t *testing.T) {
 	DB = db
 	t.Cleanup(func() { DB = old })
 	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}))
-	g := GroupRoute{Name: "transport-iq", SampleRevision: "transport"}
+	g := GroupRoute{Name: "transport-iq", SampleRevision: "transport", Config: `{"rules":[{"id":1,"model":"m"}]}`}
 	require.NoError(t, db.Create(&g).Error)
 	p := RoutePolicy{Window: 10, Interval: 1, Minimum: 1, Success: 20, Latency: 5000, IQ: true, IQInterval: 1, IQMinimum: 1, Keywords: "yes", Rules: []RouteRule{{ID: 1, Model: "m"}}}
 	s := RouteState{GroupRoute: g, Policy: p, Rules: map[int]RouteRule{1: p.Rules[0]}}
@@ -431,7 +434,7 @@ func TestMergedRouteHistory(t *testing.T) {
 	} {
 		require.NoError(t, db.Create(&row).Error)
 	}
-	totals, err := loadRouteTotals(map[string]string{"users": "g", "probe": "g"}, 5, now)
+	totals, err := loadRouteTotals(routeScopes{1: {{group: "g", users: "users", revision: "probe"}}}, 5, now)
 	require.NoError(t, err)
 	h := totals[routeKey{revision: "g", id: 1}].health(RoutePolicy{}, now)
 	require.Len(t, h.History, 30)
@@ -628,7 +631,7 @@ func TestSavedRouteStrategies(t *testing.T) {
 	oldDB, oldCol, oldTable, oldCosts := DB, commonGroupCol, routes.Load(), channelCosts.Load()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteDelta{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &RouteChannelSettings{}, &GroupRoute{}, &RouteDelta{}))
 	DB, commonGroupCol = db, "`group`"
 	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol; routes.Store(oldTable); channelCosts.Store(oldCosts) })
 	require.NoError(t, db.Create(&Channel{Id: 1, Name: "A", Status: common.ChannelStatusEnabled}).Error)
@@ -710,7 +713,7 @@ func TestBurstFailureRecovery(t *testing.T) {
 	now := time.Now().Unix()
 	p := RoutePolicy{Auto: true, Interval: 1, Minimum: 10, Success: 95, Window: 10, Latency: 10000}
 	health := func() RouteHealth {
-		totals, e := loadTimedRouteTotals(map[string]string{"rev": "g"}, p, now)
+		totals, e := loadTimedRouteTotals(routeScopes{1: {{group: "g", users: "rev", revision: "rev"}}}, p, now)
 		require.NoError(t, e)
 		return totals[routeKey{revision: "g", id: 1}].health(p, now)
 	}
@@ -749,7 +752,7 @@ func TestEditSingleGroupRule(t *testing.T) {
 	require.NoError(t, err)
 	DB, commonGroupCol = db, "`group`"
 	t.Cleanup(func() { DB, commonGroupCol = oldDB, oldCol })
-	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &RouteChannelSettings{}, &GroupRoute{}))
 	const group = "solo"
 	for _, id := range []int{1, 2} {
 		require.NoError(t, db.Create(&Channel{Id: id, Status: common.ChannelStatusEnabled}).Error)
@@ -824,7 +827,7 @@ func TestRouteDetailsAndProfits(t *testing.T) {
 	t.Cleanup(func() { DB, CacheQuotaData = old, cache; routes.Store(table) })
 	require.NoError(t, db.AutoMigrate(&GroupRoute{}, &RouteDelta{}, &QuotaData{}))
 	const group = "detail"
-	require.NoError(t, db.Create(&GroupRoute{Name: group, SampleRevision: "test-detail"}).Error)
+	require.NoError(t, db.Create(&GroupRoute{Name: group, SampleRevision: "test-detail", Config: `{"rules":[{"id":7,"model":"iq-model"}]}`}).Error)
 	s := RouteState{GroupRoute: GroupRoute{Name: group, SampleRevision: "test-detail"}, Rules: map[int]RouteRule{7: {Model: "iq-model"}}}
 	duration := int64(1010)
 	require.NoError(t, s.ObserveIQ(7, true, 341, true, "pass", RouteSample{Duration: &duration}))
@@ -836,13 +839,16 @@ func TestRouteDetailsAndProfits(t *testing.T) {
 	now := time.Now()
 	page, err := RouteSamples(group, 7, now.Unix()-30, now.Unix(), 0)
 	require.NoError(t, err)
-	require.Len(t, page.Items, 22)
+	require.Len(t, page.Items, 23)
 	for _, sample := range page.Items {
 		if sample.Probe {
 			require.Equal(t, int64(341), *sample.TTFT)
 			require.Equal(t, "pass", sample.Verdict)
 			require.Equal(t, int64(1010), *sample.Duration)
 		} else {
+			if *sample.TTFT == 825 {
+				continue
+			}
 			require.Equal(t, int64(712), *sample.TTFT)
 			require.Equal(t, "chat", sample.Model)
 		}

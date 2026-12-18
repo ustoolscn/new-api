@@ -85,7 +85,7 @@ type Row = {
 }
 
 const route = getRouteApi('/_authenticated/smart-routing/')
-const samples = (row: Row) => row.health.users + row.health.probes
+const samples = (row: Row) => row.health.channel_users + row.health.probes
 const hasResult = (row: Row) =>
   samples(row) > 0 ||
   !!row.health.iq_at ||
