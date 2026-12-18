@@ -73,6 +73,8 @@ test('selecting a shared strategy preserves channel data and group switches', ()
 test('copying a shared strategy never overwrites a different local strategy', () => {
   const old = { name: '通用', settings: strategyDefaults({}, 'q') }
   const item = {
+    id: 7,
+    revision: 'r1',
     name: old.name,
     settings: strategyDefaults({ ranking: 'latency' }, 'q'),
   }
@@ -80,7 +82,21 @@ test('copying a shared strategy never overwrites a different local strategy', ()
   assert.equal(copy.name, '通用 (2)')
   assert.equal(old.settings.rank_order[0], 'cost')
   assert.equal(groupCopy(item, [old, copy]), copy)
-  assert.equal(groupCopy(old, [old]), old)
+  assert.equal(copy.strategy_id, 7)
+  const renamed = groupCopy({ ...item, name: 'new name', revision: 'r2' }, [
+    old,
+    copy,
+  ])
+  assert.equal(renamed.strategy_revision, 'r2')
+  assert.equal(renamed.name, copy.name)
+  assert.equal(
+    groupCopy({ ...old, id: 9, revision: 'r' }, [old]).strategy_id,
+    9
+  )
+  assert.equal(
+    groupCopy({ ...old, id: 9, revision: 'r' }, [{ ...old, local: true }]).name,
+    '通用 (2)'
+  )
   assert.equal(
     sameStrategy(item.settings, { ...item.settings, hold_minutes: 7 }),
     false

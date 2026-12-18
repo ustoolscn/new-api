@@ -51,7 +51,13 @@ export const strategy = z.object({
   image_latency: z.number().int().min(1).max(600000),
   latency: z.number().int().min(1).max(120000),
 })
-export type Preset = { name: string; settings: z.infer<typeof strategy> }
+export type Preset = {
+  strategy_id?: number
+  strategy_revision?: string
+  local?: boolean
+  name: string
+  settings: z.infer<typeof strategy>
+}
 export const schema = strategy
   .extend({
     enabled: z.boolean(),
@@ -128,15 +134,26 @@ export function sameStrategy(a: Preset['settings'], b: Preset['settings']) {
   )
 }
 
-// Match an existing copy when possible. A name collision must never replace
-// a group's own strategy, even when the shared original has since changed.
-export function groupCopy(item: Preset, presets: Preset[]): Preset {
-  let name = item.name
+// Reuse the link, even when a local name collision required a suffix.
+export function groupCopy(item: SharedStrategy, presets: Preset[]): Preset {
+  const linked = presets.find((p) => p.strategy_id === item.id)
+  if (linked && linked.strategy_revision === item.revision) return linked
+  let name = linked?.name ?? item.name
   for (let i = 2; ; i++) {
     const existing = presets.find((preset) => preset.name === name)
-    if (!existing) return { name, settings: item.settings }
-    if (sameStrategy(existing.settings, item.settings)) {
-      return existing
+    if (
+      !existing ||
+      existing === linked ||
+      (!existing.local &&
+        !existing.strategy_id &&
+        sameStrategy(existing.settings, item.settings))
+    ) {
+      return {
+        name,
+        settings: item.settings,
+        strategy_id: item.id,
+        strategy_revision: item.revision,
+      }
     }
     const suffix = ` (${i})`
     name = [...item.name].slice(0, 40 - suffix.length).join('') + suffix

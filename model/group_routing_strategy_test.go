@@ -32,7 +32,7 @@ func TestRouteStrategyLibrary(t *testing.T) {
 	assert.Equal(t, settings, library.Items[0].Settings)
 	assert.Empty(t, library.Sources)
 
-	// A group applies a snapshot. The library never owns its switches,
+	// A legacy group uses a matching snapshot. The library never owns its switches,
 	// member configuration, health history or held decisions.
 	policy := RoutePolicy{Enabled: true, Auto: true, Email: true, Rules: []RouteRule{{ID: 9, Model: "model", Weight: 3}}, ActivePreset: saved.Name,
 		Presets: []RoutePreset{{Name: saved.Name, Settings: saved.Settings}}}
@@ -48,6 +48,8 @@ func TestRouteStrategyLibrary(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, library.Sources, 2)
 	assert.Equal(t, RouteStrategySource{Group: group.Name, RoutePreset: RoutePreset{Settings: settings}}, library.Sources[0])
+	require.NoError(t, MarkRouteStrategyLinks(&policy))
+	assert.Equal(t, saved.ID, policy.Presets[0].StrategyID)
 	assert.Equal(t, RouteStrategySource{Group: group.Name, RoutePreset: policy.Presets[0]}, library.Sources[1])
 	edit := saved
 	edit.Name, edit.Settings.RankOrder = "ordered", []string{"latency", "cost", "cache"}
@@ -70,7 +72,17 @@ func TestRouteStrategyLibrary(t *testing.T) {
 	assert.Empty(t, library.Items)
 	var current GroupRoute
 	require.NoError(t, DB.First(&current).Error)
-	assert.Equal(t, group, current)
+	assert.NotEqual(t, group.Revision, current.Revision)
+	assert.Equal(t, group.SampleRevision, current.SampleRevision)
+	assert.Equal(t, group.Decisions, current.Decisions)
+	var applied RoutePolicy
+	require.NoError(t, common.UnmarshalJsonStr(current.Config, &applied))
+	assert.Equal(t, updated.Name, applied.ActivePreset)
+	assert.Equal(t, updated.Settings.RankOrder, applied.RankOrder)
+	assert.True(t, applied.Enabled && applied.Email && applied.Auto)
+	assert.Equal(t, policy.Rules, applied.Rules)
+	assert.Zero(t, applied.Presets[0].StrategyID)
+	assert.True(t, applied.Presets[0].Local)
 }
 
 func TestRouteStrategyRejectsInvalidOrGroupSpecificSettings(t *testing.T) {
@@ -92,5 +104,67 @@ func TestRouteStrategyRejectsInvalidOrGroupSpecificSettings(t *testing.T) {
 		p := RoutePolicy{Interval: 1, Window: 10, Minimum: 3, Success: 95, Latency: 7500}
 		change(&p)
 		assert.Error(t, validateRoutePreset("test", p))
+	}
+}
+
+func TestStrategyReferencesAndRollback(t *testing.T) {
+	old := DB
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	t.Cleanup(func() { DB = old })
+	require.NoError(t, db.AutoMigrate(&GroupRoute{}, &RouteStrategy{}))
+	base := RoutePolicy{Interval: 1, Window: 5, Minimum: 3, Success: 95, Latency: 5000}
+	item, err := SaveRouteStrategy(RouteStrategy{Name: "A", Settings: base})
+	require.NoError(t, err)
+	local := base
+	local.Latency = 7000
+	for _, name := range []string{"a", "b", "c"} {
+		p := RoutePolicy{ActivePreset: "A (2)", Presets: []RoutePreset{{Name: "A", Settings: local}, {Name: "A (2)", Settings: base}, {Name: "B", Settings: local}}, Rules: []RouteRule{{ID: 1, Weight: 5}}}
+		if name == "a" {
+			p.Rules[0].Model = "chat"
+		}
+		if name != "a" {
+			p.Presets[1] = RoutePreset{Name: "alias", Settings: base, StrategyID: item.ID, StrategyRevision: item.Revision}
+			p.ActivePreset = "alias"
+		}
+		if name == "c" {
+			p.ActivePreset = "A"
+		}
+		require.NoError(t, p.resolvePreset())
+		raw, err := common.Marshal(p)
+		require.NoError(t, err)
+		require.NoError(t, db.Create(&GroupRoute{Name: name, Revision: "init", Config: string(raw), DecisionSince: "hold"}).Error)
+	}
+	bad := item
+	bad.Settings.IQ, bad.Settings.IQInterval, bad.Settings.Question, bad.Settings.Keywords = true, 1, "Q", "K"
+	_, err = SaveRouteStrategy(bad)
+	require.Error(t, err)
+	var count int64
+	require.NoError(t, db.Model(&GroupRoute{}).Where("revision = ?", "init").Count(&count).Error)
+	require.Equal(t, int64(3), count)
+	item.Name = "B"
+	item.Settings.Latency = 9000
+	updated, err := SaveRouteStrategy(item)
+	require.NoError(t, err)
+	stale := RoutePolicy{Presets: []RoutePreset{{StrategyID: item.ID, StrategyRevision: item.Revision}}}
+	require.ErrorIs(t, checkStrategyLinks(db, &stale, false), ErrStrategyChanged)
+	var groups []GroupRoute
+	require.NoError(t, db.Find(&groups).Error)
+	for _, g := range groups {
+		var p RoutePolicy
+		require.NoError(t, common.UnmarshalJsonStr(g.Config, &p))
+		require.Equal(t, "hold", g.DecisionSince)
+		require.Equal(t, "init", g.SampleRevision)
+		require.Equal(t, updated.ID, p.Presets[1].StrategyID)
+		require.Equal(t, updated.Revision, p.Presets[1].StrategyRevision)
+		require.Equal(t, "B (2)", p.Presets[1].Name)
+		require.Equal(t, 9000, p.Presets[1].Settings.Latency)
+		if g.Name == "c" {
+			require.Equal(t, 7000, p.Latency)
+		} else {
+			require.Equal(t, 9000, p.Latency)
+		}
+		require.Equal(t, 7000, p.Presets[0].Settings.Latency)
 	}
 }

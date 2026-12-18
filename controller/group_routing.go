@@ -70,6 +70,10 @@ func GetGroupRouting(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if err := model.MarkRouteStrategyLinks(&p); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	data := gin.H{"revision": revision, "group_ratio": ratio_setting.GetGroupRatio(group), "policy": p, "channels": members}
 	if s := model.CurrentRoute(group); s != nil {
 		health, err := s.DisplayMemberHealth(members)
@@ -161,6 +165,11 @@ func SaveRouteStrategy(c *gin.Context) {
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if item.ID > 0 {
+		if _, err := model.RefreshRoutes(); err != nil {
+			common.SysError(err.Error())
+		}
 	}
 	common.ApiSuccess(c, saved)
 }

@@ -44,8 +44,11 @@ type RouteRule struct {
 
 // Presets contain only decision settings. Group switches and channel bindings stay live.
 type RoutePreset struct {
-	Name     string      `json:"name"`
-	Settings RoutePolicy `json:"settings"`
+	StrategyID       int         `json:"strategy_id,omitempty"`
+	StrategyRevision string      `json:"strategy_revision,omitempty"`
+	Local            bool        `json:"local,omitempty"`
+	Name             string      `json:"name"`
+	Settings         RoutePolicy `json:"settings"`
 }
 
 type RoutePolicy struct {
@@ -243,6 +246,9 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 	if group == "" {
 		return errors.New("group required")
 	}
+	if err := checkStrategyLinks(DB, &p, false); err != nil {
+		return err
+	}
 	if err := p.resolvePreset(); err != nil {
 		return err
 	}
@@ -319,6 +325,10 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 		columns = append(columns, "decisions", "decision_version", "decision_since")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
+		// A strategy can change between loading its canonical settings and saving.
+		if err := checkStrategyLinks(tx, &p, true); err != nil {
+			return err
+		}
 		// Serialize edits across groups that share channels, including first-time costs.
 		ids := make([]int, 0, len(members))
 		for _, m := range members {

@@ -645,7 +645,7 @@ func TestSavedRouteStrategies(t *testing.T) {
 	fast.Ranking, fast.Window, fast.SlowPercent = "latency", 30, 10
 	p.Enabled, p.Auto, p.Email = true, true, true
 	p.Rules = []RouteRule{{ID: 1, Model: "text", Cost: &price, Weight: 10}}
-	p.Presets = []RoutePreset{{"economy", cost}, {"fast", fast}}
+	p.Presets = []RoutePreset{{Name: "economy", Settings: cost}, {Name: "fast", Settings: fast}}
 	p.ActivePreset = "economy"
 	require.NoError(t, SaveGroupPolicy("saved", p))
 	_, err = RefreshRoutes()

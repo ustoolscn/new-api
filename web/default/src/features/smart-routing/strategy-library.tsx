@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
-import { CopyPlus, Plus, Save, Trash2 } from 'lucide-react'
+import { CopyPlus, Pencil, Plus, Save, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -116,6 +116,11 @@ function LibraryEditor({
   })
   const { isDirty, isSubmitting } = form.formState
   const busy = isSubmitting || removing
+  const linkedGroups = [
+    ...new Set(
+      sources.filter((s) => s.strategy_id === selected.id).map((s) => s.group)
+    ),
+  ]
   const changed = isDirty || name !== selected.name
   const outdated =
     !!selected.id &&
@@ -132,7 +137,14 @@ function LibraryEditor({
     else open(item)
   }
   function refresh() {
-    return client.invalidateQueries({ queryKey: strategiesKey })
+    return Promise.all(
+      [
+        strategiesKey,
+        ['route-overview'],
+        ['group-routing'],
+        ['route-channel-editor'],
+      ].map((queryKey) => client.invalidateQueries({ queryKey }))
+    )
   }
   const save = form.handleSubmit(
     async (values) => {
@@ -307,9 +319,21 @@ function LibraryEditor({
           }}
         >
           <div className='flex flex-wrap items-center justify-between gap-3'>
-            <h2 className='text-lg font-semibold break-all'>
-              {selected.name || t('New strategy')}
-            </h2>
+            <label className='min-w-0 flex-1 space-y-1.5 text-sm font-medium'>
+              <span className='flex items-center gap-1.5'>
+                <Pencil className='size-3.5' />
+                {t('Strategy name')}
+              </span>
+              <Input
+                className='max-w-sm'
+                required
+                disabled={!canEdit || busy}
+                maxLength={40}
+                value={name}
+                placeholder={t('Strategy name')}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
             {canEdit && !!selected.id && (
               <div className='flex flex-wrap gap-2'>
                 <Button
@@ -345,25 +369,22 @@ function LibraryEditor({
               </div>
             )}
           </div>
+          {linkedGroups.length > 0 && (
+            <div className='flex flex-wrap gap-2 items-center text-xs text-muted-foreground'>
+              {t('Groups')}
+              {linkedGroups.map((group) => (
+                <span
+                  key={group}
+                  className='rounded-full bg-primary/10 text-primary px-2.5 py-1 font-medium'
+                >
+                  {group}
+                </span>
+              ))}
+            </div>
+          )}
           <StrategyTabs tab={tab} setTab={setTab} />
           <fieldset disabled={!canEdit || busy} className='min-w-0'>
-            <StrategyFields
-              form={form}
-              tab={tab}
-              library
-              selector={
-                <label className='space-y-1.5 text-sm font-medium'>
-                  {t('Strategy name')}
-                  <Input
-                    required
-                    maxLength={40}
-                    value={name}
-                    placeholder={t('Strategy name')}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-              }
-            />
+            <StrategyFields form={form} tab={tab} library selector={null} />
           </fieldset>
           {outdated && (
             <div className='text-destructive text-sm font-medium'>
@@ -372,9 +393,7 @@ function LibraryEditor({
           )}
           <div className='bg-background bottom-0 flex flex-wrap items-center gap-3 border-t py-3 sm:sticky'>
             <p className='text-muted-foreground min-w-48 flex-1 text-xs'>
-              {t(
-                'Library changes do not affect strategies already applied to groups.'
-              )}
+              {t('Saving updates all groups linked to this strategy.')}
             </p>
             {canEdit && (
               <Button type='submit' disabled={busy || outdated}>
@@ -390,7 +409,7 @@ function LibraryEditor({
         onOpenChange={(open) => setDeletion({ ...deletion, open })}
         title={t('Delete strategy “{{name}}”?', { name: deletion.target.name })}
         desc={t(
-          'Library changes do not affect strategies already applied to groups.'
+          'Linked groups will keep their current settings as local strategies.'
         )}
         destructive
         confirmText={t('Delete')}

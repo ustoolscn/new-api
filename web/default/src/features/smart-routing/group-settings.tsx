@@ -246,7 +246,7 @@ function RouteEditor({
   } = form
   const [presets, setPresets] = useState<Preset[]>(() =>
     (policy.presets ?? []).map((p) => ({
-      name: p.name,
+      ...p,
       settings: strategyDefaults(p.settings, defaultQuestion),
     }))
   )
@@ -269,6 +269,7 @@ function RouteEditor({
     if (preset) form.reset({ ...form.getValues(), ...preset.settings })
     setImported(shared)
     setSelected(local?.name ?? '')
+    setName('')
   }
   function capture(update: boolean) {
     const key = update ? selected : name.trim()
@@ -282,7 +283,7 @@ function RouteEditor({
       )
       return
     }
-    const item = { name: key, settings: current.data }
+    const item = { name: key, settings: current.data, local: true }
     setPresets(
       update
         ? presets.map((p) => (p.name === key ? item : p))
@@ -325,7 +326,7 @@ function RouteEditor({
           chosen && matches && p.iq === chosen.settings.iq ? chosen.name : ''
         const saved =
           imported && active && chosen && !presets.includes(chosen)
-            ? [...presets, chosen]
+            ? [...presets.filter((item) => item.name !== chosen.name), chosen]
             : presets
         const { data } = await api.put(
           url,
@@ -404,6 +405,9 @@ function RouteEditor({
                   {presets.map((p) => (
                     <option key={p.name} value={`local:${p.name}`}>
                       {p.name}
+                      {p.strategy_id
+                        ? ' · ' + t('Routing strategy library')
+                        : ''}
                     </option>
                   ))}
                 </optgroup>
@@ -422,8 +426,8 @@ function RouteEditor({
             <p className='text-muted-foreground text-xs'>
               {matches
                 ? t(
-                    'Saving this group creates a local copy named “{{name}}”.',
-                    { name: chosen?.name }
+                    'Saving this group links it to “{{name}}”. Future changes sync automatically.',
+                    { name: imported.name }
                   )
                 : t('Changes will be saved as custom settings.')}
             </p>
@@ -454,14 +458,52 @@ function RouteEditor({
                 </Button>
                 {chosen && (
                   <>
-                    <Button
-                      type='button'
-                      variant='outline'
-                      disabled={!!matches}
-                      onClick={() => capture(true)}
-                    >
-                      {t('Update strategy')}
-                    </Button>
+                    {chosen.strategy_id ? (
+                      <a
+                        className='text-primary text-xs hover:underline'
+                        href='/smart-routing?tab=strategies'
+                      >
+                        {t('Routing strategy library')} ·{' '}
+                        {library.data?.items.find(
+                          (item) => item.id === chosen.strategy_id
+                        )?.name ?? chosen.name}{' '}
+                        ↗
+                      </a>
+                    ) : (
+                      <>
+                        <Button
+                          type='button'
+                          variant='outline'
+                          disabled={!name.trim() || name.trim() === selected}
+                          onClick={() => {
+                            const key = name.trim()
+                            if (presets.some((p) => p.name === key)) {
+                              toast.error(t('Choose a unique strategy name'))
+                              return
+                            }
+                            setPresets(
+                              presets.map((p) =>
+                                p === chosen
+                                  ? { ...p, name: key, local: true }
+                                  : p
+                              )
+                            )
+                            setSelected(key)
+                            setName('')
+                          }}
+                        >
+                          {t('Rename')}
+                        </Button>
+                        <Button
+                          type='button'
+                          variant='outline'
+                          disabled={!!matches}
+                          onClick={() => capture(true)}
+                        >
+                          {t('Update strategy')}
+                        </Button>
+                      </>
+                    )}
                     <Button
                       type='button'
                       variant='ghost'
@@ -482,9 +524,11 @@ function RouteEditor({
               </p>
               {chosen && !matches && (
                 <p className='text-xs text-amber-600'>
-                  {t(
-                    'Edited settings will be saved as custom unless you update the strategy.'
-                  )}
+                  {chosen.strategy_id
+                    ? t('Changes will be saved as custom settings.')
+                    : t(
+                        'Edited settings will be saved as custom unless you update the strategy.'
+                      )}
                 </p>
               )}
             </>
