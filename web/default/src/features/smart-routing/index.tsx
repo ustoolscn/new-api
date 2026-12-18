@@ -21,7 +21,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import {
   ArrowLeft,
-  Library,
   Radio,
   RefreshCw,
   Settings2,
@@ -36,6 +35,7 @@ import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { hasPermission } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
@@ -52,6 +52,7 @@ import {
 import { alarm, ProbeHistory } from './probe-history'
 import { rankings, resolveRankOrder, type RankKey } from './rankings'
 import { RouteUsageButton, RouteUsageProvider } from './route-usage'
+import { StrategyLibrary } from './strategy-library'
 import { SwitchHistory } from './switch-history'
 
 type Row = {
@@ -94,7 +95,9 @@ const hasResult = (row: Row) =>
 
 export function SmartRouting() {
   const { t } = useTranslation()
-  const { group } = route.useSearch()
+  const { group, tab = 'overview' } = route.useSearch()
+  const isLibrary = !group && tab === 'strategies'
+  const showGroups = !group && !isLibrary
   const needsAlertEmail = useAuthStore(
     (s) => s.auth.user?.role === ROLE.SUPER_ADMIN && s.auth.user.email === ''
   )
@@ -106,11 +109,10 @@ export function SmartRouting() {
   const [editing, setEditing] = useState<Row>()
   const [filter, setFilter] = useState('')
   const [search, setSearch] = useState('')
-  const [history, setHistory] = useState(false)
   const [warnings, setWarnings] = useState(false)
   const query = useQuery({
     queryKey: ['route-overview'],
-    enabled: !group,
+    enabled: showGroups,
     queryFn: async () => {
       const { data } = await api.get<{
         success: boolean
@@ -122,7 +124,7 @@ export function SmartRouting() {
     },
     refetchInterval: 15000,
   })
-  const rows = query.data ?? []
+  const rows = showGroups ? (query.data ?? []) : []
   const activeGroups = new Set(rows.filter(hasResult).map((r) => r.group))
   const traffic = new Map<string, Row[]>()
   const usage = new Map<string, number>()
@@ -178,6 +180,15 @@ export function SmartRouting() {
     void client.invalidateQueries({ queryKey: ['route-overview'] })
     void navigate({ search: { group: undefined } })
   }
+  let description = t(
+    'Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.'
+  )
+  if (group) description = t('Settings')
+  else if (isLibrary) {
+    description = t(
+      'Create reusable strategies here. Choose one in group settings and save the group to apply it.'
+    )
+  }
   return (
     <RouteUsageProvider>
       <SectionPageLayout>
@@ -186,61 +197,73 @@ export function SmartRouting() {
           {group && ` / ${group}`}
         </SectionPageLayout.Title>
         <SectionPageLayout.Description>
-          {group
-            ? t('Settings')
-            : t(
-                'Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.'
-              )}
+          {description}
         </SectionPageLayout.Description>
-        <SectionPageLayout.Actions>
-          <Button
-            variant='outline'
-            render={<Link to='/smart-routing/strategies' />}
-          >
-            <Library />
-            {t('Routing strategy library')}
-          </Button>
-          {group ? (
-            <Button variant='outline' onClick={close}>
-              <ArrowLeft />
-              {t('Overview')}
-            </Button>
-          ) : (
-            <Button
-              variant='outline'
-              disabled={query.isFetching}
-              onClick={() =>
-                history
-                  ? void client.invalidateQueries({
-                      queryKey: ['switch-history'],
-                    })
-                  : void query.refetch()
-              }
-            >
-              <RefreshCw className={query.isFetching ? 'animate-spin' : ''} />
-              {t('Refresh')}
-            </Button>
-          )}
-        </SectionPageLayout.Actions>
+        {!isLibrary && (
+          <SectionPageLayout.Actions>
+            {group ? (
+              <Button variant='outline' onClick={close}>
+                <ArrowLeft />
+                {t('Overview')}
+              </Button>
+            ) : (
+              <Button
+                variant='outline'
+                disabled={query.isFetching}
+                onClick={() =>
+                  tab === 'history'
+                    ? void client.invalidateQueries({
+                        queryKey: ['switch-history'],
+                      })
+                    : void query.refetch()
+                }
+              >
+                <RefreshCw className={query.isFetching ? 'animate-spin' : ''} />
+                {t('Refresh')}
+              </Button>
+            )}
+          </SectionPageLayout.Actions>
+        )}
         <SectionPageLayout.Content>
           {group ? (
             <GroupSettings key={group} group={group} close={close} />
           ) : (
-            <div className='space-y-4'>
-              <div className='flex items-center gap-5 border-b'>
-                {[false, true].map((tab) => (
-                  <button
-                    key={String(tab)}
-                    type='button'
-                    aria-pressed={history === tab}
-                    onClick={() => setHistory(tab)}
-                    className={`cursor-pointer border-b-2 pb-3 text-sm font-medium ${tab === history ? 'border-foreground' : 'text-muted-foreground border-transparent'}`}
+            <Tabs
+              value={tab}
+              onValueChange={(value) =>
+                void navigate({
+                  search: {
+                    tab:
+                      value === 'history' || value === 'strategies'
+                        ? value
+                        : undefined,
+                  },
+                  resetScroll: false,
+                })
+              }
+              className='gap-4'
+            >
+              <div className='flex flex-wrap items-center gap-x-5 border-b pb-1'>
+                <TabsList
+                  aria-label={t('Smart routing')}
+                  variant='line'
+                  className='max-w-full flex-wrap justify-start gap-x-5 gap-y-2 p-0 group-data-horizontal/tabs:h-auto'
+                >
+                  <TabsTrigger className='h-8 flex-none px-0' value='overview'>
+                    {t('Overview')}
+                  </TabsTrigger>
+                  <TabsTrigger className='h-8 flex-none px-0' value='history'>
+                    {t('Switch history')}
+                  </TabsTrigger>
+                  <TabsTrigger
+                    className='h-8 flex-none px-0'
+                    value='strategies'
                   >
-                    {tab ? t('Switch history') : t('Overview')}
-                  </button>
-                ))}
-                {!history && (
-                  <div className='text-muted-foreground ml-auto hidden gap-4 pb-3 text-xs sm:flex'>
+                    {t('Routing strategy library')}
+                  </TabsTrigger>
+                </TabsList>
+                {tab === 'overview' && (
+                  <div className='text-muted-foreground ml-auto hidden gap-4 text-xs sm:flex'>
                     <span>
                       <i className='mr-1 inline-block size-2 rounded-full bg-emerald-500' />
                       {t('Passed')}
@@ -252,59 +275,62 @@ export function SmartRouting() {
                   </div>
                 )}
               </div>
-              <div
-                role='group'
-                aria-label={t('Filter by group')}
-                className='flex flex-wrap gap-2'
-              >
-                {['', ...groups].map((name) => (
-                  <button
-                    key={name}
-                    type='button'
-                    aria-pressed={filter === name}
-                    onClick={() => setFilter(name)}
-                    className='hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-w-full cursor-pointer rounded-full border px-4 py-1.5 text-sm font-medium break-all'
-                  >
-                    {name || t('All Groups')}
-                    <span className='ml-2 text-xs opacity-75'>
-                      {t('Requests')}{' '}
-                      {(name
-                        ? usage.get(name)
-                        : totalRequests
-                      )?.toLocaleString()}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <div className='flex flex-wrap items-center gap-3'>
-                {!history && (
-                  <Input
-                    className='w-full sm:w-72'
-                    aria-label={t('Search')}
-                    placeholder={`${t('Search')} · ${t('Channel')} / ID / ${t('Group')}`}
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                )}
-                {!history && (
-                  <Button
-                    variant={warnings ? 'default' : 'outline'}
-                    aria-pressed={warnings}
-                    onClick={() => setWarnings(!warnings)}
-                  >
-                    <AlertTriangle />
-                    {t('Warning')} ·{' '}
-                    {
-                      rows.filter(
-                        (r) => (!filter || r.group === filter) && r.health.bad
-                      ).length
-                    }
-                  </Button>
-                )}
-              </div>
-              {history && <SwitchHistory group={filter} />}
-              {!history && (
-                <>
+              {showGroups && (
+                <div
+                  role='group'
+                  aria-label={t('Filter by group')}
+                  className='flex flex-wrap gap-2'
+                >
+                  {['', ...groups].map((name) => (
+                    <button
+                      key={name}
+                      type='button'
+                      aria-pressed={filter === name}
+                      onClick={() => setFilter(name)}
+                      className='hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-w-full cursor-pointer rounded-full border px-4 py-1.5 text-sm font-medium break-all'
+                    >
+                      {name || t('All Groups')}
+                      <span className='ml-2 text-xs opacity-75'>
+                        {t('Requests')}{' '}
+                        {(name
+                          ? usage.get(name)
+                          : totalRequests
+                        )?.toLocaleString()}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <TabsContent value='history' className='text-base'>
+                <SwitchHistory group={filter} />
+              </TabsContent>
+              <TabsContent value='strategies' keepMounted>
+                <StrategyLibrary active={isLibrary} canEdit={canEdit} />
+              </TabsContent>
+              {tab === 'overview' && (
+                <TabsContent value='overview' className='space-y-4 text-base'>
+                  <div className='flex flex-wrap items-center gap-3'>
+                    <Input
+                      className='w-full sm:w-72'
+                      aria-label={t('Search')}
+                      placeholder={`${t('Search')} · ${t('Channel')} / ID / ${t('Group')}`}
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                    <Button
+                      variant={warnings ? 'default' : 'outline'}
+                      aria-pressed={warnings}
+                      onClick={() => setWarnings(!warnings)}
+                    >
+                      <AlertTriangle />
+                      {t('Warning')} ·{' '}
+                      {
+                        rows.filter(
+                          (r) => (!filter || r.group === filter) && r.health.bad
+                        ).length
+                      }
+                    </Button>
+                  </div>
                   {query.isError && (
                     <p className='text-destructive'>{t('Failed to load')}</p>
                   )}
@@ -431,9 +457,9 @@ export function SmartRouting() {
                           ))}
                       </section>
                     ))}
-                </>
+                </TabsContent>
               )}
-            </div>
+            </Tabs>
           )}
         </SectionPageLayout.Content>
       </SectionPageLayout>

@@ -18,20 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import { ArrowLeft, CopyPlus, Plus, Save, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { CopyPlus, Plus, Save, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { hasPermission } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
-import { useAuthStore } from '@/stores/auth-store'
 
 import { rankings } from './rankings'
 import {
@@ -50,39 +46,20 @@ import {
   strategiesUrl,
 } from './use-route-strategies'
 
-export function StrategyLibrary() {
+export function StrategyLibrary(props: { active: boolean; canEdit: boolean }) {
   const { t } = useTranslation()
-  const query = useRouteStrategies(true)
-  const canEdit = useAuthStore((s) =>
-    hasPermission(s.auth.user, 'routing', 'write')
-  )
-  return (
-    <SectionPageLayout>
-      <SectionPageLayout.Title>
-        {t('Routing strategy library')}
-      </SectionPageLayout.Title>
-      <SectionPageLayout.Description>
-        {t(
-          'Create reusable strategies here. Choose one in group settings and save the group to apply it.'
-        )}
-      </SectionPageLayout.Description>
-      <SectionPageLayout.Actions>
-        <Button variant='outline' render={<Link to='/smart-routing' />}>
-          <ArrowLeft />
-          {t('Smart routing')}
-        </Button>
-      </SectionPageLayout.Actions>
-      <SectionPageLayout.Content>
-        {query.data && <LibraryEditor {...query.data} canEdit={canEdit} />}
-        {!query.data && query.isError && (
-          <Button variant='outline' onClick={() => void query.refetch()}>
-            {t('Retry')}
-          </Button>
-        )}
-        {query.isPending && t('Loading')}
-      </SectionPageLayout.Content>
-    </SectionPageLayout>
-  )
+  const query = useRouteStrategies({ sources: true, enabled: props.active })
+  if (query.data) {
+    return <LibraryEditor {...query.data} {...props} />
+  }
+  if (query.isError) {
+    return (
+      <Button variant='outline' onClick={() => void query.refetch()}>
+        {t('Retry')}
+      </Button>
+    )
+  }
+  return t('Loading')
 }
 
 function initialValues(item: SharedStrategy): Policy {
@@ -98,10 +75,12 @@ function initialValues(item: SharedStrategy): Policy {
 function LibraryEditor({
   items,
   sources,
+  active,
   canEdit,
 }: {
   items: SharedStrategy[]
   sources: StrategySource[]
+  active: boolean
   canEdit: boolean
 }) {
   const { t } = useTranslation()
@@ -120,9 +99,16 @@ function LibraryEditor({
   )
   const [name, setName] = useState(selected.name)
   const [tab, setTab] = useState('strategy')
-  const [deleting, setDeleting] = useState(false)
+  const [deletion, setDeletion] = useState({ open: false, target: selected })
   const [pending, setPending] = useState<SharedStrategy>()
   const [removing, setRemoving] = useState(false)
+  // Browser navigation can hide this panel while a dialog is portalled to body.
+  // Dismiss the confirmation without discarding the editor draft.
+  useEffect(() => {
+    if (active) return
+    setPending(undefined)
+    setDeletion((dialog) => (dialog.open ? { ...dialog, open: false } : dialog))
+  }, [active])
   const form = useForm<Policy>({
     resolver: zodResolver(schema),
     defaultValues: initialValues(selected),
@@ -209,13 +195,15 @@ function LibraryEditor({
     }
   )
   async function remove() {
+    if (!active || !canEdit || !deletion.open || busy) return
+    const { target } = deletion
     setRemoving(true)
     try {
       const { data } = await api.delete(strategiesUrl, {
-        params: { id: selected.id, revision: selected.revision },
+        params: { id: target.id, revision: target.revision },
       })
       if (data.success) {
-        open(items.find((p) => p.id !== selected.id) ?? blank())
+        open(items.find((p) => p.id !== target.id) ?? blank())
         toast.success(t('Deleted successfully'))
       } else {
         toast.error(data.message || t('Failed'))
@@ -224,12 +212,12 @@ function LibraryEditor({
     } catch {
       toast.error(t('Failed'))
     } finally {
-      setDeleting(false)
+      setDeletion({ open: false, target })
       setRemoving(false)
     }
   }
   return (
-    <div className='mx-auto grid max-w-7xl items-start gap-5 text-sm lg:grid-cols-[17rem_minmax(0,1fr)]'>
+    <div className='grid max-w-7xl items-start gap-5 text-sm lg:grid-cols-[17rem_minmax(0,1fr)]'>
       <aside className='min-w-0 space-y-3 rounded-xl border p-3'>
         <div className='flex items-center justify-between gap-2'>
           <h2 className='font-semibold'>
@@ -344,7 +332,7 @@ function LibraryEditor({
                   variant='ghost'
                   className='text-destructive'
                   disabled={busy || outdated}
-                  onClick={() => setDeleting(true)}
+                  onClick={() => setDeletion({ open: true, target: selected })}
                 >
                   <Trash2 />
                   {t('Delete')}
@@ -393,9 +381,9 @@ function LibraryEditor({
         </form>
       )}
       <ConfirmDialog
-        open={deleting}
-        onOpenChange={setDeleting}
-        title={t('Delete strategy “{{name}}”?', { name: selected.name })}
+        open={deletion.open}
+        onOpenChange={(open) => setDeletion({ ...deletion, open })}
+        title={t('Delete strategy “{{name}}”?', { name: deletion.target.name })}
         desc={t(
           'Library changes do not affect strategies already applied to groups.'
         )}

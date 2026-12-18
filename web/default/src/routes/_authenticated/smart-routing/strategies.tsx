@@ -18,22 +18,14 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { StrategyLibrary } from '@/features/smart-routing/strategy-library'
-import { canVisitAdminPage } from '@/lib/admin-permissions'
-import { useAuthStore } from '@/stores/auth-store'
-
 export const Route = createFileRoute(
   '/_authenticated/smart-routing/strategies'
 )({
   beforeLoad: () => {
-    if (
-      !canVisitAdminPage(
-        useAuthStore.getState().auth.user,
-        '/smart-routing/strategies'
-      )
-    ) {
-      throw redirect({ to: '/403' })
-    }
+    throw redirect({
+      to: '/smart-routing',
+      search: { tab: 'strategies' },
+      replace: true,
+    })
   },
-  component: StrategyLibrary,
 })

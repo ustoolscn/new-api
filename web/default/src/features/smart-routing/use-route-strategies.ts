@@ -37,10 +37,14 @@ export function useDefaultQuestion() {
   )
 }
 
-export function useRouteStrategies(sources = false) {
+export function useRouteStrategies(
+  options: { sources?: boolean; enabled?: boolean } = {}
+) {
   const defaultQuestion = useDefaultQuestion()
+  const sources = options.sources ?? false
   return useQuery({
     queryKey: [...strategiesKey, sources],
+    enabled: options.enabled,
     queryFn: async ({ signal }) => {
       const { data } = await api.get<{
         success: boolean

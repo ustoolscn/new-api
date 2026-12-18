@@ -27,7 +27,6 @@ import {
   FlaskConical,
   Key,
   LayoutDashboard,
-  Library,
   ListTodo,
   MessageSquare,
   Network,
@@ -155,11 +154,6 @@ export function useSidebarData(): SidebarData {
             icon: Radio,
           },
           { title: t('Smart routing'), url: '/smart-routing', icon: Network },
-          {
-            title: t('Routing strategy library'),
-            url: '/smart-routing/strategies',
-            icon: Library,
-          },
           {
             title: t('Models'),
             url: '/models/metadata',

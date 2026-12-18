@@ -36,6 +36,9 @@ export const Route = createFileRoute('/_authenticated/smart-routing/')({
       })
     }
   },
-  validateSearch: z.object({ group: z.string().optional().catch(undefined) }),
+  validateSearch: z.object({
+    group: z.string().optional().catch(undefined),
+    tab: z.enum(['history', 'strategies']).optional().catch(undefined),
+  }),
   component: SmartRouting,
 })

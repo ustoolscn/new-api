@@ -21,9 +21,20 @@ func TestHomeActionsSettings(t *testing.T) {
 	oldRedis := common.RedisEnabled
 	common.RedisEnabled = false
 	t.Cleanup(func() { common.RedisEnabled = oldRedis })
-	oldDB, oldLogs, options := model.DB, model.LOG_DB, common.OptionMap
-	model.DB, model.LOG_DB, common.OptionMap = db, db, map[string]string{}
-	t.Cleanup(func() { model.DB, model.LOG_DB, common.OptionMap = oldDB, oldLogs, options })
+	oldDB, oldLogs, options, master := model.DB, model.LOG_DB, common.OptionMap, common.IsMasterNode
+	model.DB, model.LOG_DB, common.IsMasterNode = db, db, false
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB, common.OptionMap, common.IsMasterNode = oldDB, oldLogs, options, master
+	})
+	model.InitOptionMap()
+	status := buildStatusResponse()["data"].(gin.H)
+	for _, field := range []string{"home_download_url", "home_qq_group", "home_qq_invite_url"} {
+		assert.Equal(t, "", status[field], field)
+	}
+	var count int64
+	require.NoError(t, db.Model(&model.Option{}).Count(&count).Error)
+	assert.Zero(t, count)
+
 	for _, tc := range []struct {
 		key, field, input, want string
 		ok                      bool
@@ -51,4 +62,9 @@ func TestHomeActionsSettings(t *testing.T) {
 		require.NoError(t, db.First(&saved, &model.Option{Key: tc.key}).Error)
 		assert.Equal(t, tc.want, saved.Value)
 	}
+	model.InitOptionMap()
+	status = buildStatusResponse()["data"].(gin.H)
+	assert.Equal(t, "", status["home_download_url"])
+	assert.Equal(t, "", status["home_qq_group"])
+	assert.Equal(t, "https://qm.qq.com/q/demo", status["home_qq_invite_url"])
 }
