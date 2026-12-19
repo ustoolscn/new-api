@@ -185,17 +185,37 @@ func (s *RouteState) firstTier(items []Ability, levels map[int]int) []int {
 	return ids
 }
 
+// IsHealthSwitchReason reports whether a route switch reason was triggered by a health, balance, or fallback gate.
+func IsHealthSwitchReason(reason string) bool {
+	return slices.Contains(healthSwitchReasons, reason)
+}
+
+// CurrentPreferred returns a defensive copy of the latest model -> selected channel IDs map.
+func (s *RouteState) CurrentPreferred() map[string][]int {
+	out := make(map[string][]int, len(s.preferred))
+	for modelName, ids := range s.preferred {
+		out[modelName] = slices.Clone(ids)
+	}
+	return out
+}
+
 func (s *RouteState) RecordSwitches(now int64) error {
-	_, err := s.PublishRouteDecisions(now)
+	_, _, err := s.PublishRouteDecisionsDetailed(now)
 	return err
 }
 
-// Report every model using its manual fallback, even if the selected channel
-// did not change. Only changes of the preferred set create history entries.
+// PublishRouteDecisions reports every model using its manual fallback.
 func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
+	fallback, _, err := s.PublishRouteDecisionsDetailed(now)
+	return fallback, err
+}
+
+// PublishRouteDecisionsDetailed reports every model using its manual fallback along with
+// any merged RouteSwitch records newly committed by this node.
+func (s *RouteState) PublishRouteDecisionsDetailed(now int64) ([]string, []RouteSwitch, error) {
 	members, err := RouteMembers(s.Name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	old := s.preferred
 	since := map[string]int64{}
@@ -339,33 +359,42 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 	slices.Sort(fallback)
 	raw, err := common.Marshal(current)
 	if err != nil {
-		return fallback, err
+		return fallback, nil, err
 	}
 	recovery := ""
 	if len(s.recovery) > 0 {
 		data, err := common.Marshal(s.recovery)
 		if err != nil {
-			return fallback, err
+			return fallback, nil, err
 		}
 		recovery = string(data)
 	}
 	if string(raw) == s.Decisions && recovery == s.RecoveryState {
-		return fallback, nil
+		return fallback, nil, nil
 	}
 	rawSince, err := common.Marshal(since)
 	if err != nil {
-		return fallback, err
+		return fallback, nil, err
 	}
-	return fallback, DB.Transaction(func(tx *gorm.DB) error {
+	var committed []RouteSwitch
+	err = DB.Transaction(func(tx *gorm.DB) error {
 		res := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).Updates(map[string]any{"recovery_state": recovery, "decisions": string(raw), "decision_since": string(rawSince), "decision_version": s.DecisionVersion + 1})
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
-		for _, event := range mergeRouteSwitches(events) {
-			if err := tx.Create(&event).Error; err != nil {
+		merged := mergeRouteSwitches(events)
+		for i := range merged {
+			merged[i].HealthRelated = IsHealthSwitchReason(merged[i].Reason)
+			if err := tx.Create(&merged[i]).Error; err != nil {
 				return err
 			}
 		}
+		committed = merged
 		return nil
 	})
+	if err == nil && len(committed) > 0 {
+		s.Decisions = string(raw)
+		s.preferred = current
+	}
+	return fallback, committed, err
 }

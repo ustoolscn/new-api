@@ -66,6 +66,58 @@ export function getQuotaTypeLabels(
   }
 }
 
+/** Model type filter options */
+export const MODEL_TYPE_FILTERS = {
+  ALL: 'all',
+  LLM: 'llm',
+  IMAGE: 'image',
+  VIDEO: 'video',
+  AUDIO: 'audio',
+  EMBEDDING: 'embedding',
+  RERANK: 'rerank',
+} as const
+
+export type ModelTypeFilterOption =
+  (typeof MODEL_TYPE_FILTERS)[keyof typeof MODEL_TYPE_FILTERS]
+
+export function getModelTypeLabels(
+  t: TFunction
+): Record<ModelTypeFilterOption, string> {
+  return {
+    [MODEL_TYPE_FILTERS.ALL]: t('All Types'),
+    [MODEL_TYPE_FILTERS.LLM]: t('LLM'),
+    [MODEL_TYPE_FILTERS.IMAGE]: t('Image Generation'),
+    [MODEL_TYPE_FILTERS.VIDEO]: t('Video Generation'),
+    [MODEL_TYPE_FILTERS.AUDIO]: t('Audio / Speech'),
+    [MODEL_TYPE_FILTERS.EMBEDDING]: t('Embedding'),
+    [MODEL_TYPE_FILTERS.RERANK]: t('Rerank'),
+  }
+}
+
+/** Output modality filter options */
+export const OUTPUT_MODALITY_FILTERS = {
+  ALL: 'all',
+  TEXT: 'text',
+  IMAGE: 'image',
+  AUDIO: 'audio',
+  VIDEO: 'video',
+} as const
+
+export type OutputModalityFilterOption =
+  (typeof OUTPUT_MODALITY_FILTERS)[keyof typeof OUTPUT_MODALITY_FILTERS]
+
+export function getOutputModalityLabels(
+  t: TFunction
+): Record<OutputModalityFilterOption, string> {
+  return {
+    [OUTPUT_MODALITY_FILTERS.ALL]: t('All Outputs'),
+    [OUTPUT_MODALITY_FILTERS.TEXT]: t('Text'),
+    [OUTPUT_MODALITY_FILTERS.IMAGE]: t('Image'),
+    [OUTPUT_MODALITY_FILTERS.AUDIO]: t('Audio'),
+    [OUTPUT_MODALITY_FILTERS.VIDEO]: t('Video'),
+  }
+}
+
 /** Endpoint type options */
 export const ENDPOINT_TYPES = {
   ALL: 'all',

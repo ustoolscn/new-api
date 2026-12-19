@@ -33,8 +33,12 @@ import { cn } from '@/lib/utils'
 import {
   ENDPOINT_TYPES,
   FILTER_ALL,
+  MODEL_TYPE_FILTERS,
+  OUTPUT_MODALITY_FILTERS,
   QUOTA_TYPES,
   getEndpointTypeLabels,
+  getModelTypeLabels,
+  getOutputModalityLabels,
   getQuotaTypeLabels,
 } from '../constants'
 import { parseTags } from '../lib/filters'
@@ -60,11 +64,15 @@ export interface PricingSidebarProps {
   endpointTypeFilter: string
   vendorFilter: string
   groupFilter: string
+  modelTypeFilter: string
+  outputModalityFilter: string
   tagFilter: string
   onQuotaTypeChange: (value: string) => void
   onEndpointTypeChange: (value: string) => void
   onVendorChange: (value: string) => void
   onGroupChange: (value: string) => void
+  onModelTypeChange: (value: string) => void
+  onOutputModalityChange: (value: string) => void
   onTagChange: (value: string) => void
   vendors: PricingVendor[]
   groups: string[]
@@ -162,6 +170,49 @@ export function PricingSidebar(props: PricingSidebarProps) {
   const { t } = useTranslation()
   const quotaTypeLabels = getQuotaTypeLabels(t)
   const endpointTypeLabels = getEndpointTypeLabels(t)
+  const modelTypeLabels = getModelTypeLabels(t)
+  const outputModalityLabels = getOutputModalityLabels(t)
+
+  const modelTypeOptions: FilterOption[] = [
+    {
+      value: MODEL_TYPE_FILTERS.ALL,
+      label: modelTypeLabels[MODEL_TYPE_FILTERS.ALL],
+      count: props.models.length,
+    },
+    ...Object.entries(modelTypeLabels)
+      .filter(([value]) => value !== MODEL_TYPE_FILTERS.ALL)
+      .map(([value, label]) => ({
+        value,
+        label,
+        count: countBy(
+          props.models,
+          (model) => (model.model_type || '').trim().toLowerCase() === value
+        ),
+      }))
+      .filter((item) => item.count > 0 || props.modelTypeFilter === item.value),
+  ]
+
+  const outputModalityOptions: FilterOption[] = [
+    {
+      value: OUTPUT_MODALITY_FILTERS.ALL,
+      label: outputModalityLabels[OUTPUT_MODALITY_FILTERS.ALL],
+      count: props.models.length,
+    },
+    ...Object.entries(outputModalityLabels)
+      .filter(([value]) => value !== OUTPUT_MODALITY_FILTERS.ALL)
+      .map(([value, label]) => ({
+        value,
+        label,
+        count: countBy(props.models, (model) =>
+          (model.output_modalities ?? []).some(
+            (mod) => String(mod).trim().toLowerCase() === value
+          )
+        ),
+      }))
+      .filter(
+        (item) => item.count > 0 || props.outputModalityFilter === item.value
+      ),
+  ]
 
   const vendorOptions: FilterOption[] = [
     {
@@ -314,6 +365,18 @@ export function PricingSidebar(props: PricingSidebarProps) {
           value={props.vendorFilter}
           options={vendorOptions}
           onChange={props.onVendorChange}
+        />
+        <FilterSection
+          title={t('Model Type')}
+          value={props.modelTypeFilter}
+          options={modelTypeOptions}
+          onChange={props.onModelTypeChange}
+        />
+        <FilterSection
+          title={t('Supported Outputs')}
+          value={props.outputModalityFilter}
+          options={outputModalityOptions}
+          onChange={props.onOutputModalityChange}
         />
         <FilterSection
           title={t('Model Tags')}

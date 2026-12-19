@@ -124,12 +124,20 @@ func ModelRequestConcurrencyLimit() gin.HandlerFunc {
 		}
 
 		limit := setting.ModelRequestConcurrencyLimitCount
-		group := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
-		if group == "" {
-			group = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-		}
-		if groupLimit, found := setting.GetGroupConcurrencyLimit(group); found {
-			limit = groupLimit
+		userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+		tokenGroup := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+		if userGroup != "" {
+			if groupLimit, found := setting.GetGroupConcurrencyLimit(userGroup); found {
+				limit = groupLimit
+			} else if tokenGroup != "" && tokenGroup != userGroup {
+				if groupLimit, found := setting.GetGroupConcurrencyLimit(tokenGroup); found {
+					limit = groupLimit
+				}
+			}
+		} else if tokenGroup != "" {
+			if groupLimit, found := setting.GetGroupConcurrencyLimit(tokenGroup); found {
+				limit = groupLimit
+			}
 		}
 		if limit <= 0 {
 			c.Next()

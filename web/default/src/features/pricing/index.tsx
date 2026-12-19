@@ -64,6 +64,8 @@ export function Pricing() {
     sortBy,
     vendorFilter,
     groupFilter,
+    modelTypeFilter,
+    outputModalityFilter,
     quotaTypeFilter,
     endpointTypeFilter,
     tagFilter,
@@ -74,6 +76,8 @@ export function Pricing() {
     setSortBy,
     setVendorFilter,
     setGroupFilter,
+    setModelTypeFilter,
+    setOutputModalityFilter,
     setQuotaTypeFilter,
     setEndpointTypeFilter,
     setTagFilter,
@@ -223,11 +227,15 @@ export function Pricing() {
               endpointTypeFilter={endpointTypeFilter}
               vendorFilter={vendorFilter}
               groupFilter={groupFilter}
+              modelTypeFilter={modelTypeFilter}
+              outputModalityFilter={outputModalityFilter}
               tagFilter={tagFilter}
               onQuotaTypeChange={setQuotaTypeFilter}
               onEndpointTypeChange={setEndpointTypeFilter}
               onVendorChange={setVendorFilter}
               onGroupChange={setGroupFilter}
+              onModelTypeChange={setModelTypeFilter}
+              onOutputModalityChange={setOutputModalityFilter}
               onTagChange={setTagFilter}
               vendors={vendors || []}
               groups={availableGroups}
@@ -255,11 +263,15 @@ export function Pricing() {
                 endpointTypeFilter={endpointTypeFilter}
                 vendorFilter={vendorFilter}
                 groupFilter={groupFilter}
+                modelTypeFilter={modelTypeFilter}
+                outputModalityFilter={outputModalityFilter}
                 tagFilter={tagFilter}
                 onQuotaTypeChange={setQuotaTypeFilter}
                 onEndpointTypeChange={setEndpointTypeFilter}
                 onVendorChange={setVendorFilter}
                 onGroupChange={setGroupFilter}
+                onModelTypeChange={setModelTypeFilter}
+                onOutputModalityChange={setOutputModalityFilter}
                 onTagChange={setTagFilter}
                 vendors={vendors || []}
                 groups={availableGroups}

@@ -228,10 +228,17 @@ func refreshGroupRouting() {
 	answering := map[probeTargetKey]bool{}
 	for _, s := range states {
 		var fallback []string
+		var switches []model.RouteSwitch
 		if s.Policy.Auto {
-			fallback, err = s.PublishRouteDecisions(now)
+			fallback, switches, err = s.PublishRouteDecisionsDetailed(now)
 			if err != nil {
 				common.SysError("routing history: " + err.Error())
+			}
+		}
+		var notableSwitches []model.RouteSwitch
+		for _, sw := range switches {
+			if sw.HealthRelated || sw.Reason == "restore" {
+				notableSwitches = append(notableSwitches, sw)
 			}
 		}
 		iq := s.Policy.IQ && s.NextIQ <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return !r.Image && r.Model != "" }) && claimRouteAction(s, "next_iq", now, int64(s.Policy.IQInterval*60))
@@ -250,20 +257,26 @@ func refreshGroupRouting() {
 			// Never suppress an all-failed alert because ordinary health mail
 			// is disabled or another alert was recently sent.
 			if s.NextFallbackAlert <= now && claimRouteAction(s, "next_fallback_alert", now, 1800) {
-				go sendFallbackAlert(s, fallback, now)
+				go sendFallbackAlertDetailed(s, fallback, notableSwitches, now)
+			}
+		} else if s.Policy.Email && len(notableSwitches) > 0 {
+			// A real route switch or recovery bypasses the 30m steady-state cooldown
+			// after a 5-minute anti-flap guard so admins immediately know which channel took over.
+			if claimRouteSwitchAlert(s, now) {
+				go sendDetailedRouteAlert(s, "switch", nil, notableSwitches)
 			}
 		} else if s.Policy.Email && s.NextAlert <= now {
-			var details []string
-			if s.Overall.Bad {
-				details = append(details, healthLine("分组整体", s.Overall))
-			}
-			for _, r := range s.Policy.Rules {
-				if h := s.Health[r.ID]; h.Bad && !h.BalanceLow {
-					details = append(details, healthLine(fmt.Sprintf("渠道 #%d", r.ID), h))
+			hasAnomaly := s.Overall.Bad
+			if !hasAnomaly {
+				for _, r := range s.Policy.Rules {
+					if h := s.Health[r.ID]; h.Bad && !h.BalanceLow {
+						hasAnomaly = true
+						break
+					}
 				}
 			}
-			if len(details) > 0 && claimRouteAction(s, "next_alert", now, 1800) {
-				go sendRouteAlert(s, details)
+			if hasAnomaly && claimRouteAction(s, "next_alert", now, 1800) {
+				go sendDetailedRouteAlert(s, "health", nil, nil)
 			}
 		}
 	}
@@ -273,7 +286,11 @@ func refreshGroupRouting() {
 }
 
 func sendFallbackAlert(s *model.RouteState, models []string, now int64) {
-	if sendRouteAlert(s, fallbackAlertLines(s, models)) {
+	sendFallbackAlertDetailed(s, models, nil, now)
+}
+
+func sendFallbackAlertDetailed(s *model.RouteState, models []string, switches []model.RouteSwitch, now int64) {
+	if sendDetailedRouteAlert(s, "fallback", models, switches) {
 		return
 	}
 	// A missing mailbox or failed SMTP delivery must not consume the entire
@@ -284,6 +301,21 @@ func sendFallbackAlert(s *model.RouteState, models []string, now int64) {
 	if err != nil {
 		common.SysError("group routing alert retry: " + err.Error())
 	}
+}
+
+func claimRouteSwitchAlert(s *model.RouteState, now int64) bool {
+	if model.DB == nil {
+		return false
+	}
+	// Allow a genuine route switch email once at least 5 minutes have elapsed since the previous alert.
+	res := model.DB.Model(&model.GroupRoute{}).
+		Where("name = ? AND revision = ? AND next_alert <= ?", s.Name, s.Revision, now+1500).
+		Update("next_alert", now+1800)
+	if res.Error != nil {
+		common.SysError(res.Error.Error())
+		return false
+	}
+	return res.RowsAffected == 1
 }
 
 func fallbackAlertLines(s *model.RouteState, models []string) []string {
@@ -342,14 +374,33 @@ func healthLine(label string, h model.RouteHealth) string {
 	return fmt.Sprintf("%s：成功率 %.2f%%，%s，本组用户请求 %d 次，跨组用户样本 %d 次，主动探测 %d 次", label, h.Rate, timing, h.Users, h.ChannelUsers, h.Probes)
 }
 
+func sendDetailedRouteAlert(s *model.RouteState, mode string, fallbackModels []string, switches []model.RouteSwitch) bool {
+	root := model.GetRootUser()
+	if root == nil || root.Email == "" {
+		common.SysError("group routing: missing root email")
+		return false
+	}
+	subject, body := buildRouteAlertEmail(s, mode, fallbackModels, switches)
+	if err := common.SendEmail(subject, root.Email, body); err != nil {
+		common.SysError("group routing email: " + err.Error())
+		return false
+	}
+	return true
+}
+
 func sendRouteAlert(s *model.RouteState, details []string) bool {
 	root := model.GetRootUser()
 	if root == nil || root.Email == "" {
 		common.SysError("group routing: missing root email")
 		return false
 	}
-	body := fmt.Sprintf("分组 %s 最近 %d 分钟出现波动。成功率下限 %.2f%%，首字响应上限 %d ms，生图总耗时中位数上限 %d ms。<br>%s", html.EscapeString(s.Name), s.Policy.Window, s.Policy.Success, s.Policy.Latency, s.Policy.ImageLimit(), strings.Join(details, "<br>"))
-	if err := common.SendEmail("分组路由健康告警", root.Email, body); err != nil {
+	body := common.WrapPlainEmailHTML(
+		fmt.Sprintf("分组「%s」自动路由健康告警", s.Name),
+		fmt.Sprintf("分组 %s 最近 %d 分钟出现波动。成功率下限 %.2f%%，首字响应上限 %d ms，生图总耗时中位数上限 %d ms。\n%s",
+			s.Name, s.Policy.Window, s.Policy.Success, s.Policy.Latency, s.Policy.ImageLimit(), strings.Join(details, "\n")),
+		common.EmailSeverityWarning,
+	)
+	if err := common.SendEmail(fmt.Sprintf("【路由告警】分组「%s」健康异常", s.Name), root.Email, body); err != nil {
 		common.SysError("group routing email: " + err.Error())
 		return false
 	}

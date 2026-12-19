@@ -112,6 +112,17 @@ func sendEmailNotify(userEmail string, data dto.Notify) error {
 	for _, value := range data.Values {
 		content = strings.Replace(content, dto.ContentValueParam, fmt.Sprintf("%v", value), 1)
 	}
+	if !common.IsStyledEmailHTML(content) {
+		severity := common.EmailSeverityInfo
+		if strings.Contains(data.Title, "禁用") || strings.Contains(data.Title, "失败") || strings.Contains(data.Title, "告警") || strings.Contains(data.Title, "紧急") {
+			severity = common.EmailSeverityDanger
+		} else if strings.Contains(data.Title, "预警") || strings.Contains(data.Title, "不足") || strings.Contains(data.Title, "用尽") {
+			severity = common.EmailSeverityWarning
+		} else if strings.Contains(data.Title, "恢复") || strings.Contains(data.Title, "启用") || strings.Contains(data.Title, "完成") {
+			severity = common.EmailSeveritySuccess
+		}
+		content = common.WrapPlainEmailHTML(data.Title, content, severity)
+	}
 	return common.SendEmail(data.Title, userEmail, content)
 }
 

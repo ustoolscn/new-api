@@ -17,6 +17,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -256,6 +257,82 @@ func containsStringFold(list []string, target string) bool {
 	return false
 }
 
+var openRouterTagChineseMap = map[string]string{
+	"vision":            "视觉",
+	"audio":             "音频",
+	"video":             "视频",
+	"image":             "生图",
+	"image generation":  "生图",
+	"video generation":  "生视频",
+	"reasoning":         "推理",
+	"thinking":          "深度思考",
+	"tools":             "工具调用",
+	"tool use":          "工具调用",
+	"function calling":  "函数调用",
+	"coding":            "编程",
+	"code":              "编程",
+	"fast":              "高速",
+	"multimodal":        "多模态",
+	"embedding":         "向量嵌入",
+	"embeddings":        "向量嵌入",
+	"rerank":            "重排序",
+	"web search":        "联网搜索",
+	"search":            "联网搜索",
+	"structured output": "结构化输出",
+	"json":              "结构化输出",
+	"long context":      "长上下文",
+	"agent":             "智能体",
+	"agents":            "智能体",
+	"chat":              "对话",
+	"text":              "文本",
+	"speech":            "语音",
+	"tts":               "语音合成",
+	"stt":               "语音识别",
+	"ocr":               "文字识别",
+}
+
+func translateTagToChinese(tag string) (string, bool) {
+	trimmed := strings.TrimSpace(tag)
+	if trimmed == "" {
+		return "", true
+	}
+	if mapped, ok := openRouterTagChineseMap[strings.ToLower(trimmed)]; ok {
+		return mapped, true
+	}
+	// Context size tags like "128K", "1M", "200K" or already-Chinese tags don't need translation.
+	if isCompactSpecOrChineseTag(trimmed) {
+		return trimmed, true
+	}
+	return trimmed, false
+}
+
+func isCompactSpecOrChineseTag(s string) bool {
+	hasHan := false
+	hasASCIIAlpha := false
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			hasHan = true
+		} else if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			hasASCIIAlpha = true
+		}
+	}
+	if hasHan {
+		return true
+	}
+	if !hasASCIIAlpha {
+		return true
+	}
+	// Match pure context sizes like 128K, 1M, 2.5M
+	upper := strings.ToUpper(s)
+	if strings.HasSuffix(upper, "K") || strings.HasSuffix(upper, "M") || strings.HasSuffix(upper, "B") {
+		numPart := upper[:len(upper)-1]
+		if _, err := strconv.ParseFloat(numPart, 64); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func buildOpenRouterTags(m openRouterRawModel, ctxLen int) []string {
 	tags := make([]string, 0, 6)
 	seen := make(map[string]struct{})
@@ -276,25 +353,25 @@ func buildOpenRouterTags(m openRouterRawModel, ctxLen int) []string {
 		add(ctxTag)
 	}
 	if containsStringFold(m.Architecture.InputModalities, "image") {
-		add("Vision")
+		add("视觉")
 	}
 	if containsStringFold(m.Architecture.InputModalities, "audio") ||
 		containsStringFold(m.Architecture.OutputModalities, "audio") {
-		add("Audio")
+		add("音频")
 	}
 	if containsStringFold(m.Architecture.InputModalities, "video") ||
 		containsStringFold(m.Architecture.OutputModalities, "video") {
-		add("Video")
+		add("视频")
 	}
 	if containsStringFold(m.Architecture.OutputModalities, "image") {
-		add("Image")
+		add("生图")
 	}
 	if containsStringFold(m.SupportedParameters, "reasoning") ||
 		containsStringFold(m.SupportedParameters, "include_reasoning") {
-		add("Reasoning")
+		add("推理")
 	}
 	if containsStringFold(m.SupportedParameters, "tools") {
-		add("Tools")
+		add("工具调用")
 	}
 	return tags
 }
@@ -507,5 +584,94 @@ func GetOpenRouterModelsCatalog(c *gin.Context) {
 		"items":      filtered,
 		"total":      len(filtered),
 		"fetched_at": fetchedAt,
+		"ai_translate_available": service.HasAITranslationCredentials(),
+	})
+}
+
+type translateModelMetadataRequest struct {
+	Description string   `json:"description"`
+	Tags        []string `json:"tags"`
+}
+
+// TranslateModelMetadataToChinese translates English model descriptions and tags
+// (such as those imported from OpenRouter) into natural Simplified Chinese.
+// Known capability tags are translated locally without requiring external AI calls;
+// free-form descriptions and custom English tags use the configured AI translation model.
+func TranslateModelMetadataToChinese(c *gin.Context) {
+	var req translateModelMetadataRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorMsg(c, "请求参数无效")
+		return
+	}
+
+	outTags := make([]string, 0, len(req.Tags))
+	aiBatch := make([]string, 0, len(req.Tags)+1)
+	tagBatchPos := make(map[int]int)
+	for _, rawTag := range req.Tags {
+		mapped, done := translateTagToChinese(rawTag)
+		if mapped == "" {
+			continue
+		}
+		idx := len(outTags)
+		outTags = append(outTags, mapped)
+		if !done {
+			tagBatchPos[idx] = len(aiBatch)
+			aiBatch = append(aiBatch, mapped)
+		}
+	}
+
+	desc := strings.TrimSpace(req.Description)
+	descBatchPos := -1
+	if desc != "" && !isCompactSpecOrChineseTag(desc) {
+		descBatchPos = len(aiBatch)
+		aiBatch = append(aiBatch, desc)
+	}
+
+	translatedDesc := desc
+	aiUsed := false
+	hint := ""
+
+	if len(aiBatch) > 0 {
+		if !service.HasAITranslationCredentials() {
+			hint = "未配置 AI 翻译模型，已完成常见标签中文化；如需自动翻译英文说明，请在「系统设置 → 站点与公告 → 顶部导航」中配置 AI 翻译 API Key 与模型。"
+		} else {
+			translated, err := service.TranslateTextsToChinese(c.Request.Context(), aiBatch)
+			if err != nil {
+				common.ApiError(c, err)
+				return
+			}
+			aiUsed = true
+			for tagIdx, batchPos := range tagBatchPos {
+				if batchPos < len(translated) && strings.TrimSpace(translated[batchPos]) != "" {
+					outTags[tagIdx] = strings.TrimSpace(translated[batchPos])
+				}
+			}
+			if descBatchPos >= 0 && descBatchPos < len(translated) && strings.TrimSpace(translated[descBatchPos]) != "" {
+				translatedDesc = strings.TrimSpace(translated[descBatchPos])
+			}
+		}
+	}
+
+	// Deduplicate translated tags while preserving order
+	dedupTags := make([]string, 0, len(outTags))
+	seen := make(map[string]struct{}, len(outTags))
+	for _, t := range outTags {
+		key := strings.ToLower(strings.TrimSpace(t))
+		if key == "" {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		dedupTags = append(dedupTags, strings.TrimSpace(t))
+	}
+
+	common.ApiSuccess(c, gin.H{
+		"description":            translatedDesc,
+		"tags":                   dedupTags,
+		"ai_translated":          aiUsed,
+		"ai_translate_available": service.HasAITranslationCredentials(),
+		"hint":                   hint,
 	})
 }

@@ -1048,7 +1048,34 @@ func runChannelTestTask(ctx context.Context, mode string, notify bool, report fu
 	allowDisable := mode != operation_setting.ChannelTestModePassiveRecovery
 	summary := performChannelTests(ctx, selected, testUserID, allowDisable, report)
 	if notify && (ctx == nil || ctx.Err() == nil) {
-		service.NotifyRootUser(dto.NotifyTypeChannelTest, "通道测试完成", "所有通道测试已完成")
+		subject := fmt.Sprintf("【通道测试完成】共测试 %d 个渠道（成功 %d / 失败 %d）", summary.Tested, summary.Succeeded, summary.Failed)
+		severity := common.EmailSeveritySuccess
+		if summary.Failed > 0 || summary.Disabled > 0 {
+			severity = common.EmailSeverityWarning
+		}
+		var action *common.EmailAction
+		if link := consoleRouteURL("/channels"); link != "" {
+			action = &common.EmailAction{Label: "前往渠道管理查看详情", URL: link}
+		}
+		content := common.RenderEmailHTML(common.EmailTemplate{
+			Severity: severity,
+			Badge:    "渠道巡检完成",
+			Title:    "所有渠道批量测试已完成",
+			Subtitle: "以下为本次渠道健康测试的汇总统计结果。",
+			Summary: []common.EmailKV{
+				{Label: "测试渠道总数", Value: fmt.Sprintf("%d 个", summary.Tested)},
+				{Label: "测试通过", Value: fmt.Sprintf("%d 个", summary.Succeeded), Tone: common.EmailSeveritySuccess},
+				{Label: "测试失败", Value: fmt.Sprintf("%d 个", summary.Failed), Tone: func() common.EmailSeverity {
+					if summary.Failed > 0 {
+						return common.EmailSeverityDanger
+					}
+					return common.EmailSeveritySuccess
+				}()},
+				{Label: "状态变更", Value: fmt.Sprintf("自动禁用 %d 个 · 自动恢复 %d 个", summary.Disabled, summary.Enabled)},
+			},
+			Action: action,
+		})
+		service.NotifyRootUser(dto.NotifyTypeChannelTest, subject, content)
 	}
 	return summary, nil
 }

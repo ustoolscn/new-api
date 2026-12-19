@@ -22,6 +22,8 @@ import {
   QUOTA_TYPES,
   QUOTA_TYPE_VALUES,
   ENDPOINT_TYPES,
+  MODEL_TYPE_FILTERS,
+  OUTPUT_MODALITY_FILTERS,
 } from '../constants'
 import type { PricingModel } from '../types'
 
@@ -88,6 +90,38 @@ export function filterByQuotaType(
   return models.filter(
     (model) =>
       model.billing_mode !== 'video_seconds' && model.quota_type === targetType
+  )
+}
+
+/**
+ * Filter models by high-level model type (llm, image, video, audio, embedding, rerank)
+ */
+export function filterByModelType(
+  models: PricingModel[],
+  modelType: string
+): PricingModel[] {
+  if (!modelType || modelType === MODEL_TYPE_FILTERS.ALL) return models
+  const target = modelType.toLowerCase()
+  return models.filter(
+    (m) => (m.model_type || '').trim().toLowerCase() === target
+  )
+}
+
+/**
+ * Filter models by supported output modality (text, image, audio, video)
+ */
+export function filterByOutputModality(
+  models: PricingModel[],
+  outputModality: string
+): PricingModel[] {
+  if (!outputModality || outputModality === OUTPUT_MODALITY_FILTERS.ALL) {
+    return models
+  }
+  const target = outputModality.toLowerCase()
+  return models.filter((m) =>
+    (m.output_modalities ?? []).some(
+      (mod) => String(mod).trim().toLowerCase() === target
+    )
   )
 }
 
@@ -159,6 +193,8 @@ export function filterAndSortModels(
     search: string
     vendor: string
     group: string
+    modelType?: string
+    outputModality?: string
     quotaType: string
     endpointType: string
     tag: string
@@ -168,6 +204,12 @@ export function filterAndSortModels(
   let result = filterBySearch(models, filters.search)
   result = filterByVendor(result, filters.vendor)
   result = filterByGroup(result, filters.group)
+  if (filters.modelType) {
+    result = filterByModelType(result, filters.modelType)
+  }
+  if (filters.outputModality) {
+    result = filterByOutputModality(result, filters.outputModality)
+  }
   result = filterByQuotaType(result, filters.quotaType)
   result = filterByEndpointType(result, filters.endpointType)
   result = filterByTag(result, filters.tag)

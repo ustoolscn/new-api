@@ -20,14 +20,14 @@ func TestNormalizeServiceStatusGranularityDefaultsToHour(t *testing.T) {
 	assert.Equal(t, ServiceStatusGranularityDay, normalizeServiceStatusGranularity("DAY"))
 }
 
-func TestServiceStatusPointExposesP75SeparatelyFromLegacyMedian(t *testing.T) {
+func TestServiceStatusPointExposesP50AndP75SeparatelyFromLegacyMedian(t *testing.T) {
 	payload, err := common.Marshal(ServiceStatusPoint{
 		RequestCount: 1,
 		SuccessCount: 1,
-		MedianTtftMs: int64Pointer(100), P75TtftMs: int64Pointer(123),
+		MedianTtftMs: int64Pointer(100), P50TtftMs: int64Pointer(101), P75TtftMs: int64Pointer(123),
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"request_count":1,"success_count":1,"success_rate":null,"cache_hit_rate":null,"median_ttft_ms":100,"p75_ttft_ms":123}`, string(payload))
+	assert.JSONEq(t, `{"request_count":1,"success_count":1,"success_rate":null,"cache_hit_rate":null,"median_ttft_ms":100,"p50_ttft_ms":101,"p75_ttft_ms":123}`, string(payload))
 }
 
 func TestServiceStatusMetricUsesPublicRequestDisplaySettings(t *testing.T) {
@@ -192,6 +192,8 @@ func TestRoutingMedianAndPublicRequestP75(t *testing.T) {
 	require.NotNil(t, metric.MedianTtftMs)
 	assert.Equal(t, 66.67, *metric.SuccessRate)
 	assert.Equal(t, int64(125), *metric.MedianTtftMs)
+	require.NotNil(t, metric.P50TtftMs)
+	require.EqualValues(t, 101, *metric.P50TtftMs)
 	require.EqualValues(t, 30000, *metric.P75TtftMs)
 	route := model.CurrentRoute(group)
 	require.NotNil(t, route)
@@ -210,7 +212,8 @@ func TestRoutingMedianAndPublicRequestP75(t *testing.T) {
 	mixed := model.CurrentRoute(group).Health[7]
 	assert.Equal(t, 80.0, mixed.Rate)
 	require.NotNil(t, mixed.TTFT)
-	assert.Equal(t, int64(101), *mixed.TTFT)
+	// Timed probe (450ms) is included in routing P50 alongside {0, 101, 30000} => median (101+450)/2 = 275.
+	assert.Equal(t, int64(275), *mixed.TTFT)
 }
 
 func TestRouteCacheUsesOriginalReadsPerRequestWithoutChangingPublicUsage(t *testing.T) {
@@ -307,7 +310,8 @@ func TestRoutingRequestPercentiles(t *testing.T) {
 	state := model.CurrentRoute(group)
 	for _, h := range []model.RouteHealth{state.Health[7], state.Overall} {
 		require.NotNil(t, h.TTFT)
-		assert.Equal(t, 43, h.TTFTSamples)
+		// Includes the timed probe observed at 10000ms alongside 43 user samples.
+		assert.Equal(t, 44, h.TTFTSamples)
 		assert.EqualValues(t, 9100, *h.TTFT)
 		require.NotNil(t, h.CacheHitRate)
 		assert.EqualValues(t, 11, h.CacheSamples)
@@ -324,6 +328,8 @@ func TestRequestP75IgnoresSingleSlowOutlier(t *testing.T) {
 	acc := newServiceStatusAccumulator(1)
 	acc.add(0, b.snapshot())
 	m := serviceStatusMetric("group", acc, nil, common.PublicDisplaySettings{Multiplier: 1}, "group")
+	require.EqualValues(t, 6913, *m.P50TtftMs)
+	require.EqualValues(t, 6913, *m.Series[0].P50TtftMs)
 	require.EqualValues(t, 7488, *m.P75TtftMs)
 	require.EqualValues(t, 7488, *m.Series[0].P75TtftMs)
 }
@@ -371,5 +377,6 @@ func TestRetryHasIndependentChannelClocksAndOnePublicOutcome(t *testing.T) {
 	})
 	m := serviceStatusMetric(group, acc, []ServiceStatusPeriod{{BucketStart: 123}}, common.PublicDisplaySettings{Multiplier: 1}, "group")
 	require.EqualValues(t, 50, *m.SuccessRate)
+	require.EqualValues(t, 61000, *m.P50TtftMs)
 	require.EqualValues(t, 61000, *m.P75TtftMs)
 }

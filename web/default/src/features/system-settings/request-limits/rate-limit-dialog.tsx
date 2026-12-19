@@ -44,7 +44,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { getGroups, getUserRoleGroups } from '@/features/users/api'
+import { getUserRoleGroups } from '@/features/users/api'
 
 const parseOptionalInt = (value: string, fallback: number) =>
   value === '' ? undefined : parseInt(value) || fallback
@@ -127,47 +127,41 @@ export function RateLimitDialog({
   const { t } = useTranslation()
   const isEditMode = !!editData
 
-  const { data: groupBuckets, isLoading: isLoadingGroups } = useQuery({
-    queryKey: ['rate-limit-selectable-groups'],
+  const { data: membershipGroups, isLoading: isLoadingGroups } = useQuery({
+    queryKey: ['rate-limit-selectable-membership-groups'],
     enabled: open,
     staleTime: 30_000,
     queryFn: async () => {
-      const [userRes, modelRes] = await Promise.all([
-        getUserRoleGroups().catch(() => ({ success: false, data: [] as string[] })),
-        getGroups().catch(() => ({ success: false, data: [] as string[] })),
-      ])
-      const userGroups = Array.isArray(userRes.data)
-        ? userRes.data.filter(Boolean)
-        : []
-      const modelGroups = Array.isArray(modelRes.data)
-        ? modelRes.data.filter(Boolean)
-        : []
-      return { userGroups, modelGroups }
+      const userRes = await getUserRoleGroups().catch(() => ({
+        success: false,
+        data: [] as string[],
+      }))
+      return Array.isArray(userRes.data) ? userRes.data.filter(Boolean) : []
     },
   })
 
-  const { membershipOptions, modelOnlyOptions, allSelectItems } = useMemo(() => {
+  const { membershipOptions, allSelectItems } = useMemo(() => {
     const taken = new Set(isEditMode ? [] : existingGroupNames)
-    const userSet = new Set(groupBuckets?.userGroups ?? [])
+    const userSet = new Set(membershipGroups ?? [])
     if (editData?.groupName && !userSet.has(editData.groupName)) {
       userSet.add(editData.groupName)
     }
     const membership = [...userSet]
       .filter((name) => !taken.has(name))
-      .sort((a, b) => a.localeCompare(b))
-    const modelOnly = (groupBuckets?.modelGroups ?? [])
-      .filter((name) => !userSet.has(name) && !taken.has(name))
-      .sort((a, b) => a.localeCompare(b))
-    const items = [...membership, ...modelOnly].map((name) => ({
+      .sort((a, b) => {
+        if (a === 'default') return -1
+        if (b === 'default') return 1
+        return a.localeCompare(b)
+      })
+    const items = membership.map((name) => ({
       value: name,
       label: name,
     }))
     return {
       membershipOptions: membership,
-      modelOnlyOptions: modelOnly,
       allSelectItems: items,
     }
-  }, [editData?.groupName, existingGroupNames, groupBuckets, isEditMode])
+  }, [editData?.groupName, existingGroupNames, membershipGroups, isEditMode])
 
   const noAvailableGroups =
     !isEditMode && !isLoadingGroups && allSelectItems.length === 0
@@ -246,7 +240,7 @@ export function RateLimitDialog({
             name='groupName'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Group Name')}</FormLabel>
+                <FormLabel>{t('Membership Group')}</FormLabel>
                 <Select
                   items={allSelectItems}
                   value={field.value || null}
@@ -260,8 +254,8 @@ export function RateLimitDialog({
                           isLoadingGroups
                             ? t('Loading')
                             : noAvailableGroups
-                              ? t('All existing groups already have custom limits.')
-                              : t('Select a group')
+                              ? t('All membership groups already have custom limits.')
+                              : t('Select a membership group')
                         }
                       />
                     </SelectTrigger>
@@ -277,22 +271,12 @@ export function RateLimitDialog({
                         ))}
                       </SelectGroup>
                     )}
-                    {modelOnlyOptions.length > 0 && (
-                      <SelectGroup>
-                        <SelectLabel>{t('Model Groups')}</SelectLabel>
-                        {modelOnlyOptions.map((name) => (
-                          <SelectItem key={name} value={name}>
-                            {name}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    )}
                   </SelectContent>
                 </Select>
                 <FormDescription>
                   {isEditMode
                     ? t('Group name cannot be changed when editing.')
-                    : t('Select an existing group to apply custom rate and concurrency limits.')}
+                    : t('Select a membership group to apply custom rate and concurrency limits.')}
                 </FormDescription>
                 <FormMessage />
               </FormItem>

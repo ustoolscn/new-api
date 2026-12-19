@@ -29,6 +29,8 @@ const pricingSearchSchema = z.object({
   sort: z.string().optional(),
   vendor: z.string().optional(),
   group: z.string().optional(),
+  modelType: z.string().optional(),
+  outputModality: z.string().optional(),
   quotaType: z.string().optional(),
   endpointType: z.string().optional(),
   tag: z.string().optional(),

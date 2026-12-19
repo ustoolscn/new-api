@@ -78,4 +78,20 @@ func TestParseOpenRouterCatalog(t *testing.T) {
 	if grok.Provider != "xAI" || grok.Icon != "XAI" {
 		t.Fatalf("unexpected provider/icon for grok: %s/%s", grok.Provider, grok.Icon)
 	}
+
+	wantTags := []string{"200K", "视觉", "推理", "工具调用"}
+	if len(claude.Tags) != len(wantTags) {
+		t.Fatalf("expected chinese tags %v, got %v", wantTags, claude.Tags)
+	}
+	for i, w := range wantTags {
+		if claude.Tags[i] != w {
+			t.Fatalf("tag[%d] = %q, want %q", i, claude.Tags[i], w)
+		}
+	}
+	if mapped, ok := translateTagToChinese("Vision"); !ok || mapped != "视觉" {
+		t.Fatalf("translateTagToChinese(Vision) = (%q, %v), want (视觉, true)", mapped, ok)
+	}
+	if mapped, ok := translateTagToChinese("128K"); !ok || mapped != "128K" {
+		t.Fatalf("translateTagToChinese(128K) = (%q, %v), want (128K, true)", mapped, ok)
+	}
 }

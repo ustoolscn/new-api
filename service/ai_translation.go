@@ -19,6 +19,66 @@ import (
 const aiTranslationSnapshotOptionKey = "AITranslationSnapshot"
 
 var aiTranslationSnapshotCache sync.Map
+var zhTranslationCache sync.Map
+
+// HasAITranslationCredentials reports whether an AI translation API key and model are configured.
+func HasAITranslationCredentials() bool {
+	cfg := getAITranslationConfig()
+	return strings.TrimSpace(cfg.APIKey) != "" && strings.TrimSpace(cfg.Model) != ""
+}
+
+// TranslateTextsToChinese translates a batch of texts into Simplified Chinese using the
+// configured AI translation model, caching individual results in memory by model+text.
+func TranslateTextsToChinese(ctx context.Context, texts []string) ([]string, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	cfg := getAITranslationConfig()
+	if strings.TrimSpace(cfg.APIKey) == "" || strings.TrimSpace(cfg.Model) == "" {
+		return nil, fmt.Errorf("未配置 AI 翻译 API Key 或模型，请先在「系统设置 → 站点与公告 → 顶部导航」中配置 AI 翻译")
+	}
+
+	out := make([]string, len(texts))
+	missingIdx := make([]int, 0, len(texts))
+	missingTexts := make([]string, 0, len(texts))
+	for i, raw := range texts {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			out[i] = ""
+			continue
+		}
+		cacheKey := cfg.Model + "\x00" + trimmed
+		if cached, ok := zhTranslationCache.Load(cacheKey); ok {
+			out[i] = cached.(string)
+			continue
+		}
+		missingIdx = append(missingIdx, i)
+		missingTexts = append(missingTexts, trimmed)
+	}
+	if len(missingTexts) == 0 {
+		return out, nil
+	}
+
+	translateCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSeconds)*time.Second)
+	defer cancel()
+	results, err := requestAITranslations(translateCtx, cfg, []string{"zh"}, missingTexts)
+	if err != nil {
+		return nil, err
+	}
+	zhValues := results["zh"]
+	if len(zhValues) != len(missingTexts) {
+		return nil, fmt.Errorf("translate zh count mismatch: got %d, want %d", len(zhValues), len(missingTexts))
+	}
+	for k, idx := range missingIdx {
+		translated := strings.TrimSpace(zhValues[k])
+		if translated == "" {
+			translated = missingTexts[k]
+		}
+		out[idx] = translated
+		zhTranslationCache.Store(cfg.Model+"\x00"+missingTexts[k], translated)
+	}
+	return out, nil
+}
 
 type translationRef struct {
 	value string
@@ -444,7 +504,7 @@ func requestAITranslations(ctx context.Context, cfg aiTranslationConfig, langs [
 		"messages": []gin.H{
 			{
 				"role":    "system",
-				"content": "You translate UI/business text for a web application. Translate every natural-language item to every target language. Return only compact JSON in this exact schema: {\"translations\":{\"en\":[\"...\"],\"fr\":[\"...\"],\"ja\":[\"...\"],\"ru\":[\"...\"],\"vi\":[\"...\"]}}. Include exactly one array for each requested target language. Keep placeholders, URLs, API paths, model ids, numbers, currency symbols, and code-like tokens unchanged. Preserve the input order and item count in every language array. If an item is already in the target language, return it unchanged.",
+				"content": "You translate UI/business/model metadata text for an AI API platform. Translate every natural-language item into every requested language in target_languages (for example \"zh\" means natural, concise Simplified Chinese; \"en\" means English). Return only compact JSON in this exact schema: {\"translations\":{\"<lang>\":[\"...\"]}} with exactly one array per requested target language. Keep model names, brand names, placeholders, URLs, API paths, numbers, context sizes (e.g. 128K, 1M), currency symbols, and code-like tokens accurate and unchanged. Preserve input order and item count. If an item is already in the target language, return it cleanly as-is.",
 			},
 			{
 				"role":    "user",

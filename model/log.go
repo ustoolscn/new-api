@@ -129,15 +129,16 @@ func GetLogRequestSnapshot(id int, requestID string, createdAt int64, logType, c
 
 // don't use iota, avoid change log type value
 const (
-	LogTypeUnknown = 0
-	LogTypeTopup   = 1
-	LogTypeConsume = 2
-	LogTypeManage  = 3
-	LogTypeSystem  = 4
-	LogTypeError   = 5
-	LogTypeRefund  = 6
-	LogTypeLogin   = 7
-	LogTypeProbe   = 8
+	LogTypeRequestOnly = -1
+	LogTypeUnknown     = 0
+	LogTypeTopup       = 1
+	LogTypeConsume     = 2
+	LogTypeManage      = 3
+	LogTypeSystem      = 4
+	LogTypeError       = 5
+	LogTypeRefund      = 6
+	LogTypeLogin       = 7
+	LogTypeProbe       = 8
 )
 
 func ensureLogRequestId(log *Log) {
@@ -519,7 +520,9 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 
 func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
 	var tx *gorm.DB
-	if logType == LogTypeUnknown {
+	if logType == LogTypeRequestOnly {
+		tx = LOG_DB.Where("logs.type IN ?", []int{LogTypeConsume, LogTypeError})
+	} else if logType == LogTypeUnknown {
 		// Exclude internal channel probes/tests from general usage logs; they are queried explicitly via LogTypeProbe.
 		tx = LOG_DB.Where("logs.type != ?", LogTypeProbe)
 	} else {
@@ -616,7 +619,9 @@ const logSearchCountLimit = 10000
 
 func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
 	var tx *gorm.DB
-	if logType == LogTypeUnknown {
+	if logType == LogTypeRequestOnly {
+		tx = LOG_DB.Where("logs.user_id = ? and logs.type IN ?", userId, []int{LogTypeConsume, LogTypeError})
+	} else if logType == LogTypeUnknown {
 		tx = LOG_DB.Where("logs.user_id = ? and logs.type != ?", userId, LogTypeProbe)
 	} else {
 		tx = LOG_DB.Where("logs.user_id = ? and logs.type = ?", userId, logType)

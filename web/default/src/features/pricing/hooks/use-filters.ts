@@ -24,6 +24,8 @@ import {
   SORT_OPTIONS,
   QUOTA_TYPES,
   ENDPOINT_TYPES,
+  MODEL_TYPE_FILTERS,
+  OUTPUT_MODALITY_FILTERS,
   DEFAULT_TOKEN_UNIT,
   VIEW_MODES,
   type ViewMode,
@@ -36,6 +38,8 @@ type FilterState = {
   sort?: string
   vendor?: string
   group?: string
+  modelType?: string
+  outputModality?: string
   quotaType?: string
   endpointType?: string
   tag?: string
@@ -58,6 +62,8 @@ export function useFilters(models: PricingModel[]) {
     sort: search.sort,
     vendor: search.vendor,
     group: search.group,
+    modelType: search.modelType,
+    outputModality: search.outputModality,
     quotaType: search.quotaType,
     endpointType: search.endpointType,
     tag: search.tag,
@@ -70,6 +76,9 @@ export function useFilters(models: PricingModel[]) {
   const sortBy = filterState.sort || SORT_OPTIONS.NAME
   const vendorFilter = filterState.vendor || FILTER_ALL
   const groupFilter = filterState.group || FILTER_ALL
+  const modelTypeFilter = filterState.modelType || MODEL_TYPE_FILTERS.ALL
+  const outputModalityFilter =
+    filterState.outputModality || OUTPUT_MODALITY_FILTERS.ALL
   const quotaTypeFilter = filterState.quotaType || QUOTA_TYPES.ALL
   const endpointTypeFilter = filterState.endpointType || ENDPOINT_TYPES.ALL
   const tagFilter = filterState.tag || FILTER_ALL
@@ -105,6 +114,20 @@ export function useFilters(models: PricingModel[]) {
   )
   const setGroupFilter = useCallback(
     (v: string) => updateFilters({ group: v === FILTER_ALL ? undefined : v }),
+    [updateFilters]
+  )
+  const setModelTypeFilter = useCallback(
+    (v: string) =>
+      updateFilters({
+        modelType: v === MODEL_TYPE_FILTERS.ALL ? undefined : v,
+      }),
+    [updateFilters]
+  )
+  const setOutputModalityFilter = useCallback(
+    (v: string) =>
+      updateFilters({
+        outputModality: v === OUTPUT_MODALITY_FILTERS.ALL ? undefined : v,
+      }),
     [updateFilters]
   )
   const setQuotaTypeFilter = useCallback(
@@ -150,6 +173,8 @@ export function useFilters(models: PricingModel[]) {
       search: searchInput,
       vendor: vendorFilter,
       group: groupFilter,
+      modelType: modelTypeFilter,
+      outputModality: outputModalityFilter,
       quotaType: quotaTypeFilter,
       endpointType: endpointTypeFilter,
       tag: tagFilter,
@@ -160,6 +185,8 @@ export function useFilters(models: PricingModel[]) {
     searchInput,
     vendorFilter,
     groupFilter,
+    modelTypeFilter,
+    outputModalityFilter,
     quotaTypeFilter,
     endpointTypeFilter,
     tagFilter,
@@ -170,26 +197,48 @@ export function useFilters(models: PricingModel[]) {
     () =>
       vendorFilter !== FILTER_ALL ||
       groupFilter !== FILTER_ALL ||
+      modelTypeFilter !== MODEL_TYPE_FILTERS.ALL ||
+      outputModalityFilter !== OUTPUT_MODALITY_FILTERS.ALL ||
       quotaTypeFilter !== QUOTA_TYPES.ALL ||
       endpointTypeFilter !== ENDPOINT_TYPES.ALL ||
       tagFilter !== FILTER_ALL,
-    [vendorFilter, groupFilter, quotaTypeFilter, endpointTypeFilter, tagFilter]
+    [
+      vendorFilter,
+      groupFilter,
+      modelTypeFilter,
+      outputModalityFilter,
+      quotaTypeFilter,
+      endpointTypeFilter,
+      tagFilter,
+    ]
   )
 
   const activeFilterCount = useMemo(
     () =>
       (vendorFilter !== FILTER_ALL ? 1 : 0) +
       (groupFilter !== FILTER_ALL ? 1 : 0) +
+      (modelTypeFilter !== MODEL_TYPE_FILTERS.ALL ? 1 : 0) +
+      (outputModalityFilter !== OUTPUT_MODALITY_FILTERS.ALL ? 1 : 0) +
       (quotaTypeFilter !== QUOTA_TYPES.ALL ? 1 : 0) +
       (endpointTypeFilter !== ENDPOINT_TYPES.ALL ? 1 : 0) +
       (tagFilter !== FILTER_ALL ? 1 : 0),
-    [vendorFilter, groupFilter, quotaTypeFilter, endpointTypeFilter, tagFilter]
+    [
+      vendorFilter,
+      groupFilter,
+      modelTypeFilter,
+      outputModalityFilter,
+      quotaTypeFilter,
+      endpointTypeFilter,
+      tagFilter,
+    ]
   )
 
   const clearFilters = useCallback(() => {
     updateFilters({
       vendor: undefined,
       group: undefined,
+      modelType: undefined,
+      outputModality: undefined,
       quotaType: undefined,
       endpointType: undefined,
       tag: undefined,
@@ -205,6 +254,8 @@ export function useFilters(models: PricingModel[]) {
     sortBy,
     vendorFilter,
     groupFilter,
+    modelTypeFilter,
+    outputModalityFilter,
     quotaTypeFilter,
     endpointTypeFilter,
     tagFilter,
@@ -215,6 +266,8 @@ export function useFilters(models: PricingModel[]) {
     setSortBy,
     setVendorFilter,
     setGroupFilter,
+    setModelTypeFilter,
+    setOutputModalityFilter,
     setQuotaTypeFilter,
     setEndpointTypeFilter,
     setTagFilter,

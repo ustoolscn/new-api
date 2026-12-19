@@ -307,10 +307,21 @@ func SendEmailVerification(c *gin.Context) {
 	}
 	code := common.GenerateVerificationCode(6)
 	common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose)
-	subject := fmt.Sprintf("%s邮箱验证邮件", common.SystemName)
-	content := fmt.Sprintf("<p>您好，你正在进行%s邮箱验证。</p>"+
-		"<p>您的验证码为: <strong>%s</strong></p>"+
-		"<p>验证码 %d 分钟内有效，如果不是本人操作，请忽略。</p>", common.SystemName, code, common.VerificationValidMinutes)
+	subject := fmt.Sprintf("【%s】邮箱验证码：%s", common.SystemName, code)
+	content := common.RenderEmailHTML(common.EmailTemplate{
+		Severity:  common.EmailSeverityInfo,
+		Badge:     "安全验证",
+		Title:     "邮箱验证码",
+		Subtitle:  fmt.Sprintf("您正在进行 %s 邮箱验证，请在页面中输入以下 6 位验证码完成操作。", common.SystemName),
+		Highlight: code,
+		Summary: []common.EmailKV{
+			{Label: "验证邮箱", Value: email},
+			{Label: "有效期", Value: fmt.Sprintf("%d 分钟内有效", common.VerificationValidMinutes), Tone: common.EmailSeverityWarning},
+		},
+		FooterNotes: []string{
+			"如非本人操作，请忽略此邮件并注意保护账号安全，切勿将验证码透露给他人。",
+		},
+	})
 	err := common.SendEmail(subject, email, content)
 	if err != nil {
 		common.ApiError(c, err)
@@ -365,11 +376,24 @@ func SendPasswordResetEmail(c *gin.Context) {
 		code := common.GenerateVerificationCode(0)
 		common.RegisterVerificationCodeWithKey(email, code, common.PasswordResetPurpose)
 		link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", system_setting.ServerAddress, email, code)
-		subject := fmt.Sprintf("%s密码重置", common.SystemName)
-		content := fmt.Sprintf("<p>您好，你正在进行%s密码重置。</p>"+
-			"<p>点击 <a href='%s'>此处</a> 进行密码重置。</p>"+
-			"<p>如果链接无法点击，请尝试点击下面的链接或将其复制到浏览器中打开：<br> %s </p>"+
-			"<p>重置链接 %d 分钟内有效，如果不是本人操作，请忽略。</p>", common.SystemName, link, link, common.VerificationValidMinutes)
+		subject := fmt.Sprintf("【%s】账号密码重置确认", common.SystemName)
+		content := common.RenderEmailHTML(common.EmailTemplate{
+			Severity: common.EmailSeverityWarning,
+			Badge:    "密码重置",
+			Title:    "重置您的登录密码",
+			Subtitle: fmt.Sprintf("我们收到了针对 %s 账号的密码重置请求，请点击下方按钮继续设置新密码。", common.SystemName),
+			Summary: []common.EmailKV{
+				{Label: "目标邮箱", Value: email},
+				{Label: "链接有效期", Value: fmt.Sprintf("%d 分钟内有效", common.VerificationValidMinutes), Tone: common.EmailSeverityWarning},
+			},
+			Action: &common.EmailAction{
+				Label: "立即重置密码",
+				URL:   link,
+			},
+			FooterNotes: []string{
+				"如非本人发起的重置请求，请直接忽略此邮件，您的原密码不会被修改。",
+			},
+		})
 		err := common.SendEmail(subject, email, content)
 		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("failed to send password reset email to %s: %s", email, err.Error()))

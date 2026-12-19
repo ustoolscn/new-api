@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -22,7 +21,18 @@ var errBalanceUnavailable = errors.New("upstream balance unavailable")
 // Both poll and low-balance alert are shared by every binding.
 func scheduleRouteBalances(states []*model.RouteState, now int64) {
 	seen := map[int]bool{}
-	var low []string
+	var allIDs []int
+	for _, s := range states {
+		for _, r := range s.Policy.Rules {
+			allIDs = append(allIDs, r.ID)
+		}
+		for _, ids := range s.CurrentPreferred() {
+			allIDs = append(allIDs, ids...)
+		}
+	}
+	metas := loadRouteChannelMetaMap(allIDs)
+
+	var lowItems []routeBalanceAlertItem
 	for _, s := range states {
 		for _, r := range s.Policy.Rules {
 			if r.BalanceSource == "" {
@@ -38,7 +48,31 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 				if err != nil {
 					common.SysError(err.Error())
 				} else if claimed {
-					low = append(low, fmt.Sprintf("渠道 #%d 余额 %g USD，预警下限 %g USD", r.ID, *h.Balance, r.BalanceFloor))
+					groups, takeover := buildChannelTakeoverSummary(r.ID, states, metas)
+					rawAmt := *h.Balance
+					rawUnit := h.BalanceUnit
+					if strings.EqualFold(r.BalanceCurrency, "CNY") && strings.EqualFold(rawUnit, "USD") {
+						rawAmt = *h.Balance * 7
+						rawUnit = "CNY"
+					}
+					var estMin *float64
+					if h.BalanceSeconds != nil {
+						m := *h.BalanceSeconds / 60
+						estMin = &m
+					}
+					lowItems = append(lowItems, routeBalanceAlertItem{
+						ChannelID:        r.ID,
+						ChannelName:      metas[r.ID].Name,
+						BalanceUSD:       *h.Balance,
+						RawAmount:        rawAmt,
+						RawUnit:          rawUnit,
+						FloorUSD:         r.BalanceFloor,
+						EstimatedMinutes: estMin,
+						Source:           r.BalanceSource,
+						Groups:           groups,
+						RouteTakeover:    takeover,
+						Kind:             "floor",
+					})
 				}
 			}
 			if now-s.Health[r.ID].BalanceAt < model.RouteBalanceInterval {
@@ -57,6 +91,9 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 				<-balanceSlots
 				continue
 			}
+			ruleCopy := r
+			channelName := metas[r.ID].Name
+			groupsSnapshot, takeoverSnapshot := buildChannelTakeoverSummary(r.ID, states, metas)
 			go func() {
 				defer func() {
 					<-balanceSlots
@@ -66,17 +103,49 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 				}()
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
-				amount, unit, err := channelRouteBalance(ctx, r.ID, r.BalanceSource)
-				if seconds, saveErr := model.StoreBalanceEstimate(r.ID, r.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
+				amount, unit, err := channelRouteBalance(ctx, ruleCopy.ID, ruleCopy.BalanceSource)
+				if seconds, saveErr := model.StoreBalanceEstimate(ruleCopy.ID, ruleCopy.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
 					common.SysError(saveErr.Error())
 				} else if seconds != nil {
-					sendBalanceAlert([]string{fmt.Sprintf("渠道 #%d 余额 %.6g USD，按上游余额变化预估仅可使用 %.1f 分钟，低于 30 分钟，请及时检查或充值。", r.ID, r.BalanceUSD(amount), *seconds/60)})
+					minutes := *seconds / 60
+					displayUnit := unit
+					if strings.EqualFold(ruleCopy.BalanceCurrency, "CNY") {
+						displayUnit = "CNY"
+					}
+					sendBalanceAlertItems([]routeBalanceAlertItem{{
+						ChannelID:        ruleCopy.ID,
+						ChannelName:      channelName,
+						BalanceUSD:       ruleCopy.BalanceUSD(amount),
+						RawAmount:        amount,
+						RawUnit:          displayUnit,
+						FloorUSD:         ruleCopy.BalanceFloor,
+						EstimatedMinutes: &minutes,
+						Source:           ruleCopy.BalanceSource,
+						Groups:           groupsSnapshot,
+						RouteTakeover:    takeoverSnapshot,
+						Kind:             "lifetime",
+					}})
 				}
 			}()
 		}
 	}
-	if len(low) > 0 {
-		go sendBalanceAlert(low)
+	if len(lowItems) > 0 {
+		go sendBalanceAlertItems(lowItems)
+	}
+}
+
+func sendBalanceAlertItems(items []routeBalanceAlertItem) {
+	if len(items) == 0 {
+		return
+	}
+	root := model.GetRootUser()
+	if root == nil || root.Email == "" {
+		common.SysError("route balance: missing root email")
+		return
+	}
+	subject, body := buildBalanceAlertEmail(items)
+	if err := common.SendEmail(subject, root.Email, body); err != nil {
+		common.SysError("route balance email: " + err.Error())
 	}
 }
 
@@ -86,7 +155,8 @@ func sendBalanceAlert(lines []string) {
 		common.SysError("route balance: missing root email")
 		return
 	}
-	if err := common.SendEmail("渠道余额预警", root.Email, strings.Join(lines, "<br>")); err != nil {
+	body := common.WrapPlainEmailHTML("渠道余额预警", strings.Join(lines, "\n"), common.EmailSeverityWarning)
+	if err := common.SendEmail("【渠道余额预警】", root.Email, body); err != nil {
 		common.SysError("route balance email: " + err.Error())
 	}
 }

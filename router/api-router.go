@@ -370,6 +370,7 @@ func SetApiRouter(router *gin.Engine) {
 		modelsRoute.Use(middleware.AdminAuth("models"))
 		{
 			modelsRoute.GET("/openrouter", controller.GetOpenRouterModelsCatalog)
+			modelsRoute.POST("/openrouter/translate", controller.TranslateModelMetadataToChinese)
 			modelsRoute.GET("/sync_upstream/preview", controller.SyncUpstreamPreview)
 			modelsRoute.POST("/sync_upstream", controller.SyncUpstreamModels)
 			modelsRoute.GET("/missing", controller.GetMissingModels)

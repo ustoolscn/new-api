@@ -1384,6 +1384,21 @@ func GetUserGroup(id int, fromDB bool) (group string, err error) {
 	return group, nil
 }
 
+// GetDistinctUserGroups returns distinct non-empty membership groups currently assigned to users.
+func GetDistinctUserGroups() []string {
+	if DB == nil {
+		return nil
+	}
+	var groups []string
+	if err := DB.Model(&User{}).
+		Distinct(commonGroupCol).
+		Where(commonGroupCol + " <> ''").
+		Pluck(commonGroupCol, &groups).Error; err != nil {
+		return nil
+	}
+	return groups
+}
+
 // GetUserSetting gets setting from Redis first, falls back to DB if needed
 func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error) {
 	var setting string

@@ -37,6 +37,7 @@ import type {
   DeploymentSettingsResponse,
   ListDeploymentsResponse,
   OpenRouterCatalogResponse,
+  TranslateModelMetadataResponse,
 } from './types'
 
 // ============================================================================
@@ -56,6 +57,17 @@ export async function getOpenRouterCatalog(params?: {
       q: params?.q || undefined,
     },
   })
+  return res.data
+}
+
+/**
+ * Translate English model description and tags (e.g. from OpenRouter) into Simplified Chinese.
+ */
+export async function translateModelMetadataToChinese(payload: {
+  description: string
+  tags: string[]
+}): Promise<TranslateModelMetadataResponse> {
+  const res = await api.post('/api/models/openrouter/translate', payload)
   return res.data
 }
 

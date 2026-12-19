@@ -296,8 +296,13 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
             }
           />
           <StatusSummaryMetric
-            label={t('P75 first-token response')}
-            value={formatTtft(props.snapshot.overall.p75_ttft_ms, t('No data'))}
+            label={t('P50 first-token response')}
+            value={formatTtft(
+              props.snapshot.overall.p50_ttft_ms ??
+                props.snapshot.overall.p75_ttft_ms ??
+                null,
+              t('No data')
+            )}
           />
           {props.snapshot.show_cache_hit_rate && (
             <StatusSummaryMetric

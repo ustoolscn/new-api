@@ -67,6 +67,7 @@ export type PricingModel = {
   knowledge_cutoff?: string
   release_date?: string
   parameter_count?: string
+  model_type?: ModelType | string
   input_modalities?: Modality[]
   output_modalities?: Modality[]
   capabilities?: ModelCapability[]
@@ -83,6 +84,15 @@ export type VideoPricingConfig = {
   input_video_price_per_second?: number
   prices?: Record<string, number>
 }
+
+/** High-level model category. */
+export type ModelType =
+  | 'llm'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'embedding'
+  | 'rerank'
 
 /** Input/output modalities supported by a model. */
 export type Modality = 'text' | 'image' | 'audio' | 'video' | 'file'

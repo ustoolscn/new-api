@@ -67,17 +67,18 @@ export function StatusTimeline(props: StatusTimelineProps) {
             point.cache_hit_rate == null
               ? t('No data')
               : `${point.cache_hit_rate.toFixed(2)}%`
+          const ttftMs = point.p50_ttft_ms ?? point.p75_ttft_ms ?? null
           const ttftLabel =
-            point.p75_ttft_ms == null
+            ttftMs == null
               ? t('No data')
-              : `${point.p75_ttft_ms.toLocaleString()} ms`
+              : `${ttftMs.toLocaleString()} ms`
           const detail = [
             period?.bucket_label,
             `${t('Requests')}: ${point.request_count.toLocaleString()}`,
             `${t('Success rate')}: ${rateLabel}`,
             props.showCacheHitRate &&
               `${t('Cache hit rate P10')}: ${cacheLabel}`,
-            `${t('P75 first-token response')}: ${ttftLabel}`,
+            `${t('P50 first-token response')}: ${ttftLabel}`,
           ]
             .filter(Boolean)
             .join(' · ')

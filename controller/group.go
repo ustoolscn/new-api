@@ -16,12 +16,8 @@ import (
 func GetGroups(c *gin.Context) {
 	scope := c.Query("scope")
 	groupSet := make(map[string]struct{})
-	for groupName := range ratio_setting.GetGroupRatioCopy() {
-		if groupName != "" {
-			groupSet[groupName] = struct{}{}
-		}
-	}
 	if scope == "user" {
+		// Membership/user groups only: never mix model/channel routing groups into user membership options.
 		groupSet["default"] = struct{}{}
 		for groupName := range common.GetTopupGroupRatioCopy() {
 			if groupName != "" {
@@ -43,6 +39,17 @@ func GetGroups(c *gin.Context) {
 						groupSet[groupName] = struct{}{}
 					}
 				}
+			}
+		}
+		for _, groupName := range model.GetDistinctUserGroups() {
+			if groupName != "" {
+				groupSet[groupName] = struct{}{}
+			}
+		}
+	} else {
+		for groupName := range ratio_setting.GetGroupRatioCopy() {
+			if groupName != "" {
+				groupSet[groupName] = struct{}{}
 			}
 		}
 	}

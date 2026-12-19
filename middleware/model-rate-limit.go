@@ -177,17 +177,24 @@ func ModelRequestRateLimit() func(c *gin.Context) {
 		totalMaxCount := setting.ModelRequestRateLimitCount
 		successMaxCount := setting.ModelRequestRateLimitSuccessCount
 
-		// 获取分组
-		group := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
-		if group == "" {
-			group = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-		}
-
-		//获取分组的限流配置
-		groupTotalCount, groupSuccessCount, found := setting.GetGroupRateLimit(group)
-		if found {
-			totalMaxCount = groupTotalCount
-			successMaxCount = groupSuccessCount
+		// 优先匹配会员分组（与用户属性配置及 API 密钥页展示口径一致），未命中时回退匹配令牌分组
+		userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+		tokenGroup := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+		if userGroup != "" {
+			if groupTotalCount, groupSuccessCount, found := setting.GetGroupRateLimit(userGroup); found {
+				totalMaxCount = groupTotalCount
+				successMaxCount = groupSuccessCount
+			} else if tokenGroup != "" && tokenGroup != userGroup {
+				if groupTotalCount, groupSuccessCount, found := setting.GetGroupRateLimit(tokenGroup); found {
+					totalMaxCount = groupTotalCount
+					successMaxCount = groupSuccessCount
+				}
+			}
+		} else if tokenGroup != "" {
+			if groupTotalCount, groupSuccessCount, found := setting.GetGroupRateLimit(tokenGroup); found {
+				totalMaxCount = groupTotalCount
+				successMaxCount = groupSuccessCount
+			}
 		}
 
 		// 根据存储类型选择并执行限流处理器

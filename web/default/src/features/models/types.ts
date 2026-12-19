@@ -196,6 +196,19 @@ export interface OpenRouterCatalogResponse {
     items: OpenRouterCatalogModel[]
     total: number
     fetched_at: number
+    ai_translate_available?: boolean
+  }
+}
+
+export interface TranslateModelMetadataResponse {
+  success: boolean
+  message?: string
+  data?: {
+    description: string
+    tags: string[]
+    ai_translated: boolean
+    ai_translate_available: boolean
+    hint?: string
   }
 }
 

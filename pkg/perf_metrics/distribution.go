@@ -67,7 +67,10 @@ func (f frequencies) percentile(rank func(int64) int64) *int64 {
 	for _, count := range f {
 		n = serviceStatusSaturatingAdd(n, count)
 	}
-	remaining := rank(n)
+	return f.valueAtRank(rank(n))
+}
+
+func (f frequencies) valueAtRank(remaining int64) *int64 {
 	for _, value := range slices.Sorted(maps.Keys(f)) {
 		remaining -= f[value]
 		if remaining <= 0 {
@@ -75,6 +78,25 @@ func (f frequencies) percentile(rank func(int64) int64) *int64 {
 		}
 	}
 	return nil
+}
+
+// p50 computes the exact sample median matching smart routing's request P50:
+// odd populations pick the middle value; even populations average the two middle values.
+func (f frequencies) p50() *int64 {
+	if len(f) == 0 {
+		return nil
+	}
+	var n int64
+	for _, count := range f {
+		n = serviceStatusSaturatingAdd(n, count)
+	}
+	lo := f.valueAtRank((n-1)/2 + 1)
+	hi := f.valueAtRank(n/2 + 1)
+	if lo == nil || hi == nil {
+		return nil
+	}
+	median := *lo + (*hi-*lo)/2
+	return &median
 }
 
 func (f frequencies) cacheP10() *float64 {

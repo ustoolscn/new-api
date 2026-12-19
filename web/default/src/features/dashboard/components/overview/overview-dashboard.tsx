@@ -169,8 +169,13 @@ export function OverviewDashboard() {
       const res = await api.get<{
         success: boolean
         data?: { items?: RecentLogItem[] }
-      }>('/api/log/self', { params: { p: 1, page_size: 8 } })
-      return res.data?.success ? (res.data.data?.items ?? []) : []
+      }>('/api/log/self', {
+        params: { p: 1, page_size: 8, request_only: true },
+      })
+      if (!res.data?.success) return []
+      return (res.data.data?.items ?? []).filter(
+        (item) => item.type === 2 || item.type === 5
+      )
     },
     staleTime: 30_000,
   })
@@ -584,8 +589,18 @@ export function OverviewDashboard() {
                     )}
                   </td>
                   <td className='text-muted-foreground px-3 py-2.5 text-right font-mono tabular-nums'>
-                    {log.use_time ? `${log.use_time}s` : '—'}
-                    {frt ? ` · ${frt}ms` : ''}
+                    {(() => {
+                      const useSec = Number(log.use_time) || 0
+                      if (useSec > 0) {
+                        return frt && frt > 0
+                          ? `${useSec}s · ${frt}ms`
+                          : `${useSec}s`
+                      }
+                      if (frt && frt > 0) {
+                        return `<1s · ${frt}ms`
+                      }
+                      return log.type === 2 ? '<1s' : '—'
+                    })()}
                   </td>
                   <td className='px-5 py-2.5 text-right font-mono font-semibold tabular-nums'>
                     {isError ? (

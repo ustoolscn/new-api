@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Search, Sparkles } from 'lucide-react'
+import { Languages, Loader2, Search, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -73,6 +73,7 @@ import {
   getModel,
   getOpenRouterCatalog,
   getVendors,
+  translateModelMetadataToChinese,
   updateModel,
 } from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
@@ -129,13 +130,14 @@ export function ModelMutateDrawer({
   onOpenChange,
   currentRow,
 }: ModelMutateDrawerProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const currentModelId = currentRow?.id
   const isEditing = Boolean(currentModelId)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [refreshingCatalog, setRefreshingCatalog] = useState(false)
+  const [translatingZh, setTranslatingZh] = useState(false)
   const [matchedSourceId, setMatchedSourceId] = useState<string | null>(null)
 
   const { canManagePricing, pricingByModel, saveModelPricing } =
@@ -321,9 +323,86 @@ export function ModelMutateDrawer({
           model: item.name,
         })
       )
+      const isZhUI = (i18n.language || '').toLowerCase().startsWith('zh')
+      const sourceDesc = (item.description || '').trim()
+      if (
+        isZhUI &&
+        sourceDesc &&
+        !/[\u4e00-\u9fff]/.test(sourceDesc) &&
+        openRouterQuery.data?.ai_translate_available
+      ) {
+        setTranslatingZh(true)
+        void translateModelMetadataToChinese({
+          description: sourceDesc,
+          tags: item.tags,
+        })
+          .then((res) => {
+            if (!res.success || !res.data) return
+            if (
+              res.data.description &&
+              form.getValues('description').trim() === sourceDesc
+            ) {
+              form.setValue('description', res.data.description, {
+                shouldDirty: true,
+              })
+            }
+            if (res.data.tags?.length) {
+              form.setValue('tags', res.data.tags, { shouldDirty: true })
+            }
+          })
+          .catch(() => {
+            // Keep original English description silently if background auto-translation fails.
+          })
+          .finally(() => {
+            setTranslatingZh(false)
+          })
+      }
     },
-    [canManagePricing, form, t, vendors]
+    [
+      canManagePricing,
+      form,
+      i18n.language,
+      openRouterQuery.data?.ai_translate_available,
+      t,
+      vendors,
+    ]
   )
+
+  const handleTranslateToChinese = useCallback(async () => {
+    const desc = form.getValues('description').trim()
+    const tags = form.getValues('tags') || []
+    if (!desc && tags.length === 0) {
+      toast.info(t('No description or tags to translate'))
+      return
+    }
+    setTranslatingZh(true)
+    try {
+      const res = await translateModelMetadataToChinese({
+        description: desc,
+        tags,
+      })
+      if (!res.success || !res.data) {
+        throw new Error(res.message || t('Operation failed'))
+      }
+      if (res.data.tags?.length) {
+        form.setValue('tags', res.data.tags, { shouldDirty: true })
+      }
+      if (res.data.description && res.data.description !== desc) {
+        form.setValue('description', res.data.description, {
+          shouldDirty: true,
+        })
+      }
+      if (res.data.hint) {
+        toast.info(res.data.hint)
+      } else {
+        toast.success(t('Translated description and tags to Chinese'))
+      }
+    } catch (error: unknown) {
+      toast.error((error as Error)?.message || t('Operation failed'))
+    } finally {
+      setTranslatingZh(false)
+    }
+  }, [form, t])
 
   const handleRefreshOpenRouterCatalog = useCallback(async () => {
     setRefreshingCatalog(true)
@@ -750,7 +829,24 @@ export function ModelMutateDrawer({
                 name='description'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Description')}</FormLabel>
+                    <div className='flex items-center justify-between gap-2'>
+                      <FormLabel>{t('Description')}</FormLabel>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        disabled={translatingZh}
+                        onClick={() => void handleTranslateToChinese()}
+                        className='text-muted-foreground hover:text-foreground h-6 gap-1 px-2 text-xs'
+                      >
+                        {translatingZh ? (
+                          <Loader2 className='size-3 animate-spin' />
+                        ) : (
+                          <Languages className='size-3' />
+                        )}
+                        {t('Translate to Chinese')}
+                      </Button>
+                    </div>
                     <FormControl>
                       <Textarea
                         placeholder={t('Describe this model...')}

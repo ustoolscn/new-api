@@ -78,11 +78,15 @@ export interface PricingToolbarProps {
   endpointTypeFilter: string
   vendorFilter: string
   groupFilter: string
+  modelTypeFilter: string
+  outputModalityFilter: string
   tagFilter: string
   onQuotaTypeChange: (value: string) => void
   onEndpointTypeChange: (value: string) => void
   onVendorChange: (value: string) => void
   onGroupChange: (value: string) => void
+  onModelTypeChange: (value: string) => void
+  onOutputModalityChange: (value: string) => void
   onTagChange: (value: string) => void
   vendors: PricingVendor[]
   groups: string[]
@@ -293,11 +297,15 @@ export function PricingToolbar(props: PricingToolbarProps) {
               endpointTypeFilter={props.endpointTypeFilter}
               vendorFilter={props.vendorFilter}
               groupFilter={props.groupFilter}
+              modelTypeFilter={props.modelTypeFilter}
+              outputModalityFilter={props.outputModalityFilter}
               tagFilter={props.tagFilter}
               onQuotaTypeChange={props.onQuotaTypeChange}
               onEndpointTypeChange={props.onEndpointTypeChange}
               onVendorChange={props.onVendorChange}
               onGroupChange={props.onGroupChange}
+              onModelTypeChange={props.onModelTypeChange}
+              onOutputModalityChange={props.onOutputModalityChange}
               onTagChange={props.onTagChange}
               vendors={props.vendors}
               groups={props.groups}

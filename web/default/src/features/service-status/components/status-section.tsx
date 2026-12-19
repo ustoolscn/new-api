@@ -182,12 +182,12 @@ export function StatusSection({
                     )}
                     <div>
                       <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
-                        {metric.p75_ttft_ms == null
+                        {(metric.p50_ttft_ms ?? metric.p75_ttft_ms) == null
                           ? t('No data')
-                          : `${metric.p75_ttft_ms.toLocaleString()} ms`}
+                          : `${(metric.p50_ttft_ms ?? metric.p75_ttft_ms)!.toLocaleString()} ms`}
                       </div>
                       <div className='text-muted-foreground text-xs'>
-                        {t('P75 first-token response')}
+                        {t('P50 first-token response')}
                       </div>
                     </div>
                   </div>
