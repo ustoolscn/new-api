@@ -245,7 +245,7 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 		}
 		fileType := file.FileType
 		if fileType == "" && file.Source != nil {
-			if b64Src, ok := file.Source.(*types.Base64FileSource); ok && b64Src.MimeType != "" {
+			if b64Src, ok := file.Source.(*types.Base64Source); ok && b64Src.MimeType != "" {
 				fileType = DetectFileType(b64Src.MimeType)
 			}
 		}
