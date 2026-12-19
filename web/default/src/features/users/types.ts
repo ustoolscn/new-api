@@ -54,6 +54,7 @@ export const userSchema = z.object({
   inviter_id: z.number().optional(),
   invite_count: z.number().optional(),
   referral_commission_total: z.number().optional(),
+  referral_pending_quota: z.number().optional(),
   referral_revenue_total: z.number().optional(),
   linux_do_id: z.string().optional(),
   status: userStatusSchema,
@@ -209,6 +210,7 @@ export interface SearchUsersParams {
   group?: string
   role?: string
   status?: string
+  has_referrals?: boolean
   p?: number
   page_size?: number
   sort_by?: UserSortBy
@@ -247,4 +249,9 @@ export interface ManageUserQuotaPayload {
 // Dialog Types
 // ============================================================================
 
-export type UsersDialogType = 'create' | 'update' | 'delete'
+export type UsersDialogType =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'referral'
+  | 'add-invitee'

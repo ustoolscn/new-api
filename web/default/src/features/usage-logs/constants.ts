@@ -67,6 +67,7 @@ export const LOG_TYPE_ENUM = {
   ERROR: 5,
   REFUND: 6,
   LOGIN: 7,
+  PROBE: 8,
 } as const
 
 /**
@@ -105,16 +106,20 @@ export const LOG_TYPES = [
   { value: 5, label: 'Error', color: 'red' },
   { value: 6, label: 'Refund', color: 'blue' },
   { value: 7, label: 'Login', color: 'teal' },
+  { value: 8, label: 'Probe', color: 'cyan' },
 ] as const
 
 /**
  * Log types for DataTableToolbar filters (single select mode)
  * Backend treats type=0 as "all logs" in list/stat endpoints, so the filter
- * must not expose the display-only "Unknown" label for that value.
+ * must not expose the display-only "Unknown" label or isolated "Probe" type.
  */
 export const LOG_TYPE_FILTERS = [
   { label: 'All Types', value: LOG_TYPE_ALL_VALUE },
-  ...LOG_TYPES.filter((type) => type.value !== LOG_TYPE_ENUM.UNKNOWN).map(
+  ...LOG_TYPES.filter(
+    (type) =>
+      type.value !== LOG_TYPE_ENUM.UNKNOWN && type.value !== LOG_TYPE_ENUM.PROBE
+  ).map(
     (type) => ({
       label: type.label,
       value: String(type.value),
@@ -185,6 +190,9 @@ export const TASK_ACTIONS = {
   // Suno (uppercase)
   MUSIC: 'MUSIC', // 生成音乐
   LYRICS: 'LYRICS', // 生成歌词
+
+  // Image generation
+  IMAGE_GENERATE: 'IMAGE_GENERATE', // 生成图片
 
   // Video generation (camelCase)
   GENERATE: 'generate', // 图生视频
@@ -293,6 +301,7 @@ export const MJ_SUBMIT_RESULT_MAPPINGS: Record<string, StatusMapping> = {
 export const TASK_ACTION_MAPPINGS: Record<string, StatusMapping> = {
   [TASK_ACTIONS.MUSIC]: { label: 'Generate Music', variant: 'neutral' },
   [TASK_ACTIONS.LYRICS]: { label: 'Generate Lyrics', variant: 'pink' },
+  [TASK_ACTIONS.IMAGE_GENERATE]: { label: 'Generate Image', variant: 'violet' },
   [TASK_ACTIONS.GENERATE]: { label: 'Image to Video', variant: 'blue' },
   [TASK_ACTIONS.TEXT_GENERATE]: { label: 'Text to Video', variant: 'blue' },
   [TASK_ACTIONS.FIRST_TAIL_GENERATE]: {
@@ -344,6 +353,7 @@ export const LOG_CATEGORY_LABELS: Record<LogCategory, string> = {
   common: 'Common',
   drawing: 'Drawing',
   task: 'Task',
+  probe: 'Probe',
 }
 
 // ============================================================================
@@ -353,9 +363,9 @@ export const LOG_CATEGORY_LABELS: Record<LogCategory, string> = {
 /**
  * Log types that are displayable (have detailed info)
  */
-export const DISPLAYABLE_LOG_TYPES = [0, 2, 5, 6] as const
+export const DISPLAYABLE_LOG_TYPES = [0, 2, 5, 6, 8] as const
 
 /**
  * Log types that show timing info
  */
-export const TIMING_LOG_TYPES = [2, 5] as const
+export const TIMING_LOG_TYPES = [2, 5, 8] as const

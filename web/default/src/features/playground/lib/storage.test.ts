@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, describe, test } from 'node:test'
+
 import { STORAGE_KEYS } from '../constants'
 import {
   clearStoredMessages,

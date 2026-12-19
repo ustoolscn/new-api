@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Footer } from '@/components/layout/components/footer'
+
 import { CTA, Features, Hero, HowItWorks, Stats } from './components'
 
 export default function StandardHome({

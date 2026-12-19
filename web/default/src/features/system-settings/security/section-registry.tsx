@@ -129,7 +129,7 @@ const securityRegistry = createSectionRegistry<
   SecuritySettings
 >({
   sections: SECURITY_SECTIONS,
-  defaultSection: 'rate-limit',
+  defaultSection: 'sensitive-words',
   basePath: '/system-settings/security',
   urlStyle: 'path',
 })

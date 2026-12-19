@@ -65,10 +65,15 @@ func SetRelayRouter(router *gin.Engine) {
 	playgroundRouter.Use(middleware.UserAuth())
 	{
 		playgroundRouter.POST("/upload-image", controller.UploadPlaygroundImage)
+		playgroundRouter.POST("/web-search", controller.PlaygroundWebSearch)
+		playgroundRouter.GET("/videos/:task_id/content", controller.VideoProxy)
 		playgroundRelayRouter := playgroundRouter.Group("")
 		playgroundRelayRouter.Use(middleware.Distribute())
 		{
 			playgroundRelayRouter.POST("/chat/completions", controller.Playground)
+			playgroundRelayRouter.POST("/images/generations", controller.PlaygroundImage)
+			playgroundRelayRouter.POST("/videos", controller.PlaygroundVideoSubmit)
+			playgroundRelayRouter.GET("/videos/:task_id", controller.PlaygroundVideoFetch)
 		}
 	}
 	relayV1Router := router.Group("/v1")

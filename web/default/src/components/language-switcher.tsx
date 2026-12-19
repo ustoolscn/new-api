@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { Check, Languages, X } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { Check, Languages } from 'lucide-react'
+import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -29,84 +29,29 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
-import { INTERFACE_LANGUAGE_OPTIONS, normalizeInterfaceLanguage } from '@/i18n/languages'
+  INTERFACE_LANGUAGE_OPTIONS,
+  normalizeInterfaceLanguage,
+} from '@/i18n/languages'
 import { api } from '@/lib/api'
 import { refreshLanguageSensitiveQueries } from '@/lib/i18n-query-refresh'
-import {
-  detectRegionalPromptLanguage,
-  LANGUAGE_REGION_PROMPT_DISMISSED_KEY,
-  type RegionalPromptLanguage,
-} from '@/lib/regional-language'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-const regionalPromptMessages: Record<RegionalPromptLanguage, string> = {
-  zh: '你可以在这里切换语言',
-  fr: 'Vous pouvez changer de langue ici.',
-  ru: 'Здесь можно переключить язык.',
-  ja: 'ここで言語を切り替えられます。',
-  vi: 'Bạn có thể đổi ngôn ngữ tại đây.',
-}
-
 type LanguageSwitcherProps = {
+  /** Retained for caller backwards compatibility; floating prompt was removed. */
   regionalPrompt?: 'always' | 'desktop' | 'mobile' | 'never'
 }
 
-export function LanguageSwitcher({
-  regionalPrompt = 'always',
-}: LanguageSwitcherProps) {
+export function LanguageSwitcher(_props: LanguageSwitcherProps) {
   const { i18n, t } = useTranslation()
   const queryClient = useQueryClient()
   const user = useAuthStore((s) => s.auth.user)
   const currentLanguage = normalizeInterfaceLanguage(i18n.language)
-  const [promptLanguage, setPromptLanguage] =
-    useState<RegionalPromptLanguage | null>(null)
-  const [promptOpen, setPromptOpen] = useState(false)
-  const [promptDismissed, setPromptDismissed] = useState(false)
-
-  const isPromptEnabledForViewport = useCallback(() => {
-    if (regionalPrompt === 'never') return false
-    if (regionalPrompt === 'always') return true
-    if (typeof window === 'undefined') return false
-    const isDesktop = window.matchMedia('(min-width: 640px)').matches
-    return regionalPrompt === 'desktop' ? isDesktop : !isDesktop
-  }, [regionalPrompt])
-
-  const dismissRegionalPrompt = useCallback(() => {
-    setPromptDismissed(true)
-    setPromptOpen(false)
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(LANGUAGE_REGION_PROMPT_DISMISSED_KEY, 'true')
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!isPromptEnabledForViewport()) return
-    if (typeof window === 'undefined') return
-    if (
-      window.localStorage.getItem(LANGUAGE_REGION_PROMPT_DISMISSED_KEY) ===
-      'true'
-    ) {
-      return
-    }
-
-    setPromptDismissed(false)
-    const detectedLanguage = detectRegionalPromptLanguage()
-    if (!detectedLanguage) return
-
-    setPromptLanguage(detectedLanguage)
-    setPromptOpen(true)
-  }, [isPromptEnabledForViewport])
 
   const handleChangeLanguage = useCallback(
     async (code: string) => {
       const nextLanguage = normalizeInterfaceLanguage(code)
       await i18n.changeLanguage(nextLanguage)
-      dismissRegionalPrompt()
       refreshLanguageSensitiveQueries(queryClient)
       if (user) {
         try {
@@ -116,67 +61,34 @@ export function LanguageSwitcher({
         }
       }
     },
-    [dismissRegionalPrompt, i18n, queryClient, user]
+    [i18n, queryClient, user]
   )
 
   return (
-    <Popover
-      open={isPromptEnabledForViewport() && promptOpen}
-      onOpenChange={(open) => {
-        if (isPromptEnabledForViewport() && open && !promptDismissed) {
-          setPromptOpen(true)
-        }
-      }}
-    >
-      <PopoverTrigger render={<span className='inline-flex' />}>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger
-            render={<Button variant='ghost' size='icon' className='h-9 w-9' />}
-            onClick={dismissRegionalPrompt}
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger
+        render={<Button variant='ghost' size='icon' className='h-8 w-8' />}
+      >
+        <Languages className='size-[1.1rem]' />
+        <span className='sr-only'>{t('Change language')}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align='end'>
+        {INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
+          <DropdownMenuItem
+            key={lang.code}
+            onClick={() => handleChangeLanguage(lang.code)}
           >
-            <Languages className='size-[1.2rem]' />
-            <span className='sr-only'>{t('Change language')}</span>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align='end'>
-            {INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
-              <DropdownMenuItem
-                key={lang.code}
-                onClick={() => handleChangeLanguage(lang.code)}
-              >
-                {lang.label}
-                <Check
-                  size={14}
-                  className={cn(
-                    'ms-auto',
-                    currentLanguage !== lang.code && 'hidden'
-                  )}
-                />
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </PopoverTrigger>
-      {promptLanguage && (
-        <PopoverContent
-          side='bottom'
-          align='end'
-          sideOffset={12}
-          className='relative w-60 border-primary/30 pe-9 text-sm shadow-lg shadow-primary/10 ring-primary/20'
-        >
-          <span className='bg-popover border-primary/30 absolute -top-2 right-4 size-4 rotate-45 border-t border-l shadow-[-2px_-2px_4px_rgba(0,0,0,0.04)]' />
-          <span>{regionalPromptMessages[promptLanguage]}</span>
-          <Button
-            type='button'
-            variant='ghost'
-            size='icon'
-            className='absolute top-1.5 right-1.5 size-7'
-            onClick={dismissRegionalPrompt}
-          >
-            <X className='size-3.5' />
-            <span className='sr-only'>{t('Close')}</span>
-          </Button>
-        </PopoverContent>
-      )}
-    </Popover>
+            {lang.label}
+            <Check
+              size={14}
+              className={cn(
+                'ms-auto',
+                currentLanguage !== lang.code && 'hidden'
+              )}
+            />
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

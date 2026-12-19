@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Code2, Eye, RotateCcw, Save } from 'lucide-react'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { Code2, Eye, RotateCcw, Save, Sparkles } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -46,6 +46,11 @@ import {
   ModelRatioVisualEditor,
   type ModelRatioVisualEditorHandle,
 } from './model-ratio-visual-editor'
+import {
+  mergeOpenRouterRatiosIntoJson,
+  type ConvertedOpenRouterRatios,
+} from './openrouter-price-sync'
+import { OpenRouterPriceSyncDialog } from './openrouter-price-sync-dialog'
 
 type ModelFormValues = {
   ModelPrice: string
@@ -181,6 +186,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
   const { t } = useTranslation()
   const isUnsetVariant = variant === 'unset'
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
+  const [openRouterSyncOpen, setOpenRouterSyncOpen] = useState(false)
   const visualEditorRef = useRef<ModelRatioVisualEditorHandle>(null)
 
   const enabledModelsQuery = useQuery({
@@ -224,46 +230,115 @@ export const ModelRatioForm = memo(function ModelRatioForm({
     await form.handleSubmit(onSave)()
   }, [editMode, form, onSave])
 
+  const modelRatioText = form.watch('ModelRatio')
+  const modelPriceText = form.watch('ModelPrice')
+
+  const { existingModelNames, configuredPriceModelNames } = useMemo(() => {
+    const existing = new Set<string>()
+    const configured = new Set<string>()
+    for (const raw of [modelRatioText, modelPriceText]) {
+      if (!raw?.trim()) continue
+      try {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const key of Object.keys(parsed)) {
+            existing.add(key)
+            configured.add(key)
+          }
+        }
+      } catch {
+        // ignore invalid json
+      }
+    }
+    return {
+      existingModelNames: [...existing],
+      configuredPriceModelNames: configured,
+    }
+  }, [modelRatioText, modelPriceText])
+
+  const handleApplyOpenRouterPrices = useCallback(
+    async (
+      items: Array<{ modelName: string; ratios: ConvertedOpenRouterRatios }>
+    ) => {
+      const values = form.getValues()
+      const merged = mergeOpenRouterRatiosIntoJson(
+        {
+          ModelRatio: values.ModelRatio,
+          CompletionRatio: values.CompletionRatio,
+          CacheRatio: values.CacheRatio,
+          CreateCacheRatio: values.CreateCacheRatio,
+        },
+        items
+      )
+      handleFieldChange('ModelRatio', merged.ModelRatio)
+      handleFieldChange('CompletionRatio', merged.CompletionRatio)
+      handleFieldChange('CacheRatio', merged.CacheRatio)
+      handleFieldChange('CreateCacheRatio', merged.CreateCacheRatio)
+      await form.handleSubmit(onSave)()
+    },
+    [form, handleFieldChange, onSave]
+  )
+
   return (
     <div className='space-y-6'>
-      {!isUnsetVariant && (
-        <div className='flex flex-wrap justify-end gap-2'>
-          <Button
-            type='button'
-            variant='destructive'
-            size='sm'
-            onClick={onReset}
-            disabled={isResetting}
-          >
-            <RotateCcw data-icon='inline-start' />
-            {t('Reset prices')}
-          </Button>
-          {editMode === 'json' && (
+      <div className='flex flex-wrap justify-end gap-2'>
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={() => setOpenRouterSyncOpen(true)}
+        >
+          <Sparkles className='mr-1.5 size-3.5 text-primary' />
+          {t('Sync from OpenRouter')}
+        </Button>
+        {!isUnsetVariant && (
+          <>
             <Button
               type='button'
+              variant='destructive'
               size='sm'
-              onClick={handleSave}
-              disabled={isSaving}
+              onClick={onReset}
+              disabled={isResetting}
             >
-              <Save data-icon='inline-start' />
-              {isSaving ? t('Saving...') : t('Save model prices')}
+              <RotateCcw data-icon='inline-start' />
+              {t('Reset prices')}
             </Button>
-          )}
-          <Button variant='outline' size='sm' onClick={toggleEditMode}>
-            {editMode === 'visual' ? (
-              <>
-                <Code2 className='mr-2 h-4 w-4' />
-                {t('Switch to JSON')}
-              </>
-            ) : (
-              <>
-                <Eye className='mr-2 h-4 w-4' />
-                {t('Switch to Visual')}
-              </>
+            {editMode === 'json' && (
+              <Button
+                type='button'
+                size='sm'
+                onClick={handleSave}
+                disabled={isSaving}
+              >
+                <Save data-icon='inline-start' />
+                {isSaving ? t('Saving...') : t('Save model prices')}
+              </Button>
             )}
-          </Button>
-        </div>
-      )}
+            <Button variant='outline' size='sm' onClick={toggleEditMode}>
+              {editMode === 'visual' ? (
+                <>
+                  <Code2 className='mr-2 h-4 w-4' />
+                  {t('Switch to JSON')}
+                </>
+              ) : (
+                <>
+                  <Eye className='mr-2 h-4 w-4' />
+                  {t('Switch to Visual')}
+                </>
+              )}
+            </Button>
+          </>
+        )}
+      </div>
+
+      <OpenRouterPriceSyncDialog
+        open={openRouterSyncOpen}
+        onOpenChange={setOpenRouterSyncOpen}
+        existingModelNames={existingModelNames}
+        configuredPriceModelNames={configuredPriceModelNames}
+        defaultOnlyUnset={isUnsetVariant}
+        onApply={handleApplyOpenRouterPrices}
+      />
 
       <Form {...form}>
         {editMode === 'visual' ? (

@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
@@ -21,9 +22,97 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 const imageJSONHeartbeatInterval = 15 * time.Second
+const maxImageResponseSniffBytes = 64 * 1024
+
+// imageURLCaptureWriter transparently passes through every byte written to the
+// client while buffering up to maxImageResponseSniffBytes so synchronous image
+// generation results with HTTP URLs can be recorded in Task Logs.
+type imageURLCaptureWriter struct {
+	gin.ResponseWriter
+	buf bytes.Buffer
+}
+
+func (w *imageURLCaptureWriter) Write(p []byte) (int, error) {
+	if remaining := maxImageResponseSniffBytes - w.buf.Len(); remaining > 0 && len(p) > 0 {
+		if len(p) > remaining {
+			w.buf.Write(p[:remaining])
+		} else {
+			w.buf.Write(p)
+		}
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *imageURLCaptureWriter) WriteString(s string) (int, error) {
+	if remaining := maxImageResponseSniffBytes - w.buf.Len(); remaining > 0 && len(s) > 0 {
+		if len(s) > remaining {
+			w.buf.WriteString(s[:remaining])
+		} else {
+			w.buf.WriteString(s)
+		}
+	}
+	return w.ResponseWriter.WriteString(s)
+}
+
+func extractHTTPImageURLs(raw []byte) []string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	dataArr := gjson.GetBytes(trimmed, "data")
+	if !dataArr.IsArray() {
+		return nil
+	}
+	urls := make([]string, 0, 4)
+	dataArr.ForEach(func(_, item gjson.Result) bool {
+		u := strings.TrimSpace(item.Get("url").String())
+		if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+			urls = append(urls, u)
+		}
+		return len(urls) < 8
+	})
+	return urls
+}
+
+func recordImageGenerationTask(c *gin.Context, info *relaycommon.RelayInfo, prompt string, urls []string) {
+	if len(urls) == 0 || info == nil {
+		return
+	}
+	now := time.Now().Unix()
+	submitTime := info.StartTime.Unix()
+	if submitTime <= 0 {
+		submitTime = now
+	}
+	taskID := c.GetString(common.RequestIdKey)
+	if taskID == "" {
+		taskID = fmt.Sprintf("img_%d_%d", info.UserId, time.Now().UnixNano())
+	}
+	mediaItems := make([]map[string]string, 0, len(urls))
+	for _, u := range urls {
+		mediaItems = append(mediaItems, map[string]string{"image_url": u})
+	}
+	dataBytes, _ := common.Marshal(mediaItems)
+	task := model.InitTask("image", info)
+	task.TaskID = taskID
+	task.Action = "IMAGE_GENERATE"
+	task.Status = model.TaskStatusSuccess
+	task.Progress = "100%"
+	task.SubmitTime = submitTime
+	task.StartTime = submitTime
+	task.FinishTime = now
+	task.FailReason = urls[0]
+	task.Properties.Input = prompt
+	if len(dataBytes) > 0 {
+		task.Data = dataBytes
+	}
+	if err := task.Insert(); err != nil {
+		logger.LogWarn(c, fmt.Sprintf("failed to record image generation task: %v", err))
+	}
+}
 
 type imageHeartbeatReadCloser struct {
 	io.ReadCloser
@@ -195,11 +284,26 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		}
 	}
 
+	var captureWriter *imageURLCaptureWriter
+	if c != nil && c.Writer != nil && !info.IsStream {
+		captureWriter = &imageURLCaptureWriter{ResponseWriter: c.Writer}
+		c.Writer = captureWriter
+		defer func() {
+			c.Writer = captureWriter.ResponseWriter
+		}()
+	}
+
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
 	if newAPIError != nil {
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
+	}
+
+	if captureWriter != nil {
+		if urls := extractHTTPImageURLs(captureWriter.buf.Bytes()); len(urls) > 0 {
+			recordImageGenerationTask(c, info, request.Prompt, urls)
+		}
 	}
 
 	imageN := uint(1)

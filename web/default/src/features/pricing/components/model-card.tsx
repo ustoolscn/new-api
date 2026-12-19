@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronRight, Copy } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { ChevronRight, Copy, FlaskConical } from 'lucide-react'
 import { memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,8 +28,10 @@ import { cn } from '@/lib/utils'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import {
+  formatUnifiedFormulaUnitAmount,
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
+  parseUnifiedFormulaUnitPricing,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
 import { isTokenBasedModel } from '../lib/model-helpers'
@@ -101,7 +104,32 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   let priceSummary: ReactNode
-  if (dynamicSummary) {
+  const unitFormulaPricing = isDynamicPricing
+    ? parseUnifiedFormulaUnitPricing(props.model.billing_expr)
+    : null
+  if (unitFormulaPricing) {
+    const unitOptions = {
+      showRechargePrice,
+      priceRate,
+      groupRatioMultiplier: getDynamicDisplayGroupRatio(props.model),
+    }
+    const minStr = formatUnifiedFormulaUnitAmount(
+      unitFormulaPricing.minUsd,
+      unitOptions
+    )
+    const maxStr = formatUnifiedFormulaUnitAmount(
+      unitFormulaPricing.maxUsd,
+      unitOptions
+    )
+    const unitSuffix =
+      unitFormulaPricing.unit === 'sec' ? `/${t('sec')}` : `/${t('req')}`
+    priceSummary = (
+      <span className='text-foreground font-mono font-semibold whitespace-nowrap'>
+        {minStr === maxStr ? minStr : `${minStr} – ${maxStr}`}
+        <span className='text-muted-foreground font-normal'>{unitSuffix}</span>
+      </span>
+    )
+  } else if (dynamicSummary) {
     if (dynamicSummary.isSpecialExpression) {
       priceSummary = (
         <span className='min-w-0'>
@@ -224,9 +252,19 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
   return (
     <div
+      data-cinematic-card='interactive'
+      onClick={props.onClick}
+      role='button'
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          props.onClick()
+        }
+      }}
       className={cn(
-        'group relative flex flex-col rounded-xl border p-3 transition-colors sm:p-5',
-        'hover:bg-muted/20'
+        'group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border p-3 transition-all sm:p-5',
+        'hover:border-primary/40 hover:bg-muted/20'
       )}
     >
       {/* Header: icon + name + price + actions */}
@@ -240,7 +278,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             )}
           </div>
           <div className='min-w-0'>
-            <h3 className='text-foreground truncate font-mono text-[15px] leading-tight font-bold'>
+            <h3 className='text-foreground group-hover:text-primary truncate font-mono text-[15px] leading-tight font-bold transition-colors'>
               {props.model.model_name}
             </h3>
             <div className='mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs sm:mt-1 sm:gap-x-3'>
@@ -249,15 +287,17 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
         </div>
 
-        <div className='flex shrink-0 items-center gap-1.5'>
-          <button
-            type='button'
-            onClick={props.onClick}
-            className='text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors sm:px-2.5 sm:py-1.5'
+        <div className='flex shrink-0 items-center gap-1'>
+          <Link
+            to='/playground'
+            search={{ model: props.model.model_name || undefined }}
+            onClick={(e) => e.stopPropagation()}
+            className='text-muted-foreground hover:text-primary hover:bg-primary/10 inline-flex items-center justify-center rounded-md border p-1.5 transition-colors'
+            title={t('Try in Playground')}
+            aria-label={t('Try in Playground')}
           >
-            {t('Details')}
-            <ChevronRight className='size-3.5' />
-          </button>
+            <FlaskConical className='size-3.5' />
+          </Link>
           <button
             type='button'
             onClick={handleCopy}
@@ -265,6 +305,17 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             title={t('Copy')}
           >
             <Copy className='size-3.5' />
+          </button>
+          <button
+            type='button'
+            onClick={(e) => {
+              e.stopPropagation()
+              props.onClick()
+            }}
+            className='text-muted-foreground hover:text-foreground hover:bg-muted inline-flex items-center gap-0.5 rounded-md border px-2 py-1 text-xs transition-colors sm:px-2.5 sm:py-1.5'
+          >
+            {t('Details')}
+            <ChevronRight className='size-3.5' />
           </button>
         </div>
       </div>

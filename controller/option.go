@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -31,28 +30,8 @@ var completionRatioMetaOptionKeys = []string{
 	"AudioCompletionRatio",
 }
 
-func isPaymentComplianceOptionKey(key string) bool {
-	return strings.HasPrefix(key, "payment_setting.compliance_")
-}
-
-func isPositiveOptionValue(value string) bool {
-	intValue, err := strconv.Atoi(strings.TrimSpace(value))
-	if err == nil {
-		return intValue > 0
-	}
-	floatValue, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	return err == nil && floatValue > 0
-}
-
 func isVisiblePublicKeyOption(key string) bool {
-	switch key {
-	case "WaffoPancakeWebhookPublicKey", "WaffoPancakeWebhookTestKey":
-		return true
-	case "AITranslationAPIKey":
-		return true
-	default:
-		return false
-	}
+	return key == "AITranslationAPIKey"
 }
 
 func isHiddenOptionKey(key string) bool {
@@ -164,7 +143,7 @@ func UpdateOption(c *gin.Context) {
 	}
 	switch option.Key {
 	case "HomePageStyle":
-		if option.Value != "whale" && option.Value != "standard" {
+		if option.Value != "bulls" && option.Value != "whale" && option.Value != "standard" {
 			common.ApiErrorMsg(c, "无效的首页风格")
 			return
 		}
@@ -185,21 +164,12 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 		option.Value = value
-	case "QuotaForInviter", "QuotaForInvitee":
-		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
-			common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
-			return
-		}
 	case "payment_setting.epay_refund_enabled":
 		switch option.Value {
 		case "false":
 		case "true":
 			if err := service.ValidateEpayRefundConfig(); err != nil {
 				common.ApiError(c, err)
-				return
-			}
-			if !operation_setting.IsPaymentComplianceConfirmed() {
-				common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
 				return
 			}
 		default:
@@ -210,15 +180,6 @@ func UpdateOption(c *gin.Context) {
 		rate, parseErr := strconv.ParseFloat(option.Value.(string), 64)
 		if parseErr != nil || rate < 0 || rate > 100 {
 			common.ApiErrorMsg(c, "邀请充值返佣比例必须在 0 到 100 之间")
-			return
-		}
-		if rate > 0 && !operation_setting.IsPaymentComplianceConfirmed() {
-			common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
-			return
-		}
-	default:
-		if isPaymentComplianceOptionKey(option.Key) {
-			common.ApiErrorMsg(c, "合规确认字段不允许通过通用设置接口修改")
 			return
 		}
 	}

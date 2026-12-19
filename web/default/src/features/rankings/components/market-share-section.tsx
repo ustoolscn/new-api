@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { VChart } from '@visactor/react-vchart'
-import { PieChart } from 'lucide-react'
+import { Building2, PieChart } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -29,15 +29,12 @@ import type { RankingPeriod, VendorRanking, VendorShareSeries } from '../types'
 import { VendorLink } from './entity-links'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
-  today: 'Token share by model author across the last 24 hours',
-  week: 'Token share by model author across the past few weeks',
-  month: 'Token share by model author across the past month',
-  year: 'Token share by model author across the past year',
+  today: 'Vendor share (24h)',
+  week: 'Vendor share by week',
+  month: 'Vendor share (30d)',
+  year: 'Vendor share (1y)',
 }
 
-/** Stable colour palette for vendors, used in both the share chart and the
- * legend dots. Falls back to a neutral palette for unknown vendors so that
- * future additions still render. */
 const VENDOR_COLOURS: Record<string, string> = {
   OpenAI: '#10a37f',
   Anthropic: '#d97757',
@@ -73,7 +70,7 @@ const FALLBACK_PALETTE = [
   '#94a3b8',
 ]
 
-function buildVendorColourMap(names: string[]): Record<string, string> {
+export function buildVendorColourMap(names: string[]): Record<string, string> {
   const result: Record<string, string> = {}
   let fallbackIdx = 0
   for (const name of names) {
@@ -87,20 +84,20 @@ function buildVendorColourMap(names: string[]): Record<string, string> {
   return result
 }
 
-const MAX_VENDORS_IN_LIST = 12
+const MAX_VENDORS_IN_LIST = 10
 
-type MarketShareSectionProps = {
+type MarketShareChartCardProps = {
   history: VendorShareSeries
   rows: VendorRanking[]
   period: RankingPeriod
+  colourMap?: Record<string, string>
 }
 
 /**
- * Combined "Market Share" card: a 100%-stacked bar chart showing each
- * vendor's slice of total token volume, paired below with a two-column
- * vendor list.
+ * Compact half-width 100%-stacked bar chart for vendor market share trends.
+ * Pairs side-by-side at equal height with ModelsTrendChartCard.
  */
-export function MarketShareSection(props: MarketShareSectionProps) {
+export function MarketShareChartCard(props: MarketShareChartCardProps) {
   const { t } = useTranslation()
   const { resolvedTheme, themeReady } = useChartTheme()
   const chartTextColor =
@@ -109,12 +106,14 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       : 'rgba(15, 23, 42, 0.58)'
   const chartGridColor =
     resolvedTheme === 'dark'
-      ? 'rgba(255, 255, 255, 0.12)'
-      : 'rgba(15, 23, 42, 0.12)'
+      ? 'rgba(255, 255, 255, 0.10)'
+      : 'rgba(15, 23, 42, 0.10)'
 
   const colourMap = useMemo(
-    () => buildVendorColourMap(props.history.vendors.map((v) => v.name)),
-    [props.history]
+    () =>
+      props.colourMap ??
+      buildVendorColourMap(props.history.vendors.map((v) => v.name)),
+    [props.colourMap, props.history.vendors]
   )
 
   const orderedPoints = useMemo(() => {
@@ -137,7 +136,8 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       yField: 'share',
       seriesField: 'vendor',
       stack: true,
-      paddingInner: 0.12,
+      padding: { top: 8, right: 8, bottom: 2, left: 4 },
+      paddingInner: 0.16,
       legends: { visible: false },
       color: { specified: colourMap },
       axes: [
@@ -154,6 +154,7 @@ export function MarketShareSection(props: MarketShareSectionProps) {
           orient: 'left',
           min: 0,
           max: 1,
+          tick: { tickCount: 3 },
           label: {
             formatMethod: (val: number | string) =>
               `${Math.round(Number(val) * 100)}%`,
@@ -202,30 +203,41 @@ export function MarketShareSection(props: MarketShareSectionProps) {
           },
         },
       },
-      animationAppear: { duration: 500 },
+      animationAppear: { duration: 400 },
     }
   }, [chartGridColor, chartTextColor, colourMap, orderedPoints])
 
-  const visible = props.rows.slice(0, MAX_VENDORS_IN_LIST)
-  const half = Math.ceil(visible.length / 2)
-  const left = visible.slice(0, half)
-  const right = visible.slice(half)
+  const topVendor = props.rows[0]
+  const topLegend = props.history.vendors.slice(0, 5)
 
   return (
-    <section className='bg-card overflow-hidden rounded-lg border'>
-      {/* Chart block ----------------------------------------------------- */}
-      <header className='px-5 py-4'>
-        <h2 className='text-foreground inline-flex items-center gap-2 text-base font-semibold'>
-          <PieChart className='text-primary size-4' />
-          {t('Market Share')}
-        </h2>
-        <p className='text-muted-foreground mt-1 text-sm'>
-          {t(PERIOD_DESCRIPTIONS[props.period])}
-        </p>
+    <div
+      data-hairline-surface=''
+      data-cinematic-card='panel'
+      className='bg-card/85 flex h-full flex-col overflow-hidden rounded-xl border'
+    >
+      <header className='border-border/60 flex items-center justify-between gap-3 border-b px-4 py-2.5'>
+        <div className='flex min-w-0 items-baseline gap-2'>
+          <h2 className='text-foreground inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold tracking-tight'>
+            <PieChart className='text-primary size-3.5' />
+            {t('Market Share')}
+          </h2>
+          <span className='text-muted-foreground hidden truncate text-xs sm:inline'>
+            {t(PERIOD_DESCRIPTIONS[props.period])}
+          </span>
+        </div>
+        {topVendor && (
+          <span className='text-muted-foreground shrink-0 font-mono text-xs tabular-nums'>
+            {topVendor.vendor}{' '}
+            <strong className='text-foreground font-semibold'>
+              {formatShare(topVendor.share)}
+            </strong>
+          </span>
+        )}
       </header>
 
-      <div className='px-5 pb-5'>
-        <div className='h-60 sm:h-72'>
+      <div className='flex flex-1 flex-col justify-between px-3.5 pt-2.5 pb-3'>
+        <div className='h-[180px] w-full'>
           {themeReady && spec ? (
             <VChart
               key={`vendor-share-${resolvedTheme}-${props.period}`}
@@ -242,69 +254,106 @@ export function MarketShareSection(props: MarketShareSectionProps) {
             </div>
           )}
         </div>
-      </div>
 
-      {/* Vendor list block ----------------------------------------------- */}
-      <div className='border-t'>
-        <header className='px-5 pt-4 pb-2'>
-          <h3 className='text-foreground text-sm font-semibold'>
-            {t('By model author')}
-          </h3>
-          <p className='text-muted-foreground/80 mt-0.5 text-xs'>
-            {t('Vendors ranked by aggregated token volume')}
-          </p>
-        </header>
-        {visible.length === 0 ? (
-          <div className='text-muted-foreground/80 px-5 py-8 text-center text-sm'>
-            {t('No vendor data available')}
-          </div>
-        ) : (
-          <div className='grid grid-cols-1 gap-x-8 px-5 pt-1 pb-4 md:grid-cols-2'>
-            <VendorList rows={left} colourMap={colourMap} />
-            {right.length > 0 && (
-              <VendorList rows={right} colourMap={colourMap} />
-            )}
+        {topLegend.length > 0 && (
+          <div className='border-border/50 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2'>
+            {topLegend.map((v) => (
+              <span
+                key={v.name}
+                className='text-muted-foreground inline-flex items-center gap-1.5 text-[11px]'
+              >
+                <span
+                  aria-hidden
+                  className='size-2 shrink-0 rounded-full'
+                  style={{ backgroundColor: colourMap[v.name] ?? '#94a3b8' }}
+                />
+                <span>{v.name}</span>
+              </span>
+            ))}
           </div>
         )}
       </div>
-    </section>
+    </div>
   )
 }
 
-function VendorList(props: {
+export function VendorShareCard(props: {
   rows: VendorRanking[]
   colourMap: Record<string, string>
 }) {
+  const { t } = useTranslation()
+  const visible = props.rows.slice(0, MAX_VENDORS_IN_LIST)
+  const maxShare = Math.max(visible[0]?.share ?? 0, 0.01)
+
   return (
-    <ul>
-      {props.rows.map((vendor) => (
-        <li key={vendor.vendor} className='flex items-center gap-3 py-2.5'>
-          <span className='text-muted-foreground/80 w-6 shrink-0 text-right font-mono text-xs tabular-nums'>
-            {vendor.rank}.
-          </span>
-          <span
-            aria-hidden
-            className='size-2.5 shrink-0 rounded-full'
-            style={{
-              backgroundColor: props.colourMap[vendor.vendor] ?? '#94a3b8',
-            }}
-          />
-          <VendorLink
-            vendor={vendor.vendor}
-            className='text-foreground min-w-0 flex-1 truncate text-sm font-medium'
-          >
-            {vendor.vendor}
-          </VendorLink>
-          <div className='shrink-0 text-right'>
-            <div className='text-foreground font-mono text-sm font-semibold tabular-nums'>
-              {formatTokens(vendor.total_tokens)}
-            </div>
-            <div className='text-muted-foreground/80 font-mono text-[11px] tabular-nums'>
-              {formatShare(vendor.share)}
-            </div>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <div
+      data-hairline-surface=''
+      data-cinematic-card='panel'
+      className='bg-card/85 overflow-hidden rounded-xl border'
+    >
+      <header className='border-border/60 flex items-center justify-between gap-2 border-b px-4 py-2.5'>
+        <h3 className='text-foreground inline-flex items-center gap-1.5 text-sm font-semibold tracking-tight'>
+          <Building2 className='text-primary size-3.5' />
+          {t('By model author')}
+        </h3>
+        <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+          {visible.length}
+        </span>
+      </header>
+
+      {visible.length === 0 ? (
+        <div className='text-muted-foreground/80 px-4 py-8 text-center text-xs'>
+          {t('No vendor data available')}
+        </div>
+      ) : (
+        <ul className='divide-border/50 divide-y'>
+          {visible.map((vendor) => {
+            const color = props.colourMap[vendor.vendor] ?? '#94a3b8'
+            const barWidth = Math.max(4, Math.round((vendor.share / maxShare) * 100))
+            return (
+              <li
+                key={vendor.vendor}
+                className='hover:bg-muted/30 flex items-center gap-2.5 px-4 py-2 transition-colors'
+              >
+                <span className='text-muted-foreground w-4 shrink-0 text-right font-mono text-[11px] tabular-nums'>
+                  {vendor.rank}
+                </span>
+                <span
+                  aria-hidden
+                  className='size-2 shrink-0 rounded-full'
+                  style={{ backgroundColor: color }}
+                />
+                <div className='min-w-0 flex-1'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <VendorLink
+                      vendor={vendor.vendor}
+                      className='text-foreground truncate text-xs font-medium'
+                    >
+                      {vendor.vendor}
+                    </VendorLink>
+                    <div className='flex shrink-0 items-baseline gap-2 font-mono text-xs tabular-nums'>
+                      <span className='text-foreground font-semibold'>
+                        {formatTokens(vendor.total_tokens)}
+                      </span>
+                      <span className='text-muted-foreground w-10 text-right text-[11px]'>
+                        {formatShare(vendor.share)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className='bg-muted/60 mt-1 h-1 w-full overflow-hidden rounded-full'>
+                    <div
+                      className='h-full rounded-full transition-all'
+                      style={{ width: `${barWidth}%`, backgroundColor: color }}
+                    />
+                  </div>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
   )
 }
+
+export { MarketShareChartCard as MarketShareSection }

@@ -1,0 +1,199 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* Keep the first scroll free of full-section blur passes; scrolled header
+   styling inherits light/dark theme tokens from .ocean-header in ocean.css. */
+.bulls-header:not([data-scrolled='true']) nav {
+  --primary-foreground: #37200b;
+  text-shadow: 0 1px 8px #1c0f0655;
+}
+/* The native scroll position selects the chapter. When every panel fits,
+   the compositor cancels its vertical movement and the camera clock cues
+   the horizontal entrance. Long catalogs retain their normal document flow. */
+@media (prefers-reduced-motion: no-preference) {
+  .bulls-home section {
+    transition:
+      opacity 0.45s,
+      translate 0.54s cubic-bezier(0.18, 0.76, 0.24, 1);
+  }
+  .bulls-home section[data-arriving]:not([data-cue]):not(:has(:focus-visible)),
+  .bulls-home section[data-cue='next']:not(:has(:focus-visible)) {
+    /* Prepare complex vendor icons before their first visible frame. */
+    opacity: 0.004;
+    will-change: opacity, translate;
+    translate: 16vw 0;
+    pointer-events: none;
+    transition: none;
+  }
+  .bulls-home section[data-cue='past']:not(:has(:focus-visible)) {
+    opacity: 0;
+    translate: -22vw 0;
+    pointer-events: none;
+    transition-duration: 0.31s, 0.42s;
+  }
+  .ocean-home.bulls-home section:not([data-cue]):not(:has(:focus-visible)) > *,
+  .ocean-home.bulls-home .ocean-panel > .ocean-list,
+  .ocean-home.bulls-home .ocean-kit > .ocean-actions,
+  .ocean-home.bulls-home .ocean-kit > .ocean-clients {
+    animation: none;
+  }
+  @supports (animation-timeline: view()) {
+    /* A focused child can be tabbed into immediately. Focusing the section
+       itself with the chapter button still gives the collision a clear frame. */
+    .ocean-home.bulls-home section[data-cue='active'] > *,
+    .ocean-home.bulls-home section[data-cue]:not(:has(:focus-visible)) > * {
+      animation: charge-across linear both;
+      animation-timeline: --chapter;
+      animation-range: cover 0% cover 100%;
+    }
+    @keyframes charge-across {
+      from {
+        transform: translate3d(0, -100dvh, 0);
+      }
+      to {
+        transform: translate3d(0, 100svh, 0);
+      }
+    }
+  }
+}
+.bulls-home {
+  overflow: clip;
+  background: #120e0a;
+  --line: 1px solid #ffedc775;
+}
+.bulls-home .mountain-scene {
+  /* Let the live camera establish the landscape on its first frame. */
+  background: #160f0c
+    radial-gradient(
+      ellipse 64% 48% at 68% 48%,
+      #743316,
+      #351b11 43%,
+      transparent
+    )
+    center / cover;
+}
+.bulls-home[data-valley='field'] .mountain-scene {
+  background-image: url('./assets/pasture.webp');
+}
+.bulls-home[data-valley='cave'] .mountain-scene {
+  background-image: url('./assets/quartz.webp');
+}
+.bulls-home .mountain-scene canvas {
+  opacity: 0;
+  transition: opacity 0.35s ease-out;
+}
+.bulls-home .mountain-scene:after {
+  background:
+    radial-gradient(ellipse 66% 64% at 0 28%, #060e19c9 16%, transparent 92%),
+    linear-gradient(#16100d6b, transparent 19%, transparent 87%, #100a145c);
+}
+.bulls-home .ocean-hero:before {
+  display: none;
+}
+.bulls-home .ocean-heading {
+  max-width: 49%;
+}
+.bulls-home .ocean-heading h1 {
+  font-style: normal;
+  font-size: min(10.3vw, 16svh);
+  color: #fff5db;
+  text-shadow: 0 2px 26px #29140099;
+}
+.bulls-home .ocean-heading .ocean-long-title {
+  font-size: clamp(44px, 5.6vw, 102px);
+}
+.bulls-home .ocean-number {
+  color: #ffdf99;
+}
+.bulls-home .ocean-hero .ocean-button,
+.bulls-home .ocean-guide-arrow {
+  color: #37200b;
+  background: #ffebbd;
+  box-shadow: 0 3px 28px #b5702347;
+}
+.bulls-home .ocean-guide {
+  top: 72svh;
+  background: linear-gradient(155deg, #41290ca3, #150d04b3);
+  border-color: #ffe2a576;
+  backdrop-filter: none;
+}
+.bulls-home .ocean-guide:hover {
+  box-shadow: 0 6px 30px #ffb94652;
+}
+.bulls-home .ocean-button:hover,
+.bulls-home .ocean-more:hover,
+.bulls-home .ocean-list a:hover {
+  color: #ffda85;
+}
+.bulls-home .ocean-hero .ocean-button:hover {
+  background: white;
+  color: #422900;
+}
+.bulls-home .ocean-vendors button[aria-pressed='true'] {
+  background: #d793355e;
+}
+.bulls-home .ocean-vendors button,
+.bulls-home .ocean-clients li {
+  text-shadow: 0 2px 6px #130f09;
+}
+@media (max-aspect-ratio: 108/100) {
+  .bulls-home .ocean-guide {
+    top: 80svh;
+  }
+  .bulls-home .ocean-hero {
+    align-items: start;
+    padding-top: max(92px, 14svh);
+  }
+  .bulls-home .ocean-heading {
+    max-width: 90%;
+  }
+  .bulls-home .ocean-heading h1 {
+    font-size: min(16vw, 10svh);
+    margin-bottom: 20px;
+  }
+  .bulls-home .mountain-scene:after {
+    background: linear-gradient(
+      #100c0ab8,
+      #25180c5c 36%,
+      transparent 60%,
+      #0a06044a
+    );
+  }
+}
+
+.bulls-home .ocean-catalog,
+.bulls-home .ocean-launch {
+  background: none;
+}
+.bulls-home .ocean-panel,
+.bulls-home .ocean-kit {
+  align-self: start;
+}
+.bulls-home .ocean-vendors,
+.bulls-home .ocean-clients {
+  background: linear-gradient(110deg, #17110bd9, #15131299);
+}
+@media (min-aspect-ratio: 108/100) {
+  .bulls-home .ocean-guide {
+    top: 49svh;
+  }
+  .bulls-home .ocean-catalog,
+  .bulls-home .ocean-launch {
+    padding-top: max(94px, 14svh);
+  }
+}

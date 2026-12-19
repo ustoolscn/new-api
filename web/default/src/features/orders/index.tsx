@@ -25,9 +25,28 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { InvoiceFolderTab } from './components/invoice-folder-tab'
 import { OrdersTab } from './components/orders-tab'
 
-export function Orders() {
+export function OrdersContent() {
   const { t } = useTranslation()
   const [tab, setTab] = useState('orders')
+
+  return (
+    <Tabs value={tab} onValueChange={setTab}>
+      <TabsList className='mb-4'>
+        <TabsTrigger value='orders'>{t('Orders')}</TabsTrigger>
+        <TabsTrigger value='invoices'>{t('Invoice folder')}</TabsTrigger>
+      </TabsList>
+      <TabsContent value='orders'>
+        <OrdersTab />
+      </TabsContent>
+      <TabsContent value='invoices'>
+        <InvoiceFolderTab />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+export function Orders() {
+  const { t } = useTranslation()
 
   return (
     <SectionPageLayout>
@@ -39,18 +58,7 @@ export function Orders() {
       </SectionPageLayout.Description>
       <SectionPageLayout.Content>
         <div className='mx-auto w-full max-w-7xl'>
-          <Tabs value={tab} onValueChange={setTab}>
-            <TabsList className='mb-4'>
-              <TabsTrigger value='orders'>{t('Orders')}</TabsTrigger>
-              <TabsTrigger value='invoices'>{t('Invoice folder')}</TabsTrigger>
-            </TabsList>
-            <TabsContent value='orders'>
-              <OrdersTab />
-            </TabsContent>
-            <TabsContent value='invoices'>
-              <InvoiceFolderTab />
-            </TabsContent>
-          </Tabs>
+          <OrdersContent />
         </div>
       </SectionPageLayout.Content>
     </SectionPageLayout>

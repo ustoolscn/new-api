@@ -153,6 +153,7 @@ export type DataTablePageProps<TData> = {
     row: Row<TData>,
     helpers: DataTableRenderRowHelpers
   ) => React.ReactNode
+  renderRowExtra?: (row: Row<TData>, colSpan: number) => React.ReactNode
 
   /**
    * Desktop column className resolver. Use for semantic alignment/spacing only;
@@ -319,9 +320,9 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
     <>
       <div
         className={cn(
-          props.fixedHeight !== false
+          props.fixedHeight === true
             ? 'flex h-full min-h-0 flex-col gap-2.5 sm:gap-3'
-            : 'space-y-2.5 sm:space-y-3',
+            : 'space-y-3',
           props.className
         )}
       >
@@ -410,6 +411,7 @@ function renderMobile<TData>(
           emptyAction={props.emptyAction}
           skeletonKeyPrefix={props.skeletonKeyPrefix}
           renderRow={props.renderRow}
+          renderRowExtra={props.renderRowExtra}
           applyHeaderSize={props.applyHeaderSize}
           tableHeaderClassName={cn(
             '[background-color:var(--table-header)]',
@@ -470,7 +472,7 @@ function renderDesktop<TData>(
   }
 
   const isFetchingOnly = props.isFetching && !props.isLoading
-  const fixedHeight = props.fixedHeight !== false
+  const fixedHeight = props.fixedHeight === true
 
   if (cardViewActive && viewMode === DATA_TABLE_VIEW_MODES.CARD) {
     return (
@@ -508,6 +510,7 @@ function renderDesktop<TData>(
       emptyAction={props.emptyAction}
       skeletonKeyPrefix={props.skeletonKeyPrefix}
       renderRow={props.renderRow}
+      renderRowExtra={props.renderRowExtra}
       applyHeaderSize={props.applyHeaderSize}
       splitHeader={fixedHeight}
       tableContainerClassName={fixedHeight ? 'h-full min-h-0' : undefined}

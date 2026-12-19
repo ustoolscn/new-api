@@ -18,8 +18,8 @@ func TestInvoiceRequestLifecycleAndOrderEligibility(t *testing.T) {
 
 	topUps := []TopUp{
 		{UserId: user.Id, Amount: 10, Money: 10.25, TradeNo: "invoice-order-1", PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe, CreateTime: 1, CompleteTime: 2, Status: common.TopUpStatusSuccess},
-		{UserId: user.Id, Amount: 20, Money: 20, TradeNo: "invoice-order-2", PaymentMethod: PaymentMethodWaffo, PaymentProvider: PaymentProviderWaffo, CreateTime: 3, CompleteTime: 4, Status: common.TopUpStatusSuccess},
-		{UserId: user.Id, Amount: 30, Money: 30, TradeNo: "invoice-order-pending", PaymentMethod: PaymentMethodWaffoPancake, PaymentProvider: PaymentProviderWaffoPancake, CreateTime: 5, Status: common.TopUpStatusPending},
+		{UserId: user.Id, Amount: 20, Money: 20, TradeNo: "invoice-order-2", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, CreateTime: 3, CompleteTime: 4, Status: common.TopUpStatusSuccess},
+		{UserId: user.Id, Amount: 30, Money: 30, TradeNo: "invoice-order-pending", PaymentMethod: "wxpay", PaymentProvider: PaymentProviderEpay, CreateTime: 5, Status: common.TopUpStatusPending},
 		{UserId: otherUser.Id, Amount: 40, Money: 40, TradeNo: "invoice-order-other", PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe, CreateTime: 6, CompleteTime: 7, Status: common.TopUpStatusSuccess},
 		{UserId: user.Id, Amount: 0, Money: 15, TradeNo: "invoice-subscription-order", PaymentMethod: PaymentMethodStripe, CreateTime: 8, CompleteTime: 9, Status: common.TopUpStatusSuccess},
 		{UserId: user.Id, Amount: 0, Money: 12, TradeNo: "invoice-orphan-zero-amount", PaymentMethod: PaymentMethodStripe, CreateTime: 14, CompleteTime: 15, Status: common.TopUpStatusSuccess},
@@ -39,7 +39,7 @@ func TestInvoiceRequestLifecycleAndOrderEligibility(t *testing.T) {
 	subscriptionOrders := []SubscriptionOrder{
 		{UserId: user.Id, PlanId: plan.Id, Money: 15, TradeNo: topUps[4].TradeNo, PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusSuccess, CreateTime: 8, CompleteTime: 9},
 		{UserId: user.Id, PlanId: plan.Id, Money: 15, TradeNo: "invoice-subscription-balance", PaymentMethod: PaymentMethodBalance, PaymentProvider: PaymentProviderBalance, Status: common.TopUpStatusSuccess, CreateTime: 10, CompleteTime: 10},
-		{UserId: user.Id, PlanId: plan.Id, Money: 15, TradeNo: "invoice-subscription-pending", PaymentMethod: PaymentMethodCreem, PaymentProvider: PaymentProviderCreem, Status: common.TopUpStatusPending, CreateTime: 11},
+		{UserId: user.Id, PlanId: plan.Id, Money: 15, TradeNo: "invoice-subscription-pending", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending, CreateTime: 11},
 		{UserId: otherUser.Id, PlanId: plan.Id, Money: 15, TradeNo: "invoice-subscription-other", PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusSuccess, CreateTime: 12, CompleteTime: 13},
 	}
 	for index := range subscriptionOrders {

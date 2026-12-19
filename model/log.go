@@ -137,6 +137,7 @@ const (
 	LogTypeError   = 5
 	LogTypeRefund  = 6
 	LogTypeLogin   = 7
+	LogTypeProbe   = 8
 )
 
 func ensureLogRequestId(log *Log) {
@@ -400,11 +401,15 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
 	createdAt := common.GetTimestamp()
 	otherStr := common.MapToJsonStr(params.Other)
+	logType := LogTypeConsume
+	if params.ChannelTest {
+		logType = LogTypeProbe
+	}
 	log := &Log{
 		UserId:            userId,
 		Username:          username,
 		CreatedAt:         createdAt,
-		Type:              LogTypeConsume,
+		Type:              logType,
 		Content:           params.Content,
 		PromptTokens:      params.PromptTokens,
 		CompletionTokens:  params.CompletionTokens,
@@ -515,7 +520,8 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
 	var tx *gorm.DB
 	if logType == LogTypeUnknown {
-		tx = LOG_DB
+		// Exclude internal channel probes/tests from general usage logs; they are queried explicitly via LogTypeProbe.
+		tx = LOG_DB.Where("logs.type != ?", LogTypeProbe)
 	} else {
 		tx = LOG_DB.Where("logs.type = ?", logType)
 	}
@@ -611,7 +617,7 @@ const logSearchCountLimit = 10000
 func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
 	var tx *gorm.DB
 	if logType == LogTypeUnknown {
-		tx = LOG_DB.Where("logs.user_id = ?", userId)
+		tx = LOG_DB.Where("logs.user_id = ? and logs.type != ?", userId, LogTypeProbe)
 	} else {
 		tx = LOG_DB.Where("logs.user_id = ? and logs.type = ?", userId, logType)
 	}
@@ -934,6 +940,22 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	stat.ModelStats = modelTokenStatsMapToSortedSlice(modelStats)
 
 	return stat, nil
+}
+
+// GetUserRecentRPM returns the number of real consume requests made by the user
+// in the last 60 seconds (excluding internal probe logs).
+func GetUserRecentRPM(userId int) int {
+	if userId <= 0 || LOG_DB == nil {
+		return 0
+	}
+	recentSince := time.Now().Add(-60 * time.Second).Unix()
+	var count int64
+	if err := LOG_DB.Table("logs").
+		Where("user_id = ? AND type = ? AND created_at >= ?", userId, LogTypeConsume, recentSince).
+		Count(&count).Error; err != nil {
+		return 0
+	}
+	return int(count)
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {

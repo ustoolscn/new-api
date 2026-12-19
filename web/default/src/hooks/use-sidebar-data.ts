@@ -16,32 +16,27 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { UserMultiple02Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Activity,
+  BarChart3,
   Box,
+  ClipboardList,
   CreditCard,
   FileCheck2,
   FileText,
   FlaskConical,
   Key,
   LayoutDashboard,
-  ListTodo,
   MessageSquare,
   Network,
   Radio,
-  ReceiptText,
-  ClipboardList,
   ServerCog,
   Settings,
+  Share2,
   Ticket,
-  User,
-  BarChart3,
   Users,
   Wallet,
 } from 'lucide-react'
-import { createElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
@@ -49,30 +44,68 @@ import { canVisitAdminPage } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-function ReferralNavIcon(props: { className?: string }) {
-  return createElement(HugeiconsIcon, {
-    icon: UserMultiple02Icon,
-    strokeWidth: 2,
-    className: props.className,
-  })
-}
-
 /**
- * Root navigation groups for the application sidebar.
- *
- * These are shown when the URL does not match any nested sidebar view
- * registered in `layout/lib/sidebar-view-registry.ts`.
+ * Root navigation groups partitioned into two clean workspaces:
+ *   1. `developer` — 6 high-frequency core items that fit in one screen without scroll.
+ *      Orders, Invoices, Subscriptions, and Referrals are unified under Billing (`/wallet`),
+ *      Task logs live as a tab inside Usage Logs, and Account/Profile lives in the sidebar footer.
+ *   2. `admin` — Operations console organized into 4 focused domain groups, visible only to admins
+ *      via the top Workspace Switcher.
  */
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
-
   const user = useAuthStore((s) => s.auth.user)
+
   const data: SidebarData = {
     navGroups: [
+      // ── Developer Workspace (6 core items) ───────────────────────────────
       {
-        id: 'utilities',
-        title: t('Utilities'),
+        id: 'general',
+        workspace: 'developer',
+        title: t('Workspace'),
         items: [
+          {
+            title: t('Overview'),
+            url: '/dashboard/overview',
+            icon: Activity,
+          },
+          {
+            title: t('Dashboard'),
+            url: '/dashboard/models',
+            activeUrls: ['/dashboard/flow', '/dashboard/users'],
+            icon: LayoutDashboard,
+          },
+          {
+            title: t('API Keys'),
+            url: '/keys',
+            icon: Key,
+          },
+          {
+            title: t('Usage Logs'),
+            url: '/usage-logs/common',
+            activeUrls: ['/usage-logs/task'],
+            configUrls: ['/usage-logs/common', '/usage-logs/task'],
+            icon: FileText,
+          },
+        ],
+      },
+      {
+        id: 'billing-tools',
+        workspace: 'developer',
+        title: t('Billing & Tools'),
+        items: [
+          {
+            title: t('Wallet'),
+            url: '/wallet',
+            activeUrls: ['/orders'],
+            configUrls: ['/wallet', '/orders'],
+            icon: Wallet,
+          },
+          {
+            title: t('Referrals'),
+            url: '/referrals',
+            icon: Share2,
+          },
           {
             title: t('Conversation'),
             url: '/playground',
@@ -85,80 +118,35 @@ export function useSidebarData(): SidebarData {
           },
         ],
       },
+
+      // ── Platform Operations Workspace (Admin Only) ───────────────────────
       {
-        id: 'general',
-        title: t('General'),
-        items: [
-          {
-            title: t('Overview'),
-            url: '/dashboard/overview',
-            icon: Activity,
-          },
-          {
-            title: t('Dashboard'),
-            url: '/dashboard/models',
-            icon: LayoutDashboard,
-          },
-          {
-            title: t('API Keys'),
-            url: '/keys',
-            icon: Key,
-          },
-          {
-            title: t('Usage Logs'),
-            url: '/usage-logs/common',
-            icon: FileText,
-          },
-          {
-            title: t('Task Logs'),
-            url: '/usage-logs/task',
-            activeUrls: ['/usage-logs/drawing'],
-            configUrls: ['/usage-logs/drawing', '/usage-logs/task'],
-            icon: ListTodo,
-          },
-        ],
-      },
-      {
-        id: 'personal',
-        title: t('Personal'),
-        items: [
-          {
-            title: t('Wallet'),
-            url: '/wallet',
-            icon: Wallet,
-          },
-          {
-            title: t('My Orders'),
-            url: '/orders',
-            icon: ReceiptText,
-          },
-          {
-            title: t('Referrals'),
-            url: '/referrals',
-            icon: ReferralNavIcon,
-          },
-          {
-            title: t('Profile'),
-            url: '/profile',
-            icon: User,
-          },
-        ],
-      },
-      {
-        id: 'admin',
-        title: t('Admin'),
+        id: 'admin-routing',
+        workspace: 'admin',
+        title: t('Routing & Models'),
         items: [
           {
             title: t('Channels'),
             url: '/channels',
             icon: Radio,
           },
-          { title: t('Smart routing'), url: '/smart-routing', icon: Network },
+          {
+            title: t('Groups & Routing'),
+            url: '/smart-routing',
+            icon: Network,
+          },
           {
             title: t('Models'),
             url: '/models/metadata',
             icon: Box,
           },
+        ],
+      },
+      {
+        id: 'admin-users',
+        workspace: 'admin',
+        title: t('Users & Access'),
+        items: [
           {
             title: t('Users'),
             url: '/users',
@@ -169,6 +157,13 @@ export function useSidebarData(): SidebarData {
             url: '/redemption-codes',
             icon: Ticket,
           },
+        ],
+      },
+      {
+        id: 'admin-finance',
+        workspace: 'admin',
+        title: t('Revenue & Orders'),
+        items: [
           {
             title: t('Subscriptions'),
             url: '/subscriptions',
@@ -190,6 +185,13 @@ export function useSidebarData(): SidebarData {
             url: '/billing-statistics',
             icon: BarChart3,
           },
+        ],
+      },
+      {
+        id: 'admin-platform',
+        workspace: 'admin',
+        title: t('Platform'),
+        items: [
           {
             title: t('System Info'),
             url: '/system-info',
@@ -206,8 +208,9 @@ export function useSidebarData(): SidebarData {
       },
     ],
   }
+
   for (const group of data.navGroups) {
-    if (group.id === 'admin') {
+    if (group.workspace === 'admin') {
       group.items = group.items.filter(
         (item) =>
           'url' in item &&
@@ -216,6 +219,7 @@ export function useSidebarData(): SidebarData {
       )
     }
   }
+
   data.navGroups = data.navGroups.filter((group) => group.items.length > 0)
   return data
 }

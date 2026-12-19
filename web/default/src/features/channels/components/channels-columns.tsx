@@ -33,7 +33,6 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { BadgeListCell } from '@/components/data-table'
-import { GroupBadge } from '@/components/group-badge'
 import { ProviderBadge } from '@/components/provider-badge'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
@@ -46,12 +45,12 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   formatCurrencyFromUSD,
   formatQuotaWithCurrency,
   getCurrencyLabel,
 } from '@/lib/currency'
-import { toIntlLocale } from '@/i18n/languages'
 import { formatTimestampToDate } from '@/lib/format'
 import { truncateText } from '@/lib/utils'
 
@@ -59,11 +58,9 @@ import { getCodexUsage } from '../api'
 import { CHANNEL_STATUS_CONFIG, MODEL_FETCHABLE_TYPES } from '../constants'
 import {
   formatRelativeTime,
-  formatResponseTime,
   getBalanceVariant,
   getChannelTypeIcon,
   getChannelTypeLabel,
-  getResponseTimeConfig,
   isMultiKeyChannel,
   parseModelsList,
   parseGroupsList,
@@ -76,6 +73,16 @@ import {
 } from '../lib'
 import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
+import {
+  ChannelBreakdownToggle,
+  ChannelFocusedHistoryCell,
+  ChannelFocusedPriorityWeightCell,
+  ChannelFocusedProfitCell,
+  ChannelFocusedRoutingStatusCell,
+  ChannelGroupPillsCell,
+  ChannelSharedCostBalanceCell,
+  ChannelSharedHealthCell,
+} from './channel-routing-cells'
 import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
 import { useChannels } from './channels-provider'
 import { DataTableRowActions } from './data-table-row-actions'
@@ -538,11 +545,20 @@ function BalanceCell({ channel }: { channel: Channel }) {
 export function useChannelsColumns(
   options: {
     enableSelection?: boolean
+    activeGroup?: string
+    expandedChannelIds?: Set<number>
+    onToggleExpandChannel?: (channelId: number) => void
+    onSelectGroup?: (group: string) => void
   } = {}
 ): ColumnDef<Channel>[] {
   const { t, i18n } = useTranslation()
   const { sensitiveVisible } = useChannels()
   const enableSelection = options.enableSelection ?? true
+  const activeGroup = options.activeGroup || ''
+  const isFocusedGroup = Boolean(activeGroup)
+  const expandedChannelIds = options.expandedChannelIds
+  const onToggleExpandChannel = options.onToggleExpandChannel
+  const onSelectGroup = options.onSelectGroup
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   // The column definitions only depend on the translation function, the active
   // locale, and sensitive-data visibility. Memoizing keeps the array (and every
@@ -648,7 +664,14 @@ export function useChannelsColumns(
           const hasParamOverride = Boolean(channel.param_override?.trim())
 
           return (
-            <div className='flex max-w-full min-w-0 items-center gap-2'>
+            <div className='flex max-w-full min-w-0 items-center gap-1.5'>
+              {!isFocusedGroup && onToggleExpandChannel ? (
+                <ChannelBreakdownToggle
+                  channel={channel}
+                  expanded={Boolean(expandedChannelIds?.has(channel.id))}
+                  onToggle={() => onToggleExpandChannel(channel.id)}
+                />
+              ) : null}
               <div className='flex max-w-full min-w-0 flex-col gap-1'>
                 <div className='flex max-w-full min-w-0 items-center gap-1.5'>
                   <TruncatedText
@@ -712,6 +735,101 @@ export function useChannelsColumns(
         minSize: 200,
       },
 
+      // Mode B (Focused Group): Context-specific routing & profit columns
+      ...(isFocusedGroup
+        ? ([
+            {
+              accessorKey: 'status',
+              header: t('Group routing'),
+              meta: { mobileBadge: true },
+              cell: ({ row }) => {
+                if (isTagAggregateRow(row.original)) {
+                  return <span className='text-muted-foreground text-xs'>—</span>
+                }
+                return (
+                  <ChannelFocusedRoutingStatusCell
+                    channel={row.original}
+                    group={activeGroup}
+                  />
+                )
+              },
+              size: 165,
+              enableSorting: false,
+            },
+            {
+              id: 'group_history',
+              header: t('Availability & history'),
+              meta: { mobileHidden: true },
+              cell: ({ row }) => {
+                if (isTagAggregateRow(row.original)) {
+                  return <span className='text-muted-foreground text-xs'>—</span>
+                }
+                return (
+                  <ChannelFocusedHistoryCell
+                    channel={row.original}
+                    group={activeGroup}
+                  />
+                )
+              },
+              size: 260,
+              enableSorting: false,
+            },
+            {
+              id: 'group_pw',
+              header: `${t('Priority')} / ${t('Weight')}`,
+              meta: { mobileHidden: true },
+              cell: ({ row }) => {
+                if (isTagAggregateRow(row.original)) {
+                  return <span className='text-muted-foreground text-xs'>—</span>
+                }
+                return (
+                  <ChannelFocusedPriorityWeightCell
+                    channel={row.original}
+                    group={activeGroup}
+                  />
+                )
+              },
+              size: 105,
+              enableSorting: false,
+            },
+            {
+              id: 'group_cost_balance',
+              header: t('Shared cost & balance'),
+              meta: { mobileHidden: true },
+              cell: ({ row }) => {
+                if (isTagAggregateRow(row.original)) {
+                  return <span className='text-muted-foreground text-xs'>—</span>
+                }
+                return (
+                  <ChannelSharedCostBalanceCell
+                    channel={row.original}
+                    group={activeGroup}
+                  />
+                )
+              },
+              size: 165,
+              enableSorting: false,
+            },
+            {
+              id: 'group_profit',
+              header: t('Today profit'),
+              meta: { mobileHidden: true },
+              cell: ({ row }) => {
+                if (isTagAggregateRow(row.original)) {
+                  return <span className='text-muted-foreground text-xs'>—</span>
+                }
+                return (
+                  <ChannelFocusedProfitCell
+                    channel={row.original}
+                    group={activeGroup}
+                  />
+                )
+              },
+              size: 185,
+              enableSorting: false,
+            },
+          ] as ColumnDef<Channel>[])
+        : ([
       // Type column
       {
         accessorKey: 'type',
@@ -1004,27 +1122,18 @@ export function useChannelsColumns(
         enableSorting: false,
       },
 
-      // Group column
+      // Group column (Mode A: per-group smart-routing pills)
       {
         accessorKey: 'group',
-        header: t('Groups'),
+        header: t('Groups & routing'),
         meta: { mobileHidden: true },
-        cell: ({ row }) => {
-          const group = row.getValue('group') as string
-          const groupArray = parseGroupsList(group)
-          return (
-            <BadgeListCell
-              items={groupArray.map((g) => (
-                <GroupBadge
-                  key={g}
-                  group={g}
-                  label={sensitiveVisible ? undefined : SENSITIVE_MASK}
-                  size='sm'
-                />
-              ))}
-            />
-          )
-        },
+        cell: ({ row }) => (
+          <ChannelGroupPillsCell
+            channel={row.original}
+            sensitiveVisible={sensitiveVisible}
+            onSelectGroup={(groupName) => onSelectGroup?.(groupName)}
+          />
+        ),
         filterFn: (row, id, value) => {
           if (!value || value.length === 0 || value.includes('all')) {
             return true
@@ -1033,7 +1142,7 @@ export function useChannelsColumns(
           const groupArray = parseGroupsList(group)
           return groupArray.some((g) => value.includes(g))
         },
-        size: 150,
+        size: 220,
         enableSorting: false,
       },
 
@@ -1088,26 +1197,13 @@ export function useChannelsColumns(
         size: 180,
       },
 
-      // Response Time column
+      // Shared channel health pool (success rate + TTFT)
       {
         accessorKey: 'response_time',
-        header: t('Response'),
+        header: t('Shared health'),
         meta: { mobileHidden: true },
-        cell: ({ row }) => {
-          const responseTime = row.getValue('response_time') as number
-          const config = getResponseTimeConfig(responseTime)
-
-          return (
-            <StatusBadge
-              label={formatResponseTime(responseTime, t)}
-              variant={config.variant}
-              size='sm'
-              copyable={false}
-              className='-ml-1.5'
-            />
-          )
-        },
-        size: 110,
+        cell: ({ row }) => <ChannelSharedHealthCell channel={row.original} />,
+        size: 125,
       },
 
       // Test Time column
@@ -1151,6 +1247,7 @@ export function useChannelsColumns(
         size: 120,
         enableSorting: false,
       },
+          ] as ColumnDef<Channel>[])),
 
       // Actions column
       {
@@ -1176,6 +1273,16 @@ export function useChannelsColumns(
         meta: { pinned: 'right' as const },
       },
     ],
-    [enableSelection, t, locale, sensitiveVisible]
+    [
+      enableSelection,
+      activeGroup,
+      isFocusedGroup,
+      expandedChannelIds,
+      onToggleExpandChannel,
+      onSelectGroup,
+      t,
+      locale,
+      sensitiveVisible,
+    ]
   )
 }

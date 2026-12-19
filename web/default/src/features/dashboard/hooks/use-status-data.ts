@@ -42,13 +42,22 @@ export function useApiInfo() {
 }
 
 /**
- * Get announcements list
+ * Get announcements list (pinned first, then newest first)
  */
 export function useAnnouncements() {
-  return useStatusData<AnnouncementItem>(
+  const { items, loading } = useStatusData<AnnouncementItem>(
     'announcements_enabled',
     'announcements'
   )
+  const sortedItems = [...items].sort((a, b) => {
+    const aPinned = Boolean(a.pinned)
+    const bPinned = Boolean(b.pinned)
+    if (aPinned !== bPinned) return aPinned ? -1 : 1
+    const aTime = a.publishDate ? new Date(a.publishDate).getTime() : 0
+    const bTime = b.publishDate ? new Date(b.publishDate).getTime() : 0
+    return bTime - aTime
+  })
+  return { items: sortedItems, loading }
 }
 
 /**

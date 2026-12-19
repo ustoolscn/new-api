@@ -99,6 +99,8 @@ function FilterChip(props: {
   return (
     <button
       type='button'
+      data-cinematic-chip=''
+      data-active={props.active ? 'true' : undefined}
       onClick={props.onClick}
       className={cn(
         'group inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-all',
@@ -265,7 +267,15 @@ export function PricingSidebar(props: PricingSidebarProps) {
   ]
 
   return (
-    <aside className={cn('rounded-xl border p-3', props.className)}>
+    <aside
+      data-hairline-surface={
+        props.className?.includes('border-0') ? undefined : ''
+      }
+      className={cn(
+        'border-border/70 bg-card/65 overflow-hidden rounded-xl border p-3.5',
+        props.className
+      )}
+    >
       <div className='mb-2.5 flex items-center justify-between gap-2'>
         <div>
           <h2 className='text-foreground text-sm font-bold'>{t('Filter')}</h2>

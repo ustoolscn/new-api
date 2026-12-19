@@ -44,6 +44,7 @@ import {
   updateClientIPBlacklistSettings,
 } from '../api'
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -180,88 +181,116 @@ export function ClientIPBlacklistSection(props: ClientIPBlacklistSectionProps) {
             saveLabel='Save client IP blacklist'
           />
 
-          <Alert>
-            <AlertTitle>{t('Current recognized client IP')}</AlertTitle>
-            <AlertDescription>
-              {currentIP ?? t('Loading current client IP...')}
-            </AlertDescription>
-          </Alert>
-
-          <Alert variant='destructive'>
-            <AlertTitle>
-              {t('This blacklist blocks the entire site')}
-            </AlertTitle>
-            <AlertDescription>
-              {t(
-                'Matching IPs cannot open the website, sign in, use admin APIs, or call model APIs. Only /api/status remains available.'
-              )}
-            </AlertDescription>
-          </Alert>
-
-          <FormField
-            control={form.control}
-            name='blacklist_enabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Enable client IP blacklist')}</FormLabel>
-                  <FormDescription>
-                    {t('Reject matching client IPs before authentication')}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
+          <SettingsCategoryCard
+            title={t('Blocking Scope & Status')}
+            description={t(
+              'Check your currently detected client IP and control whether site-wide IP blocking is active.'
             )}
-          />
+          >
+            <div className='space-y-4'>
+              <div className='grid gap-3 md:grid-cols-2'>
+                <Alert>
+                  <AlertTitle>{t('Current recognized client IP')}</AlertTitle>
+                  <AlertDescription className='font-mono'>
+                    {currentIP ?? t('Loading current client IP...')}
+                  </AlertDescription>
+                </Alert>
 
-          <FormField
-            control={form.control}
-            name='blacklist'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Blocked client IPs')}</FormLabel>
-                <FormControl>
-                  <Textarea
-                    rows={6}
-                    placeholder={'203.0.113.7\n203.0.113.0/24\n2001:db8::/48'}
-                    {...field}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t('Enter one IPv4, IPv6, or CIDR rule per line')}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+                <Alert variant='destructive'>
+                  <AlertTitle>
+                    {t('This blacklist blocks the entire site')}
+                  </AlertTitle>
+                  <AlertDescription>
+                    {t(
+                      'Matching IPs cannot open the website, sign in, use admin APIs, or call model APIs. Only /api/status remains available.'
+                    )}
+                  </AlertDescription>
+                </Alert>
+              </div>
 
-          <FormField
-            control={form.control}
-            name='trusted_proxies'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Trusted proxy IPs')}</FormLabel>
-                <FormControl>
-                  <Textarea
-                    rows={4}
-                    placeholder={'127.0.0.1\n10.0.0.0/8'}
-                    {...field}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Forwarded IP headers are used only when the direct connection comes from one of these proxies. Leave empty for direct deployments.'
+              <div className='border-border/60 border-t pt-3'>
+                <FormField
+                  control={form.control}
+                  name='blacklist_enabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem className='py-0'>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Enable client IP blacklist')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Reject matching client IPs before authentication'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
                   )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
+                />
+              </div>
+            </div>
+          </SettingsCategoryCard>
+
+          <SettingsCategoryCard
+            title={t('Blocked IPs & Trusted Proxies')}
+            description={t(
+              'List IPv4/IPv6/CIDR addresses to deny and optionally trust reverse proxy IPs for forwarded headers.'
             )}
-          />
+          >
+            <div className='grid gap-4 md:grid-cols-2'>
+              <FormField
+                control={form.control}
+                name='blacklist'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Blocked client IPs')}</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        rows={6}
+                        className='font-mono text-sm'
+                        placeholder={
+                          '203.0.113.7\n203.0.113.0/24\n2001:db8::/48'
+                        }
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Enter one IPv4, IPv6, or CIDR rule per line')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='trusted_proxies'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Trusted proxy IPs')}</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        rows={6}
+                        className='font-mono text-sm'
+                        placeholder={'127.0.0.1\n10.0.0.0/8'}
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Forwarded IP headers are used only when the direct connection comes from one of these proxies. Leave empty for direct deployments.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </SettingsCategoryCard>
         </SettingsForm>
       </Form>
 

@@ -36,11 +36,28 @@ import type {
   SyncOverwritePayload,
   DeploymentSettingsResponse,
   ListDeploymentsResponse,
+  OpenRouterCatalogResponse,
 } from './types'
 
 // ============================================================================
 // Model CRUD Operations
 // ============================================================================
+
+/**
+ * Fetch cached OpenRouter public model catalog for auto-filling model parameters
+ */
+export async function getOpenRouterCatalog(params?: {
+  refresh?: boolean
+  q?: string
+}): Promise<OpenRouterCatalogResponse> {
+  const res = await api.get('/api/models/openrouter', {
+    params: {
+      refresh: params?.refresh ? '1' : undefined,
+      q: params?.q || undefined,
+    },
+  })
+  return res.data
+}
 
 /**
  * Get paginated list of models

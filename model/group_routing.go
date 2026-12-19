@@ -53,8 +53,12 @@ type RoutePreset struct {
 }
 
 type RoutePolicy struct {
-	Presets         []RoutePreset `json:"presets,omitempty"`
-	ActivePreset    string        `json:"active_preset,omitempty"`
+	StrategyID       int           `json:"strategy_id,omitempty"`
+	StrategyRevision string        `json:"strategy_revision,omitempty"`
+	StrategyName     string        `json:"strategy_name,omitempty"`
+	StrategyDefault  bool          `json:"strategy_is_default,omitempty"`
+	Presets          []RoutePreset `json:"presets,omitempty"`
+	ActivePreset     string        `json:"active_preset,omitempty"`
 	HoldMinutes     int           `json:"hold_minutes"`
 	RecoveryProbes  int           `json:"recovery_probes"`
 	ProbeMinimum    int           `json:"probe_minimum"`
@@ -165,14 +169,14 @@ func validateRouteThresholds(p RoutePolicy) error {
 	if p.IQMinimum < 0 || p.IQMinimum > 30 || p.IQSuccess < 0 || p.IQSuccess > 100 {
 		return errors.New("invalid IQ thresholds")
 	}
-	if p.ImageLatency < 0 || p.ImageLatency > 600000 || p.Interval < 1 || p.Interval > 60 || p.Window < p.Interval || p.Window > 120 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
+	if p.ImageLatency < 0 || p.ImageLatency > 600000 || p.Interval < 1 || p.Interval > 1440 || p.Window < p.Interval || p.Window > 1440 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
 		return errors.New("invalid group routing thresholds")
 	}
 	if p.Parallel && (p.ParallelLimit < 2 || p.ParallelLimit > 100) {
 		return errors.New("parallel channel limit must be 2–100")
 	}
-	if len(p.Question) > 4096 || len(p.Keywords) > 1024 || (p.IQ && (p.IQInterval < 1 || p.IQInterval > 60 || strings.TrimSpace(p.Question) == "" || strings.Trim(p.Keywords, " ,，\r\n\t") == "")) {
-		return errors.New("IQ checks require a probe model, question, keywords and an interval of 1–60 minutes")
+	if len(p.Question) > 4096 || len(p.Keywords) > 1024 || (p.IQ && (p.IQInterval < 1 || p.IQInterval > 1440 || strings.TrimSpace(p.Question) == "" || strings.Trim(p.Keywords, " ,，\r\n\t") == "")) {
+		return errors.New("IQ checks require a probe model, question, keywords and an interval of 1–1440 minutes")
 	}
 	return nil
 }
@@ -181,7 +185,8 @@ func validateRoutePreset(name string, settings RoutePolicy) error {
 	if name == "" || len(name) > 160 || name != strings.TrimSpace(name) {
 		return errors.New("invalid strategy name")
 	}
-	if len(settings.Presets) > 0 || settings.ActivePreset != "" || len(settings.Rules) > 0 || settings.Enabled || settings.Auto || settings.Email {
+	if settings.StrategyID != 0 || settings.StrategyRevision != "" || settings.StrategyName != "" || settings.StrategyDefault ||
+		len(settings.Presets) > 0 || settings.ActivePreset != "" || len(settings.Rules) > 0 || settings.Enabled || settings.Auto || settings.Email {
 		return errors.New("strategies may only contain decision settings")
 	}
 	return validateRouteThresholds(settings)
@@ -247,13 +252,18 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 	if group == "" {
 		return errors.New("group required")
 	}
-	if err := checkStrategyLinks(DB, &p, false); err != nil {
+	useLibrary := hasRouteStrategyTable(DB)
+	if useLibrary {
+		if err := bindGroupPolicyStrategy(DB, &p, false); err != nil {
+			return err
+		}
+		if err := validateRouteThresholds(p); err != nil {
+			return err
+		}
+	} else if err := p.resolvePreset(); err != nil {
 		return err
 	}
-	if err := p.resolvePreset(); err != nil {
-		return err
-	}
-	if p.IQ && !slices.ContainsFunc(p.Rules, func(r RouteRule) bool { return !r.Image && r.Model != "" }) {
+	if p.Enabled && p.IQ && groupHasTextRulesWithoutProbe(p.Rules) {
 		return errors.New("IQ checks require a text probe model")
 	}
 	members, err := RouteMembers(group)
@@ -327,8 +337,10 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		// A strategy can change between loading its canonical settings and saving.
-		if err := checkStrategyLinks(tx, &p, true); err != nil {
-			return err
+		if useLibrary {
+			if err := bindGroupPolicyStrategy(tx, &p, true); err != nil {
+				return err
+			}
 		}
 		// Serialize edits across groups that share channels, including first-time costs.
 		ids := make([]int, 0, len(members))
@@ -773,14 +785,29 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 	if err != nil {
 		return nil, err
 	}
+	var strategies []RouteStrategy
+	var defaultStrategy RouteStrategy
+	useLibrary := hasRouteStrategyTable(DB)
+	if useLibrary {
+		strategies, defaultStrategy, err = loadAllRouteStrategies(DB)
+		if err != nil {
+			return nil, err
+		}
+	}
 	list := []*RouteState{}
 	for _, row := range rows {
+		if row.Config == "" {
+			continue
+		}
 		if row.SampleRevision == "" {
 			row.SampleRevision = row.Revision
 		}
 		var p RoutePolicy
 		if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
 			return nil, err
+		}
+		if useLibrary {
+			applyRouteStrategy(&p, resolveGroupStrategy(p, strategies, defaultStrategy))
 		}
 		settings.apply(p)
 		if !p.Enabled {
@@ -869,7 +896,7 @@ func (s *RouteState) rankCandidates(items []Ability, serving bool) (map[int]int,
 	for id, level := range levels {
 		h := s.Health[id]
 		allBad = allBad && h.Bad
-		if level == top && (h.Bad || (s.Policy.IQ && !h.Ready)) {
+		if level == top && (h.Bad || (s.Policy.IQ && !s.Rules[id].Image && !h.Ready)) {
 			impaired = true
 		}
 		if h.Ready && !h.Bad {

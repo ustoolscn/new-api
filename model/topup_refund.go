@@ -70,7 +70,7 @@ func EpayRefundsEnabled() bool {
 	defer common.OptionMapRWMutex.RUnlock()
 	settings := operation_setting.GetPaymentSetting()
 	return settings.EpayRefundEnabled && operation_setting.EpayKey != "" &&
-		operation_setting.IsPaymentComplianceConfirmed() && strings.HasPrefix(operation_setting.PayAddress, "https://") &&
+		strings.HasPrefix(operation_setting.PayAddress, "https://") &&
 		operation_setting.EpayId != ""
 }
 

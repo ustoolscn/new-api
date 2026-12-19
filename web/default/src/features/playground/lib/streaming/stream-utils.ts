@@ -17,7 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ERROR_MESSAGES } from '../../constants'
-import type { ChatCompletionChunk } from '../../types'
+import type {
+  ChatCompletionChunk,
+  ChatToolCall,
+  ChatWebSearchCitation,
+} from '../../types'
 
 const STREAM_DONE_MESSAGE = '[DONE]'
 const STREAM_CLOSED_READY_STATE = 2
@@ -27,6 +31,18 @@ export type StreamUpdateType = 'reasoning' | 'content'
 export type StreamMessageUpdate = {
   type: StreamUpdateType
   chunk: string
+}
+
+export interface ParsedStreamChunkDetails {
+  updates: StreamMessageUpdate[]
+  toolCallDeltas: Array<{
+    index: number
+    id?: string
+    name?: string
+    argumentsChunk?: string
+  }>
+  citations: ChatWebSearchCitation[]
+  finishReason: string | null
 }
 
 type StreamErrorPayload = {
@@ -64,25 +80,83 @@ export function parseStreamErrorDetails(data?: string): StreamErrorDetails {
   }
 }
 
-export function parseStreamMessageUpdates(data: string): StreamMessageUpdate[] {
+export function parseStreamChunkDetails(data: string): ParsedStreamChunkDetails {
   const chunk = JSON.parse(data) as ChatCompletionChunk
-  const delta = chunk.choices?.[0]?.delta
-
-  if (!delta) {
-    return []
-  }
-
+  const choice = chunk.choices?.[0]
+  const delta = choice?.delta
   const updates: StreamMessageUpdate[] = []
+  const toolCallDeltas: ParsedStreamChunkDetails['toolCallDeltas'] = []
+  const citations: ChatWebSearchCitation[] = []
 
-  if (delta.reasoning_content) {
+  if (delta?.reasoning_content) {
     updates.push({ type: 'reasoning', chunk: delta.reasoning_content })
   }
 
-  if (delta.content) {
+  if (delta?.content) {
     updates.push({ type: 'content', chunk: delta.content })
   }
 
-  return updates
+  if (Array.isArray(delta?.tool_calls)) {
+    for (const tc of delta.tool_calls) {
+      toolCallDeltas.push({
+        index: typeof tc.index === 'number' ? tc.index : 0,
+        id: tc.id,
+        name: tc.function?.name,
+        argumentsChunk: tc.function?.arguments,
+      })
+    }
+  }
+
+  if (Array.isArray(delta?.annotations)) {
+    for (const ann of delta.annotations) {
+      const url = ann?.url_citation?.url
+      if (url) {
+        citations.push({
+          url,
+          title: ann.url_citation?.title || url,
+        })
+      }
+    }
+  }
+
+  if (Array.isArray(chunk.citations)) {
+    for (const url of chunk.citations) {
+      if (typeof url === 'string' && url.startsWith('http')) {
+        citations.push({ url, title: url })
+      }
+    }
+  }
+
+  return {
+    updates,
+    toolCallDeltas,
+    citations,
+    finishReason: choice?.finish_reason ?? null,
+  }
+}
+
+export function parseStreamMessageUpdates(data: string): StreamMessageUpdate[] {
+  return parseStreamChunkDetails(data).updates
+}
+
+export function mergeToolCallAccumulator(
+  acc: Map<number, ChatToolCall>,
+  deltas: ParsedStreamChunkDetails['toolCallDeltas']
+): void {
+  for (const d of deltas) {
+    const existing = acc.get(d.index) ?? {
+      id: d.id || `call_${d.index}_${Date.now()}`,
+      type: 'function' as const,
+      function: {
+        name: '',
+        arguments: '',
+      },
+    }
+    if (d.id) existing.id = d.id
+    if (d.name) existing.function.name += d.name
+    if (d.argumentsChunk) existing.function.arguments += d.argumentsChunk
+    acc.set(d.index, existing)
+  }
 }
 
 export function isStreamDoneMessage(data: string): boolean {

@@ -440,6 +440,16 @@ function buildSample(
 // Code samples section
 // ---------------------------------------------------------------------------
 
+const FALLBACK_API_PATHS: Record<string, string> = {
+  openai: '/v1/chat/completions',
+  'openai-response': '/v1/responses',
+  anthropic: '/v1/messages',
+  gemini: '/v1beta/models/{model}:generateContent',
+  embeddings: '/v1/embeddings',
+  'image-generation': '/v1/images/generations',
+  'jina-rerank': '/v1/rerank',
+}
+
 function CodeSamplesSection(props: {
   model: PricingModel
   endpointMap: Record<string, PricingEndpointInfo>
@@ -465,7 +475,7 @@ function CodeSamplesSection(props: {
     return types
       .map((type) => {
         const info = props.endpointMap[type] || {}
-        let path = info.path || ''
+        let path = info.path || FALLBACK_API_PATHS[type] || ''
         if (path && path.includes('{model}')) {
           path = replaceModelInPath(path, props.model.model_name || '')
         }

@@ -204,11 +204,26 @@ export async function mountOcean(
   )
   scene.add(sky, sea, bubbles)
   // Queue all shaders (including the hidden whale) before generating the
-  // ripple tile. Keep the video clock stopped until the GPU is ready.
+  // ripple tile. Start preloading the breach clip in parallel with GPU compile
+  // so playback begins promptly once the sea is on screen.
   const ready = renderer.compileAsync(scene, camera)
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const initialHeight =
+    canvas.parentElement?.clientHeight || window.innerHeight || 1
+  const initialWidth =
+    canvas.parentElement?.clientWidth || window.innerWidth || 1
+  const initialProgress = Math.max(
+    0,
+    Math.min(2, -home.getBoundingClientRect().top / initialHeight)
+  )
+  whale.preload(
+    initialWidth / initialHeight,
+    performance.now(),
+    reduced.matches,
+    initialProgress
+  )
   const ripples = windRipples()
   uniforms.ripples.value = ripples
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   let frame = 0,
     last = 0,
     progress = 0,
@@ -217,7 +232,7 @@ export async function mountOcean(
   function draw(now: number) {
     frame = 0
     if (document.hidden) return
-    const dt = Math.min(0.08, (now - last) / 1000)
+    const dt = last ? Math.min(0.08, Math.max(0, (now - last) / 1000)) : 0
     last = now
     const still = reduced.matches
     progress = still
@@ -238,9 +253,8 @@ export async function mountOcean(
       0.008 * Math.sin(0.63 * t)
     )
     bubbles.visible = depth < 0.24
-    // Give the first sky and water draws time to finish before starting the
-    // video clock. The step is bounded even if the driver stalls at startup.
-    if (t >= 0.22 || still || progress > 0.035) {
+    // Let the first visible sea frame paint, then start advancing the breach.
+    if (t >= 0.05 || still || progress > 0.035) {
       whale.update(now, t, height, progress, still)
     }
     renderer.render(scene, camera)
@@ -280,6 +294,12 @@ export async function mountOcean(
       dispose()
       return
     }
+    // Warm up geometry uploads and underwater bubble pipelines on a 2×2
+    // hidden frame so crossing the waterline never stalls on first scroll.
+    renderer.setSize(2, 2, false)
+    bubbles.visible = true
+    renderer.render(scene, camera)
+    bubbles.visible = false
     canvas.hidden = false
     resize()
     progress = target

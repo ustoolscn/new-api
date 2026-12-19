@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { ComponentProps, ReactNode } from 'react'
 
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import { FormItem } from '@/components/ui/form'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -52,7 +53,7 @@ export function SettingsFormGrid(props: SettingsFormGridProps) {
     <div
       data-settings-form-span='full'
       className={cn(
-        'grid min-w-0 gap-x-5 gap-y-6 lg:grid-cols-2',
+        'grid min-w-0 items-start gap-x-5 gap-y-6 lg:grid-cols-2',
         'lg:[&>[data-settings-form-span=full]]:col-span-2',
         '[&>[data-slot=form-item]]:min-w-0',
         'lg:[&>[data-slot=form-item]:has(textarea)]:col-span-2',
@@ -118,10 +119,12 @@ export function SettingsSwitchField({
   return (
     <SettingsSwitchRow className={className} {...props}>
       <SettingsSwitchContent>
-        <Label className='text-sm font-medium'>{label}</Label>
-        {description ? (
-          <p className='text-muted-foreground text-xs'>{description}</p>
-        ) : null}
+        <div className='inline-flex items-center gap-1.5'>
+          <Label className='text-sm font-medium'>{label}</Label>
+          {description ? (
+            <FieldHelpTooltip>{description}</FieldHelpTooltip>
+          ) : null}
+        </div>
       </SettingsSwitchContent>
       <Switch
         checked={checked}
@@ -168,11 +171,48 @@ export function SettingsControlChildren({
   )
 }
 
+export function SettingsCategoryCard(props: {
+  title: ReactNode
+  description?: ReactNode
+  badge?: ReactNode
+  children: ReactNode
+  className?: string
+  contentClassName?: string
+}) {
+  return (
+    <section
+      data-settings-form-span='full'
+      data-hairline-surface=''
+      className={cn(
+        'bg-card border-border/75 divide-border/60 grid min-w-0 grid-cols-1 divide-y overflow-hidden rounded-xl border lg:grid-cols-[260px_minmax(0,1fr)] lg:divide-x lg:divide-y-0',
+        props.className
+      )}
+    >
+      <div className='bg-muted/25 flex flex-col gap-1.5 px-5 py-4'>
+        <div className='flex items-center gap-2'>
+          <h3 className='text-foreground text-sm font-semibold tracking-tight'>
+            {props.title}
+          </h3>
+          {props.badge}
+        </div>
+        {props.description ? (
+          <p className='text-muted-foreground text-xs leading-relaxed'>
+            {props.description}
+          </p>
+        ) : null}
+      </div>
+      <div className={cn('min-w-0 p-5', props.contentClassName)}>
+        {props.children}
+      </div>
+    </section>
+  )
+}
+
 export function SettingsForm({ className, ...props }: ComponentProps<'form'>) {
   return (
     <form
       className={cn(
-        'grid min-w-0 gap-x-5 gap-y-6 lg:grid-cols-2',
+        'grid min-w-0 items-start gap-x-5 gap-y-6 lg:grid-cols-2',
         'lg:[&>*:not([data-slot=form-item])]:col-span-2',
         'lg:[&>[data-settings-form-span=full]]:col-span-2',
         'lg:[&>[data-slot=alert]]:col-span-2',

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Sparkles } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -33,13 +34,13 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
+import { AdminIQGalleryPage } from '@/features/iq-test/admin-iq-gallery-page'
 
+import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import {
-  SettingsControlChildren,
+  SettingsCategoryCard,
   SettingsForm,
-  SettingsSwitchContent,
-  SettingsControlGroup,
-  SettingsSwitchItem,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
@@ -60,14 +61,19 @@ const headerNavSchema = z.object({
   rankingsDisplayMultiplier: z.number().min(0),
   rankingsDisplayJitterRatio: z.number().min(0),
   docs: z.boolean(),
+  docsLink: z.string(),
   serviceStatus: z.boolean(),
   about: z.boolean(),
+  aboutContent: z.string(),
 })
 
 type HeaderNavFormValues = z.infer<typeof headerNavSchema>
 type HeaderNavBooleanKey = Exclude<
   keyof HeaderNavFormValues,
-  'rankingsDisplayMultiplier' | 'rankingsDisplayJitterRatio'
+  | 'rankingsDisplayMultiplier'
+  | 'rankingsDisplayJitterRatio'
+  | 'docsLink'
+  | 'aboutContent'
 >
 
 type HeaderNavigationSectionProps = {
@@ -75,6 +81,8 @@ type HeaderNavigationSectionProps = {
   initialSerialized: string
   rankingsDisplayMultiplier: string
   rankingsDisplayJitterRatio: string
+  docsLink: string
+  about: string
 }
 
 const parseDisplayNumber = (value: string | undefined, fallback: number) => {
@@ -92,7 +100,9 @@ const toOptionNumber = (value: number) => {
 const toFormValues = (
   config: HeaderNavModulesConfig,
   multiplier: string,
-  jitterRatio: string
+  jitterRatio: string,
+  docsLink: string,
+  aboutContent: string
 ): HeaderNavFormValues => ({
   home:
     config.home === undefined ? HEADER_NAV_DEFAULT.home : Boolean(config.home),
@@ -120,6 +130,7 @@ const toFormValues = (
   rankingsDisplayJitterRatio: parseDisplayNumber(jitterRatio, 0),
   docs:
     config.docs === undefined ? HEADER_NAV_DEFAULT.docs : Boolean(config.docs),
+  docsLink: docsLink ?? '',
   serviceStatus:
     config.serviceStatus === undefined
       ? HEADER_NAV_DEFAULT.serviceStatus
@@ -128,6 +139,7 @@ const toFormValues = (
     config.about === undefined
       ? HEADER_NAV_DEFAULT.about
       : Boolean(config.about),
+  aboutContent: aboutContent ?? '',
 })
 
 export function HeaderNavigationSection({
@@ -135,6 +147,8 @@ export function HeaderNavigationSection({
   initialSerialized,
   rankingsDisplayMultiplier,
   rankingsDisplayJitterRatio,
+  docsLink,
+  about,
 }: HeaderNavigationSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
@@ -143,9 +157,17 @@ export function HeaderNavigationSection({
       toFormValues(
         config,
         rankingsDisplayMultiplier,
-        rankingsDisplayJitterRatio
+        rankingsDisplayJitterRatio,
+        docsLink,
+        about
       ),
-    [config, rankingsDisplayJitterRatio, rankingsDisplayMultiplier]
+    [
+      about,
+      config,
+      docsLink,
+      rankingsDisplayJitterRatio,
+      rankingsDisplayMultiplier,
+    ]
   )
 
   const form = useForm<HeaderNavFormValues>({
@@ -208,82 +230,107 @@ export function HeaderNavigationSection({
       })
     }
 
+    if (values.docsLink !== (docsLink ?? '')) {
+      updates.push({
+        key: 'general_setting.docs_link',
+        value: values.docsLink.trim(),
+      })
+    }
+
+    if (values.aboutContent !== (about ?? '')) {
+      updates.push({
+        key: 'About',
+        value: values.aboutContent,
+      })
+    }
+
     for (const update of updates) {
       await updateOption.mutateAsync(update)
     }
   }
 
   const resetToDefault = () => {
-    form.reset(toFormValues(HEADER_NAV_DEFAULT, '1', '0'))
+    form.reset(
+      toFormValues(
+        HEADER_NAV_DEFAULT,
+        '1',
+        '0',
+        form.getValues('docsLink'),
+        form.getValues('aboutContent')
+      )
+    )
   }
 
-  const simpleModules: Array<{
-    key: HeaderNavBooleanKey
-    title: string
-    description: string
-  }> = [
-    {
-      key: 'home',
-      title: t('Home'),
-      description: t('Landing page with system overview.'),
-    },
-    {
-      key: 'console',
-      title: t('Console'),
-      description: t('User dashboard and quota controls.'),
-    },
-    {
-      key: 'docs',
-      title: t('Docs'),
-      description: t('Documentation or external knowledge base.'),
-    },
-    {
-      key: 'serviceStatus',
-      title: t('Service Status'),
-      description: t('Public service health and performance page.'),
-    },
-    {
-      key: 'about',
-      title: t('About'),
-      description: t('Static page describing the platform.'),
-    },
-  ]
+  const currentDocsLink = form.watch('docsLink')?.trim()
+  const hasAboutContent = Boolean(form.watch('aboutContent')?.trim())
 
-  const accessModules: Array<{
+  const navRows: Array<{
     enabledKey: HeaderNavBooleanKey
-    requireAuthKey: HeaderNavBooleanKey
-    requireAuthDependsOn: 'pricingEnabled' | 'rankingsEnabled'
+    requireAuthKey?: HeaderNavBooleanKey
     title: string
+    path: string
     description: string
-    requireAuthTitle: string
-    requireAuthDescription: string
+    fixedAuthLabel?: string
   }> = [
+    {
+      enabledKey: 'home',
+      title: t('Home'),
+      path: '/',
+      description: t('Landing page with system overview.'),
+      fixedAuthLabel: t('Public'),
+    },
+    {
+      enabledKey: 'console',
+      title: t('Console'),
+      path: '/dashboard',
+      description: t('User dashboard and quota controls.'),
+      fixedAuthLabel: t('Login required'),
+    },
     {
       enabledKey: 'pricingEnabled',
       requireAuthKey: 'pricingRequireAuth',
-      requireAuthDependsOn: 'pricingEnabled',
       title: t('Model Square'),
+      path: '/pricing',
       description: t('Public model catalog and pricing page.'),
-      requireAuthTitle: t('Require login to view models'),
-      requireAuthDescription: t(
-        'Visitors must authenticate before accessing the pricing directory.'
-      ),
     },
     {
       enabledKey: 'rankingsEnabled',
       requireAuthKey: 'rankingsRequireAuth',
-      requireAuthDependsOn: 'rankingsEnabled',
       title: t('Rankings'),
+      path: '/rankings',
       description: t('Public rankings page based on live usage data.'),
-      requireAuthTitle: t('Require login to view rankings'),
-      requireAuthDescription: t(
-        'Visitors must authenticate before accessing the rankings page.'
-      ),
+    },
+    {
+      enabledKey: 'serviceStatus',
+      title: t('Service Status'),
+      path: '/service-status',
+      description: t('Public service health, performance, and IQ gallery.'),
+      fixedAuthLabel: t('Public'),
+    },
+    {
+      enabledKey: 'docs',
+      title: t('Docs'),
+      path: currentDocsLink || t('External link'),
+      description: t('Documentation or external knowledge base.'),
+      fixedAuthLabel: t('Public'),
+    },
+    {
+      enabledKey: 'about',
+      title: t('About'),
+      path: '/about',
+      description: t('Static page or embedded URL describing the platform.'),
+      fixedAuthLabel: t('Public'),
     },
   ]
 
+  const scrollToSection = (elementId: string) => {
+    document
+      .getElementById(elementId)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
-    <SettingsSection title={t('Header navigation')}>
+    <SettingsSection title={t('Header navigation')} className='gap-6'>
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
@@ -293,147 +340,222 @@ export function HeaderNavigationSection({
             resetLabel='Reset to default'
             saveLabel='Save navigation'
           />
-          <div className='grid gap-4 md:grid-cols-2'>
-            {simpleModules.map((module) => (
-              <FormField
-                key={module.key}
-                control={form.control}
-                name={module.key}
-                render={({ field }) => (
-                  <SettingsSwitchItem>
-                    <SettingsSwitchContent>
-                      <FormLabel>{module.title}</FormLabel>
-                      <FormDescription>{module.description}</FormDescription>
-                    </SettingsSwitchContent>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </SettingsSwitchItem>
-                )}
-              />
-            ))}
-          </div>
+          <FormDirtyIndicator isDirty={form.formState.isDirty} />
 
-          <div className='grid gap-4 lg:grid-cols-2'>
-            {accessModules.map((module) => (
-              <SettingsControlGroup key={module.enabledKey}>
+          {/* 1. Compact Header Nav Visibility & Access Table */}
+          <SettingsCategoryCard
+            title={t('Public Navigation Entries')}
+            description={t(
+              'Toggle which entries appear in the public top bar (including Home, Model Square, Rankings, Service Status, Docs, and About) and whether visitors must sign in.'
+            )}
+            contentClassName='p-0'
+          >
+            <div className='divide-border/60 divide-y'>
+              <div className='bg-muted/30 text-muted-foreground hidden grid-cols-[minmax(0,1fr)_88px_150px] items-center gap-3 px-4 py-2 text-[11px] font-medium tracking-wider uppercase sm:grid'>
+                <span>{t('Navigation Entry')}</span>
+                <span className='text-center'>{t('Visible')}</span>
+                <span className='text-right'>{t('Access Rule')}</span>
+              </div>
+
+              {navRows.map((row) => {
+                const enabled = Boolean(form.watch(row.enabledKey))
+                return (
+                  <div
+                    key={row.enabledKey}
+                    className='flex flex-col gap-2 px-4 py-2.5 sm:grid sm:grid-cols-[minmax(0,1fr)_88px_150px] sm:items-center sm:gap-3'
+                  >
+                    <div className='min-w-0'>
+                      <div className='flex flex-wrap items-center gap-2'>
+                        <span className='text-foreground text-sm font-medium'>
+                          {row.title}
+                        </span>
+                        <span className='text-muted-foreground max-w-[260px] truncate font-mono text-[11px]'>
+                          {row.path}
+                        </span>
+                        {row.enabledKey === 'serviceStatus' && (
+                          <button
+                            type='button'
+                            onClick={() => scrollToSection('iq-gallery-card')}
+                            className='border-primary/25 bg-primary/5 text-primary hover:bg-primary/10 inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors'
+                          >
+                            <Sparkles className='size-3' />
+                            {t('IQ Gallery')}
+                          </button>
+                        )}
+                        {row.enabledKey === 'about' && hasAboutContent && (
+                          <span className='bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[10px] font-medium'>
+                            {t('Configured')}
+                          </span>
+                        )}
+                      </div>
+                      <p className='text-muted-foreground truncate text-xs'>
+                        {row.description}
+                      </p>
+                    </div>
+
+                    <div className='flex items-center justify-between sm:justify-center'>
+                      <span className='text-muted-foreground text-xs sm:hidden'>
+                        {t('Visible')}
+                      </span>
+                      <FormField
+                        control={form.control}
+                        name={row.enabledKey}
+                        render={({ field }) => (
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                              aria-label={row.title}
+                            />
+                          </FormControl>
+                        )}
+                      />
+                    </div>
+
+                    <div className='flex items-center justify-between sm:justify-end'>
+                      <span className='text-muted-foreground text-xs sm:hidden'>
+                        {t('Access Rule')}
+                      </span>
+                      {row.requireAuthKey ? (
+                        <FormField
+                          control={form.control}
+                          name={row.requireAuthKey}
+                          render={({ field }) => (
+                            <label className='text-muted-foreground inline-flex cursor-pointer items-center gap-2 text-xs'>
+                              <span>{t('Login required')}</span>
+                              <FormControl>
+                                <Switch
+                                  checked={field.value}
+                                  onCheckedChange={field.onChange}
+                                  disabled={!enabled}
+                                />
+                              </FormControl>
+                            </label>
+                          )}
+                        />
+                      ) : (
+                        <span className='text-muted-foreground text-xs'>
+                          {row.fixedAuthLabel}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </SettingsCategoryCard>
+
+          {/* 2. Docs Link, About Page Content & Public Display Scaling */}
+          <SettingsCategoryCard
+            title={t('Entry Content & Display')}
+            description={t(
+              'Configure the external Docs link, the public About page markup or iframe URL, and public request-count scaling for Rankings & Service Status.'
+            )}
+          >
+            <div className='space-y-4'>
+              <div className='grid items-start gap-4 md:grid-cols-2'>
                 <FormField
                   control={form.control}
-                  name={module.enabledKey}
+                  name='docsLink'
                   render={({ field }) => (
-                    <SettingsSwitchItem>
-                      <SettingsSwitchContent>
-                        <FormLabel>{module.title}</FormLabel>
-                        <FormDescription>{module.description}</FormDescription>
-                      </SettingsSwitchContent>
+                    <FormItem>
+                      <FormLabel>{t('Documentation Link')}</FormLabel>
                       <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
+                        <Input
+                          placeholder={t('https://docs.example.com')}
+                          {...field}
                         />
                       </FormControl>
+                      <FormDescription>
+                        {t('Link to your documentation site')}
+                      </FormDescription>
                       <FormMessage />
-                    </SettingsSwitchItem>
+                    </FormItem>
                   )}
                 />
 
-                <FormField
-                  control={form.control}
-                  name={module.requireAuthKey}
-                  render={({ field }) => (
-                    <SettingsControlChildren>
-                      <SettingsSwitchItem className='py-2'>
-                        <SettingsSwitchContent>
-                          <FormLabel>{module.requireAuthTitle}</FormLabel>
-                          <FormDescription>
-                            {module.requireAuthDescription}
-                          </FormDescription>
-                        </SettingsSwitchContent>
+                <div className='grid grid-cols-2 items-start gap-3'>
+                  <FormField
+                    control={form.control}
+                    name='rankingsDisplayMultiplier'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Display multiplier')}</FormLabel>
                         <FormControl>
-                          <Switch
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                            disabled={!form.watch(module.requireAuthDependsOn)}
+                          <Input
+                            type='number'
+                            min='0'
+                            step='0.01'
+                            placeholder='1'
+                            value={field.value}
+                            onBlur={field.onBlur}
+                            name={field.name}
+                            ref={field.ref}
+                            onChange={(event) =>
+                              field.onChange(event.currentTarget.valueAsNumber)
+                            }
                           />
                         </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Displayed value equals raw value multiplied by this number.'
+                          )}
+                        </FormDescription>
                         <FormMessage />
-                      </SettingsSwitchItem>
-                    </SettingsControlChildren>
-                  )}
-                />
-              </SettingsControlGroup>
-            ))}
-          </div>
-          <div className='space-y-4 rounded-lg border p-4'>
-            <div>
-              <h3 className='text-base font-medium'>
-                {t('Public analytics display values')}
-              </h3>
-              <p className='text-muted-foreground text-sm'>
-                {t(
-                  'Applies to request volumes shown on rankings and service status. Raw usage logs and billing stay unchanged.'
-                )}
-              </p>
-            </div>
-            <div className='grid gap-4 md:grid-cols-2'>
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='rankingsDisplayJitterRatio'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Random jitter ratio')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            min='0'
+                            step='0.01'
+                            placeholder='0'
+                            value={field.value}
+                            onBlur={field.onBlur}
+                            name={field.name}
+                            ref={field.ref}
+                            onChange={(event) =>
+                              field.onChange(event.currentTarget.valueAsNumber)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Adds stable positive random noise. Example: 0.05 means up to 5%.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
+
               <FormField
                 control={form.control}
-                name='rankingsDisplayMultiplier'
+                name='aboutContent'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Display multiplier')}</FormLabel>
+                    <FormLabel>{t('About Page Content')}</FormLabel>
                     <FormControl>
-                      <Input
-                        type='number'
-                        min='0'
-                        step='0.01'
-                        placeholder='1'
-                        value={field.value}
-                        onBlur={field.onBlur}
-                        name={field.name}
-                        ref={field.ref}
-                        onChange={(event) =>
-                          field.onChange(event.currentTarget.valueAsNumber)
-                        }
+                      <Textarea
+                        placeholder={t(
+                          'Enter HTML code (e.g., <p>About us...</p>) or a URL (e.g., https://example.com) to embed as iframe'
+                        )}
+                        rows={3}
+                        {...field}
                       />
                     </FormControl>
                     <FormDescription>
                       {t(
-                        'Displayed value equals raw value multiplied by this number.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name='rankingsDisplayJitterRatio'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Random jitter ratio')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min='0'
-                        step='0.01'
-                        placeholder='0'
-                        value={field.value}
-                        onBlur={field.onBlur}
-                        name={field.name}
-                        ref={field.ref}
-                        onChange={(event) =>
-                          field.onChange(event.currentTarget.valueAsNumber)
-                        }
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Adds stable positive random noise. Example: 0.05 means up to 5%.'
+                        'Supports HTML markup or iframe embedding. Enter HTML code directly, or provide a complete URL to automatically embed it as an iframe.'
                       )}
                     </FormDescription>
                     <FormMessage />
@@ -441,9 +563,12 @@ export function HeaderNavigationSection({
                 )}
               />
             </div>
-          </div>
+          </SettingsCategoryCard>
         </SettingsForm>
       </Form>
+
+      {/* 3. Service Status · IQ Gallery (SVG Benchmark Tasks & Public Artwork Moderation) */}
+      <AdminIQGalleryPage variant='card' id='iq-gallery-card' />
     </SettingsSection>
   )
 }

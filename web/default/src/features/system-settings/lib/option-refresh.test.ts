@@ -28,6 +28,9 @@ describe('system option status refresh', () => {
 
   test('refreshes notice query only when the system notice changes', () => {
     assert.equal(shouldRefreshNoticeForOption('Notice'), true)
-    assert.equal(shouldRefreshNoticeForOption('console_setting.announcements'), false)
+    assert.equal(
+      shouldRefreshNoticeForOption('console_setting.announcements'),
+      false
+    )
   })
 })

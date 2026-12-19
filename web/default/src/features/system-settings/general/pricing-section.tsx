@@ -45,6 +45,7 @@ import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -158,216 +159,241 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
               isResetDisabled={!isDirty}
             />
             <FormDirtyIndicator isDirty={isDirty} />
-            {showQuotaPerUnit && (
-              <FormField
-                control={form.control}
-                name='QuotaPerUnit'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Quota Per Unit')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        step='0.01'
-                        value={field.value as number}
-                        disabled
-                        name={field.name}
-                        onBlur={field.onBlur}
-                        ref={field.ref}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t('Number of tokens per unit quota')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            )}
 
-            <FormField
-              control={form.control}
-              name='general_setting.quota_display_type'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Display Mode')}</FormLabel>
-                  <Select
-                    items={[
-                      { value: 'USD', label: t('USD') },
-                      { value: 'CNY', label: t('CNY') },
-                      { value: 'CUSTOM', label: t('Custom Currency') },
-                      { value: 'TOKENS', label: t('Tokens Only') },
-                    ]}
-                    value={field.value}
-                    onValueChange={field.onChange}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder={t('Select display mode')} />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        <SelectItem value='USD'>{t('USD')}</SelectItem>
-                        <SelectItem value='CNY'>{t('CNY')}</SelectItem>
-                        <SelectItem value='CUSTOM'>
-                          {t('Custom Currency')}
-                        </SelectItem>
-                        {showTokensOnlyOption && (
-                          <SelectItem value='TOKENS'>
-                            {t('Tokens Only')}
-                          </SelectItem>
-                        )}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <FormDescription>
-                    {t('Choose how quota values are shown to users')}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
+            <SettingsCategoryCard
+              title={t('Currency & Conversion Rate')}
+              description={t(
+                'Choose the currency unit shown across balances, logs, and pricing pages, and define conversion rates.'
               )}
-            />
+            >
+              <div className='space-y-4'>
+                <div className='grid gap-4 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='general_setting.quota_display_type'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Display Mode')}</FormLabel>
+                        <Select
+                          items={[
+                            { value: 'USD', label: t('USD') },
+                            { value: 'CNY', label: t('CNY') },
+                            { value: 'CUSTOM', label: t('Custom Currency') },
+                            { value: 'TOKENS', label: t('Tokens Only') },
+                          ]}
+                          value={field.value}
+                          onValueChange={field.onChange}
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue
+                                placeholder={t('Select display mode')}
+                              />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent alignItemWithTrigger={false}>
+                            <SelectGroup>
+                              <SelectItem value='USD'>{t('USD')}</SelectItem>
+                              <SelectItem value='CNY'>{t('CNY')}</SelectItem>
+                              <SelectItem value='CUSTOM'>
+                                {t('Custom Currency')}
+                              </SelectItem>
+                              {showTokensOnlyOption && (
+                                <SelectItem value='TOKENS'>
+                                  {t('Tokens Only')}
+                                </SelectItem>
+                              )}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                        <FormDescription>
+                          {t('Choose how quota values are shown to users')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
 
-            {displayType !== 'TOKENS' && (
-              <FormField
-                control={form.control}
-                name='USDExchangeRate'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {displayType === 'CNY'
-                        ? t('CNY per USD')
-                        : displayType === 'USD'
-                          ? t('USD Exchange Rate')
-                          : t('USD Exchange Rate')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        step='0.01'
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Real exchange rate between USD and your payment gateway currency'
+                  {displayType !== 'TOKENS' && (
+                    <FormField
+                      control={form.control}
+                      name='USDExchangeRate'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>
+                            {displayType === 'CNY'
+                              ? t('CNY per USD')
+                              : t('USD Exchange Rate')}
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              step='0.01'
+                              {...safeNumberFieldProps(field)}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Real exchange rate between USD and your payment gateway currency'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
                       )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            )}
-
-            {displayType === 'CUSTOM' && (
-              <div className='grid gap-4 sm:grid-cols-2'>
-                <FormField
-                  control={form.control}
-                  name='general_setting.custom_currency_symbol'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Custom Currency Symbol')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          type='text'
-                          value={field.value ?? ''}
-                          onChange={field.onChange}
-                          name={field.name}
-                          onBlur={field.onBlur}
-                          ref={field.ref}
-                          maxLength={8}
-                          placeholder={t('e.g. ¥ or HK$')}
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t('Prefix used when displaying prices')}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
+                    />
                   )}
-                />
+
+                  {showQuotaPerUnit && (
+                    <FormField
+                      control={form.control}
+                      name='QuotaPerUnit'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Quota Per Unit')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              step='0.01'
+                              value={field.value as number}
+                              disabled
+                              name={field.name}
+                              onBlur={field.onBlur}
+                              ref={field.ref}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t('Number of tokens per unit quota')}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
+                </div>
+
+                {displayType === 'CUSTOM' && (
+                  <div className='border-border/60 grid gap-4 border-t pt-4 sm:grid-cols-2'>
+                    <FormField
+                      control={form.control}
+                      name='general_setting.custom_currency_symbol'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Custom Currency Symbol')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type='text'
+                              value={field.value ?? ''}
+                              onChange={field.onChange}
+                              name={field.name}
+                              onBlur={field.onBlur}
+                              ref={field.ref}
+                              maxLength={8}
+                              placeholder={t('e.g. ¥ or HK$')}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t('Prefix used when displaying prices')}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='general_setting.custom_currency_exchange_rate'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Units per USD')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              step='0.01'
+                              value={field.value ?? ''}
+                              onChange={(e) =>
+                                field.onChange(
+                                  e.target.value === ''
+                                    ? undefined
+                                    : e.target.valueAsNumber
+                                )
+                              }
+                              name={field.name}
+                              onBlur={field.onBlur}
+                              ref={field.ref}
+                              placeholder={t('e.g. 8 means 1 USD = 8 units')}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Conversion rate from USD to your custom currency'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                )}
+              </div>
+            </SettingsCategoryCard>
+
+            <SettingsCategoryCard
+              title={t('Display Preferences')}
+              description={t(
+                'Control whether token statistics and currency formatting appear in user interfaces.'
+              )}
+            >
+              <div className='divide-border/50 divide-y'>
+                {showDisplayInCurrencyOption && (
+                  <FormField
+                    control={form.control}
+                    name='DisplayInCurrencyEnabled'
+                    render={({ field }) => (
+                      <SettingsSwitchItem className='pt-0'>
+                        <SettingsSwitchContent>
+                          <FormLabel>{t('Display in Currency')}</FormLabel>
+                          <FormDescription>
+                            {displayType === 'TOKENS'
+                              ? t(
+                                  'Tokens-only mode will show raw quota values regardless of this toggle.'
+                                )
+                              : t('Show prices in currency instead of quota.')}
+                          </FormDescription>
+                        </SettingsSwitchContent>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                          />
+                        </FormControl>
+                      </SettingsSwitchItem>
+                    )}
+                  />
+                )}
+
                 <FormField
                   control={form.control}
-                  name='general_setting.custom_currency_exchange_rate'
+                  name='DisplayTokenStatEnabled'
                   render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Units per USD')}</FormLabel>
+                    <SettingsSwitchItem
+                      className={showDisplayInCurrencyOption ? 'pb-0' : 'py-0'}
+                    >
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Display Token Statistics')}</FormLabel>
+                        <FormDescription>
+                          {t('Show token usage statistics in the UI')}
+                        </FormDescription>
+                      </SettingsSwitchContent>
                       <FormControl>
-                        <Input
-                          type='number'
-                          step='0.01'
-                          value={field.value ?? ''}
-                          onChange={(e) =>
-                            field.onChange(
-                              e.target.value === ''
-                                ? undefined
-                                : e.target.valueAsNumber
-                            )
-                          }
-                          name={field.name}
-                          onBlur={field.onBlur}
-                          ref={field.ref}
-                          placeholder={t('e.g. 8 means 1 USD = 8 units')}
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
                         />
                       </FormControl>
-                      <FormDescription>
-                        {t('Conversion rate from USD to your custom currency')}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
+                    </SettingsSwitchItem>
                   )}
                 />
               </div>
-            )}
-
-            {showDisplayInCurrencyOption && (
-              <FormField
-                control={form.control}
-                name='DisplayInCurrencyEnabled'
-                render={({ field }) => (
-                  <SettingsSwitchItem>
-                    <SettingsSwitchContent>
-                      <FormLabel>{t('Display in Currency')}</FormLabel>
-                      <FormDescription>
-                        {displayType === 'TOKENS'
-                          ? t(
-                              'Tokens-only mode will show raw quota values regardless of this toggle.'
-                            )
-                          : t('Show prices in currency instead of quota.')}
-                      </FormDescription>
-                    </SettingsSwitchContent>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </SettingsSwitchItem>
-                )}
-              />
-            )}
-
-            <FormField
-              control={form.control}
-              name='DisplayTokenStatEnabled'
-              render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>{t('Display Token Statistics')}</FormLabel>
-                    <FormDescription>
-                      {t('Show token usage statistics in the UI')}
-                    </FormDescription>
-                  </SettingsSwitchContent>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
-            />
+            </SettingsCategoryCard>
           </SettingsForm>
         </Form>
       </SettingsSection>

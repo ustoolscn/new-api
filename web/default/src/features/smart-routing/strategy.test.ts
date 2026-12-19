@@ -22,14 +22,13 @@ import { test } from 'node:test'
 import { moveRank, resolveRankOrder } from './rankings'
 import {
   balancedStrategy,
-  groupCopy,
   sameStrategy,
   schema,
   strategy,
   strategyDefaults,
 } from './strategy'
 
-test('selecting a shared strategy preserves channel data and group switches', () => {
+test('selecting a library strategy preserves channel data and group switches', () => {
   const existing = {
     ...strategyDefaults({}, 'q'),
     enabled: true,
@@ -68,39 +67,6 @@ test('selecting a shared strategy preserves channel data and group switches', ()
   assert.equal('enabled' in snapshot, false)
   assert.equal('auto' in snapshot, false)
   assert.equal('email' in snapshot, false)
-})
-
-test('copying a shared strategy never overwrites a different local strategy', () => {
-  const old = { name: '通用', settings: strategyDefaults({}, 'q') }
-  const item = {
-    id: 7,
-    revision: 'r1',
-    name: old.name,
-    settings: strategyDefaults({ ranking: 'latency' }, 'q'),
-  }
-  const copy = groupCopy(item, [old])
-  assert.equal(copy.name, '通用 (2)')
-  assert.equal(old.settings.rank_order[0], 'cost')
-  assert.equal(groupCopy(item, [old, copy]), copy)
-  assert.equal(copy.strategy_id, 7)
-  const renamed = groupCopy({ ...item, name: 'new name', revision: 'r2' }, [
-    old,
-    copy,
-  ])
-  assert.equal(renamed.strategy_revision, 'r2')
-  assert.equal(renamed.name, copy.name)
-  assert.equal(
-    groupCopy({ ...old, id: 9, revision: 'r' }, [old]).strategy_id,
-    9
-  )
-  assert.equal(
-    groupCopy({ ...old, id: 9, revision: 'r' }, [{ ...old, local: true }]).name,
-    '通用 (2)'
-  )
-  assert.equal(
-    sameStrategy(item.settings, { ...item.settings, hold_minutes: 7 }),
-    false
-  )
 })
 
 test('changing one criterion preserves the others and never mutates a stored strategy', () => {

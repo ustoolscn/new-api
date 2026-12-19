@@ -16,9 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { getWalletCurrencyConfig } from '@/features/wallet/lib'
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { useSystemConfigStore } from '@/stores/system-config-store'
+
 import { TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit } from '../types'
 import {
@@ -74,7 +75,7 @@ export function getDynamicDisplayGroupRatio(
   return getDisplayGroupRatio(model, selectedGroup)
 }
 
-function formatDynamicPaymentCurrency(amount: number): string {
+function formatDynamicPaymentCurrency(amount: number, priceRate = 1): string {
   if (Number.isNaN(amount)) return '-'
 
   const currency = useSystemConfigStore.getState().config.currency
@@ -84,12 +85,18 @@ function formatDynamicPaymentCurrency(amount: number): string {
     currency.customCurrencySymbol,
     currency.customCurrencyExchangeRate
   )
+  const symbol =
+    currency.quotaDisplayType === 'USD' &&
+    walletCurrency.paymentSymbol === '$' &&
+    Math.abs(priceRate - 1) > 1e-6
+      ? '¥'
+      : walletCurrency.paymentSymbol
   const formatted = new Intl.NumberFormat(undefined, {
     minimumFractionDigits: 0,
     maximumFractionDigits: Math.abs(amount) >= 1 ? 4 : 6,
   }).format(amount)
 
-  return `${walletCurrency.paymentSymbol}${formatted}`
+  return `${symbol}${formatted}`
 }
 
 export function formatDynamicUnitPrice(
@@ -103,7 +110,7 @@ export function formatDynamicUnitPrice(
     TOKEN_UNIT_DIVISORS[options.tokenUnit]
 
   if (options.showRechargePrice) {
-    return formatDynamicPaymentCurrency(priceUSD * priceRate)
+    return formatDynamicPaymentCurrency(priceUSD * priceRate, priceRate)
   }
 
   return formatBillingCurrencyFromUSD(priceUSD, {
@@ -156,6 +163,155 @@ export function getDynamicPriceEntries(
     const bPrimary = PRIMARY_DYNAMIC_FIELDS.has(b.field)
     if (aPrimary !== bPrimary) return aPrimary ? -1 : 1
     return 0
+  })
+}
+
+export type UnifiedFormulaUnitItem = {
+  label: string
+  usd: number
+  unit: 'call' | 'sec'
+}
+
+export type UnifiedFormulaUnitPricing = {
+  unit: 'call' | 'sec'
+  items: UnifiedFormulaUnitItem[]
+  minUsd: number
+  maxUsd: number
+}
+
+/**
+ * Parse flat(...) / per-resolution flat(...) / usd(sec * ...) unified formulas
+ * so the Pricing catalog can display friendly per-call or per-second prices
+ * and expand group price tables cleanly.
+ */
+export function parseUnifiedFormulaUnitPricing(
+  rawExpr?: string
+): UnifiedFormulaUnitPricing | null {
+  const expr = (rawExpr ?? '').trim()
+  if (!expr) return null
+
+  // Single fixed per-call: flat(0.04) or tier("...", flat(0.04))
+  const singleFlat = /^(?:tier\s*\(\s*["'][^"']*["']\s*,\s*)?flat\s*\(\s*([0-9]*\.?[0-9]+)\s*\)\s*\)?$/i.exec(
+    expr
+  )
+  if (singleFlat) {
+    const usd = Number(singleFlat[1])
+    if (Number.isFinite(usd) && usd >= 0) {
+      return {
+        unit: 'call',
+        items: [{ label: 'default', usd, unit: 'call' }],
+        minUsd: usd,
+        maxUsd: usd,
+      }
+    }
+  }
+
+  // Single fixed per-second: usd(sec * 0.1) or usd(0.1 * sec)
+  const singleSec =
+    /^(?:tier\s*\(\s*["'][^"']*["']\s*,\s*)?usd\s*\(\s*(?:sec\s*\*\s*([0-9]*\.?[0-9]+)|([0-9]*\.?[0-9]+)\s*\*\s*sec)\s*\)\s*\)?$/i.exec(
+      expr
+    )
+  if (singleSec) {
+    const usd = Number(singleSec[1] ?? singleSec[2])
+    if (Number.isFinite(usd) && usd >= 0) {
+      return {
+        unit: 'sec',
+        items: [{ label: 'default', usd, unit: 'sec' }],
+        minUsd: usd,
+        maxUsd: usd,
+      }
+    }
+  }
+
+  // Multi-branch per-resolution per-call: res == "480p" ? tier("480p", flat(0.02)) : ...
+  const callItems: UnifiedFormulaUnitItem[] = []
+  const callRegex =
+    /res\s*==\s*["']([^"']+)["']\s*\?\s*(?:tier\s*\(\s*["'][^"']*["']\s*,\s*)?flat\s*\(\s*([0-9]*\.?[0-9]+)\s*\)\s*\)?/gi
+  let match: RegExpExecArray | null
+  while ((match = callRegex.exec(expr)) !== null) {
+    const usd = Number(match[2])
+    if (Number.isFinite(usd) && usd >= 0) {
+      callItems.push({ label: match[1], usd, unit: 'call' })
+    }
+  }
+  if (callItems.length > 0) {
+    const fallbackMatch =
+      /:\s*(?:tier\s*\(\s*["']([^"']*)["']\s*,\s*)?flat\s*\(\s*([0-9]*\.?[0-9]+)\s*\)\s*\)?\s*$/i.exec(
+        expr
+      )
+    if (fallbackMatch) {
+      const usd = Number(fallbackMatch[2])
+      if (Number.isFinite(usd) && usd >= 0) {
+        const label = fallbackMatch[1] || 'default'
+        if (!callItems.some((item) => item.label === label)) {
+          callItems.push({ label, usd, unit: 'call' })
+        }
+      }
+    }
+    const prices = callItems.map((i) => i.usd)
+    return {
+      unit: 'call',
+      items: callItems,
+      minUsd: Math.min(...prices),
+      maxUsd: Math.max(...prices),
+    }
+  }
+
+  // Multi-branch per-resolution per-second: res == "720p" ? tier("720p", usd(sec * 0.1)) : ...
+  const secItems: UnifiedFormulaUnitItem[] = []
+  const secRegex =
+    /res\s*==\s*["']([^"']+)["']\s*\?\s*(?:tier\s*\(\s*["'][^"']*["']\s*,\s*)?usd\s*\(\s*(?:sec\s*\*\s*([0-9]*\.?[0-9]+)|([0-9]*\.?[0-9]+)\s*\*\s*sec)\s*\)\s*\)?/gi
+  while ((match = secRegex.exec(expr)) !== null) {
+    const usd = Number(match[2] ?? match[3])
+    if (Number.isFinite(usd) && usd >= 0) {
+      secItems.push({ label: match[1], usd, unit: 'sec' })
+    }
+  }
+  if (secItems.length > 0) {
+    const fallbackMatch =
+      /:\s*(?:tier\s*\(\s*["']([^"']*)["']\s*,\s*)?usd\s*\(\s*(?:sec\s*\*\s*([0-9]*\.?[0-9]+)|([0-9]*\.?[0-9]+)\s*\*\s*sec)\s*\)\s*\)?\s*$/i.exec(
+        expr
+      )
+    if (fallbackMatch) {
+      const usd = Number(fallbackMatch[2] ?? fallbackMatch[3])
+      if (Number.isFinite(usd) && usd >= 0) {
+        const label = fallbackMatch[1] || 'default'
+        if (!secItems.some((item) => item.label === label)) {
+          secItems.push({ label, usd, unit: 'sec' })
+        }
+      }
+    }
+    const prices = secItems.map((i) => i.usd)
+    return {
+      unit: 'sec',
+      items: secItems,
+      minUsd: Math.min(...prices),
+      maxUsd: Math.max(...prices),
+    }
+  }
+
+  return null
+}
+
+export function formatUnifiedFormulaUnitAmount(
+  usd: number,
+  options: Pick<
+    DynamicPriceOptions,
+    'showRechargePrice' | 'priceRate' | 'groupRatioMultiplier'
+  >
+): string {
+  const groupRatio = options.groupRatioMultiplier ?? 1
+  const priceRate = options.priceRate ?? 1
+  const effectiveUSD = usd * groupRatio
+
+  if (options.showRechargePrice) {
+    return formatDynamicPaymentCurrency(effectiveUSD * priceRate, priceRate)
+  }
+
+  return formatBillingCurrencyFromUSD(effectiveUSD, {
+    digitsLarge: 4,
+    digitsSmall: 6,
+    abbreviate: false,
   })
 }
 

@@ -21,7 +21,6 @@ import { api } from '@/lib/api'
 import { requireClientIPBlacklistResponseData } from './security/client-ip-blacklist-utils'
 import type {
   ClientIPBlacklistSettingsResponse,
-  ConfirmPaymentComplianceResponse,
   FetchUpstreamRatiosRequest,
   GenerateAITranslationsResponse,
   UpdateAITranslationSettingsRequest,
@@ -71,14 +70,6 @@ export async function updateClientIPBlacklistSettings(
     { skipBusinessError: true, skipErrorHandler: true }
   )
   return requireClientIPBlacklistResponseData(res.data)
-}
-
-export async function confirmPaymentCompliance() {
-  const res = await api.post<ConfirmPaymentComplianceResponse>(
-    '/api/option/payment_compliance',
-    { confirmed: true }
-  )
-  return res.data
 }
 
 export async function startLogCleanupTask(targetTimestamp: number) {

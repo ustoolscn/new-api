@@ -28,6 +28,12 @@ export const Route = createFileRoute(
   '/_authenticated/system-settings/security/$section'
 )({
   beforeLoad: ({ params }) => {
+    if (params.section === 'rate-limit' || params.section === 'token-limits') {
+      throw redirect({
+        to: '/system-settings/users/$section',
+        params: { section: 'defaults' },
+      })
+    }
     const validSections = SECURITY_SECTION_IDS as unknown as string[]
     if (!validSections.includes(params.section)) {
       throw redirect({

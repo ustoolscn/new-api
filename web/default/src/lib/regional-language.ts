@@ -70,7 +70,9 @@ export function normalizeSupportedLanguage(
     : undefined
 }
 
-function detectRegionFromLocale(value?: string | null): RegionalPromptLanguage | undefined {
+function detectRegionFromLocale(
+  value?: string | null
+): RegionalPromptLanguage | undefined {
   if (!value) return undefined
 
   const normalized = value.trim().replace(/_/g, '-')
@@ -82,7 +84,9 @@ function detectRegionFromLocale(value?: string | null): RegionalPromptLanguage |
   return region ? REGION_LANGUAGE_MAP[region] : undefined
 }
 
-export function detectRegionalPromptLanguage(): RegionalPromptLanguage | undefined {
+export function detectRegionalPromptLanguage():
+  | RegionalPromptLanguage
+  | undefined {
   if (typeof navigator !== 'undefined') {
     const candidates = [
       ...(navigator.languages ?? []),

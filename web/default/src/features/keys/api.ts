@@ -25,6 +25,7 @@ import type {
   GetApiKeysResponse,
   SearchApiKeysParams,
   ApiKeyFormData,
+  TokenAccessOverview,
 } from './types'
 
 // ============================================================================
@@ -104,6 +105,14 @@ export async function fetchTokenKey(
   id: number
 ): Promise<{ success: boolean; message?: string; data?: { key: string } }> {
   const res = await api.post(`/api/token/${id}/key`)
+  return res.data
+}
+
+// Fetch tiered API endpoints (with locked URLs masked server-side) and user rate/concurrency limits
+export async function getTokenAccessOverview(): Promise<
+  ApiResponse<TokenAccessOverview>
+> {
+  const res = await api.get('/api/token/access')
   return res.data
 }
 

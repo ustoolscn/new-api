@@ -16,12 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { getWalletCurrencyConfig } from '@/features/wallet/lib'
 import {
   formatBillingCurrencyFromUSD,
   type CurrencyFormatOptions,
 } from '@/lib/currency'
-import { getWalletCurrencyConfig } from '@/features/wallet/lib'
 import { useSystemConfigStore } from '@/stores/system-config-store'
+
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
 import { getDisplayGroupRatio } from './model-helpers'
@@ -126,7 +127,8 @@ const VIDEO_PRICE_FORMAT_OPTIONS: CurrencyFormatOptions = {
 
 function formatPaymentCurrency(
   amount: number,
-  options: CurrencyFormatOptions
+  options: CurrencyFormatOptions,
+  priceRate = 1
 ): string {
   if (Number.isNaN(amount)) return '-'
 
@@ -137,12 +139,19 @@ function formatPaymentCurrency(
     currency.customCurrencySymbol,
     currency.customCurrencyExchangeRate
   )
+  const symbol =
+    currency.quotaDisplayType === 'USD' &&
+    walletCurrency.paymentSymbol === '$' &&
+    Math.abs(priceRate - 1) > 1e-6
+      ? '¥'
+      : walletCurrency.paymentSymbol
   const formatted = new Intl.NumberFormat(undefined, {
     minimumFractionDigits: 0,
-    maximumFractionDigits: Math.abs(amount) >= 1 ? options.digitsLarge : options.digitsSmall,
+    maximumFractionDigits:
+      Math.abs(amount) >= 1 ? options.digitsLarge : options.digitsSmall,
   }).format(amount)
 
-  return `${walletCurrency.paymentSymbol}${formatted}`
+  return `${symbol}${formatted}`
 }
 
 function formatPricingCurrency(
@@ -152,7 +161,7 @@ function formatPricingCurrency(
   options: CurrencyFormatOptions
 ): string {
   if (showWithRecharge) {
-    return formatPaymentCurrency(amountUSD * priceRate, options)
+    return formatPaymentCurrency(amountUSD * priceRate, options, priceRate)
   }
   return formatBillingCurrencyFromUSD(amountUSD, options)
 }
@@ -272,7 +281,9 @@ export function getVideoPriceEntries(
   return Object.entries(model.video_price?.prices || {})
     .map(([resolution, price]) => ({ resolution, price: Number(price) }))
     .filter((entry) => Number.isFinite(entry.price) && entry.price >= 0)
-    .sort((a, b) => a.price - b.price || a.resolution.localeCompare(b.resolution))
+    .sort(
+      (a, b) => a.price - b.price || a.resolution.localeCompare(b.resolution)
+    )
 }
 
 export function formatVideoSecondPrice(

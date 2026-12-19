@@ -14,209 +14,144 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Groups keep a materialized policy so request selection needs no library lookup.
-type RouteStrategy struct {
-	ID       int         `json:"id" gorm:"primaryKey"`
-	Name     string      `json:"name" gorm:"size:160;uniqueIndex"`
-	Revision string      `json:"revision" gorm:"size:40"`
-	Config   string      `json:"-" gorm:"type:text"`
-	Settings RoutePolicy `json:"settings" gorm:"-"`
-}
+const DefaultRouteStrategyName = "Default"
 
-type RouteStrategySource struct {
-	Group string `json:"group"`
-	RoutePreset
+// RouteStrategy is the single source of truth for routing decision settings.
+// Groups bind to a strategy by ID (or fall back to the built-in default
+// strategy) and keep a materialized copy in GroupRoute.Config.
+type RouteStrategy struct {
+	ID          int         `json:"id" gorm:"primaryKey"`
+	Name        string      `json:"name" gorm:"size:160;uniqueIndex"`
+	Revision    string      `json:"revision" gorm:"size:40"`
+	IsDefault   bool        `json:"is_default" gorm:"default:false"`
+	DefaultSlot *int        `json:"-" gorm:"uniqueIndex"`
+	Config      string      `json:"-" gorm:"type:text"`
+	Settings    RoutePolicy `json:"settings" gorm:"-"`
+	Groups      []string    `json:"groups,omitempty" gorm:"-"`
 }
 
 type RouteStrategyLibrary struct {
-	Items   []RouteStrategy       `json:"items"`
-	Sources []RouteStrategySource `json:"sources,omitempty"`
-}
-
-func LoadRouteStrategies(includeSources bool) (RouteStrategyLibrary, error) {
-	var library RouteStrategyLibrary
-	if err := DB.Order("id").Find(&library.Items).Error; err != nil {
-		return library, err
-	}
-	for i := range library.Items {
-		item := &library.Items[i]
-		if err := common.UnmarshalJsonStr(item.Config, &item.Settings); err != nil {
-			return library, err
-		}
-		item.Settings.syncRankOrder()
-	}
-	if !includeSources {
-		return library, nil
-	}
-	// Import existing settings on demand. Never export a group's switches,
-	// channel models, costs, priorities or balance credentials.
-	var groups []GroupRoute
-	if err := DB.Select("name", "config").Where("config <> ''").Order("name").Find(&groups).Error; err != nil {
-		return library, err
-	}
-	for _, group := range groups {
-		var p RoutePolicy
-		if err := common.UnmarshalJsonStr(group.Config, &p); err != nil {
-			return library, err
-		}
-		p.syncRankOrder()
-		markLegacyLinks(&p, library.Items)
-		presets := p.Presets
-		p.Enabled, p.Auto, p.Email = false, false, false
-		p.ActivePreset, p.Presets, p.Rules = "", nil, nil
-		library.Sources = append(library.Sources, RouteStrategySource{Group: group.Name, RoutePreset: RoutePreset{Settings: p}})
-		for _, preset := range presets {
-			preset.Settings.syncRankOrder()
-			library.Sources = append(library.Sources, RouteStrategySource{Group: group.Name, RoutePreset: preset})
-		}
-	}
-	return library, nil
+	Items []RouteStrategy `json:"items"`
 }
 
 var ErrStrategyChanged = errors.New("strategy changed or deleted, reload before saving")
 var ErrStrategyNameTaken = errors.New("strategy name already exists")
+var ErrDefaultStrategyProtected = errors.New("default strategy cannot be deleted")
 
-func SaveRouteStrategy(item RouteStrategy) (RouteStrategy, error) {
-	item.Settings.syncRankOrder()
-	if item.ID < 0 || (item.ID == 0) != (item.Revision == "") {
-		return item, ErrStrategyChanged
+func DefaultRouteStrategySettings() RoutePolicy {
+	requireLatest := true
+	return RoutePolicy{
+		RankOrder:       []string{"cost", "priority", "success", "latency"},
+		Ranking:         "cost",
+		CostBandPercent: 0,
+		Interval:        1,
+		Window:          5,
+		Minimum:         3,
+		ProbeMinimum:    3,
+		Success:         95,
+		Latency:         3000,
+		ImageLatency:    120000,
+		HoldMinutes:     10,
+		RecoveryProbes:  3,
+		DisableSlow:     false,
+		SlowWindow:      3,
+		SlowMS:          10000,
+		SlowMinimum:     3,
+		SlowPercent:     20,
+		Parallel:        false,
+		ParallelLimit:   2,
+		IQ:              false,
+		IQInterval:      5,
+		IQMinimum:       3,
+		IQSuccess:       95,
+		RequireLatestIQ: &requireLatest,
+		Keywords:        "9#",
 	}
-	if err := validateRoutePreset(item.Name, item.Settings); err != nil {
-		return item, err
-	}
-	var count int64
-	if err := DB.Model(&RouteStrategy{}).Where("name = ? AND id <> ?", item.Name, item.ID).Count(&count).Error; err != nil {
-		return item, err
-	}
-	if count > 0 {
-		return item, ErrStrategyNameTaken
-	}
-	raw, err := common.Marshal(item.Settings)
-	if err != nil {
-		return item, err
-	}
-	expected := item.Revision
-	item.Config, item.Revision = string(raw), common.GetUUID()
-	if item.ID == 0 {
-		err = DB.Create(&item).Error
-		return item, err
-	}
-	err = changeRouteStrategy(item.ID, expected, &item)
-	return item, err
 }
 
-func DeleteRouteStrategy(id int, revision string) error {
-	if id < 1 || revision == "" {
-		return ErrStrategyChanged
-	}
-	return changeRouteStrategy(id, revision, nil)
+func hasRouteStrategyTable(db *gorm.DB) bool {
+	return db != nil && db.Migrator().HasTable(&RouteStrategy{})
 }
 
-// Surface pre-link snapshots to editors without rewriting any data on read.
-func MarkRouteStrategyLinks(p *RoutePolicy) error {
-	if !slices.ContainsFunc(p.Presets, func(r RoutePreset) bool { return r.StrategyID == 0 && !r.Local }) {
-		return nil
-	}
-	lib, err := LoadRouteStrategies(false)
-	if err != nil {
+func decodeRouteStrategy(item *RouteStrategy) error {
+	if err := common.UnmarshalJsonStr(item.Config, &item.Settings); err != nil {
 		return err
 	}
-	markLegacyLinks(p, lib.Items)
+	item.Settings.syncRankOrder()
 	return nil
 }
 
-func markLegacyLinks(p *RoutePolicy, items []RouteStrategy) {
-	for i := range p.Presets {
-		r := &p.Presets[i]
-		for _, item := range items {
-			if legacyStrategyLink(*r, item) {
-				r.StrategyID, r.StrategyRevision = item.ID, item.Revision
-				break
-			}
-		}
-	}
+func EnsureDefaultRouteStrategy() (RouteStrategy, error) {
+	return ensureDefaultRouteStrategy(DB)
 }
 
-// Always apply the server copy. Lock in ID order when committing a group edit.
-func checkStrategyLinks(db *gorm.DB, p *RoutePolicy, lock bool) error {
-	var ids []int
-	for _, r := range p.Presets {
-		if r.StrategyID != 0 {
-			ids = append(ids, r.StrategyID)
+func ensureDefaultRouteStrategy(db *gorm.DB) (RouteStrategy, error) {
+	var def RouteStrategy
+	err := db.Where("is_default = ?", true).Order("id").Take(&def).Error
+	if err == nil {
+		if err := decodeRouteStrategy(&def); err != nil {
+			return def, err
 		}
+		return def, nil
 	}
-	if len(ids) == 0 {
-		return nil
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return def, err
 	}
-	q := db.Where("id IN ?", ids).Order("id")
-	if lock {
-		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	settings := DefaultRouteStrategySettings()
+	raw, err := common.Marshal(settings)
+	if err != nil {
+		return def, err
+	}
+	name := DefaultRouteStrategyName
+	for n := 1; ; n++ {
+		var count int64
+		if err := db.Model(&RouteStrategy{}).Where("name = ?", name).Count(&count).Error; err != nil {
+			return def, err
+		}
+		if count == 0 {
+			break
+		}
+		name = presetAlias(DefaultRouteStrategyName, n+1)
+	}
+	slot := 1
+	def = RouteStrategy{
+		Name:        name,
+		Revision:    common.GetUUID(),
+		IsDefault:   true,
+		DefaultSlot: &slot,
+		Config:      string(raw),
+		Settings:    settings,
+	}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&def).Error; err != nil {
+		return def, err
+	}
+	if err := db.Where("is_default = ?", true).Order("id").Take(&def).Error; err != nil {
+		return def, err
+	}
+	if err := decodeRouteStrategy(&def); err != nil {
+		return def, err
+	}
+	return def, nil
+}
+
+func loadAllRouteStrategies(db *gorm.DB) ([]RouteStrategy, RouteStrategy, error) {
+	def, err := ensureDefaultRouteStrategy(db)
+	if err != nil {
+		return nil, def, err
 	}
 	var items []RouteStrategy
-	if err := q.Find(&items).Error; err != nil {
-		return err
+	if err := db.Order("is_default DESC, id ASC").Find(&items).Error; err != nil {
+		return nil, def, err
 	}
-	byID := map[int]RouteStrategy{}
-	for _, item := range items {
-		byID[item.ID] = item
-	}
-	for i := range p.Presets {
-		r := &p.Presets[i]
-		if r.StrategyID == 0 {
-			continue
+	for i := range items {
+		if err := decodeRouteStrategy(&items[i]); err != nil {
+			return nil, def, err
 		}
-		item, ok := byID[r.StrategyID]
-		if !ok || item.Revision != r.StrategyRevision || r.Local {
-			return ErrStrategyChanged
-		}
-		if !lock {
-			var settings RoutePolicy
-			if err := common.UnmarshalJsonStr(item.Config, &settings); err != nil {
-				return err
-			}
-			r.Settings = settings
+		if items[i].IsDefault {
+			def = items[i]
 		}
 	}
-	return nil
-}
-
-func changeRouteStrategy(id int, revision string, next *RouteStrategy) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var old RouteStrategy
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND revision = ?", id, revision).Take(&old).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrStrategyChanged
-			}
-			return err
-		}
-		if err := common.UnmarshalJsonStr(old.Config, &old.Settings); err != nil {
-			return err
-		}
-		old.Settings.syncRankOrder()
-		q := tx.Model(&RouteStrategy{}).Where("id = ? AND revision = ?", id, revision)
-		var result *gorm.DB
-		if next == nil {
-			result = q.Delete(&RouteStrategy{})
-		} else {
-			result = q.Select("name", "config", "revision").Updates(next)
-		}
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrStrategyChanged
-		}
-		var groups []GroupRoute
-		if err := tx.Where("config <> ''").Order("name").Find(&groups).Error; err != nil {
-			return err
-		}
-		for _, group := range groups {
-			if err := syncStrategyGroup(tx, group, old, next); err != nil {
-				return fmt.Errorf("%s: %w", group.Name, err)
-			}
-		}
-		return nil
-	})
+	return items, def, nil
 }
 
 func presetAlias(base string, n int) string {
@@ -228,8 +163,20 @@ func presetAlias(base string, n int) string {
 	return string(runes[:min(len(runes), 40-len(suffix))]) + suffix
 }
 
+func presetBaseName(name string) string {
+	i := strings.LastIndex(name, " (")
+	if i < 0 || !strings.HasSuffix(name, ")") {
+		return name
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(name[i+2:], ")"))
+	if err != nil || n < 2 {
+		return name
+	}
+	return name[:i]
+}
+
 // Legacy copies have no ID. Only infer a link for an exact settings match
-// with the old library name or the collision suffix generated by groupCopy.
+// with the old library name or the collision suffix generated by older clients.
 func legacyStrategyLink(r RoutePreset, old RouteStrategy) bool {
 	if r.Local || r.StrategyID != 0 {
 		return false
@@ -248,61 +195,305 @@ func legacyStrategyLink(r RoutePreset, old RouteStrategy) bool {
 	return reflect.DeepEqual(r.Settings, old.Settings)
 }
 
-func syncStrategyGroup(tx *gorm.DB, g GroupRoute, old RouteStrategy, next *RouteStrategy) error {
+func resolveGroupStrategy(p RoutePolicy, items []RouteStrategy, def RouteStrategy) RouteStrategy {
+	byID := make(map[int]RouteStrategy, len(items))
+	for _, item := range items {
+		byID[item.ID] = item
+	}
+	if p.StrategyID > 0 {
+		if item, ok := byID[p.StrategyID]; ok {
+			return item
+		}
+	}
+	if p.ActivePreset != "" {
+		if idx := slices.IndexFunc(p.Presets, func(r RoutePreset) bool { return r.Name == p.ActivePreset }); idx >= 0 {
+			r := p.Presets[idx]
+			if r.StrategyID > 0 {
+				if item, ok := byID[r.StrategyID]; ok {
+					return item
+				}
+			}
+			for _, item := range items {
+				if legacyStrategyLink(r, item) {
+					return item
+				}
+			}
+		}
+		base := presetBaseName(p.ActivePreset)
+		for _, item := range items {
+			if !item.IsDefault && (item.Name == p.ActivePreset || item.Name == base) {
+				return item
+			}
+		}
+	}
+	return def
+}
+
+func applyRouteStrategy(p *RoutePolicy, s RouteStrategy) {
+	next := s.Settings
+	next.syncRankOrder()
+	next.Enabled, next.Auto, next.Email = p.Enabled, p.Auto, p.Email
+	next.Rules = p.Rules
+	next.StrategyID = s.ID
+	next.StrategyRevision = s.Revision
+	next.StrategyName = s.Name
+	next.StrategyDefault = s.IsDefault
+	next.ActivePreset = s.Name
+	next.Presets = nil
+	*p = next
+}
+
+func groupHasTextRulesWithoutProbe(rules []RouteRule) bool {
+	hasText := false
+	for _, r := range rules {
+		if !r.Image {
+			hasText = true
+			if r.Model != "" {
+				return false
+			}
+		}
+	}
+	return hasText
+}
+
+func LoadRouteStrategies() (RouteStrategyLibrary, error) {
+	var library RouteStrategyLibrary
+	items, def, err := loadAllRouteStrategies(DB)
+	if err != nil {
+		return library, err
+	}
+	groupSet := map[string]struct{}{}
+	if DB.Migrator().HasTable(&Ability{}) {
+		var abilityGroups []string
+		if err := DB.Model(&Ability{}).Select("DISTINCT " + commonGroupCol).Scan(&abilityGroups).Error; err != nil {
+			return library, err
+		}
+		for _, name := range abilityGroups {
+			if name != "" {
+				groupSet[name] = struct{}{}
+			}
+		}
+	}
+	var groupRows []GroupRoute
+	if DB.Migrator().HasTable(&GroupRoute{}) {
+		if err := DB.Select("name", "config").Order("name").Find(&groupRows).Error; err != nil {
+			return library, err
+		}
+	}
+	byGroup := make(map[string]RouteStrategy, len(groupRows))
+	for _, g := range groupRows {
+		if g.Name == "" {
+			continue
+		}
+		groupSet[g.Name] = struct{}{}
+		if g.Config == "" {
+			byGroup[g.Name] = def
+			continue
+		}
+		var p RoutePolicy
+		if err := common.UnmarshalJsonStr(g.Config, &p); err != nil {
+			return library, err
+		}
+		byGroup[g.Name] = resolveGroupStrategy(p, items, def)
+	}
+	groupsByStrategy := map[int][]string{}
+	for name := range groupSet {
+		s, ok := byGroup[name]
+		if !ok {
+			s = def
+		}
+		groupsByStrategy[s.ID] = append(groupsByStrategy[s.ID], name)
+	}
+	for i := range items {
+		slices.Sort(groupsByStrategy[items[i].ID])
+		items[i].Groups = groupsByStrategy[items[i].ID]
+	}
+	library.Items = items
+	return library, nil
+}
+
+func SaveRouteStrategy(item RouteStrategy) (RouteStrategy, error) {
+	if _, err := ensureDefaultRouteStrategy(DB); err != nil {
+		return item, err
+	}
+	item.Settings.syncRankOrder()
+	if item.ID < 0 || (item.ID == 0) != (item.Revision == "") {
+		return item, ErrStrategyChanged
+	}
+	if item.ID == 0 {
+		item.IsDefault = false
+		item.DefaultSlot = nil
+		if err := validateRoutePreset(item.Name, item.Settings); err != nil {
+			return item, err
+		}
+		var count int64
+		if err := DB.Model(&RouteStrategy{}).Where("name = ?", item.Name).Count(&count).Error; err != nil {
+			return item, err
+		}
+		if count > 0 {
+			return item, ErrStrategyNameTaken
+		}
+		raw, err := common.Marshal(item.Settings)
+		if err != nil {
+			return item, err
+		}
+		item.Config, item.Revision = string(raw), common.GetUUID()
+		err = DB.Create(&item).Error
+		return item, err
+	}
+	expected := item.Revision
+	err := changeRouteStrategy(item.ID, expected, &item)
+	return item, err
+}
+
+func DeleteRouteStrategy(id int, revision string) error {
+	if id < 1 || revision == "" {
+		return ErrStrategyChanged
+	}
+	return changeRouteStrategy(id, revision, nil)
+}
+
+// Bind a group save to a canonical strategy in the library. When lock is true,
+// acquire FOR UPDATE inside the save transaction to guard against concurrent
+// strategy edits or deletions.
+func bindGroupPolicyStrategy(db *gorm.DB, p *RoutePolicy, lock bool) error {
+	def, err := ensureDefaultRouteStrategy(db)
+	if err != nil {
+		return err
+	}
+	targetID := p.StrategyID
+	if targetID == 0 {
+		targetID = def.ID
+	}
+	q := db.Where("id = ?", targetID)
+	if lock {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	var item RouteStrategy
+	if err := q.Take(&item).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrStrategyChanged
+		}
+		return err
+	}
+	if p.StrategyRevision != "" && item.Revision != p.StrategyRevision {
+		return ErrStrategyChanged
+	}
+	if err := decodeRouteStrategy(&item); err != nil {
+		return err
+	}
+	applyRouteStrategy(p, item)
+	return nil
+}
+
+func changeRouteStrategy(id int, revision string, next *RouteStrategy) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		oldItems, oldDef, err := loadAllRouteStrategies(tx)
+		if err != nil {
+			return err
+		}
+		var old RouteStrategy
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND revision = ?", id, revision).Take(&old).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrStrategyChanged
+			}
+			return err
+		}
+		if err := decodeRouteStrategy(&old); err != nil {
+			return err
+		}
+		var target RouteStrategy
+		if next == nil {
+			if old.IsDefault {
+				return ErrDefaultStrategyProtected
+			}
+			result := tx.Model(&RouteStrategy{}).Where("id = ? AND revision = ?", id, revision).Delete(&RouteStrategy{})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrStrategyChanged
+			}
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", oldDef.ID).Take(&target).Error; err != nil {
+				return err
+			}
+			if err := decodeRouteStrategy(&target); err != nil {
+				return err
+			}
+		} else {
+			if old.IsDefault {
+				next.IsDefault = true
+				next.DefaultSlot = old.DefaultSlot
+				next.Name = old.Name
+			} else {
+				next.IsDefault = false
+				next.DefaultSlot = nil
+			}
+			if err := validateRoutePreset(next.Name, next.Settings); err != nil {
+				return err
+			}
+			var count int64
+			if err := tx.Model(&RouteStrategy{}).Where("name = ? AND id <> ?", next.Name, id).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return ErrStrategyNameTaken
+			}
+			raw, err := common.Marshal(next.Settings)
+			if err != nil {
+				return err
+			}
+			next.Config, next.Revision = string(raw), common.GetUUID()
+			result := tx.Model(&RouteStrategy{}).Where("id = ? AND revision = ?", id, revision).Select("name", "config", "revision").Updates(next)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return ErrStrategyChanged
+			}
+			target = *next
+		}
+		var groups []GroupRoute
+		if err := tx.Where("config <> ''").Order("name").Find(&groups).Error; err != nil {
+			return err
+		}
+		for _, group := range groups {
+			if err := syncStrategyGroup(tx, group, old, target, oldItems, oldDef); err != nil {
+				return fmt.Errorf("%s: %w", group.Name, err)
+			}
+		}
+		return nil
+	})
+}
+
+func syncStrategyGroup(tx *gorm.DB, g GroupRoute, old RouteStrategy, target RouteStrategy, oldItems []RouteStrategy, oldDef RouteStrategy) error {
 	var p RoutePolicy
 	if err := common.UnmarshalJsonStr(g.Config, &p); err != nil {
 		return err
 	}
-	before := p
-	changed, active := false, false
-	for i := range p.Presets {
-		r := &p.Presets[i]
-		if r.StrategyID != old.ID && !legacyStrategyLink(*r, old) {
-			continue
-		}
-		changed = true
-		if next == nil {
-			r.StrategyID, r.StrategyRevision, r.Local = 0, "", true
-			continue
-		}
-		selected := p.ActivePreset == r.Name
-		r.StrategyID, r.StrategyRevision, r.Settings = next.ID, next.Revision, next.Settings
-		if old.Name != next.Name {
-			for n := 1; ; n++ {
-				name := presetAlias(next.Name, n)
-				if name == r.Name || !slices.ContainsFunc(p.Presets, func(other RoutePreset) bool { return other.Name == name }) {
-					r.Name = name
-					break
-				}
-			}
-		}
-		if selected {
-			p.ActivePreset = r.Name
-			active = true
-		}
-	}
-	if !changed {
+	matched := resolveGroupStrategy(p, oldItems, oldDef)
+	if matched.ID != old.ID {
 		return nil
 	}
+	before := p
+	applyRouteStrategy(&p, target)
+	if err := validateRouteThresholds(p); err != nil {
+		return err
+	}
+	if p.Enabled && p.IQ && groupHasTextRulesWithoutProbe(p.Rules) {
+		return errors.New("IQ checks require a text probe model")
+	}
 	cols := []string{"config", "revision", "sample_revision"}
-	if active {
-		if err := p.resolvePreset(); err != nil {
-			return err
+	if before.Interval != p.Interval {
+		g.NextProbe = 0
+		if p.Enabled {
+			g.NextProbe = time.Now().Unix() + int64(p.Interval)*60
 		}
-		if p.IQ && !slices.ContainsFunc(p.Rules, func(r RouteRule) bool { return !r.Image && r.Model != "" }) {
-			return errors.New("IQ checks require a text probe model")
-		}
-		if before.Interval != p.Interval {
-			g.NextProbe = 0
-			if p.Enabled {
-				g.NextProbe = time.Now().Unix() + int64(p.Interval)*60
-			}
-			cols = append(cols, "next_probe")
-		}
-		if before.IQ != p.IQ || before.IQInterval != p.IQInterval || before.Question != p.Question || before.Keywords != p.Keywords {
-			g.NextIQ = 0
-			cols = append(cols, "next_iq")
-		}
+		cols = append(cols, "next_probe")
+	}
+	if before.IQ != p.IQ || before.IQInterval != p.IQInterval || before.Question != p.Question || before.Keywords != p.Keywords {
+		g.NextIQ = 0
+		cols = append(cols, "next_iq")
 	}
 	raw, err := common.Marshal(p)
 	if err != nil {

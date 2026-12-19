@@ -120,10 +120,18 @@
 - **展示**：使用 `toast.error` 等统一方式；路由级错误由 `errorComponent` 承接，提供友好错误页并记录便于排查的信息。
 - **表单**：校验与服务端错误映射到字段后，在字段下方展示；使用 `form.setError` 等与表单库一致的方式。
 
-### 3.10 样式
+### 3.10 样式与布局防抖动规范
 
 - 以 Tailwind 工具类为主，动态类名用 `cn()` 合并；非动态场景避免内联样式。
 - 响应式采用移动优先与 Tailwind 断点（`sm:`、`md:`、`lg:` 等）；主题与暗色用 CSS 变量与 `dark:`，自定义样式集中在 `src/styles/`，组件内尽量少写自定义 CSS。
+- **严禁同域/同页 Tab 切换抖动（强约束）**：
+  - 全局 `html` 必须保留 `scrollbar-gutter: stable`（见 `src/styles/index.css`），始终预留垂直滚动条槽位，严禁在短页（无滚动条）与长页（有滚动条）切换或打开弹窗锁滚动时出现页面整体左右横跳。
+  - 多子 Tab 页面（含 `SettingsPageFrame`、`SectionPageLayout`）顶部 `<h1>` 必须固定为所属域标题，且页头行锁定最小高度（`min-h-8`）与固定行高（`leading-7`），描述使用 `min-w-0 flex-1 truncate` 防止把右侧按钮挤下换行；切换任意同域子 Tab 时，页头高度与子 Tab 栏 `y` 坐标位移必须为 `0px`。
+  - 页头操作栏（`SettingsPageActionsPortal`、`SectionPageLayout.Actions`）及同页各卡片头按钮**统一使用标准 `<Button size='sm'>`（28px）和 `<Button size='icon-sm'>`（28px）**，严禁私自覆写 `h-8`、`size-8`、`h-9` 或改动字号导致同页/跨 Tab 按钮大小不一致；同级卡片标题统一使用 `text-sm font-semibold tracking-tight`。
+  - 禁止给 `button` / `[role='button']` 设置全局 `:active { transform: scale(...) }`，避免点击卡片或折叠行内子按钮时父容器整行缩小。
+  - 禁止将 `line-clamp-*` 与 `py-*` / `pb-*` 写在同一元素上（Chromium 下溢出文本会渗入 `padding-bottom` 被裁半），须外层容器写 `padding`、内层 `<p className='line-clamp-*'>` 截断。
+  - 弹窗标题栏若有右对齐时间戳/元信息，必须在 `DialogHeader` 预留 `pr-8` 避免与右上角关闭 `×` 重叠。
+  - 管理端冗长说明文案一律收入标签旁的 `<FieldHelpTooltip>` 感叹号气泡；表格/卡片行外已直接摆放的按钮严禁在 `...` 更多菜单中重复出现。
 
 ### 3.11 文件组织
 
@@ -178,3 +186,4 @@
 - **2026-01-29**：重组文档结构，合并重复内容，明确主次与交叉引用。
 - **2026-01-31**：在 3.2 中补充「类型检查」要求：改动 TS/TSX 后须执行 typecheck 并修复至无错。
 - **2026-06-21**：在 3.2 中补充「Lint 检查」要求：完成代码改动前须修复所涉及文件的所有 lint error。
+- **2026-12-19**：在 3.10 中补充「样式与布局防抖动规范」硬性约束（固定页头高度与域标题、统一按钮 `size='sm'`/`icon-sm'` 与卡片标题字号、禁用全局 `[role='button']:active` 缩放、避免 `line-clamp` 与 `padding-bottom` 混用等）。

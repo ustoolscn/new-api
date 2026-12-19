@@ -145,16 +145,16 @@ describe('Homepage breach', () => {
 
   test('buffers the splash on a slow connection and plays once at normal speed', () => {
     const { video, player, home } = setup()
-    video.buffered.end = () => 2.3
+    video.buffered.end = () => 1.5
     player.update(0, 1.6, 768, 0, false)
-    player.update(3300, 1.6, 768, 0, false)
+    player.update(1200, 1.6, 768, 0, false)
     assert.equal(video.playbackRate, 0)
     assert.equal(home.dataset.diveReady, undefined)
-    video.buffered.end = () => 4.5
-    player.update(5300, 1.6, 768, 0, false)
+    video.buffered.end = () => 3.5
+    player.update(1800, 1.6, 768, 0, false)
     assert.equal(video.playbackRate, 1)
     video.currentTime = 0.3
-    assert.equal(player.update(5600, 1.6, 768, 0, false)?.opacity, 1)
+    assert.equal(player.update(2100, 1.6, 768, 0, false)?.opacity, 1)
     assert.equal(video.plays, 1)
     player.dispose()
   })
@@ -163,8 +163,22 @@ describe('Homepage breach', () => {
     const { video, player } = setup()
     video.buffered.end = () => 1
     player.update(0, 1.6, 768, 0, false)
-    player.update(8000, 1.6, 768, 0, false)
+    player.update(2500, 1.6, 768, 0, false)
     assert.equal(video.playbackRate, 1)
+    player.dispose()
+  })
+
+  test('preload starts buffering early and resumes playback if paused when released', () => {
+    const { video, player } = setup()
+    Object.assign(video, { paused: true })
+    video.buffered.end = () => 1
+    player.preload(1.6, 0, false, 0)
+    assert.equal(video.plays, 1)
+    assert.equal(video.playbackRate, 0)
+    video.buffered.end = () => 4
+    player.update(500, 1.6, 768, 0, false)
+    assert.equal(video.playbackRate, 1)
+    assert.equal(video.plays, 2)
     player.dispose()
   })
 

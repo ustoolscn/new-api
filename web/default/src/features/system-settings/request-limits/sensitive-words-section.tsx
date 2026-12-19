@@ -36,6 +36,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -106,6 +107,9 @@ export function SensitiveWordsSection({
     }
   }
 
+  const sensitiveEnabled = form.watch('CheckSensitiveEnabled')
+  const moderationEnabled = form.watch('ModerationEnabled')
+
   return (
     <SettingsSection title={t('Sensitive Words')}>
       <Form {...form}>
@@ -115,223 +119,251 @@ export function SensitiveWordsSection({
             isSaving={updateOption.isPending}
             saveLabel='Save sensitive words'
           />
-          <div className='space-y-4'>
-            <FormField
-              control={form.control}
-              name='CheckSensitiveEnabled'
-              render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>{t('Enable filtering')}</FormLabel>
-                    <FormDescription>
-                      {t(
-                        'Blocks messages when sensitive keywords are detected.'
-                      )}
-                    </FormDescription>
-                  </SettingsSwitchContent>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
-            />
 
-            <FormField
-              control={form.control}
-              name='CheckSensitiveOnPromptEnabled'
-              render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>{t('Inspect user prompts')}</FormLabel>
-                    <FormDescription>
-                      {t(
-                        'When enabled, prompts are scanned before reaching upstream models.'
-                      )}
-                    </FormDescription>
-                  </SettingsSwitchContent>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
-            />
-          </div>
-
-          <FormField
-            control={form.control}
-            name='SensitiveWords'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Blocked keywords')}</FormLabel>
-                <FormControl>
-                  <Textarea
-                    rows={12}
-                    placeholder={t('Enter one keyword per line')}
-                    {...field}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Each line represents one keyword. Leave blank to disable the list but keep the switch states.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
+          <SettingsCategoryCard
+            title={t('Keyword Filtering')}
+            description={t(
+              'Block requests containing specified keywords locally before forwarding to upstream models.'
             )}
-          />
+          >
+            <div className='space-y-4'>
+              <div className='divide-border/50 divide-y'>
+                <FormField
+                  control={form.control}
+                  name='CheckSensitiveEnabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem className='pt-0'>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Enable filtering')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Blocks messages when sensitive keywords are detected.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
 
-          <div className='space-y-4 border-t pt-6'>
-            <FormField
-              control={form.control}
-              name='ModerationEnabled'
-              render={({ field }) => (
-                <FormItem className='flex flex-row items-center justify-between rounded-lg border p-4'>
-                  <div className='space-y-0.5'>
-                    <FormLabel className='text-base'>
-                      {t('Enable moderation model')}
-                    </FormLabel>
-                    <FormDescription>
-                      {t(
-                        'Use OpenAI moderation to inspect prompt text and images before routing.'
-                      )}
-                    </FormDescription>
-                  </div>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
+                <FormField
+                  control={form.control}
+                  name='CheckSensitiveOnPromptEnabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem className='pb-0'>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Inspect user prompts')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'When enabled, prompts are scanned before reaching upstream models.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+              </div>
 
-            <div className='grid gap-4 md:grid-cols-2'>
-              <FormField
-                control={form.control}
-                name='ModerationBaseURL'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Moderation API Base URL')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder='https://api.openai.com/v1'
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name='ModerationModel'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Moderation Model')}</FormLabel>
-                    <FormControl>
-                      <Input placeholder='omni-moderation-latest' {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name='ModerationAPIKey'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Moderation API Key')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='password'
-                        placeholder={t('Leave blank to keep unchanged')}
-                        autoComplete='off'
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'This key is stored server-side and is not returned after saving.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name='ModerationTimeoutSeconds'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Moderation Timeout')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={1}
-                        max={120}
-                        value={field.value}
-                        onChange={(event) =>
-                          field.onChange(Number(event.target.value))
-                        }
-                      />
-                    </FormControl>
-                    <FormDescription>{t('Seconds')}</FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name='ModerationFailureMode'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Moderation Failure Mode')}</FormLabel>
-                    <FormControl>
-                      <Input placeholder='open' {...field} />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Use open to allow requests when moderation is unavailable, or closed to reject them.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </div>
-
-            <FormField
-              control={form.control}
-              name='ModerationBlockCategories'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Blocked Moderation Categories')}</FormLabel>
-                  <FormControl>
-                    <Textarea
-                      rows={6}
-                      placeholder={
-                        'sexual/minors\nself-harm/instructions\nillicit/violent'
-                      }
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'One category per line. Flagged categories outside this list are logged as warnings.'
+              {sensitiveEnabled ? (
+                <div className='border-border/60 border-t pt-4'>
+                  <FormField
+                    control={form.control}
+                    name='SensitiveWords'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Blocked keywords')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={8}
+                            placeholder={t('Enter one keyword per line')}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Each line represents one keyword. Leave blank to disable the list but keep the switch states.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
                     )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
+                  />
+                </div>
+              ) : null}
+            </div>
+          </SettingsCategoryCard>
+
+          <SettingsCategoryCard
+            title={t('AI Content Moderation')}
+            description={t(
+              'Call an OpenAI-compatible moderation model to inspect prompt text and images before routing.'
+            )}
+          >
+            <div className='space-y-4'>
+              <FormField
+                control={form.control}
+                name='ModerationEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='py-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Enable moderation model')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Use OpenAI moderation to inspect prompt text and images before routing.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              {moderationEnabled ? (
+                <div className='border-border/60 space-y-4 border-t pt-4'>
+                  <div className='grid gap-4 md:grid-cols-2'>
+                    <FormField
+                      control={form.control}
+                      name='ModerationBaseURL'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Moderation API Base URL')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              placeholder='https://api.openai.com/v1'
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='ModerationModel'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Moderation Model')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              placeholder='omni-moderation-latest'
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='ModerationAPIKey'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Moderation API Key')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type='password'
+                              placeholder={t('Leave blank to keep unchanged')}
+                              autoComplete='off'
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'This key is stored server-side and is not returned after saving.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='ModerationTimeoutSeconds'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Moderation Timeout')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              min={1}
+                              max={120}
+                              value={field.value}
+                              onChange={(event) =>
+                                field.onChange(Number(event.target.value))
+                              }
+                            />
+                          </FormControl>
+                          <FormDescription>{t('Seconds')}</FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='ModerationFailureMode'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Moderation Failure Mode')}</FormLabel>
+                          <FormControl>
+                            <Input placeholder='open' {...field} />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Use open to allow requests when moderation is unavailable, or closed to reject them.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+
+                  <FormField
+                    control={form.control}
+                    name='ModerationBlockCategories'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Blocked Moderation Categories')}
+                        </FormLabel>
+                        <FormControl>
+                          <Textarea
+                            rows={5}
+                            placeholder={
+                              'sexual/minors\nself-harm/instructions\nillicit/violent'
+                            }
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'One category per line. Flagged categories outside this list are logged as warnings.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              ) : null}
+            </div>
+          </SettingsCategoryCard>
         </SettingsForm>
       </Form>
     </SettingsSection>

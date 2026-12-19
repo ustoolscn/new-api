@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { GitBranch, Sparkles, KeyRound } from 'lucide-react'
+import {
+  FileCode2,
+  GitBranch,
+  KeyRound,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -324,7 +331,10 @@ function buildTypeDetailSegments(
   return segments
 }
 
-export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
+export function useCommonLogsColumns(
+  isAdmin: boolean,
+  onInspectLog?: (log: UsageLog) => void
+): ColumnDef<UsageLog>[] {
   const { t } = useTranslation()
   const columns: ColumnDef<UsageLog>[] = [
     {
@@ -868,22 +878,69 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
           )
         }
 
+        const adminInfo = isAdmin ? other?.admin_info : undefined
+        const hasSnapshot =
+          isAdmin &&
+          Boolean(log.has_request_snapshot || adminInfo?.request_snapshot)
+        const moderation = isAdmin
+          ? other?.moderation || adminInfo?.moderation
+          : undefined
+        const moderationError = isAdmin
+          ? adminInfo?.moderation_error || other?.moderation_error
+          : undefined
+        const hasModeration = Boolean(moderation || moderationError)
+        const isModerationBlocked =
+          moderation?.action === 'block' || Boolean(moderationError)
+
         return (
           <>
             <button
               type='button'
-              className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
-              onClick={() => setDialogOpen(true)}
+              className='group flex max-w-[220px] items-center gap-1.5 text-left text-xs'
+              onClick={() => {
+                if (onInspectLog) {
+                  onInspectLog(log)
+                } else {
+                  setDialogOpen(true)
+                }
+              }}
               title={t('Click to view full details')}
             >
-              {detailPreview}
+              {hasSnapshot ? (
+                <span
+                  title={t('Request Snapshot')}
+                  className='bg-sky-500/12 text-sky-600 dark:text-sky-400 inline-flex size-4 shrink-0 items-center justify-center rounded'
+                >
+                  <FileCode2 className='size-3' />
+                </span>
+              ) : null}
+              {hasModeration ? (
+                <span
+                  title={t('Safety Moderation')}
+                  className={cn(
+                    'inline-flex size-4 shrink-0 items-center justify-center rounded',
+                    isModerationBlocked
+                      ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
+                      : 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+                  )}
+                >
+                  {isModerationBlocked ? (
+                    <ShieldAlert className='size-3' />
+                  ) : (
+                    <ShieldCheck className='size-3' />
+                  )}
+                </span>
+              ) : null}
+              <span className='min-w-0 truncate'>{detailPreview}</span>
             </button>
-            <DetailsDialog
-              log={log}
-              isAdmin={isAdmin}
-              open={dialogOpen}
-              onOpenChange={setDialogOpen}
-            />
+            {!onInspectLog ? (
+              <DetailsDialog
+                log={log}
+                isAdmin={isAdmin}
+                open={dialogOpen}
+                onOpenChange={setDialogOpen}
+              />
+            ) : null}
           </>
         )
       },

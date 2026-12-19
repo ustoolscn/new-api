@@ -1,6 +1,8 @@
 package model
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,12 +31,21 @@ func (r RouteRule) balanceConfig() RouteBalanceConfig {
 }
 
 // Preserve the table and distinguish older cost-only rows from explicit
-// balance disablement. A null cost is an explicit clear.
+// balance or probe disablement. A null cost is an explicit clear.
 type RouteChannelSettings struct {
 	ChannelID          int `gorm:"primaryKey;autoIncrement:false"`
 	Cost               *float64
 	BalanceConfigured  bool `gorm:"default:false"`
 	RouteBalanceConfig `gorm:"embedded"`
+	ProbeConfigured    bool   `gorm:"default:false"`
+	ProbeModel         string `gorm:"size:128"`
+	ProbeImage         bool   `gorm:"default:false"`
+	ProbeInterval      int    `gorm:"default:0"` // minutes: 0 = passive / inherit, >0 = periodic probe interval
+	AutoRecover        bool   `gorm:"default:false"`
+	IQEnabled          bool   `gorm:"default:false"`
+	IQInterval         int    `gorm:"default:0"` // minutes
+	IQQuestion         string `gorm:"size:512"`
+	IQKeywords         string `gorm:"size:512"`
 }
 
 func (RouteChannelSettings) TableName() string { return "route_channel_costs" }
@@ -102,6 +113,10 @@ func (settings routeSettings) apply(p RoutePolicy) {
 		p.Rules[i].BalanceSource = v.BalanceSource
 		p.Rules[i].BalanceCurrency = v.BalanceCurrency
 		p.Rules[i].BalanceFloor = v.BalanceFloor
+		if v.ProbeConfigured {
+			p.Rules[i].Model = v.ProbeModel
+			p.Rules[i].Image = v.ProbeImage
+		}
 	}
 }
 
@@ -148,14 +163,30 @@ func RouteEditor(group string) (RoutePolicy, string, []RouteMember, error) {
 	if err := DB.Where("name = ?", group).Find(&row).Error; err != nil {
 		return p, "", nil, err
 	}
-	if row.Config == "" {
-		p = RoutePolicy{Interval: 1, Window: 5, Minimum: 3, Success: 95, Latency: 3000, Rules: []RouteRule{}}
-	} else if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
-		return p, "", nil, err
-	}
-	p.syncRankOrder()
-	for i := range p.Presets {
-		p.Presets[i].Settings.syncRankOrder()
+	if hasRouteStrategyTable(DB) {
+		items, def, err := loadAllRouteStrategies(DB)
+		if err != nil {
+			return p, "", nil, err
+		}
+		if row.Config == "" {
+			p = RoutePolicy{Rules: []RouteRule{}}
+			applyRouteStrategy(&p, def)
+		} else {
+			if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
+				return p, "", nil, err
+			}
+			applyRouteStrategy(&p, resolveGroupStrategy(p, items, def))
+		}
+	} else {
+		if row.Config == "" {
+			p = RoutePolicy{Interval: 1, Window: 5, Minimum: 3, Success: 95, Latency: 3000, Rules: []RouteRule{}}
+		} else if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
+			return p, "", nil, err
+		}
+		p.syncRankOrder()
+		for i := range p.Presets {
+			p.Presets[i].Settings.syncRankOrder()
+		}
 	}
 	members, err := RouteMembers(group)
 	if err != nil {
@@ -171,4 +202,308 @@ func RouteEditor(group string) (RoutePolicy, string, []RouteMember, error) {
 		members[i].RouteBalanceConfig = settings[m.ID].RouteBalanceConfig
 	}
 	return p, settings.revision(row.Revision, members), members, nil
+}
+
+type ChannelProbeGroupBinding struct {
+	Group        string `json:"group"`
+	Auto         bool   `json:"auto"`
+	Managed      bool   `json:"managed"`
+	StrategyName string `json:"strategy_name,omitempty"`
+	Users        int64  `json:"users"`
+}
+
+type ChannelProbeSnapshot struct {
+	ChannelID       int                        `json:"channel_id"`
+	Name            string                     `json:"name"`
+	Enabled         bool                       `json:"enabled"`
+	Models          []string                   `json:"models"`
+	Groups          []string                   `json:"groups"`
+	Cost            *float64                   `json:"cost"`
+	ProbeModel      string                     `json:"probe_model"`
+	ProbeImage      bool                       `json:"probe_image"`
+	ProbeInterval   int                        `json:"probe_interval"`
+	AutoRecover     bool                       `json:"auto_recover"`
+	IQEnabled       bool                       `json:"iq_enabled"`
+	IQInterval      int                        `json:"iq_interval"`
+	IQQuestion      string                     `json:"iq_question"`
+	IQKeywords      string                     `json:"iq_keywords"`
+	BalanceSource   string                     `json:"balance_source"`
+	BalanceCurrency string                     `json:"balance_currency"`
+	BalanceFloor    float64                    `json:"balance_floor"`
+	Health          *RouteHealth               `json:"health,omitempty"`
+	Bindings        []ChannelProbeGroupBinding `json:"bindings"`
+}
+
+type ChannelProbeUpdateRequest struct {
+	Cost            *float64 `json:"cost"`
+	ProbeModel      string   `json:"probe_model"`
+	ProbeImage      bool     `json:"probe_image"`
+	ProbeInterval   int      `json:"probe_interval"`
+	AutoRecover     bool     `json:"auto_recover"`
+	IQEnabled       bool     `json:"iq_enabled"`
+	IQInterval      int      `json:"iq_interval"`
+	IQQuestion      string   `json:"iq_question"`
+	IQKeywords      string   `json:"iq_keywords"`
+	BalanceSource   string   `json:"balance_source"`
+	BalanceCurrency string   `json:"balance_currency"`
+	BalanceFloor    float64  `json:"balance_floor"`
+}
+
+func GetChannelProbeSettings(channelID int) (*ChannelProbeSnapshot, error) {
+	var ch Channel
+	if err := DB.Select("id", "name", "status", "models", "group").Where("id = ?", channelID).First(&ch).Error; err != nil {
+		return nil, err
+	}
+
+	models := make([]string, 0)
+	for _, m := range strings.Split(ch.Models, ",") {
+		if trimmed := strings.TrimSpace(m); trimmed != "" {
+			models = append(models, trimmed)
+		}
+	}
+	slices.Sort(models)
+	models = slices.Compact(models)
+
+	groups := make([]string, 0)
+	for _, g := range strings.Split(ch.Group, ",") {
+		if trimmed := strings.TrimSpace(g); trimmed != "" {
+			groups = append(groups, trimmed)
+		}
+	}
+
+	var rows []GroupRoute
+	if err := DB.Select("name", "config").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	settings, err := readRouteSettings(DB, rows)
+	if err != nil {
+		return nil, err
+	}
+	shared := settings[channelID]
+	probeModel := shared.ProbeModel
+	probeImage := shared.ProbeImage
+	if !shared.ProbeConfigured {
+		for _, row := range rows {
+			if row.Config == "" {
+				continue
+			}
+			var p RoutePolicy
+			if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
+				continue
+			}
+			for _, r := range p.Rules {
+				if r.ID == channelID && (r.Model != "" || r.Image) {
+					if probeModel == "" {
+						probeModel = r.Model
+					}
+					probeImage = probeImage || r.Image
+				}
+			}
+		}
+	}
+
+	currency := shared.BalanceCurrency
+	if currency == "" {
+		currency = "USD"
+	}
+
+	bindings := make([]ChannelProbeGroupBinding, 0, len(groups))
+	var sharedHealth *RouteHealth
+	if overview, err := RouteOverview(); err == nil {
+		for _, item := range overview {
+			if item.ID != channelID {
+				continue
+			}
+			bindings = append(bindings, ChannelProbeGroupBinding{
+				Group:        item.Group,
+				Auto:         item.Auto,
+				Managed:      item.Managed,
+				StrategyName: item.StrategyName,
+				Users:        item.Health.Users,
+			})
+			if sharedHealth == nil || (item.Health.ChannelUsers+item.Health.Probes) > (sharedHealth.ChannelUsers+sharedHealth.Probes) {
+				h := item.Health
+				sharedHealth = &h
+			}
+		}
+	}
+
+	return &ChannelProbeSnapshot{
+		ChannelID:       ch.Id,
+		Name:            ch.Name,
+		Enabled:         ch.Status == common.ChannelStatusEnabled,
+		Models:          models,
+		Groups:          groups,
+		Cost:            shared.Cost,
+		ProbeModel:      probeModel,
+		ProbeImage:      probeImage,
+		ProbeInterval:   shared.ProbeInterval,
+		AutoRecover:     shared.AutoRecover,
+		IQEnabled:       shared.IQEnabled,
+		IQInterval:      shared.IQInterval,
+		IQQuestion:      shared.IQQuestion,
+		IQKeywords:      shared.IQKeywords,
+		BalanceSource:   shared.BalanceSource,
+		BalanceCurrency: currency,
+		BalanceFloor:    shared.BalanceFloor,
+		Health:          sharedHealth,
+		Bindings:        bindings,
+	}, nil
+}
+
+func SaveChannelProbeSettings(channelID int, req ChannelProbeUpdateRequest, operate bool) error {
+	if channelID <= 0 {
+		return errors.New("invalid channel id")
+	}
+	var ch Channel
+	if err := DB.Select("id", "models", "group").Where("id = ?", channelID).First(&ch).Error; err != nil {
+		return err
+	}
+
+	probeModel := strings.TrimSpace(req.ProbeModel)
+	if probeModel != "" {
+		hasModel := false
+		for _, m := range strings.Split(ch.Models, ",") {
+			if strings.TrimSpace(m) == probeModel {
+				hasModel = true
+				break
+			}
+		}
+		if !hasModel {
+			return errors.New("probe model is not configured on this channel")
+		}
+	}
+
+	if req.Cost != nil && *req.Cost < 0 {
+		return errors.New("cost must be non-negative")
+	}
+	if req.BalanceFloor < 0 {
+		return errors.New("balance floor must be non-negative")
+	}
+	if req.ProbeInterval < 0 || req.ProbeInterval > 1440 {
+		return errors.New("probe interval must be between 0 and 1440 minutes")
+	}
+	if req.IQInterval < 0 || req.IQInterval > 1440 {
+		return errors.New("iq interval must be between 0 and 1440 minutes")
+	}
+	iqQuestion := strings.TrimSpace(req.IQQuestion)
+	iqKeywords := strings.TrimSpace(req.IQKeywords)
+
+	balCfg := RouteRule{
+		BalanceSource:   strings.TrimSpace(req.BalanceSource),
+		BalanceCurrency: strings.TrimSpace(req.BalanceCurrency),
+		BalanceFloor:    req.BalanceFloor,
+	}.balanceConfig()
+
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var rows []GroupRoute
+		if err := tx.Find(&rows).Error; err != nil {
+			return err
+		}
+		settings, err := readRouteSettings(tx, rows)
+		if err != nil {
+			return err
+		}
+		prev := settings[channelID]
+		balanceChanged := balCfg != prev.RouteBalanceConfig
+		probeChanged := !prev.ProbeConfigured ||
+			probeModel != prev.ProbeModel ||
+			req.ProbeImage != prev.ProbeImage ||
+			req.ProbeInterval != prev.ProbeInterval ||
+			req.AutoRecover != prev.AutoRecover ||
+			req.IQEnabled != prev.IQEnabled
+		if (balanceChanged || (probeChanged && (probeModel != "" || req.AutoRecover || req.IQEnabled))) && !operate {
+			return ErrRouteOperate
+		}
+
+		next := RouteChannelSettings{
+			ChannelID:          channelID,
+			Cost:               req.Cost,
+			BalanceConfigured:  true,
+			RouteBalanceConfig: balCfg,
+			ProbeConfigured:    true,
+			ProbeModel:         probeModel,
+			ProbeImage:         req.ProbeImage,
+			ProbeInterval:      req.ProbeInterval,
+			AutoRecover:        req.AutoRecover,
+			IQEnabled:          req.IQEnabled,
+			IQInterval:         req.IQInterval,
+			IQQuestion:         iqQuestion,
+			IQKeywords:         iqKeywords,
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "channel_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"cost",
+				"balance_configured",
+				"balance_source",
+				"balance_currency",
+				"balance_floor",
+				"probe_configured",
+				"probe_model",
+				"probe_image",
+				"probe_interval",
+				"auto_recover",
+				"iq_enabled",
+				"iq_interval",
+				"iq_question",
+				"iq_keywords",
+			}),
+		}).Create(&next).Error; err != nil {
+			return err
+		}
+
+		// Propagate channel-wide probe, interval, recovery & IQ settings to every group route that references this channel
+		for _, row := range rows {
+			if row.Config == "" {
+				continue
+			}
+			var p RoutePolicy
+			if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
+				continue
+			}
+			touched := false
+			for i := range p.Rules {
+				if p.Rules[i].ID != channelID {
+					continue
+				}
+				p.Rules[i].Cost = req.Cost
+				p.Rules[i].BalanceSource = balCfg.BalanceSource
+				p.Rules[i].BalanceCurrency = balCfg.BalanceCurrency
+				p.Rules[i].BalanceFloor = balCfg.BalanceFloor
+				p.Rules[i].Model = probeModel
+				p.Rules[i].Image = req.ProbeImage
+				touched = true
+			}
+			if !touched {
+				continue
+			}
+			if req.ProbeInterval > 0 {
+				p.Interval = req.ProbeInterval
+				if p.Window < req.ProbeInterval {
+					p.Window = req.ProbeInterval
+				}
+			}
+			if req.IQEnabled && !req.ProbeImage && probeModel != "" {
+				p.IQ = true
+				if req.IQInterval > 0 {
+					p.IQInterval = req.IQInterval
+				}
+				if iqQuestion != "" {
+					p.Question = iqQuestion
+				}
+				if iqKeywords != "" {
+					p.Keywords = iqKeywords
+				}
+			}
+			raw, err := json.Marshal(p)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&GroupRoute{}).Where("name = ?", row.Name).Update("config", string(raw)).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { toIntlLocale } from '../../i18n/languages'
+
 export type SwitchRecord = {
   id: number
   group: string
@@ -103,6 +105,32 @@ export type SwitchRow = ReturnType<typeof switchRows>[number]
 
 export function seconds(ms?: string) {
   return ms == null ? '—' : Number((Number(ms) / 1000).toFixed(3)) + ' s'
+}
+
+export function intervalText(totalSeconds: number, locale?: string) {
+  let remaining = Math.max(0, Math.floor(totalSeconds))
+  const resolved = toIntlLocale(locale)
+  const units = [
+    ['day', 86400],
+    ['hour', 3600],
+    ['minute', 60],
+    ['second', 1],
+  ] as const
+  return units
+    .flatMap(([unit, size]) => {
+      const count = Math.floor(remaining / size)
+      remaining %= size
+      return count
+        ? [
+            new Intl.NumberFormat(resolved, {
+              style: 'unit',
+              unit,
+              unitDisplay: 'narrow',
+            }).format(count),
+          ]
+        : []
+    })
+    .join(' ')
 }
 
 export function switchValue(reason: string, row: SwitchRow) {

@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button'
 import { Markdown } from '@/components/ui/markdown'
 import { formatTimestamp, formatTimestampToDate } from '@/lib/format'
 
+import { SettingsCategoryCard } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 
 type ReleaseInfo = {
@@ -106,33 +107,44 @@ export function UpdateCheckerSection({
   return (
     <>
       <SettingsSection title={t('System maintenance')}>
-        <div className='space-y-6'>
-          <div className='grid gap-4 md:grid-cols-2'>
-            <div className='rounded-lg border p-4'>
-              <div className='text-muted-foreground text-sm'>
-                {t('Current version')}
+        <SettingsCategoryCard
+          title={t('Version & Updates')}
+          description={t(
+            'View current deployment version and uptime, and check GitHub releases for newer builds.'
+          )}
+        >
+          <div className='space-y-4'>
+            <div className='grid gap-4 md:grid-cols-2'>
+              <div className='bg-muted/20 rounded-lg border p-4'>
+                <div className='text-muted-foreground text-xs'>
+                  {t('Current version')}
+                </div>
+                <div className='mt-1 font-mono text-base font-semibold'>
+                  {version}
+                </div>
               </div>
-              <div className='text-lg font-semibold'>{version}</div>
-            </div>
-            <div className='rounded-lg border p-4'>
-              <div className='text-muted-foreground text-sm'>
-                {t('Uptime since')}
+              <div className='bg-muted/20 rounded-lg border p-4'>
+                <div className='text-muted-foreground text-xs'>
+                  {t('Uptime since')}
+                </div>
+                <div className='mt-1 font-mono text-base font-semibold tabular-nums'>
+                  {uptime}
+                </div>
               </div>
-              <div className='text-lg font-semibold'>{uptime}</div>
             </div>
-          </div>
 
-          <Button onClick={handleCheckUpdates} disabled={checking}>
-            {checking ? (
-              t('Checking updates...')
-            ) : (
-              <>
-                <RefreshCcwIcon className='me-2 h-4 w-4' />
-                {t('Check for updates')}
-              </>
-            )}
-          </Button>
-        </div>
+            <Button onClick={handleCheckUpdates} disabled={checking} size='sm'>
+              {checking ? (
+                t('Checking updates...')
+              ) : (
+                <>
+                  <RefreshCcwIcon className='me-2 h-4 w-4' />
+                  {t('Check for updates')}
+                </>
+              )}
+            </Button>
+          </div>
+        </SettingsCategoryCard>
       </SettingsSection>
 
       <Dialog

@@ -171,6 +171,20 @@ func buildOpenAIModel(modelName string, ownerByModel map[string]string) dto.Open
 		oaiModel.OwnedBy = owner
 	}
 	oaiModel.SupportedEndpointTypes = model.GetModelSupportEndpointTypes(modelName)
+	caps := model.GetModelCapabilities(modelName)
+	oaiModel.ModelType = caps.ModelType
+	if len(caps.InputModalities) > 0 {
+		oaiModel.InputModalities = caps.InputModalities
+	}
+	if len(caps.OutputModalities) > 0 {
+		oaiModel.OutputModalities = caps.OutputModalities
+	}
+	if caps.ContextLength > 0 {
+		oaiModel.ContextLength = caps.ContextLength
+	}
+	if caps.MaxOutputTokens > 0 {
+		oaiModel.MaxOutputTokens = caps.MaxOutputTokens
+	}
 	return oaiModel
 }
 

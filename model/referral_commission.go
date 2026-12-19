@@ -193,8 +193,6 @@ func referralCreditedQuotaFromAggregate(isSubscription bool, amountTotal int64, 
 	switch provider {
 	case PaymentProviderStripe:
 		creditedQuota = decimal.NewFromFloat(moneyTotal).Mul(quotaPerUnit)
-	case PaymentProviderCreem:
-		creditedQuota = decimal.NewFromInt(amountTotal)
 	}
 	if creditedQuota.IsNegative() {
 		return decimal.Zero, errors.New("invalid referral top-up quota")
@@ -268,9 +266,6 @@ func accumulateReferralTopUpAggregates(aggregates []referralTopUpAggregate, isSu
 
 func createReferralCommissionTx(tx *gorm.DB, topUp *TopUp, rechargeQuota int) error {
 	if tx == nil || topUp == nil || topUp.Id == 0 || topUp.UserId == 0 || rechargeQuota <= 0 {
-		return nil
-	}
-	if !operation_setting.IsPaymentComplianceConfirmed() {
 		return nil
 	}
 	rate := operation_setting.GetPaymentSetting().ReferralCommissionRate
@@ -439,7 +434,7 @@ func GetReferralOverview(inviterId int, pageInfo *common.PageInfo) (*ReferralOve
 	pageInfo.SetItems(users)
 	return &ReferralOverview{
 		CommissionRate:           operation_setting.GetPaymentSetting().ReferralCommissionRate,
-		ClaimEnabled:             operation_setting.IsPaymentComplianceConfirmed(),
+		ClaimEnabled:             true,
 		PendingQuota:             totals.PendingQuota,
 		ClaimedQuota:             totals.ClaimedQuota,
 		TotalQuota:               totals.TotalQuota,

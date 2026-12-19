@@ -32,6 +32,7 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getChannelOps } from './api'
+import { ChannelRoutingProvider } from './components/channel-routing-hub'
 import { ChannelsDialogs } from './components/channels-dialogs'
 import { ChannelsPrimaryButtons } from './components/channels-primary-buttons'
 import { ChannelsProvider } from './components/channels-provider'
@@ -39,9 +40,8 @@ import { ChannelsTable } from './components/channels-table'
 
 export function Channels() {
   const { t } = useTranslation()
-  const isRoot = useAuthStore(
-    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
-  )
+  const user = useAuthStore((state) => state.auth.user)
+  const isRoot = user?.role === ROLE.SUPER_ADMIN
   const channelOpsQuery = useQuery({
     queryKey: ['channel-ops'],
     queryFn: getChannelOps,
@@ -86,22 +86,24 @@ export function Channels() {
 
   return (
     <ChannelsProvider>
-      <SectionPageLayout fixedContent>
-        <SectionPageLayout.Title>
-          <span className='flex min-w-0 items-center gap-2'>
-            <span className='truncate'>{t('Channels')}</span>
-            {retryBadge}
-          </span>
-        </SectionPageLayout.Title>
-        <SectionPageLayout.Actions>
-          <ChannelsPrimaryButtons />
-        </SectionPageLayout.Actions>
-        <SectionPageLayout.Content>
-          <ChannelsTable />
-        </SectionPageLayout.Content>
-      </SectionPageLayout>
+      <ChannelRoutingProvider>
+        <SectionPageLayout fixedContent>
+          <SectionPageLayout.Title>
+            <span className='flex min-w-0 flex-wrap items-center gap-2.5'>
+              <span className='truncate'>{t('Channels')}</span>
+              {retryBadge}
+            </span>
+          </SectionPageLayout.Title>
+          <SectionPageLayout.Actions>
+            <ChannelsPrimaryButtons />
+          </SectionPageLayout.Actions>
+          <SectionPageLayout.Content>
+            <ChannelsTable />
+          </SectionPageLayout.Content>
+        </SectionPageLayout>
 
-      <ChannelsDialogs />
+        <ChannelsDialogs />
+      </ChannelRoutingProvider>
     </ChannelsProvider>
   )
 }

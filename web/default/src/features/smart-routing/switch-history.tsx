@@ -40,9 +40,11 @@ import {
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 
 import {
+  intervalText,
   seconds,
   switchRows,
   switchValue,
@@ -98,14 +100,14 @@ export function SwitchHistory({ group }: { group: string }) {
   return (
     <section className='@container min-w-0 space-y-3'>
       <div className='flex flex-wrap items-center gap-2 pb-2'>
-        <h3 className='mr-auto flex w-full @2xl:w-auto items-center gap-2 text-base font-semibold'>
-          <History className='size-5 text-primary' />
+        <h3 className='mr-auto flex w-full items-center gap-2 text-base font-semibold @2xl:w-auto'>
+          <History className='text-primary size-5' />
           {t('Switch history')}
           <span className='bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-xs tabular-nums'>
             {entries?.length}
           </span>
         </h3>
-        <label className='bg-background focus-within:ring-ring/40 flex h-9 flex-1 min-w-0 @2xl:flex-none items-center gap-2 rounded-lg border px-3 focus-within:ring-2 @2xl:w-56'>
+        <label className='bg-background focus-within:ring-ring/40 flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border px-3 focus-within:ring-2 @2xl:w-56 @2xl:flex-none'>
           <Search
             aria-hidden
             className='text-muted-foreground size-4 shrink-0'
@@ -131,7 +133,7 @@ export function SwitchHistory({ group }: { group: string }) {
           type='button'
           aria-pressed={healthOnly}
           onClick={() => setHealthOnly((v) => !v)}
-          className='hover:bg-muted aria-pressed:border-rose-500/25 aria-pressed:bg-rose-500/10 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium aria-pressed:text-rose-700 dark:aria-pressed:text-rose-300'
+          className='hover:bg-muted inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium aria-pressed:border-rose-500/25 aria-pressed:bg-rose-500/10 aria-pressed:text-rose-700 dark:aria-pressed:text-rose-300'
         >
           <Activity aria-hidden className='size-4 text-rose-500' />
           {t('Health issues only')}
@@ -219,30 +221,6 @@ function metricIcon(key: string) {
   }
 }
 
-function intervalText(seconds: number, locale: string) {
-  const units = [
-    ['day', 86400],
-    ['hour', 3600],
-    ['minute', 60],
-    ['second', 1],
-  ] as const
-  return units
-    .flatMap(([unit, size]) => {
-      const count = Math.floor(seconds / size)
-      seconds %= size
-      return count
-        ? [
-            new Intl.NumberFormat(locale, {
-              style: 'unit',
-              unit,
-              unitDisplay: 'narrow',
-            }).format(count),
-          ]
-        : []
-    })
-    .join(' ')
-}
-
 function SwitchEntry({
   event: e,
   search,
@@ -267,7 +245,7 @@ function SwitchEntry({
     models.find((name) => name.toLowerCase().includes(search)) ?? models[0]
   const gap = e.interval_seconds?.[displayed]
 
-  const locale = i18n.resolvedLanguage || i18n.language
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const Icon = metricIcon(e.reason)
   const hasData = rows.some((row) => row.metrics)
   const tone = issue
@@ -276,10 +254,10 @@ function SwitchEntry({
       ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
       : 'bg-blue-500/10 text-blue-700 dark:text-blue-300'
   return (
-    <article className='relative min-w-0 pb-3 text-sm last:pb-0 @4xl:pl-40 @4xl:before:absolute @4xl:before:left-[8.25rem] @4xl:before:inset-y-0 @4xl:before:w-px @4xl:before:bg-border first:before:top-10 last:before:bottom-[calc(100%-2.5rem)]'>
+    <article className='@4xl:before:bg-border relative min-w-0 pb-3 text-sm first:before:top-10 last:pb-0 last:before:bottom-[calc(100%-2.5rem)] @4xl:pl-40 @4xl:before:absolute @4xl:before:inset-y-0 @4xl:before:left-[8.25rem] @4xl:before:w-px'>
       <div
         className={
-          'overflow-clip rounded-xl border bg-card transition-colors ' +
+          'bg-card overflow-clip rounded-xl border transition-colors ' +
           (expanded ? 'border-primary/35' : 'hover:border-muted-foreground/40')
         }
       >
@@ -287,13 +265,13 @@ function SwitchEntry({
           type='button'
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className='grid w-full min-w-0 cursor-pointer items-center gap-3 px-3 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary @4xl:min-h-20 @4xl:grid-cols-[minmax(8rem,1fr)_minmax(18rem,2fr)_minmax(11rem,1.15fr)_1.5rem] @4xl:px-5'
+          className='focus-visible:ring-primary grid w-full min-w-0 cursor-pointer items-center gap-3 px-3 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset @4xl:min-h-20 @4xl:grid-cols-[minmax(8rem,1fr)_minmax(18rem,2fr)_minmax(11rem,1.15fr)_1.5rem] @4xl:px-5'
         >
           <time
             dateTime={date.toISOString()}
             className='flex items-center gap-2 tabular-nums @4xl:absolute @4xl:top-2.5 @4xl:left-0 @4xl:w-36 @4xl:justify-between'
           >
-            <span className='flex flex-wrap pr-7 @4xl:pr-0 items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-0.5'>
+            <span className='flex flex-wrap items-center gap-2 pr-7 @4xl:flex-col @4xl:items-start @4xl:gap-0.5 @4xl:pr-0'>
               <span className='font-semibold'>
                 {date.toLocaleTimeString(undefined, {
                   hourCycle: 'h23',
@@ -324,7 +302,7 @@ function SwitchEntry({
             </span>
             <span
               title={issue ? t('Health issue') : reason}
-              className='hidden @4xl:grid bg-background size-6 place-items-center rounded-full ring-4 ring-background'
+              className='bg-background ring-background hidden size-6 place-items-center rounded-full ring-4 @4xl:grid'
             >
               <span
                 className={
@@ -341,17 +319,17 @@ function SwitchEntry({
           </time>
           <span className='flex min-w-0 items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-1.5'>
             <span
-              className='inline-flex max-w-[45%] items-center gap-1 rounded-md bg-violet-500/10 px-2 py-0.5 text-xs font-medium text-violet-700 dark:text-violet-300 @4xl:max-w-full'
+              className='inline-flex max-w-[45%] items-center gap-1 rounded-md bg-violet-500/10 px-2 py-0.5 text-xs font-medium text-violet-700 @4xl:max-w-full dark:text-violet-300'
               title={e.group}
             >
               <Layers className='size-3 shrink-0' />
               <span className='truncate'>{e.group}</span>
             </span>
             <span
-              className='flex min-w-0 max-w-full items-center gap-1.5 text-xs font-medium @5xl:text-sm'
+              className='flex max-w-full min-w-0 items-center gap-1.5 text-xs font-medium @5xl:text-sm'
               title={e.models}
             >
-              <Cpu className='size-3.5 shrink-0 text-muted-foreground' />
+              <Cpu className='text-muted-foreground size-3.5 shrink-0' />
               <span className='truncate'>{displayed}</span>
               {models.length > 1 && (
                 <span className='text-muted-foreground'>
@@ -365,8 +343,8 @@ function SwitchEntry({
               <span className='sr-only'>{t('Switched from')}</span>
               <ChannelLabel name={e.previous} />
             </span>
-            <span className='flex items-center justify-center text-primary'>
-              <span className='flex-1 border-t border-dashed border-primary/50' />
+            <span className='text-primary flex items-center justify-center'>
+              <span className='border-primary/50 flex-1 border-t border-dashed' />
               <MoveRight className='size-5 shrink-0' />
             </span>
             <span className='min-w-0'>
@@ -395,14 +373,14 @@ function SwitchEntry({
                 )}
                 {!issue && after && (
                   <>
-                    <MoveRight className='size-3 text-muted-foreground' />
+                    <MoveRight className='text-muted-foreground size-3' />
                     {after}
                   </>
                 )}
               </span>
             )}
           </span>
-          <span className='absolute right-3 top-3 grid size-6 place-items-center rounded-full bg-muted text-muted-foreground @4xl:static'>
+          <span className='bg-muted text-muted-foreground absolute top-3 right-3 grid size-6 place-items-center rounded-full @4xl:static'>
             <ChevronDown
               className={
                 'size-4 transition-transform ' + (expanded ? 'rotate-180' : '')
@@ -411,10 +389,10 @@ function SwitchEntry({
           </span>
         </button>
         {expanded && (
-          <div className='border-t bg-muted/20 px-3 py-4 @4xl:px-5'>
+          <div className='bg-muted/20 border-t px-3 py-4 @4xl:px-5'>
             <div className='min-w-0 space-y-3'>
               {e.reason !== 'reenabled' && (
-                <div className='flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
+                <div className='text-muted-foreground flex flex-wrap items-center gap-2 text-xs'>
                   <TimerReset className='size-4' />
                   {t('Since last switch')}
                   {models.map((name) => {
@@ -508,7 +486,7 @@ function SwitchEntry({
                                   {width !== undefined && (
                                     <span
                                       aria-hidden
-                                      className='mt-1.5 block h-1.5 overflow-hidden rounded-full bg-muted'
+                                      className='bg-muted mt-1.5 block h-1.5 overflow-hidden rounded-full'
                                     >
                                       <span
                                         className={

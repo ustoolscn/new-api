@@ -70,6 +70,7 @@ export async function searchUsers(
     group = '',
     role = '',
     status = '',
+    has_referrals = false,
     p = 1,
     page_size = 10,
     sort_by,
@@ -80,6 +81,7 @@ export async function searchUsers(
   queryParams.set('group', group)
   if (role) queryParams.set('role', role)
   if (status) queryParams.set('status', status)
+  if (has_referrals) queryParams.set('has_referrals', 'true')
   queryParams.set('p', String(p))
   queryParams.set('page_size', String(page_size))
   if (sort_by) queryParams.set('sort_by', sort_by)
@@ -155,7 +157,6 @@ export async function assignReferralInvitee(
   return res.data
 }
 
-
 export async function getUser(id: number): Promise<ApiResponse<User>> {
   const res = await api.get(`/api/user/${id}`)
   return res.data
@@ -227,10 +228,18 @@ export async function resetUserTwoFA(id: number): Promise<ApiResponse> {
 }
 
 /**
- * Get all available groups
+ * Get model/channel groups
  */
 export async function getGroups(): Promise<ApiResponse<string[]>> {
   const res = await api.get('/api/group/')
+  return res.data
+}
+
+/**
+ * Get user role / user groups (includes pure user roles from TopupGroupRatio / GroupGroupRatio / GroupSpecialUsableGroup)
+ */
+export async function getUserRoleGroups(): Promise<ApiResponse<string[]>> {
+  const res = await api.get('/api/group/', { params: { scope: 'user' } })
   return res.data
 }
 

@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import {
+  useQuery,
+  useQueryClient,
+  keepPreviousData,
+} from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 import { useForm, type UseFormRegister } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -37,19 +43,13 @@ import { api } from '@/lib/api'
 import { CacheRate } from './cache-rate'
 import { alarm, ProbeHistory, type Check } from './probe-history'
 import { RouteUsageButton } from './route-usage'
-import {
-  schema,
-  strategy,
-  balancedStrategy,
-  strategyDefaults,
-  groupCopy,
-  sameStrategy,
-  type Policy,
-  type Preset,
-  type SharedStrategy,
-} from './strategy'
+import { schema, strategyDefaults, type Policy } from './strategy'
 import { StrategyFields, StrategyTabs, selectClass } from './strategy-fields'
-import { useDefaultQuestion, useRouteStrategies } from './use-route-strategies'
+import {
+  strategiesKey,
+  useDefaultQuestion,
+  useRouteStrategies,
+} from './use-route-strategies'
 
 type Member = {
   balance_source: Policy['rules'][number]['balance_source']
@@ -120,7 +120,12 @@ type Snapshot = {
   revision: string
   group_ratio: number
   channels: Member[]
-  policy: Policy & { presets?: Preset[]; active_preset?: string }
+  policy: Policy & {
+    strategy_id?: number
+    strategy_revision?: string
+    strategy_name?: string
+    strategy_is_default?: boolean
+  }
   health?: Record<number, Health>
   overall?: Health
   model_health?: Record<number, Health>
@@ -234,7 +239,11 @@ function RouteEditor({
   close: () => void
 }) {
   const { t } = useTranslation()
-  const [{ channels, policy, revision }] = useState(snapshot)
+  const client = useQueryClient()
+  const [{ channels: rawChannels, policy: rawPolicy, revision }] =
+    useState(snapshot)
+  const channels = Array.isArray(rawChannels) ? rawChannels : []
+  const policy = (rawPolicy ?? { rules: [] }) as Snapshot['policy']
   const { overall, levels } = snapshot
   const [tab, setTab] = useState('strategy')
   const [channelIndex, setChannelIndex] = useState(0)
@@ -245,7 +254,6 @@ function RouteEditor({
     defaultValues: {
       ...policy,
       ...strategyDefaults(policy, defaultQuestion),
-      ...(!policy.rules?.length ? balancedStrategy() : {}),
       rules: channels.map((c) => channelDefaults(c, policy)),
     },
   })
@@ -253,54 +261,27 @@ function RouteEditor({
     register,
     formState: { isSubmitting },
   } = form
-  const [presets, setPresets] = useState<Preset[]>(() =>
-    (policy.presets ?? []).map((p) => ({
-      ...p,
-      settings: strategyDefaults(p.settings, defaultQuestion),
-    }))
+  const items = library.data?.items ?? []
+  const [strategyId, setStrategyId] = useState(policy.strategy_id ?? 0)
+  const [strategyRevision, setStrategyRevision] = useState(
+    policy.strategy_revision ?? ''
   )
-  const [imported, setImported] = useState<SharedStrategy>()
-  const [selected, setSelected] = useState(policy.active_preset ?? '')
-  const [name, setName] = useState('')
-  const localKey = selected ? `local:${selected}` : ''
-  const chosen = imported
-    ? groupCopy(imported, presets)
-    : presets.find((p) => p.name === selected)
-  const current = strategy.safeParse(form.watch())
-  const matches =
-    chosen && current.success && sameStrategy(current.data, chosen.settings)
-  function choose(value: string) {
-    const shared = library.data?.items.find(
-      (item) => `shared:${item.id}` === value
-    )
-    const local = presets.find((item) => `local:${item.name}` === value)
-    const preset = shared ?? local
-    if (preset) form.reset({ ...form.getValues(), ...preset.settings })
-    setImported(shared)
-    setSelected(local?.name ?? '')
-    setName('')
-  }
-  function capture(update: boolean) {
-    const key = update ? selected : name.trim()
-    if (!key || (!update && presets.some((p) => p.name === key))) {
-      toast.error(t('Choose a unique strategy name'))
-      return
-    }
-    if (!current.success || current.data.window < current.data.interval) {
-      toast.error(
-        t('Check values. The window must cover at least one probe interval.')
-      )
-      return
-    }
-    const item = { name: key, settings: current.data, local: true }
-    setPresets(
-      update
-        ? presets.map((p) => (p.name === key ? item : p))
-        : [...presets, item]
-    )
-    setImported(undefined)
-    setSelected(key)
-    setName('')
+  const selectedStrategy =
+    items.find((item) => item.id === strategyId) ??
+    items.find((item) => item.is_default)
+  const effectiveStrategyId = selectedStrategy?.id ?? strategyId
+  const effectiveStrategyRevision =
+    strategyId === selectedStrategy?.id && strategyRevision
+      ? strategyRevision
+      : (selectedStrategy?.revision ?? strategyRevision)
+  const displayStrategyName = (item: { is_default?: boolean; name?: string }) =>
+    item.is_default ? t('Default strategy') : (item.name ?? '')
+  function choose(id: number) {
+    const item = items.find((entry) => entry.id === id)
+    if (!item) return
+    setStrategyId(item.id)
+    setStrategyRevision(item.revision)
+    form.reset({ ...form.getValues(), ...item.settings })
   }
   const rules = form.watch('rules')
   const toggles = [
@@ -308,44 +289,39 @@ function RouteEditor({
     ['auto', t('Automatic failover')],
     ['email', t('Email root administrator')],
   ] as const
-  const models = [...new Set(channels.flatMap((c) => c.models))].sort()
+  const models = [...new Set(channels.flatMap((c) => c.models ?? []))].sort()
   const preview = Object.entries(levels ?? {}).sort((a, b) => b[1] - a[1])
   const save = form.handleSubmit(
     async (p) => {
-      if (
-        p.rules.every((r) => !r.model || r.image) &&
-        p.rules.some((r) => r.image)
-      ) {
-        p.iq = false
-      }
       try {
         if (
+          p.enabled &&
           p.iq &&
-          (!p.rules.some((r) => r.model && !r.image) ||
-            !p.question.trim() ||
-            !p.keywords.split(/[,，\n]/).some((k) => k.trim()))
+          p.rules.some((r) => !r.image) &&
+          !p.rules.some((r) => r.model && !r.image)
         ) {
-          setTab('iq')
+          setTab('channels')
           toast.error(
-            t('Choose a probe model and enter a question and keywords.')
+            t(
+              'Choose a probe model for at least one text channel to enable IQ checks.'
+            )
           )
           return
         }
-        const active =
-          chosen && matches && p.iq === chosen.settings.iq ? chosen.name : ''
-        const saved =
-          imported && active && chosen && !presets.includes(chosen)
-            ? [...presets.filter((item) => item.name !== chosen.name), chosen]
-            : presets
         const { data } = await api.put(
           url,
-          { ...p, presets: saved, active_preset: active },
+          {
+            ...p,
+            strategy_id: effectiveStrategyId,
+            strategy_revision: effectiveStrategyRevision,
+          },
           { params: { group, revision } }
         )
         if (!data.success) {
           toast.error(data.message || t('Failed'))
           return
         }
+        await client.invalidateQueries({ queryKey: strategiesKey })
         toast.success(t('Saved successfully'))
         close()
       } catch {
@@ -390,159 +366,59 @@ function RouteEditor({
       <StrategyFields
         form={form}
         tab={tab}
+        readOnly
         selector={
-          <label className='space-y-1.5 text-sm font-medium'>
-            {t('Saved strategies')}
-            <select
-              aria-label={t('Saved strategies')}
-              className={selectClass}
-              value={imported ? `shared:${imported.id}` : localKey}
-              onChange={(e) => choose(e.target.value)}
-            >
-              <option value=''>{t('Custom')}</option>
-              {!!library.data?.items.length && (
-                <optgroup label={t('Routing strategy library')}>
-                  {library.data.items.map((item) => (
-                    <option key={item.id} value={`shared:${item.id}`}>
-                      {item.name}
+          <div className='space-y-2 border-b pb-4'>
+            <div className='flex flex-wrap items-end gap-3'>
+              <label className='min-w-56 flex-1 space-y-1.5 text-sm font-medium sm:max-w-sm'>
+                {t('Routing Strategy')}
+                <select
+                  aria-label={t('Routing Strategy')}
+                  className={selectClass}
+                  value={effectiveStrategyId || ''}
+                  onChange={(e) => choose(Number(e.target.value))}
+                >
+                  {items.length > 0 ? (
+                    items.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {displayStrategyName(item)}
+                      </option>
+                    ))
+                  ) : (
+                    <option value={effectiveStrategyId || ''}>
+                      {displayStrategyName({
+                        is_default: policy.strategy_is_default ?? true,
+                        name: policy.strategy_name,
+                      })}
                     </option>
-                  ))}
-                </optgroup>
+                  )}
+                </select>
+              </label>
+              <Link
+                to='/smart-routing'
+                search={{
+                  tab: 'strategies',
+                  strategy: effectiveStrategyId || undefined,
+                }}
+                className='text-primary inline-flex h-9 items-center gap-1.5 text-sm font-medium hover:underline'
+              >
+                {t('Edit in strategy library')}
+                <ExternalLink className='size-3.5' />
+              </Link>
+            </div>
+            {library.isError && (
+              <span className={alarm}>
+                {t('Routing strategy library')} · {t('Failed to load')}
+              </span>
+            )}
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Strategies are managed in the routing strategy library. Editing a strategy updates every group using it.'
               )}
-              {!!presets.length && (
-                <optgroup label={t('This group')}>
-                  {presets.map((p) => (
-                    <option key={p.name} value={`local:${p.name}`}>
-                      {p.name}
-                      {p.strategy_id
-                        ? ' · ' + t('Routing strategy library')
-                        : ''}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          </label>
+            </p>
+          </div>
         }
       >
-        <div className='space-y-2 border-b pb-4'>
-          {library.isError && (
-            <span className={alarm}>
-              {t('Routing strategy library')} · {t('Failed to load')}
-            </span>
-          )}
-          {imported ? (
-            <p className='text-muted-foreground text-xs'>
-              {matches
-                ? t(
-                    'Saving this group links it to “{{name}}”. Future changes sync automatically.',
-                    { name: imported.name }
-                  )
-                : t('Changes will be saved as custom settings.')}
-            </p>
-          ) : (
-            <>
-              <div className='flex flex-wrap items-center gap-2'>
-                <Input
-                  className='max-w-52'
-                  aria-label={t('Strategy name')}
-                  placeholder={t('Strategy name')}
-                  maxLength={40}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      capture(false)
-                    }
-                  }}
-                />
-                <Button
-                  type='button'
-                  variant='outline'
-                  disabled={!name.trim()}
-                  onClick={() => capture(false)}
-                >
-                  {t('Save as strategy')}
-                </Button>
-                {chosen && (
-                  <>
-                    {chosen.strategy_id ? (
-                      <a
-                        className='text-primary text-xs hover:underline'
-                        href='/smart-routing?tab=strategies'
-                      >
-                        {t('Routing strategy library')} ·{' '}
-                        {library.data?.items.find(
-                          (item) => item.id === chosen.strategy_id
-                        )?.name ?? chosen.name}{' '}
-                        ↗
-                      </a>
-                    ) : (
-                      <>
-                        <Button
-                          type='button'
-                          variant='outline'
-                          disabled={!name.trim() || name.trim() === selected}
-                          onClick={() => {
-                            const key = name.trim()
-                            if (presets.some((p) => p.name === key)) {
-                              toast.error(t('Choose a unique strategy name'))
-                              return
-                            }
-                            setPresets(
-                              presets.map((p) =>
-                                p === chosen
-                                  ? { ...p, name: key, local: true }
-                                  : p
-                              )
-                            )
-                            setSelected(key)
-                            setName('')
-                          }}
-                        >
-                          {t('Rename')}
-                        </Button>
-                        <Button
-                          type='button'
-                          variant='outline'
-                          disabled={!!matches}
-                          onClick={() => capture(true)}
-                        >
-                          {t('Update strategy')}
-                        </Button>
-                      </>
-                    )}
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      onClick={() => {
-                        setPresets(presets.filter((p) => p.name !== selected))
-                        setSelected('')
-                      }}
-                    >
-                      {t('Delete')}
-                    </Button>
-                  </>
-                )}
-              </div>
-              <p className='text-muted-foreground text-xs'>
-                {t(
-                  'Save changes to store strategies and apply the selected settings. Channel bindings and costs stay separate.'
-                )}
-              </p>
-              {chosen && !matches && (
-                <p className='text-xs text-amber-600'>
-                  {chosen.strategy_id
-                    ? t('Changes will be saved as custom settings.')
-                    : t(
-                        'Edited settings will be saved as custom unless you update the strategy.'
-                      )}
-                </p>
-              )}
-            </>
-          )}
-        </div>
         <div className='flex flex-wrap gap-4'>
           {toggles.map(([key, label]) => (
             <label key={key} className='flex items-center gap-2'>

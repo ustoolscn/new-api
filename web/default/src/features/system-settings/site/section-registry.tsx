@@ -19,16 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { SystemInfoSection } from '../general/system-info-section'
 import {
   parseHeaderNavModules,
-  parseSidebarModulesAdmin,
   serializeHeaderNavModules,
-  serializeSidebarModulesAdmin,
 } from '../maintenance/config'
 import { HeaderNavigationSection } from '../maintenance/header-navigation-section'
-import { NoticeSection } from '../maintenance/notice-section'
-import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
-import { AITranslationSection } from './ai-translation-section'
 
 const SITE_SECTIONS = [
   {
@@ -40,7 +35,6 @@ const SITE_SECTIONS = [
           SystemName: settings.SystemName,
           Logo: settings.Logo,
           Footer: settings.Footer,
-          About: settings.About,
           HomePageContent: settings.HomePageContent,
           HomePageStyle: settings.HomePageStyle,
           HomeDownloadURL: settings.HomeDownloadURL,
@@ -56,13 +50,6 @@ const SITE_SECTIONS = [
     ),
   },
   {
-    id: 'notice',
-    titleKey: 'System Notice',
-    build: (settings: SiteSettings) => (
-      <NoticeSection defaultValue={settings.Notice ?? ''} />
-    ),
-  },
-  {
     id: 'header-navigation',
     titleKey: 'Header navigation',
     build: (settings: SiteSettings) => {
@@ -74,38 +61,8 @@ const SITE_SECTIONS = [
           initialSerialized={headerNavSerialized}
           rankingsDisplayMultiplier={settings.RankingsDisplayMultiplier}
           rankingsDisplayJitterRatio={settings.RankingsDisplayJitterRatio}
-        />
-      )
-    },
-  },
-  {
-    id: 'ai-translation',
-    titleKey: 'AI automatic translation',
-    descriptionKey: 'Configure automatic translation for public API data',
-    build: (settings: SiteSettings) => (
-      <AITranslationSection
-        defaultValues={{
-          AITranslationEnabled: settings.AITranslationEnabled,
-          AITranslationBaseURL: settings.AITranslationBaseURL,
-          AITranslationAPIKey: settings.AITranslationAPIKey,
-          AITranslationModel: settings.AITranslationModel,
-          AITranslationTimeoutSeconds: settings.AITranslationTimeoutSeconds,
-        }}
-      />
-    ),
-  },
-  {
-    id: 'sidebar-modules',
-    titleKey: 'Sidebar modules',
-    build: (settings: SiteSettings) => {
-      const sidebarConfig = parseSidebarModulesAdmin(
-        settings.SidebarModulesAdmin
-      )
-      const sidebarSerialized = serializeSidebarModulesAdmin(sidebarConfig)
-      return (
-        <SidebarModulesSection
-          config={sidebarConfig}
-          initialSerialized={sidebarSerialized}
+          docsLink={settings['general_setting.docs_link']}
+          about={settings.About}
         />
       )
     },

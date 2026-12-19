@@ -16,8 +16,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useLocation, useNavigate } from '@tanstack/react-router'
-import { ArrowRight, ChevronRight, Laptop, Moon, Sun } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  ChevronRight,
+  FlaskConical,
+  KeyRound,
+  Laptop,
+  Moon,
+  Sparkles,
+  Sun,
+  Trophy,
+  Wallet,
+} from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -33,22 +46,35 @@ import {
 } from '@/components/ui/command'
 import { useSearch } from '@/context/search-provider'
 import { useTheme } from '@/context/theme-provider'
+import { useSidebarConfig } from '@/hooks/use-sidebar-config'
 import { useSidebarData } from '@/hooks/use-sidebar-data'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { getNavGroupsForPath } from './layout/lib/sidebar-view-registry'
 import { ScrollArea } from './ui/scroll-area'
+
+const SYSTEM_SETTINGS_QUICK_ENTRIES = [
+  { url: '/system-settings/site/system-info', labelKey: 'Site & Branding' },
+  { url: '/system-settings/auth/basic-auth', labelKey: 'Authentication' },
+  { url: '/system-settings/billing/quota', labelKey: 'Billing & Payment' },
+  { url: '/system-settings/models/global', labelKey: 'Models & Routing' },
+  {
+    url: '/system-settings/security/rate-limit',
+    labelKey: 'Security & Limits',
+  },
+  { url: '/system-settings/content/dashboard', labelKey: 'Console Content' },
+  { url: '/system-settings/operations/behavior', labelKey: 'Operations' },
+] as const
 
 export function CommandMenu() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { setTheme } = useTheme()
   const { open, setOpen } = useSearch()
-  const { pathname } = useLocation()
+  const userRole = useAuthStore((s) => s.auth.user?.role ?? ROLE.GUEST)
+  const isAdmin = userRole >= ROLE.ADMIN
   const sidebarData = useSidebarData()
-
-  // Use the active nested sidebar view's nav groups when one matches
-  // the current URL; otherwise fall back to the root navigation.
-  const navGroups = getNavGroupsForPath(pathname, t) ?? sidebarData.navGroups
+  const navGroups = useSidebarConfig(sidebarData.navGroups)
 
   const runCommand = React.useCallback(
     (command: () => unknown) => {
@@ -63,57 +89,143 @@ export function CommandMenu() {
       <Command>
         <CommandInput placeholder={t('Type a command or search...')} />
         <CommandList>
-          <ScrollArea className='h-72 pe-1'>
+          <ScrollArea className='h-80 pe-1'>
             <CommandEmpty>{t('No results found.')}</CommandEmpty>
+
+            <CommandGroup heading={t('Quick actions')}>
+              <CommandItem
+                onSelect={() => runCommand(() => navigate({ to: '/keys' }))}
+              >
+                <KeyRound className='text-primary size-4' />
+                <span>{t('API Keys')}</span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() =>
+                  runCommand(() =>
+                    navigate({
+                      to: '/usage-logs/$section',
+                      params: { section: 'common' },
+                      search: { type: ['5'] },
+                    })
+                  )
+                }
+              >
+                <AlertTriangle className='text-destructive size-4' />
+                <span>{t('Error logs')}</span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() => runCommand(() => navigate({ to: '/wallet' }))}
+              >
+                <Wallet className='text-primary size-4' />
+                <span>{t('Wallet')}</span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() =>
+                  runCommand(() => navigate({ to: '/playground' }))
+                }
+              >
+                <FlaskConical className='size-4' />
+                <span>{t('Conversation')}</span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() => runCommand(() => navigate({ to: '/pricing' }))}
+              >
+                <Sparkles className='size-4' />
+                <span>{t('Model Square')}</span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() =>
+                  runCommand(() => navigate({ to: '/service-status' }))
+                }
+              >
+                <Activity className='size-4' />
+                <span>{t('Service Status')}</span>
+              </CommandItem>
+              <CommandItem
+                onSelect={() => runCommand(() => navigate({ to: '/rankings' }))}
+              >
+                <Trophy className='size-4' />
+                <span>{t('Rankings')}</span>
+              </CommandItem>
+            </CommandGroup>
+
+            <CommandSeparator />
+
             {navGroups.map((group) => (
               <CommandGroup key={group.id || group.title} heading={group.title}>
-                {group.items.map((navItem, i) => {
-                  if (navItem.url)
+                {group.items.map((navItem) => {
+                  if (navItem.url) {
                     return (
                       <CommandItem
-                        key={`${navItem.url}-${i}`}
-                        value={navItem.title}
+                        key={navItem.url}
+                        value={`${group.title} ${navItem.title}`}
                         onSelect={() => {
-                          runCommand(() => navigate({ to: navItem.url }))
+                          runCommand(() =>
+                            navigate({ to: navItem.url as never })
+                          )
                         }}
                       >
                         <div className='flex size-4 items-center justify-center'>
-                          <ArrowRight className='text-muted-foreground/80 size-2' />
+                          <ArrowRight className='text-muted-foreground/80 size-3' />
                         </div>
                         {navItem.title}
                       </CommandItem>
                     )
+                  }
 
-                  return navItem.items?.map((subItem, i) => (
+                  return navItem.items?.map((subItem) => (
                     <CommandItem
-                      key={`${navItem.title}-${subItem.url}-${i}`}
-                      value={`${navItem.title}-${subItem.url}`}
+                      key={`${navItem.title}-${subItem.url}`}
+                      value={`${navItem.title} ${subItem.title}`}
                       onSelect={() => {
-                        runCommand(() => navigate({ to: subItem.url }))
+                        runCommand(() => navigate({ to: subItem.url as never }))
                       }}
                     >
                       <div className='flex size-4 items-center justify-center'>
-                        <ArrowRight className='text-muted-foreground/80 size-2' />
+                        <ArrowRight className='text-muted-foreground/80 size-3' />
                       </div>
-                      {navItem.title} <ChevronRight /> {subItem.title}
+                      {navItem.title} <ChevronRight className='size-3' />{' '}
+                      {subItem.title}
                     </CommandItem>
                   ))
                 })}
               </CommandGroup>
             ))}
+
+            {isAdmin && (
+              <CommandGroup heading={t('System Settings')}>
+                {SYSTEM_SETTINGS_QUICK_ENTRIES.map((entry) => (
+                  <CommandItem
+                    key={entry.url}
+                    value={`${t('System Settings')} ${t(entry.labelKey)}`}
+                    onSelect={() => {
+                      runCommand(() => navigate({ to: entry.url as never }))
+                    }}
+                  >
+                    <div className='flex size-4 items-center justify-center'>
+                      <ArrowRight className='text-muted-foreground/80 size-3' />
+                    </div>
+                    {t('System Settings')} <ChevronRight className='size-3' />{' '}
+                    {t(entry.labelKey)}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+
             <CommandSeparator />
-            <CommandGroup heading='Theme'>
+
+            <CommandGroup heading={t('Theme')}>
               <CommandItem onSelect={() => runCommand(() => setTheme('light'))}>
-                <Sun /> <span>{t('Light')}</span>
+                <Sun className='size-4' /> <span>{t('Light')}</span>
               </CommandItem>
               <CommandItem onSelect={() => runCommand(() => setTheme('dark'))}>
-                <Moon className='scale-90' />
+                <Moon className='size-4' />
                 <span>{t('Dark')}</span>
               </CommandItem>
               <CommandItem
                 onSelect={() => runCommand(() => setTheme('system'))}
               >
-                <Laptop />
+                <Laptop className='size-4' />
                 <span>{t('System')}</span>
               </CommandItem>
             </CommandGroup>

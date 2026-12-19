@@ -23,6 +23,77 @@ export type MessageStatus = 'loading' | 'streaming' | 'complete' | 'error'
 
 export type PlaygroundMessageLayoutMode = 'alternating' | 'left'
 
+export type ReasoningEffort = '' | 'low' | 'medium' | 'high'
+
+export type ImageGenerationSize = '1024x1024' | '1536x1024' | '1024x1536'
+
+export interface GeneratedImage {
+  url: string
+  revisedPrompt?: string
+}
+
+export interface MediaSkillSelection {
+  group: string
+  model: string
+}
+
+export interface ChatSkillsConfig {
+  image?: MediaSkillSelection
+  video?: MediaSkillSelection
+  webSearch?: boolean
+}
+
+export interface ChatMediaItem {
+  id: string
+  kind: 'image' | 'video'
+  model: string
+  group: string
+  prompt: string
+  status: 'generating' | 'queued' | 'completed' | 'failed'
+  taskId?: string
+  progress?: string | number
+  outputs: string[]
+  error?: string
+  seconds?: number
+  size?: string
+  createdAt: number
+  elapsedMs?: number
+}
+
+export interface ChatWebSearchCall {
+  id: string
+  query: string
+  status: 'searching' | 'completed' | 'failed'
+  provider?: string
+  error?: string
+}
+
+export interface ChatWebSearchCitation {
+  title: string
+  url: string
+  snippet?: string
+  domain?: string
+}
+
+export interface ChatWebSearchTrace {
+  calls: ChatWebSearchCall[]
+  citations: ChatWebSearchCitation[]
+}
+
+export interface ChatConversation {
+  id: string
+  title: string
+  group: string
+  model: string
+  systemPrompt?: string
+  reasoningEffort?: ReasoningEffort
+  skills?: ChatSkillsConfig
+  pinned?: boolean
+  createdAt: number
+  updatedAt: number
+  messages: Message[]
+}
+
 export interface MessageVersion {
   id: string
   content: string
@@ -32,7 +103,13 @@ export interface Message {
   key: string
   from: MessageRole
   versions: MessageVersion[]
+  model?: string
   imageUrls?: string[]
+  generatedImages?: GeneratedImage[]
+  mediaItems?: ChatMediaItem[]
+  webSearch?: ChatWebSearchTrace
+  activeToolHint?: string
+  isCompactionSummary?: boolean
   createdAt?: number
   startedAt?: number
   completedAt?: number
@@ -52,10 +129,32 @@ export interface Message {
   errorCode?: string | null
 }
 
+// OpenAI tool-calling types
+export interface ChatToolDefinition {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: Record<string, unknown>
+  }
+}
+
+export interface ChatToolCall {
+  id: string
+  type: 'function'
+  function: {
+    name: string
+    arguments: string
+  }
+}
+
 // API payload types
 export interface ChatCompletionMessage {
-  role: MessageRole
-  content: string | ContentPart[]
+  role: MessageRole | 'tool'
+  content: string | ContentPart[] | null
+  tool_calls?: ChatToolCall[]
+  tool_call_id?: string
+  name?: string
 }
 
 export interface ContentPart {
@@ -77,6 +176,9 @@ export interface ChatCompletionRequest {
   frequency_penalty?: number
   presence_penalty?: number
   seed?: number
+  reasoning_effort?: 'low' | 'medium' | 'high'
+  tools?: ChatToolDefinition[]
+  tool_choice?: 'auto' | 'none'
 }
 
 export interface ChatCompletionChunk {
@@ -84,12 +186,29 @@ export interface ChatCompletionChunk {
   object: string
   created: number
   model: string
+  citations?: string[]
   choices: Array<{
     index: number
     delta: {
       role?: MessageRole
       content?: string
       reasoning_content?: string
+      tool_calls?: Array<{
+        index?: number
+        id?: string
+        type?: string
+        function?: {
+          name?: string
+          arguments?: string
+        }
+      }>
+      annotations?: Array<{
+        type?: string
+        url_citation?: {
+          url?: string
+          title?: string
+        }
+      }>
     }
     finish_reason: string | null
   }>
@@ -100,12 +219,21 @@ export interface ChatCompletionResponse {
   object: string
   created: number
   model: string
+  citations?: string[]
   choices: Array<{
     index: number
     message: {
       role: MessageRole
-      content: string
+      content: string | null
       reasoning_content?: string
+      tool_calls?: ChatToolCall[]
+      annotations?: Array<{
+        type?: string
+        url_citation?: {
+          url?: string
+          title?: string
+        }
+      }>
     }
     finish_reason: string
   }>
@@ -127,6 +255,16 @@ export interface PlaygroundConfig {
   presence_penalty: number
   seed: number | null
   stream: boolean
+  systemPrompt?: string
+  reasoningEffort?: ReasoningEffort
+  skills?: ChatSkillsConfig
+}
+
+export interface ModelCapabilityMeta {
+  modelType?: string
+  inputModalities?: string[]
+  outputModalities?: string[]
+  contextLength?: number
 }
 
 export interface ParameterEnabled {

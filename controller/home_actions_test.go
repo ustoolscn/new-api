@@ -41,6 +41,7 @@ func TestHomeActionsSettings(t *testing.T) {
 		ok                      bool
 	}{
 		{"HomePageStyle", "home_page_style", "standard", "standard", true},
+		{"HomePageStyle", "home_page_style", "bulls", "bulls", true},
 		{"HomePageStyle", "home_page_style", "whale", "whale", true},
 		{"HomePageStyle", "home_page_style", "standard", "standard", true},
 		{"HomePageStyle", "home_page_style", "unknown", "standard", false},

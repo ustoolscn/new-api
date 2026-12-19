@@ -114,6 +114,7 @@ export function LanguagePreferencesCard(props: LanguagePreferencesCardProps) {
       icon={<Languages className='h-4 w-4' />}
       iconTone='chart-4'
       disableHoverEffect
+      className='h-full'
     >
       <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4'>
         <div className='space-y-1'>

@@ -32,6 +32,7 @@ import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { getResults } from '@/features/iq-test/api'
 import { Coast } from '@/features/iq-test/coast'
 import dayjs from '@/lib/dayjs'
@@ -54,6 +55,8 @@ function getHealthState(snapshot: ServiceStatusSnapshot): HealthState {
 
 export function ServiceStatus() {
   const { t } = useTranslation()
+  const { customization } = useThemeCustomization()
+  const isBulls = customization.preset === 'bulls-ember'
   const search = useSearch({ from: '/service-status/' })
   const navigate = useNavigate()
   const granularity: ServiceStatusGranularity =
@@ -103,23 +106,28 @@ export function ServiceStatus() {
 
   return (
     <PublicLayout showMainContainer={false}>
-      <main className='pt-[4.5rem]'>
-        <PageTransition className='mx-auto w-full max-w-[1440px] space-y-2.5 px-3 pb-10 sm:px-5 lg:px-8'>
-          <header className='relative isolate overflow-hidden rounded-xl lg:flex lg:items-center lg:justify-between lg:gap-3 bg-linear-to-r from-[#e4f7f1] to-[#c8ebf1] px-3 py-2.5 text-[#103d41] sm:px-5 dark:from-teal-950 dark:to-slate-800 dark:text-teal-50'>
-            <div className='absolute inset-0 -z-10 hidden sm:block sm:max-lg:bottom-10 lg:right-[30rem] lg:max-xl:hidden lg:[mask-image:linear-gradient(to_left,transparent,black_5rem)]'>
-              <Coast />
-            </div>
-            <div className='space-y-0.5 sm:pr-52 lg:pr-0 xl:pr-48'>
-              <h1 className='text-xl font-semibold tracking-tight sm:text-2xl'>
+      <main className='pt-[4.25rem]'>
+        <PageTransition className='mx-auto w-full max-w-[1440px] space-y-3 px-4 pb-10 sm:px-6 lg:px-8'>
+          <header
+            data-hairline-surface=''
+            className='border-border/70 bg-card/65 relative isolate overflow-hidden rounded-xl border px-4 py-3 lg:flex lg:items-center lg:justify-between lg:gap-4'
+          >
+            {!isBulls && (
+              <div className='absolute inset-0 -z-10 hidden sm:block sm:max-lg:bottom-10 lg:right-[30rem] lg:[mask-image:linear-gradient(to_left,transparent,black_5rem)] lg:max-xl:hidden'>
+                <Coast />
+              </div>
+            )}
+            <div className='flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5'>
+              <h1 className='text-foreground text-lg font-semibold tracking-tight sm:text-xl'>
                 {t('Service Status')}
               </h1>
-              <p className='text-xs opacity-80 sm:text-sm'>
+              <p className='text-muted-foreground truncate text-xs sm:text-sm'>
                 {t(
                   'Service health based on request success rates and first-token response.'
                 )}
               </p>
             </div>
-            <div className='mt-2 flex flex-wrap items-center justify-between gap-1.5 lg:mt-0 lg:shrink-0 lg:gap-4 lg:rounded-xl lg:bg-background/65 lg:p-1.5'>
+            <div className='lg:bg-background/65 mt-2 flex flex-wrap items-center justify-between gap-1.5 lg:mt-0 lg:shrink-0 lg:gap-4 lg:rounded-xl lg:p-1.5'>
               <div className='bg-muted inline-flex w-fit rounded-lg p-0.5'>
                 {(['hour', 'day'] as const).map((value) => (
                   <Button
@@ -248,8 +256,10 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
 
   return (
     <section
+      data-cinematic-card='panel'
+      data-cinematic-status-banner={health}
       className={cn(
-        'space-y-2 rounded-xl border px-3 py-2.5 sm:px-4',
+        'space-y-2 overflow-hidden rounded-xl border px-3 py-2.5 sm:px-4',
         currentStatus.panelClassName
       )}
     >
@@ -287,10 +297,7 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
           />
           <StatusSummaryMetric
             label={t('P75 first-token response')}
-            value={formatTtft(
-              props.snapshot.overall.p75_ttft_ms,
-              t('No data')
-            )}
+            value={formatTtft(props.snapshot.overall.p75_ttft_ms, t('No data'))}
           />
           {props.snapshot.show_cache_hit_rate && (
             <StatusSummaryMetric

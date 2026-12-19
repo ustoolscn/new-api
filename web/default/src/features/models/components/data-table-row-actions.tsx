@@ -23,12 +23,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenuItem,
-  DropdownMenuShortcut,
-} from '@/components/ui/dropdown-menu'
 import {
   Tooltip,
   TooltipContent,
@@ -106,20 +101,22 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         <TooltipContent>{toggleLabel}</TooltipContent>
       </Tooltip>
 
-      <DataTableRowActionMenu ariaLabel={t('Open menu')}>
-        <DropdownMenuItem
-          onSelect={(e) => {
-            e.preventDefault()
-            setDeleteConfirmOpen(true)
-          }}
-          className='text-destructive focus:text-destructive'
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant='ghost'
+              size='icon-sm'
+              onClick={() => setDeleteConfirmOpen(true)}
+              aria-label={t('Delete')}
+              className='text-muted-foreground hover:text-destructive'
+            />
+          }
         >
-          {t('Delete')}
-          <DropdownMenuShortcut>
-            <Trash2 size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
-      </DataTableRowActionMenu>
+          <Trash2 />
+        </TooltipTrigger>
+        <TooltipContent>{t('Delete')}</TooltipContent>
+      </Tooltip>
 
       <ConfirmDialog
         open={deleteConfirmOpen}

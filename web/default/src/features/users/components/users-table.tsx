@@ -19,7 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { OnChangeFn, SortingState } from '@tanstack/react-table'
-import { useMemo, useState } from 'react'
+import { UsersRound } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -29,8 +30,10 @@ import {
   DataTablePage,
   useDataTable,
 } from '@/components/data-table'
+import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { cn } from '@/lib/utils'
 
 import { getUsers, searchUsers } from '../api'
 import {
@@ -65,8 +68,26 @@ function getDisabledUserRowClassName(isMobile: boolean) {
 
 export function UsersTable() {
   const { t } = useTranslation()
-  const columns = useUsersColumns()
-  const { refreshTrigger } = useUsers()
+  const { refreshTrigger, setCurrentRow, setOpen } = useUsers()
+  const [onlyReferrals, setOnlyReferrals] = useState(false)
+  const handleOpenReferral = useCallback(
+    (user: User) => {
+      setCurrentRow(user)
+      setOpen('referral')
+    },
+    [setCurrentRow, setOpen]
+  )
+  const handleAddInvitee = useCallback(
+    (user: User) => {
+      setCurrentRow(user)
+      setOpen('add-invitee')
+    },
+    [setCurrentRow, setOpen]
+  )
+  const columns = useUsersColumns({
+    onOpenReferral: handleOpenReferral,
+    onAddInvitee: handleAddInvitee,
+  })
   const isMobile = useMediaQuery('(max-width: 640px)')
   const [sorting, setSorting] = useState<SortingState>([])
 
@@ -133,13 +154,17 @@ export function UsersTable() {
       statusFilter,
       roleFilter,
       groupFilter,
+      onlyReferrals,
       sortParams,
       refreshTrigger,
     ],
     queryFn: async () => {
       const hasFilter = globalFilter?.trim()
       const hasColumnFilter =
-        statusFilter.length > 0 || roleFilter.length > 0 || Boolean(groupFilter)
+        statusFilter.length > 0 ||
+        roleFilter.length > 0 ||
+        Boolean(groupFilter) ||
+        onlyReferrals
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
@@ -154,6 +179,7 @@ export function UsersTable() {
               status: statusFilter[0] ?? '',
               role: roleFilter[0] ?? '',
               group: groupFilter,
+              has_referrals: onlyReferrals,
             })
           : await getUsers(params)
 
@@ -180,6 +206,12 @@ export function UsersTable() {
     enableRowSelection: true,
     columnFilters,
     globalFilter,
+    initialColumnVisibility: {
+      phone: false,
+      last_ip: false,
+      created_at: false,
+    },
+    columnVisibilityStorageKey: 'users-table-column-visibility-v3',
     pagination,
     sorting,
     globalFilterFn: (row, _columnId, filterValue) => {
@@ -219,7 +251,6 @@ export function UsersTable() {
         'No users available. Try adjusting your search or filters.'
       )}
       skeletonKeyPrefix='users-skeleton'
-      applyHeaderSize
       toolbarProps={{
         searchPlaceholder: t('Filter by username, name, email or phone...'),
         searchMode: 'submit',
@@ -238,6 +269,28 @@ export function UsersTable() {
             singleSelect: true,
           },
         ],
+        additionalSearch: (
+          <Button
+            type='button'
+            variant={onlyReferrals ? 'default' : 'outline'}
+            size='sm'
+            className={cn(
+              'h-8 gap-1.5 border-dashed text-xs',
+              onlyReferrals && 'border-solid'
+            )}
+            onClick={() => {
+              setOnlyReferrals((prev) => !prev)
+              if (pagination.pageIndex > 0) {
+                onPaginationChange({ ...pagination, pageIndex: 0 })
+              }
+            }}
+          >
+            <UsersRound className='size-3.5' />
+            <span>{t('Has Referrals')}</span>
+          </Button>
+        ),
+        hasAdditionalFilters: onlyReferrals,
+        onReset: () => setOnlyReferrals(false),
       }}
       getRowClassName={(row, { isMobile }) =>
         isDisabledUserRow(row.original)

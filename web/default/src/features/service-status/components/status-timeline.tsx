@@ -75,7 +75,8 @@ export function StatusTimeline(props: StatusTimelineProps) {
             period?.bucket_label,
             `${t('Requests')}: ${point.request_count.toLocaleString()}`,
             `${t('Success rate')}: ${rateLabel}`,
-            props.showCacheHitRate && `${t('Cache hit rate P10')}: ${cacheLabel}`,
+            props.showCacheHitRate &&
+              `${t('Cache hit rate P10')}: ${cacheLabel}`,
             `${t('P75 first-token response')}: ${ttftLabel}`,
           ]
             .filter(Boolean)

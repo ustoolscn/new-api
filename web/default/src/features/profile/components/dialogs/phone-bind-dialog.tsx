@@ -209,10 +209,7 @@ export function PhoneBindDialog({
         </div>
 
         {isTurnstileEnabled && (
-          <Turnstile
-            siteKey={turnstileSiteKey}
-            onVerify={setTurnstileToken}
-          />
+          <Turnstile siteKey={turnstileSiteKey} onVerify={setTurnstileToken} />
         )}
       </div>
     </Dialog>

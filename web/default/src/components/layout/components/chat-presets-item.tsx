@@ -28,7 +28,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { getLobeIcon } from '@/lib/lobe-icon'
 import { ChatKeySelectSheet } from '@/features/chat/components/chat-key-select-sheet'
 import {
   fetchChatKeyOptions,
@@ -41,6 +40,8 @@ import {
   type ChatPreset,
 } from '@/features/chat/lib/chat-links'
 import type { ApiKey } from '@/features/keys/types'
+import { getLobeIcon } from '@/lib/lobe-icon'
+
 import { normalizeHref } from '../lib/url-utils'
 
 function ChatPresetIcon({ icon }: { icon?: string }) {

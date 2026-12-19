@@ -30,14 +30,6 @@ import { toast } from 'sonner'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -228,127 +220,123 @@ export function InviteeConsumeCard(props: InviteeConsumeCardProps) {
   ]
 
   return (
-    <Card className={props.className} data-card-hover='false'>
-      <CardHeader className='shrink-0 space-y-4'>
-        <div className='flex items-start gap-3'>
-          <IconBadge tone='primary' size='lg'>
-            <HugeiconsIcon icon={UserMultiple02Icon} strokeWidth={1.8} />
-          </IconBadge>
-          <div className='min-w-0 flex-1'>
-            <CardTitle>{t('Invited users')}</CardTitle>
-            <CardDescription className='mt-1'>
-              {t(
-                'Filter invited users by date range. Top-ups, credited balance, commission, and consumption all use the same selected period.'
-              )}
-            </CardDescription>
+    <section
+      data-hairline-surface=''
+      className={cn(
+        'bg-card overflow-hidden rounded-xl border',
+        props.className
+      )}
+    >
+      {/* Compact single-row toolbar: title + presets + date inputs + search */}
+      <div className='border-border/70 flex flex-wrap items-center justify-between gap-2.5 border-b px-4 py-2.5'>
+        <div className='flex flex-wrap items-center gap-2'>
+          <div className='flex items-center gap-2'>
+            <IconBadge tone='primary' size='sm'>
+              <HugeiconsIcon icon={UserMultiple02Icon} strokeWidth={1.8} />
+            </IconBadge>
+            <h3 className='text-sm font-semibold'>{t('Invited users')}</h3>
+          </div>
+          <div className='bg-muted/50 inline-flex items-center rounded-lg border p-0.5'>
+            {presets.map((preset) => (
+              <button
+                key={preset.value}
+                type='button'
+                onClick={() => applyPreset(preset.value)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  activePreset === preset.value
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className='flex flex-wrap gap-2'>
-          {presets.map((preset) => (
-            <Button
-              key={preset.value}
-              type='button'
-              size='sm'
-              variant={activePreset === preset.value ? 'default' : 'outline'}
-              onClick={() => applyPreset(preset.value)}
-            >
-              {preset.label}
-            </Button>
-          ))}
-        </div>
-
-        <div className='grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end'>
-          <div className='space-y-1.5'>
-            <label
-              className='text-muted-foreground text-xs'
-              htmlFor='invitee-activity-start'
-            >
-              {t('Start Date')}
-            </label>
-            <Input
-              id='invitee-activity-start'
-              type='date'
-              value={draftStartDate}
-              onChange={(event) => {
-                setDraftStartDate(event.target.value)
-                setActivePreset(null)
-              }}
-            />
-          </div>
-          <div className='space-y-1.5'>
-            <label
-              className='text-muted-foreground text-xs'
-              htmlFor='invitee-activity-end'
-            >
-              {t('End Date')}
-            </label>
-            <Input
-              id='invitee-activity-end'
-              type='date'
-              value={draftEndDate}
-              onChange={(event) => {
-                setDraftEndDate(event.target.value)
-                setActivePreset(null)
-              }}
-            />
-          </div>
-          <Button type='button' onClick={applyDraftRange} className='sm:mb-0.5'>
+        <div className='flex flex-wrap items-center gap-1.5'>
+          <Input
+            id='invitee-activity-start'
+            type='date'
+            aria-label={t('Start Date')}
+            value={draftStartDate}
+            onChange={(event) => {
+              setDraftStartDate(event.target.value)
+              setActivePreset(null)
+            }}
+            className='h-8 w-[132px] px-2 text-xs'
+          />
+          <span className='text-muted-foreground text-xs'>~</span>
+          <Input
+            id='invitee-activity-end'
+            type='date'
+            aria-label={t('End Date')}
+            value={draftEndDate}
+            onChange={(event) => {
+              setDraftEndDate(event.target.value)
+              setActivePreset(null)
+            }}
+            className='h-8 w-[132px] px-2 text-xs'
+          />
+          <Button
+            type='button'
+            size='sm'
+            onClick={applyDraftRange}
+            className='h-8 gap-1 px-3 text-xs'
+          >
             <HugeiconsIcon
               icon={Search01Icon}
               strokeWidth={2}
-              data-icon='inline-start'
+              className='size-3.5'
             />
             {t('Search')}
           </Button>
         </div>
+      </div>
 
-        <p className='text-muted-foreground text-xs tabular-nums'>
-          {t('Selected period')}: {appliedStartDate} ~ {appliedEndDate}
-        </p>
-      </CardHeader>
-
-      <CardContent className={cn('space-y-4 px-0')}>
-        <div className='grid gap-3 px-6 sm:grid-cols-2 xl:grid-cols-4'>
-          {summaryCards.map((card) => (
-            <div key={card.label} className='rounded-xl border px-4 py-3'>
-              {card.onClick ? (
-                <button
-                  type='button'
-                  className='text-primary focus-visible:ring-ring block w-full cursor-pointer rounded-sm text-left hover:underline focus-visible:ring-2 focus-visible:outline-none disabled:cursor-default disabled:opacity-50'
-                  onClick={card.onClick}
-                  disabled={reportQuery.isFetching || reportQuery.isError}
-                  aria-haspopup='dialog'
-                  aria-label={`${card.label}: ${t('Consumption by model')}`}
-                >
-                  <span className='flex items-center justify-between gap-2 text-sm'>
-                    {card.label}
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      className='size-4'
-                      aria-hidden='true'
-                    />
-                  </span>
-                  <span className='mt-1 block text-xl font-semibold tabular-nums'>
+      {/* Compact inline period summary bar */}
+      <div className='border-border/60 bg-muted/20 divide-border/60 grid grid-cols-2 divide-x divide-y border-b sm:grid-cols-4 sm:divide-y-0'>
+        {summaryCards.map((card) => (
+          <div key={card.label} className='px-4 py-2'>
+            {card.onClick ? (
+              <button
+                type='button'
+                className='text-primary focus-visible:ring-ring flex w-full cursor-pointer items-baseline justify-between gap-2 rounded-sm text-left hover:underline focus-visible:ring-2 focus-visible:outline-none disabled:cursor-default disabled:opacity-50'
+                onClick={card.onClick}
+                disabled={reportQuery.isFetching || reportQuery.isError}
+                aria-haspopup='dialog'
+                aria-label={`${card.label}: ${t('Consumption by model')}`}
+              >
+                <span className='truncate text-xs'>{card.label}</span>
+                <span className='inline-flex shrink-0 items-center gap-0.5 font-mono text-sm font-semibold tabular-nums'>
+                  {card.value}
+                  <HugeiconsIcon
+                    icon={ArrowRight01Icon}
+                    className='size-3.5'
+                    aria-hidden='true'
+                  />
+                </span>
+              </button>
+            ) : (
+              <div className='flex items-baseline justify-between gap-2'>
+                <span className='text-muted-foreground truncate text-xs'>
+                  {card.label}
+                </span>
+                {reportQuery.isLoading ? (
+                  <Skeleton className='h-4 w-14' />
+                ) : (
+                  <span className='text-foreground shrink-0 font-mono text-sm font-semibold tabular-nums'>
                     {card.value}
                   </span>
-                </button>
-              ) : (
-                <>
-                  <p className='text-muted-foreground text-sm'>{card.label}</p>
-                  {reportQuery.isLoading ? (
-                    <Skeleton className='mt-2 h-7 w-24' />
-                  ) : (
-                    <p className='mt-1 text-xl font-semibold tabular-nums'>
-                      {card.value}
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          ))}
-        </div>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
 
+      <div className='space-y-3'>
         <Table>
           <TableHeader>
             <TableRow>
@@ -501,11 +489,11 @@ export function InviteeConsumeCard(props: InviteeConsumeCardProps) {
             </p>
           </div>
         ) : null}
-      </CardContent>
+      </div>
 
       {total > PAGE_SIZE ? (
-        <CardFooter className='shrink-0 justify-between border-t pt-4'>
-          <p className='text-muted-foreground text-sm'>
+        <div className='border-border/70 flex shrink-0 items-center justify-between border-t px-4 py-2.5'>
+          <p className='text-muted-foreground text-xs'>
             {t('Page {{page}} of {{pageCount}}', {
               page,
               pageCount,
@@ -535,7 +523,7 @@ export function InviteeConsumeCard(props: InviteeConsumeCardProps) {
               <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} />
             </Button>
           </div>
-        </CardFooter>
+        </div>
       ) : null}
       {modelTarget !== null ? (
         <ModelConsumeDialog
@@ -548,6 +536,6 @@ export function InviteeConsumeCard(props: InviteeConsumeCardProps) {
           onClose={() => setModelTarget(null)}
         />
       ) : null}
-    </Card>
+    </section>
   )
 }

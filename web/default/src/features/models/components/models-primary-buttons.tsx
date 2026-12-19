@@ -16,98 +16,87 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  Plus,
-  MoreHorizontal,
-  RefreshCw,
-  List,
-  Building2,
-  AlertCircle,
-} from 'lucide-react'
+import { Building2, Plus, Sparkles } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { OpenRouterPriceSyncDialog } from '@/features/system-settings/models/openrouter-price-sync-dialog'
 
+import { useModelPricingMap } from '../lib/use-model-pricing-map'
 import { useModels } from './models-provider'
 
-export function ModelsPrimaryButtons() {
+export function ModelsPrimaryButtons({
+  defaultOnlyUnset = false,
+}: {
+  defaultOnlyUnset?: boolean
+}) {
   const { t } = useTranslation()
   const { setOpen, setCurrentRow } = useModels()
+  const { canManagePricing, configuredModelNames, applyOpenRouterPrices } =
+    useModelPricingMap()
+  const [syncDialogOpen, setSyncDialogOpen] = useState(false)
 
   const handleCreateModel = () => {
     setCurrentRow(null)
     setOpen('create-model')
   }
 
-  const handleMissingModels = () => {
-    setOpen('missing-models')
-  }
-
-  const handleSync = () => {
-    setOpen('sync-wizard')
-  }
-
-  const handlePrefillGroups = () => {
-    setOpen('prefill-groups')
-  }
-
   const handleManageVendors = () => {
-    setOpen('create-vendor') // Will be a separate vendors management dialog
+    setOpen('create-vendor')
   }
 
   return (
-    <div className='flex items-center gap-2'>
-      {/* Create Model */}
-      <Button onClick={handleCreateModel} size='sm'>
-        <Plus className='h-4 w-4' />
-        {t('Add Model')}
-      </Button>
+    <>
+      <div className='flex flex-wrap items-center gap-2'>
+        {canManagePricing ? (
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='gap-1.5'
+            onClick={() => setSyncDialogOpen(true)}
+          >
+            <Sparkles className='h-3.5 w-3.5' />
+            {t('Sync Prices from OpenRouter')}
+          </Button>
+        ) : null}
 
-      {/* More Actions */}
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant='outline' size='sm' />}>
-          <MoreHorizontal className='h-4 w-4' />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align='end' className='w-56'>
-          <DropdownMenuItem onClick={handleMissingModels}>
-            {t('Missing Models')}
-            <DropdownMenuShortcut>
-              <AlertCircle className='h-4 w-4' />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          className='gap-1.5'
+          onClick={handleManageVendors}
+        >
+          <Building2 className='h-3.5 w-3.5' />
+          {t('Manage Vendors')}
+        </Button>
 
-          <DropdownMenuItem onClick={handleSync}>
-            {t('Sync Upstream')}
-            <DropdownMenuShortcut>
-              <RefreshCw className='h-4 w-4' />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
+        <Button onClick={handleCreateModel} size='sm' className='gap-1.5'>
+          <Plus className='h-4 w-4' />
+          {t('Add Model')}
+        </Button>
+      </div>
 
-          <DropdownMenuSeparator />
-
-          <DropdownMenuItem onClick={handlePrefillGroups}>
-            {t('Prefill Groups')}
-            <DropdownMenuShortcut>
-              <List className='h-4 w-4' />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-
-          <DropdownMenuItem onClick={handleManageVendors}>
-            {t('Manage Vendors')}
-            <DropdownMenuShortcut>
-              <Building2 className='h-4 w-4' />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+      {canManagePricing ? (
+        <OpenRouterPriceSyncDialog
+          open={syncDialogOpen}
+          onOpenChange={setSyncDialogOpen}
+          existingModelNames={[...configuredModelNames]}
+          configuredPriceModelNames={configuredModelNames}
+          defaultOnlyUnset={defaultOnlyUnset}
+          onApply={async (items) => {
+            await applyOpenRouterPrices(items)
+            toast.success(
+              t('Synced OpenRouter prices for {{count}} models', {
+                count: items.length,
+              })
+            )
+          }}
+        />
+      ) : null}
+    </>
   )
 }

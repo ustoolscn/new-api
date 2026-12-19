@@ -35,9 +35,13 @@ export const MESSAGE_STATUS = {
 // API endpoints
 export const API_ENDPOINTS = {
   CHAT_COMPLETIONS: '/pg/chat/completions',
+  IMAGE_GENERATIONS: '/pg/images/generations',
+  VIDEO_GENERATIONS: '/pg/videos',
+  WEB_SEARCH: '/pg/web-search',
   IMAGE_UPLOAD: '/pg/upload-image',
   USER_MODELS: '/api/user/models',
   USER_GROUPS: '/api/user/self/groups',
+  PRICING: '/api/pricing',
 } as const
 
 // Default group — uses 'default' as the safe fallback; auto-group is
@@ -55,6 +59,11 @@ export const DEFAULT_CONFIG: PlaygroundConfig = {
   presence_penalty: 0,
   seed: null,
   stream: true,
+  systemPrompt: '',
+  reasoningEffort: '',
+  skills: {
+    webSearch: false,
+  },
 }
 
 export const DEFAULT_PARAMETER_ENABLED: ParameterEnabled = {
@@ -71,7 +80,35 @@ export const STORAGE_KEYS = {
   CONFIG: 'playground_config',
   MESSAGES: 'playground_messages',
   PARAMETER_ENABLED: 'playground_parameter_enabled',
+  CONVERSATIONS: 'playground_conversations_v1',
+  ACTIVE_CONVERSATION: 'playground_active_conversation_v1',
 } as const
+
+export const SYSTEM_PROMPT_PRESETS = [
+  {
+    id: 'general',
+    labelKey: 'General Assistant',
+    prompt: '',
+  },
+  {
+    id: 'engineer',
+    labelKey: 'Senior Engineer',
+    prompt:
+      'You are a pragmatic senior software engineer. Give direct, production-ready code and concise trade-offs without unnecessary fluff.',
+  },
+  {
+    id: 'concise',
+    labelKey: 'Concise & Direct',
+    prompt:
+      'Answer as concisely and accurately as possible. Use bullet points or tables when comparing options.',
+  },
+  {
+    id: 'translator',
+    labelKey: 'Translator & Editor',
+    prompt:
+      'Translate naturally and faithfully between Chinese and English while preserving tone, technical terms, and formatting. When asked to polish text, explain key improvements briefly.',
+  },
+] as const
 
 // Error messages
 export const ERROR_MESSAGES = {

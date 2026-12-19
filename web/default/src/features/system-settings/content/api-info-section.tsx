@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Plus, Trash2, Save } from 'lucide-react'
+import { Lock, Plus, Save, Trash2, Unlock } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -65,12 +65,16 @@ import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
+type ApiUnlockType = 'none' | 'recharge' | 'consume'
+
 type ApiInfo = {
   id: number
   url: string
   route: string
   description: string
   color: string
+  unlock_type?: ApiUnlockType
+  unlock_threshold?: number
 }
 
 type ApiInfoSectionProps = {
@@ -84,6 +88,8 @@ const createApiInfoSchema = (t: (key: string) => string) =>
     route: z.string().min(1, t('Route is required')),
     description: z.string().min(1, t('Description is required')),
     color: z.string().min(1, t('Color is required')),
+    unlock_type: z.enum(['none', 'recharge', 'consume']),
+    unlock_threshold: z.coerce.number().min(0),
   })
 
 type ApiInfoFormValues = z.infer<ReturnType<typeof createApiInfoSchema>>
@@ -115,6 +121,14 @@ function parseApiInfoList(data: string): ApiInfo[] {
     return parsed.map((item, idx) => ({
       ...item,
       id: item.id || idx + 1,
+      unlock_type:
+        item.unlock_type === 'recharge' || item.unlock_type === 'consume'
+          ? item.unlock_type
+          : 'none',
+      unlock_threshold:
+        typeof item.unlock_threshold === 'number' && item.unlock_threshold >= 0
+          ? item.unlock_threshold
+          : 0,
     }))
   } catch {
     return []
@@ -140,14 +154,18 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   const hasChanges = draftApiInfoList !== null
 
   const form = useForm<ApiInfoFormValues>({
-    resolver: zodResolver(apiInfoSchema),
+    resolver: zodResolver(apiInfoSchema) as never,
     defaultValues: {
       url: '',
       route: '',
       description: '',
       color: 'blue',
+      unlock_type: 'none',
+      unlock_threshold: 0,
     },
   })
+
+  const unlockTypeWatch = form.watch('unlock_type')
 
   const handleToggleEnabled = async (checked: boolean) => {
     try {
@@ -169,6 +187,8 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: '',
       description: '',
       color: 'blue',
+      unlock_type: 'none',
+      unlock_threshold: 0,
     })
     setShowDialog(true)
   }
@@ -180,6 +200,8 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: apiInfo.route,
       description: apiInfo.description,
       color: apiInfo.color,
+      unlock_type: apiInfo.unlock_type ?? 'none',
+      unlock_threshold: apiInfo.unlock_threshold ?? 0,
     })
     setShowDialog(true)
   }
@@ -221,16 +243,21 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   }
 
   const handleSubmitForm = (values: ApiInfoFormValues) => {
+    const normalized: Omit<ApiInfo, 'id'> = {
+      ...values,
+      unlock_threshold:
+        values.unlock_type === 'none' ? 0 : Math.max(0, values.unlock_threshold),
+    }
     if (editingApiInfo) {
       setDraftApiInfoList(
         apiInfoList.map((item) =>
-          item.id === editingApiInfo.id ? { ...item, ...values } : item
+          item.id === editingApiInfo.id ? { ...item, ...normalized } : item
         )
       )
       toast.success(t('API info updated. Click "Save Settings" to apply.'))
     } else {
       const newId = Math.max(...apiInfoList.map((item) => item.id), 0) + 1
-      setDraftApiInfoList([...apiInfoList, { id: newId, ...values }])
+      setDraftApiInfoList([...apiInfoList, { id: newId, ...normalized }])
       toast.success(t('API info added. Click "Save Settings" to apply.'))
     }
     setShowDialog(false)
@@ -263,7 +290,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   const getColorClass = (color: string) => getBgColorClass(color)
 
   return (
-    <SettingsSection title={t('API Addresses')}>
+    <SettingsSection title={t('API Endpoints')}>
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
@@ -357,6 +384,30 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               header: t('Description'),
               cellClassName: 'max-w-xs truncate',
               cell: (apiInfo) => apiInfo.description,
+            },
+            {
+              id: 'unlock_requirement',
+              header: t('Unlock Requirement'),
+              cell: (apiInfo) => {
+                const unlockType = apiInfo.unlock_type ?? 'none'
+                const threshold = apiInfo.unlock_threshold ?? 0
+                if (unlockType === 'none' || threshold <= 0) {
+                  return (
+                    <span className='inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400'>
+                      <Unlock className='size-3.5' />
+                      {t('Open to all')}
+                    </span>
+                  )
+                }
+                return (
+                  <span className='inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300'>
+                    <Lock className='size-3' />
+                    {unlockType === 'recharge'
+                      ? t('Total recharge ≥ ${{amount}}', { amount: threshold })
+                      : t('Total spend ≥ ${{amount}}', { amount: threshold })}
+                  </span>
+                )
+              },
             },
             {
               id: 'color',
@@ -510,6 +561,85 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
                 </FormItem>
               )}
             />
+            <div className='grid items-start gap-4 sm:grid-cols-2'>
+              <FormField
+                control={form.control}
+                name='unlock_type'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Unlock Requirement')}</FormLabel>
+                    <Select
+                      items={[
+                        { value: 'none', label: t('Open to all') },
+                        {
+                          value: 'recharge',
+                          label: t('Cumulative Recharge (USD)'),
+                        },
+                        {
+                          value: 'consume',
+                          label: t('Cumulative Spend (USD)'),
+                        },
+                      ]}
+                      onValueChange={field.onChange}
+                      value={field.value}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          <SelectItem value='none'>
+                            {t('Open to all')}
+                          </SelectItem>
+                          <SelectItem value='recharge'>
+                            {t('Cumulative Recharge (USD)')}
+                          </SelectItem>
+                          <SelectItem value='consume'>
+                            {t('Cumulative Spend (USD)')}
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <FormDescription>
+                      {t(
+                        'Locked endpoints show only their name and requirement until the user meets the threshold.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {unlockTypeWatch !== 'none' ? (
+                <FormField
+                  control={form.control}
+                  name='unlock_threshold'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Threshold Amount (USD)')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={0}
+                          step='0.01'
+                          placeholder='50'
+                          value={field.value ?? 0}
+                          onChange={(e) =>
+                            field.onChange(Number(e.target.value) || 0)
+                          }
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t('Minimum USD amount required to reveal this URL.')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              ) : null}
+            </div>
           </form>
         </Form>
       </Dialog>

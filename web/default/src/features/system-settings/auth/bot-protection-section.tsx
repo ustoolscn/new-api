@@ -35,6 +35,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -81,6 +82,8 @@ export function BotProtectionSection({
     }
   }
 
+  const turnstileEnabled = form.watch('TurnstileCheckEnabled')
+
   return (
     <SettingsSection title={t('Bot Protection')}>
       <Form {...form}>
@@ -89,65 +92,78 @@ export function BotProtectionSection({
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
           />
-          <FormField
-            control={form.control}
-            name='TurnstileCheckEnabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Enable Turnstile')}</FormLabel>
-                  <FormDescription>
-                    {t(
-                      'Protect login and registration with Cloudflare Turnstile'
+          <SettingsCategoryCard
+            title={t('Cloudflare Turnstile')}
+            description={t(
+              'Verify human users on sign-in and registration pages to block automated abuse.'
+            )}
+          >
+            <div className='space-y-4'>
+              <FormField
+                control={form.control}
+                name='TurnstileCheckEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='py-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Enable Turnstile')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Protect login and registration with Cloudflare Turnstile'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              {turnstileEnabled ? (
+                <div className='border-border/60 grid gap-4 border-t pt-4 md:grid-cols-2'>
+                  <FormField
+                    control={form.control}
+                    name='TurnstileSiteKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Site Key')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder={t('Your Turnstile site key')}
+                            autoComplete='off'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
                     )}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
                   />
-                </FormControl>
-              </SettingsSwitchItem>
-            )}
-          />
 
-          <FormField
-            control={form.control}
-            name='TurnstileSiteKey'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Site Key')}</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder={t('Your Turnstile site key')}
-                    autoComplete='off'
-                    {...field}
+                  <FormField
+                    control={form.control}
+                    name='TurnstileSecretKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Secret Key')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='password'
+                            placeholder={t('Your Turnstile secret key')}
+                            autoComplete='new-password'
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
                   />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name='TurnstileSecretKey'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Secret Key')}</FormLabel>
-                <FormControl>
-                  <Input
-                    type='password'
-                    placeholder={t('Your Turnstile secret key')}
-                    autoComplete='new-password'
-                    {...field}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+                </div>
+              ) : null}
+            </div>
+          </SettingsCategoryCard>
         </SettingsForm>
       </Form>
     </SettingsSection>

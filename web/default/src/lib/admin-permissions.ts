@@ -100,6 +100,7 @@ const adminPages: Record<string, string> = {
   '/models/metadata': 'models',
   '/models/deployments': 'deployments',
   '/models': 'models',
+  '/iq-gallery': 'iq_test',
   '/users': 'users',
   '/redemption-codes': 'redemptions',
   '/subscriptions': 'subscriptions',

@@ -16,21 +16,46 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { z } from 'zod'
 
-import { Wallet } from '@/features/wallet'
+import { Wallet, type WalletTab } from '@/features/wallet'
 
 const walletSearchSchema = z.object({
   show_history: z.boolean().optional(),
+  tab: z.enum(['recharge', 'subscriptions', 'orders', 'referrals']).optional(),
 })
 
 export const Route = createFileRoute('/_authenticated/wallet/')({
-  component: RouteComponent,
   validateSearch: walletSearchSchema,
+  beforeLoad: ({ search }) => {
+    if (search.tab === 'referrals') {
+      throw redirect({
+        to: '/referrals',
+        replace: true,
+      })
+    }
+  },
+  component: RouteComponent,
 })
 
 function RouteComponent() {
-  const { show_history } = Route.useSearch()
-  return <Wallet initialShowHistory={show_history} />
+  const { show_history, tab } = Route.useSearch()
+  const navigate = useNavigate()
+
+  const handleTabChange = (nextTab: WalletTab) => {
+    void navigate({
+      to: '/wallet',
+      search: nextTab === 'recharge' ? {} : { tab: nextTab },
+      replace: true,
+    })
+  }
+
+  return (
+    <Wallet
+      initialShowHistory={show_history}
+      initialTab={tab === 'referrals' ? undefined : tab}
+      onTabChange={handleTabChange}
+    />
+  )
 }

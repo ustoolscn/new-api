@@ -26,6 +26,13 @@ type TokenParams struct {
 	ImgO float64 // image output tokens
 	AI   float64 // audio input tokens
 	AO   float64 // audio output tokens
+	// Duration & task dimensions for unified per-second / per-call formulas.
+	Sec             float64 // output duration in seconds (video / audio tasks)
+	InSec           float64 // input reference video duration in seconds
+	FPS             float64 // output frame rate (defaults to 24 in video task calls)
+	Res             string  // normalized resolution string (e.g. "720p", "1080p", "4k")
+	HasInputVideo   bool    // whether an input reference video is provided
+	HasInputContent bool    // whether reference images / extra input media are provided
 }
 
 // TraceResult holds side-channel info captured by the tier() function
@@ -49,6 +56,7 @@ type BillingSnapshot struct {
 	EstimatedQuotaBeforeGroup float64 `json:"estimated_quota_before_group"`
 	EstimatedQuotaAfterGroup  int     `json:"estimated_quota_after_group"`
 	EstimatedTier             string  `json:"estimated_tier"`
+	RequestRes                string  `json:"request_res,omitempty"`
 	QuotaPerUnit              float64 `json:"quota_per_unit"`
 	ExprVersion               int     `json:"expr_version"`
 }

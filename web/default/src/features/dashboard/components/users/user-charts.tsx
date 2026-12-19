@@ -103,8 +103,7 @@ export function UserCharts(props: UserChartsProps) {
   const selectedRange = props.filters.selectedRange
   const topUserLimit = props.filters.topUserLimit
   const onFiltersChange = props.onFiltersChange
-  const [metric, setMetric] =
-    useState<ConsumptionDistributionMetric>('quota')
+  const [metric, setMetric] = useState<ConsumptionDistributionMetric>('quota')
 
   const timeRange = useMemo(() => {
     const { start, end } = getRollingDateRange(selectedRange)
@@ -179,7 +178,6 @@ export function UserCharts(props: UserChartsProps) {
       t,
       topUserLimit,
       customization.preset,
-      customization.radius,
     ]
   )
 
@@ -271,10 +269,11 @@ export function UserCharts(props: UserChartsProps) {
         )}
       </div>
 
-      <div className='grid gap-3'>
+      <div className='grid grid-cols-1 items-stretch gap-4 xl:grid-cols-2'>
         {USER_CHARTS.map((chart) => {
           const spec = chartData[chart.specKeys[metric]]
-          const specType = typeof spec?.type === 'string' ? spec.type : chart.value
+          const specType =
+            typeof spec?.type === 'string' ? spec.type : chart.value
           const chartKey = [
             'user',
             chart.value,
@@ -292,7 +291,8 @@ export function UserCharts(props: UserChartsProps) {
           return (
             <div
               key={chart.value}
-              className='overflow-hidden rounded-lg border'
+              data-hairline-surface=''
+              className='bg-card flex h-full flex-col overflow-hidden rounded-xl border'
             >
               <div className='flex w-full items-center gap-2 border-b px-3 py-2 sm:px-5 sm:py-3'>
                 <IconBadge tone='info' size='sm'>

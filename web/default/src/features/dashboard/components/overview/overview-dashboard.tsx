@@ -18,461 +18,141 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { VChart } from '@visactor/react-vchart'
 import {
-  ArrowRight,
-  BookOpen,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Circle,
-  Copy,
-  CreditCard,
-  FileText,
-  KeyRound,
-  ListChecks,
-  RadioTower,
-  ShieldCheck,
-  TerminalSquare,
-  Timer,
-  type LucideIcon,
+  BarChart3,
+  ChevronRight,
+  Pin,
 } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
-import {
-  CardStaggerContainer,
-  CardStaggerItem,
-} from '@/components/page-transition'
-import { Button } from '@/components/ui/button'
-import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
-import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
+import { GroupBadge } from '@/components/group-badge'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useThemeCustomization } from '@/context/theme-customization-provider'
+import { getUserQuotaDates } from '@/features/dashboard/api'
+import { getPreviewText } from '@/features/dashboard/lib'
+import type { AnnouncementItem, QuotaDataItem } from '@/features/dashboard/types'
+import { getApiKeys } from '@/features/keys/api'
 import type { ApiKey } from '@/features/keys/types'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { getUserModels } from '@/lib/api'
-import { MOTION_TRANSITION } from '@/lib/motion'
+import { api } from '@/lib/api'
+import { getAnnouncementColorClass } from '@/lib/colors'
+import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
+import { computeTimeRange, formatDateTimeObject } from '@/lib/time'
+import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
-import { hasPermission } from '@/lib/admin-permissions'
+import { VCHART_OPTION } from '@/lib/vchart'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
-  useApiInfo,
+  useAnnouncements,
   useDashboardContentVisibility,
 } from '../../hooks/use-status-data'
-import { AnnouncementsPanel } from './announcements-panel'
-import { ApiInfoPanel } from './api-info-panel'
-import { FAQPanel } from './faq-panel'
-import { PerformanceHealthPanel } from './performance-health-panel'
-import { SummaryCards } from './summary-cards'
-import { UptimePanel } from './uptime-panel'
+import { AnnouncementDetailModal } from './announcement-detail-dialog'
 
-const SETUP_GUIDE_VISIBILITY_STORAGE_KEY =
-  'dashboard_overview_setup_guide_expanded'
+type OverviewRange = 1 | 7 | 30
+type TrendMetric = 'quota' | 'count' | 'tokens'
 
-const SETUP_GUIDE_CODE_PATTERN = [
-  'const request = await client.responses.create({',
-  "  model: 'gpt-4.1-mini',",
-  "  input: 'Start routing traffic',",
-  '})',
-  '',
-  'if (request.output_text) {',
-  '  console.log(request.output_text)',
-  '}',
-].join('\n')
-
-type DashboardActionPath =
-  | '/keys'
-  | '/wallet'
-  | '/playground'
-  | '/channels'
-  | '/usage-logs'
-  | '/pricing'
-
-interface StartStep {
-  title: string
-  description: string
-  to: DashboardActionPath
-  icon: LucideIcon
-  completed: boolean
+interface RecentLogItem {
+  id: number
+  created_at: number
+  type: number
+  model_name?: string
+  token_name?: string
+  quota?: number
+  prompt_tokens?: number
+  completion_tokens?: number
+  use_time?: number
+  is_stream?: boolean
+  content?: string
+  other?: string
 }
 
-interface QuickAction {
-  title: string
-  description: string
-  to: DashboardActionPath
-  icon: LucideIcon
-  adminOnly?: boolean
-}
-
-interface RequestExample {
-  endpoint: string
-  model: string
-  keyName: string
-  keyId?: number
-  displayKey: string
-  ready: boolean
-}
-
-interface HeroSignal {
+const RANGE_OPTIONS: Array<{
+  days: OverviewRange
   label: string
-  value: string
-  icon: LucideIcon
-  tone: IconBadgeTone
-}
+  granularity: 'hour' | 'day'
+}> = [
+  { days: 1, label: '24h', granularity: 'hour' },
+  { days: 7, label: '7d', granularity: 'day' },
+  { days: 30, label: '30d', granularity: 'day' },
+]
 
-function getSavedSetupGuideExpanded(): boolean | null {
-  if (typeof window === 'undefined') return null
-  const saved = window.localStorage.getItem(SETUP_GUIDE_VISIBILITY_STORAGE_KEY)
-  if (saved === 'expanded') return true
-  if (saved === 'collapsed') return false
-  return null
-}
-
-function saveSetupGuideExpanded(expanded: boolean): void {
-  if (typeof window === 'undefined') return
-  window.localStorage.setItem(
-    SETUP_GUIDE_VISIBILITY_STORAGE_KEY,
-    expanded ? 'expanded' : 'collapsed'
-  )
-}
-
-function getCurrentOrigin(): string {
-  if (typeof window === 'undefined') return ''
-  return window.location.origin
-}
-
-function normalizeEndpoint(sourceUrl?: string): string {
-  const fallback = `${getCurrentOrigin()}/v1/chat/completions`
-  const trimmed = sourceUrl?.trim()
-  if (!trimmed) return fallback
-
-  const withoutTrailingSlash = trimmed.replace(/\/+$/, '')
-  if (withoutTrailingSlash.endsWith('/v1/chat/completions')) {
-    return withoutTrailingSlash
+function formatBucketLabel(ts: number, days: OverviewRange): string {
+  const d = new Date(ts * 1000)
+  if (days === 1) {
+    return `${String(d.getHours()).padStart(2, '0')}:00`
   }
-  if (withoutTrailingSlash.endsWith('/v1')) {
-    return `${withoutTrailingSlash}/chat/completions`
-  }
-  return `${withoutTrailingSlash}/v1/chat/completions`
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-function getPreferredKey(keys: ApiKey[]): ApiKey | null {
-  return keys.find((item) => item.status === 1) ?? keys[0] ?? null
+function formatTimeClock(ts: number): string {
+  const d = new Date(ts * 1000)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
 }
 
-function formatDisplayKey(key?: string): string {
-  if (!key) return 'sk-...'
-  if (key.length <= 14) return key
-  return `${key.slice(0, 7)}...${key.slice(-4)}`
-}
-
-function buildCurlCommand(args: {
-  endpoint: string
-  apiKey: string
-  model: string
-}): string {
-  return [
-    `curl ${args.endpoint} \\`,
-    '  -H "Content-Type: application/json" \\',
-    `  -H "Authorization: Bearer ${args.apiKey}" \\`,
-    `  -d '{"model":"${args.model}","messages":[{"role":"user","content":"Say hello in one sentence."}]}'`,
-  ].join('\n')
-}
-
-function SetupGuideBackdrop(props: { compact?: boolean }) {
-  return (
-    <>
-      <div
-        className={cn(
-          'pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_48%_120%_at_78%_0%,color-mix(in_oklch,var(--overview-accent-1)_14%,transparent)_0%,transparent_62%),linear-gradient(112deg,color-mix(in_oklch,var(--card)_94%,var(--overview-accent-2)_6%)_0%,color-mix(in_oklch,var(--card)_94%,var(--overview-accent-3)_6%)_48%,color-mix(in_oklch,var(--background)_90%,var(--overview-accent-1)_10%)_100%)] dark:opacity-60',
-          props.compact
-            ? '[mask-image:linear-gradient(90deg,black_0%,black_48%,transparent_74%)] opacity-55'
-            : 'opacity-85'
-        )}
-        aria-hidden='true'
-      />
-      <div
-        className={cn(
-          'text-foreground/5 dark:text-foreground/8 pointer-events-none absolute inset-y-0 right-0 hidden overflow-hidden font-mono sm:block',
-          props.compact ? 'w-1/2 opacity-45' : 'w-[58%] opacity-75'
-        )}
-        aria-hidden='true'
-      >
-        <pre
-          className={cn(
-            'absolute right-3 [mask-image:linear-gradient(90deg,transparent_0%,black_30%,black_82%,transparent_100%)] text-right tracking-[0.38em] whitespace-pre',
-            props.compact
-              ? '-top-6 text-[9px] leading-4'
-              : 'top-1 text-[11px] leading-5'
-          )}
-        >
-          {SETUP_GUIDE_CODE_PATTERN}
-        </pre>
-      </div>
-      <div
-        className='from-background/35 to-background/70 dark:from-background/20 dark:to-background/80 pointer-events-none absolute inset-0 bg-linear-to-b via-transparent'
-        aria-hidden='true'
-      />
-    </>
-  )
-}
-
-function StartStepItem(props: {
-  step: StartStep
-  index: number
-  isLast: boolean
-}) {
-  const Icon = props.step.icon
-  const StatusIcon = props.step.completed ? Check : Circle
-
-  return (
-    <li className='relative flex gap-3 pb-2.5 last:pb-0'>
-      {!props.isLast && (
-        <span
-          className='bg-border absolute top-9 bottom-0 left-4 w-px'
-          aria-hidden='true'
-        />
-      )}
-      <span
-        className={cn(
-          'bg-background relative z-10 flex size-8 shrink-0 items-center justify-center rounded-lg border shadow-xs',
-          props.step.completed && 'border-success/30 bg-success/10'
-        )}
-      >
-        <StatusIcon
-          className={props.step.completed ? 'text-success size-4' : 'size-4'}
-          aria-hidden='true'
-        />
-      </span>
-
-      <Link
-        to={props.step.to}
-        className='bg-background/70 hover:bg-muted/50 focus-visible:ring-ring flex min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left shadow-xs transition-colors outline-none focus-visible:ring-2'
-      >
-        <span className='flex min-w-0 items-start gap-2.5'>
-          <span className='bg-muted mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg'>
-            <Icon className='size-3.5' aria-hidden='true' />
-          </span>
-          <span className='flex min-w-0 flex-col gap-0.5'>
-            <span className='flex items-center gap-2 text-sm font-medium'>
-              <span className='text-muted-foreground font-mono text-xs tabular-nums'>
-                {props.index + 1}.
-              </span>
-              <span className='truncate'>{props.step.title}</span>
-            </span>
-            <span className='text-muted-foreground line-clamp-1 text-xs'>
-              {props.step.description}
-            </span>
-          </span>
-        </span>
-        <ArrowRight
-          className='text-muted-foreground size-4 shrink-0'
-          aria-hidden='true'
-        />
-      </Link>
-    </li>
-  )
-}
-
-function RequestPreview(props: {
-  example: RequestExample
-  signals: HeroSignal[]
-}) {
-  const { t } = useTranslation()
-  const shouldReduceMotion = useReducedMotion()
-  const [isCopying, setIsCopying] = useState(false)
-  const { copyToClipboard } = useCopyToClipboard({ notify: false })
-  const previewCurl = buildCurlCommand({
-    endpoint: props.example.endpoint,
-    apiKey: props.example.displayKey,
-    model: props.example.model,
-  })
-  const previewLines = previewCurl.split('\n')
-  const handleCopyRequest = async () => {
-    if (!props.example.keyId || isCopying) return
-
-    setIsCopying(true)
-    try {
-      const result = await fetchTokenKey(props.example.keyId)
-      const key = result.success && result.data?.key ? result.data.key : ''
-      if (!key) {
-        toast.error(result.message || t('Failed to copy to clipboard'))
-        return
-      }
-
-      const realCurl = buildCurlCommand({
-        endpoint: props.example.endpoint,
-        apiKey: `sk-${key}`,
-        model: props.example.model,
-      })
-      const copied = await copyToClipboard(realCurl)
-      if (copied) {
-        toast.success(t('Copied to clipboard'))
-      } else {
-        toast.error(t('Failed to copy to clipboard'))
-      }
-    } finally {
-      setIsCopying(false)
+function parseLogTelemetry(other?: string): {
+  frt: number | null
+  cacheTokens: number
+} {
+  if (!other) return { frt: null, cacheTokens: 0 }
+  try {
+    const parsed = JSON.parse(other) as {
+      frt?: number
+      cache_tokens?: number
     }
+    return {
+      frt: typeof parsed.frt === 'number' && parsed.frt > 0 ? parsed.frt : null,
+      cacheTokens: Number(parsed.cache_tokens) || 0,
+    }
+  } catch {
+    return { frt: null, cacheTokens: 0 }
   }
-
-  return (
-    <motion.div
-      initial={shouldReduceMotion ? false : { opacity: 0, y: 10, scale: 0.98 }}
-      animate={shouldReduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
-      transition={MOTION_TRANSITION.slow}
-      className='bg-background/75 relative overflow-hidden rounded-2xl border p-3 shadow-sm backdrop-blur'
-    >
-      {!shouldReduceMotion && (
-        <motion.div
-          className='via-foreground/30 pointer-events-none absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent to-transparent'
-          animate={{ x: ['-100%', '100%'] }}
-          transition={{ duration: 3.2, repeat: Infinity, ease: 'easeInOut' }}
-          aria-hidden='true'
-        />
-      )}
-
-      <div className='flex items-center justify-between gap-3 border-b pb-3'>
-        <div className='flex min-w-0 items-center gap-2'>
-          <IconBadge tone='info'>
-            <TerminalSquare />
-          </IconBadge>
-          <div className='min-w-0'>
-            <div className='truncate text-sm font-medium'>
-              {t('First API request')}
-            </div>
-            <div className='text-muted-foreground truncate text-xs'>
-              {props.example.ready
-                ? props.example.keyName
-                : t('Create an API key to unlock the real request')}
-            </div>
-          </div>
-        </div>
-        {props.example.ready ? (
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-7 gap-1.5 px-2 text-xs'
-            disabled={isCopying}
-            onClick={handleCopyRequest}
-            aria-label={t('Copy ready-to-run curl')}
-          >
-            <Copy data-icon='inline-start' />
-            {isCopying ? t('Loading') : t('Copy')}
-          </Button>
-        ) : (
-          <Button size='sm' variant='outline' render={<Link to='/keys' />}>
-            {t('Create API Key')}
-          </Button>
-        )}
-      </div>
-
-      <div className='bg-foreground/[0.035] my-3 rounded-xl p-3 font-mono text-xs'>
-        <div className='mb-2 flex items-center gap-1.5'>
-          <span className='bg-destructive size-2 rounded-full' />
-          <span className='bg-warning size-2 rounded-full' />
-          <span className='bg-success size-2 rounded-full' />
-        </div>
-        <div className='flex flex-col gap-1 overflow-hidden'>
-          {previewLines.map((line) => (
-            <code
-              key={line}
-              className='text-muted-foreground truncate'
-              title={line}
-            >
-              {line}
-            </code>
-          ))}
-        </div>
-      </div>
-
-      <div className='grid gap-2'>
-        {props.signals.map((signal) => {
-          const Icon = signal.icon
-
-          return (
-            <div
-              key={signal.label}
-              className='bg-muted/40 flex items-center justify-between gap-3 rounded-xl px-3 py-2'
-            >
-              <span className='flex min-w-0 items-center gap-2'>
-                <IconBadge tone={signal.tone} size='xs'>
-                  <Icon />
-                </IconBadge>
-                <span className='truncate text-xs font-medium'>
-                  {signal.label}
-                </span>
-              </span>
-              <span className='text-muted-foreground shrink-0 text-xs'>
-                {signal.value}
-              </span>
-            </div>
-          )
-        })}
-      </div>
-    </motion.div>
-  )
-}
-
-function QuickActionItem(props: { action: QuickAction }) {
-  const Icon = props.action.icon
-
-  return (
-    <Button
-      variant='outline'
-      className='h-auto justify-start rounded-xl px-3 py-3 text-left'
-      render={<Link to={props.action.to} />}
-    >
-      <span className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-lg'>
-        <Icon className='size-4' aria-hidden='true' />
-      </span>
-      <span className='flex min-w-0 flex-1 flex-col gap-0.5'>
-        <span className='truncate text-sm font-medium'>
-          {props.action.title}
-        </span>
-        <span className='text-muted-foreground line-clamp-2 text-xs leading-relaxed'>
-          {props.action.description}
-        </span>
-      </span>
-    </Button>
-  )
-}
-
-function CompactQuickAction(props: { action: QuickAction }) {
-  const Icon = props.action.icon
-
-  return (
-    <Button
-      variant='outline'
-      size='sm'
-      className='bg-background/70 h-8 min-w-24 gap-1.5 px-2.5'
-      render={<Link to={props.action.to} />}
-    >
-      <Icon data-icon='inline-start' />
-      <span>{props.action.title}</span>
-    </Button>
-  )
 }
 
 export function OverviewDashboard() {
   const { t } = useTranslation()
+  const { customization } = useThemeCustomization()
+  const { resolvedTheme, themeReady: chartThemeReady } = useChartTheme()
   const user = useAuthStore((state) => state.auth.user)
-  const { items: apiInfoItems } = useApiInfo()
-  const {
-    apiInfo: showApiInfoPanel,
-    announcements: showAnnouncementsPanel,
-    faq: showFAQPanel,
-    uptimeKuma: showUptimePanel,
-  } = useDashboardContentVisibility()
-  const [manualSetupGuideExpanded, setManualSetupGuideExpanded] = useState<
-    boolean | null
-  >(() => getSavedSetupGuideExpanded())
+  const { announcements: showAnnouncementsPanel } =
+    useDashboardContentVisibility()
+  const { items: announcements } = useAnnouncements()
+  const [selectedAnnouncement, setSelectedAnnouncement] =
+    useState<AnnouncementItem | null>(null)
 
-  const requestCount = Number(user?.request_count ?? 0)
+  const [rangeDays, setRangeDays] = useState<OverviewRange>(7)
+  const [trendMetric, setTrendMetric] = useState<TrendMetric>('quota')
+
   const remainQuota = Number(user?.quota ?? 0)
   const usedQuota = Number(user?.used_quota ?? 0)
-  const isAdmin = hasPermission(user, 'channel', 'read')
+  const totalRequests = Number(user?.request_count ?? 0)
+
+  const rangeOption =
+    RANGE_OPTIONS.find((item) => item.days === rangeDays) ?? RANGE_OPTIONS[1]
+  const timeRange = useMemo(() => computeTimeRange(rangeDays), [rangeDays])
+
+  const quotaQuery = useQuery({
+    queryKey: [
+      'dashboard',
+      'overview',
+      'usage',
+      rangeDays,
+      rangeOption.granularity,
+    ],
+    queryFn: async () => {
+      const res = await getUserQuotaDates(
+        {
+          start_timestamp: timeRange.start_timestamp,
+          end_timestamp: timeRange.end_timestamp,
+          default_time: rangeOption.granularity,
+        },
+        false
+      )
+      return res.success ? (res.data ?? []) : []
+    },
+    staleTime: 60_000,
+  })
 
   const apiKeysQuery = useQuery({
     queryKey: ['dashboard', 'overview', 'api-keys'],
@@ -480,323 +160,805 @@ export function OverviewDashboard() {
       const result = await getApiKeys({ p: 1, size: 10 })
       return result.success ? (result.data?.items ?? []) : []
     },
-    staleTime: 60 * 1000,
+    staleTime: 60_000,
   })
 
-  const modelsQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'user-models'],
+  const recentLogsQuery = useQuery({
+    queryKey: ['dashboard', 'overview', 'recent-logs'],
     queryFn: async () => {
-      const result = await getUserModels()
-      return result.success ? (result.data ?? []) : []
+      const res = await api.get<{
+        success: boolean
+        data?: { items?: RecentLogItem[] }
+      }>('/api/log/self', { params: { p: 1, page_size: 8 } })
+      return res.data?.success ? (res.data.data?.items ?? []) : []
     },
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30_000,
   })
 
-  const preferredKey = useMemo(
-    () => getPreferredKey(apiKeysQuery.data ?? []),
+  const quotaRows = useMemo<QuotaDataItem[]>(
+    () => quotaQuery.data ?? [],
+    [quotaQuery.data]
+  )
+  const apiKeys = useMemo<ApiKey[]>(
+    () => apiKeysQuery.data ?? [],
     [apiKeysQuery.data]
   )
-
-  const startSteps = useMemo<StartStep[]>(
-    () => [
-      {
-        title: t('Create API Key'),
-        description: t('Create a key for your app or service'),
-        to: '/keys',
-        icon: KeyRound,
-        completed: Boolean(preferredKey),
-      },
-      {
-        title: t('Add credits'),
-        description: t('Keep enough balance before production traffic'),
-        to: '/wallet',
-        icon: CreditCard,
-        completed: remainQuota > 0 || usedQuota > 0,
-      },
-      {
-        title: t('Send a request'),
-        description: t('Verify routing with Playground or your client'),
-        to: '/playground',
-        icon: TerminalSquare,
-        completed: requestCount > 0,
-      },
-    ],
-    [preferredKey, remainQuota, requestCount, t, usedQuota]
+  const activeKeyCount = useMemo(
+    () => apiKeys.filter((k) => k.status === 1).length,
+    [apiKeys]
   )
 
-  const quickActions = useMemo<QuickAction[]>(
-    () => [
+  const periodStats = useMemo(() => {
+    let quota = 0
+    let count = 0
+    let tokens = 0
+    const modelMap = new Map<
+      string,
+      { model: string; quota: number; count: number; tokens: number }
+    >()
+    const bucketMap = new Map<
+      string,
       {
-        title: t('API Keys'),
-        description: t('Create a key for your app or service'),
-        to: '/keys',
-        icon: KeyRound,
-      },
-      {
-        title: t('Channels'),
-        description: t('Configure upstream providers and routing.'),
-        to: '/channels',
-        icon: RadioTower,
-        adminOnly: true,
-      },
-      {
-        title: t('Usage Logs'),
-        description: t('Inspect requests, errors, and billing details'),
-        to: '/usage-logs',
-        icon: FileText,
-      },
-      {
-        title: t('Pricing'),
-        description: t('Review model rates before scaling traffic'),
-        to: '/pricing',
-        icon: BookOpen,
-      },
-    ],
-    [t]
-  )
+        label: string
+        sortTs: number
+        quota: number
+        count: number
+        tokens: number
+      }
+    >()
 
-  const visibleQuickActions = useMemo(
-    () => quickActions.filter((action) => !action.adminOnly || isAdmin),
-    [isAdmin, quickActions]
-  )
+    for (const row of quotaRows) {
+      const q = Number(row.quota) || 0
+      const c = Number(row.count) || 0
+      const tk = Number(row.token_used) || 0
+      quota += q
+      count += c
+      tokens += tk
 
-  const heroSignals = useMemo<HeroSignal[]>(
-    () => [
-      {
-        label: t('Route active'),
-        value: apiInfoItems.length > 0 ? t('Online') : t('Current domain'),
-        icon: RadioTower,
-        tone: 'info',
-      },
-      {
-        label: t('Auth configured'),
-        value: preferredKey ? t('Secured') : t('Needs API key'),
-        icon: ShieldCheck,
-        tone: 'success',
-      },
-      {
-        label: t('Model selected'),
-        value: modelsQuery.data?.[0] ?? t('Loading'),
-        icon: Timer,
-        tone: 'chart-4',
-      },
-    ],
-    [apiInfoItems.length, modelsQuery.data, preferredKey, t]
-  )
+      const modelName = row.model_name || 'unknown'
+      const prevModel = modelMap.get(modelName) ?? {
+        model: modelName,
+        quota: 0,
+        count: 0,
+        tokens: 0,
+      }
+      prevModel.quota += q
+      prevModel.count += c
+      prevModel.tokens += tk
+      modelMap.set(modelName, prevModel)
 
-  const requestExample = useMemo<RequestExample>(() => {
-    const endpoint = normalizeEndpoint(apiInfoItems[0]?.url)
-    const model = modelsQuery.data?.[0] ?? 'gpt-4o-mini'
-    const keyName = preferredKey?.name ?? t('No API key yet')
-    const ready = Boolean(preferredKey?.id && model)
+      const ts = Number(row.created_at) || timeRange.start_timestamp
+      const label = formatBucketLabel(ts, rangeDays)
+      const prevBucket = bucketMap.get(label) ?? {
+        label,
+        sortTs: ts,
+        quota: 0,
+        count: 0,
+        tokens: 0,
+      }
+      prevBucket.sortTs = Math.min(prevBucket.sortTs, ts)
+      prevBucket.quota += q
+      prevBucket.count += c
+      prevBucket.tokens += tk
+      bucketMap.set(label, prevBucket)
+    }
+
+    const topModels = [...modelMap.values()]
+      .sort((a, b) => b.quota - a.quota || b.count - a.count)
+      .slice(0, 6)
+    const series = [...bucketMap.values()].sort((a, b) => a.sortTs - b.sortTs)
 
     return {
-      endpoint,
-      model,
-      keyName,
-      keyId: preferredKey?.id,
-      displayKey: preferredKey
-        ? formatDisplayKey(`sk-${preferredKey.key}`)
-        : 'sk-...',
-      ready,
+      quota,
+      count,
+      tokens,
+      modelCount: modelMap.size,
+      topModels,
+      series,
     }
-  }, [apiInfoItems, modelsQuery.data, preferredKey, t])
+  }, [quotaRows, rangeDays, timeRange.start_timestamp])
 
-  const completedStepCount = startSteps.filter((step) => step.completed).length
-  const setupComplete = completedStepCount === startSteps.length
-  const setupStatusReady = apiKeysQuery.isFetched && Boolean(user)
-  const setupGuideExpanded =
-    manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete)
-  const showLeftContentPanels =
-    isAdmin || showApiInfoPanel || showAnnouncementsPanel || showFAQPanel
-  const showContentPanels = showLeftContentPanels || showUptimePanel
+  const recentLogs = useMemo(
+    () => recentLogsQuery.data ?? [],
+    [recentLogsQuery.data]
+  )
 
-  const handleSetupGuideToggle = () => {
-    const nextExpanded = !setupGuideExpanded
-    setManualSetupGuideExpanded(nextExpanded)
-    saveSetupGuideExpanded(nextExpanded)
+  const telemetrySummary = useMemo(() => {
+    const errors = recentLogs.filter((l) => l.type === 5).length
+    const frts = recentLogs
+      .map((l) => parseLogTelemetry(l.other).frt)
+      .filter((v): v is number => v !== null)
+    const avgFrt =
+      frts.length > 0
+        ? Math.round(frts.reduce((a, b) => a + b, 0) / frts.length)
+        : 0
+    return { errors, avgFrt }
+  }, [recentLogs])
+
+  const dailyBurn = periodStats.quota / rangeDays
+  const runwayDays =
+    remainQuota > 0 && dailyBurn > 0 ? Math.floor(remainQuota / dailyBurn) : null
+  let runwayText = t('Healthy')
+  let runwayTone: 'success' | 'warning' | 'destructive' = 'success'
+  if (remainQuota <= 0) {
+    runwayText = t('Balance depleted')
+    runwayTone = 'destructive'
+  } else if (runwayDays !== null) {
+    if (runwayDays < 3) {
+      runwayTone = 'warning'
+      runwayText =
+        runwayDays < 1
+          ? t('Less than 1 day left')
+          : `~${runwayDays} ${t('days')}`
+    } else if (runwayDays > 999) {
+      runwayText = `999+ ${t('days')}`
+    } else {
+      runwayText = `~${formatNumber(runwayDays)} ${t('days')}`
+    }
+  }
+
+  const chartSpec = useMemo(() => {
+    let accentColor = '#2563eb'
+    if (customization.preset === 'bulls-ember') {
+      accentColor = '#c87c28'
+    } else if (customization.preset === 'whale-abyss') {
+      accentColor = '#0e85a8'
+    }
+
+    const values = periodStats.series.map((point) => {
+      let val = point.count
+      if (trendMetric === 'quota') {
+        val = Number((point.quota / 500000).toFixed(4))
+      } else if (trendMetric === 'tokens') {
+        val = point.tokens
+      }
+      return {
+        label: point.label,
+        value: val,
+        rawQuota: point.quota,
+        rawCount: point.count,
+        rawTokens: point.tokens,
+      }
+    })
+
+    return {
+      type: 'area',
+      data: { values },
+      xField: 'label',
+      yField: 'value',
+      padding: { top: 14, right: 18, bottom: 8, left: 10 },
+      smooth: true,
+      line: {
+        style: {
+          stroke: accentColor,
+          lineWidth: 2.2,
+        },
+      },
+      area: {
+        style: {
+          fill: {
+            gradient: 'linear',
+            x0: 0,
+            y0: 0,
+            x1: 0,
+            y1: 1,
+            stops: [
+              { offset: 0, color: accentColor, opacity: 0.24 },
+              { offset: 1, color: accentColor, opacity: 0.01 },
+            ],
+          },
+        },
+      },
+      point: {
+        style: {
+          size: 3.5,
+          fill: accentColor,
+          stroke: resolvedTheme === 'dark' ? '#0b1220' : '#ffffff',
+          lineWidth: 1.5,
+        },
+      },
+      axes: [
+        {
+          orient: 'left',
+          grid: { visible: true, style: { lineDash: [3, 4], opacity: 0.28 } },
+          label: {
+            formatMethod: (v: string) => {
+              const num = Number(v)
+              if (!Number.isFinite(num)) return v
+              if (trendMetric === 'quota') return `$${num}`
+              return formatCompactNumber(num)
+            },
+          },
+        },
+        {
+          orient: 'bottom',
+          grid: { visible: false },
+          label: { autoHide: true },
+        },
+      ],
+      tooltip: {
+        mark: {
+          content: [
+            {
+              key: () => {
+                if (trendMetric === 'quota') return t('Quota')
+                if (trendMetric === 'tokens') return t('Tokens')
+                return t('Requests')
+              },
+              value: (datum?: Record<string, unknown>) => {
+                if (!datum) return '-'
+                if (trendMetric === 'quota') {
+                  return formatQuota(Number(datum.rawQuota) || 0)
+                }
+                if (trendMetric === 'tokens') {
+                  return formatNumber(Number(datum.rawTokens) || 0)
+                }
+                return formatNumber(Number(datum.rawCount) || 0)
+              },
+            },
+          ],
+        },
+      },
+    }
+  }, [customization.preset, periodStats.series, resolvedTheme, t, trendMetric])
+
+  let trendChartBody: React.ReactNode = null
+  if (quotaQuery.isLoading) {
+    trendChartBody = <Skeleton className='h-full w-full rounded-lg' />
+  } else if (periodStats.series.length === 0) {
+    trendChartBody = (
+      <div className='flex h-full flex-col items-center justify-center gap-2.5 text-center'>
+        <BarChart3 className='text-muted-foreground/35 size-8' />
+        <p className='text-muted-foreground text-xs'>
+          {t('No usage recorded in this period')}
+        </p>
+      </div>
+    )
+  } else if (chartThemeReady) {
+    trendChartBody = (
+      <VChart
+        key={`${trendMetric}-${rangeDays}-${resolvedTheme}-${customization.preset}-${periodStats.series.length}`}
+        spec={{
+          ...chartSpec,
+          theme: resolvedTheme === 'dark' ? 'dark' : 'light',
+          background: 'transparent',
+        }}
+        option={VCHART_OPTION}
+      />
+    )
+  }
+
+  let topModelsBody: React.ReactNode = null
+  if (quotaQuery.isLoading) {
+    topModelsBody = (
+      <div className='space-y-3'>
+        {['m1', 'm2', 'm3', 'm4'].map((k) => (
+          <Skeleton key={k} className='h-9 w-full rounded-md' />
+        ))}
+      </div>
+    )
+  } else if (periodStats.topModels.length === 0) {
+    topModelsBody = (
+      <div className='text-muted-foreground py-10 text-center text-xs'>
+        {t('No model usage yet')}
+      </div>
+    )
+  } else {
+    topModelsBody = (
+      <div className='divide-border/50 divide-y'>
+        {periodStats.topModels.map((item) => {
+          const sharePct =
+            periodStats.quota > 0
+              ? Math.round((item.quota / periodStats.quota) * 100)
+              : 0
+          return (
+            <Link
+              key={item.model}
+              to='/usage-logs/$section'
+              params={{ section: 'common' }}
+              className='hover:bg-muted/35 block px-5 py-2.5 transition-colors'
+            >
+              <div className='flex items-center justify-between gap-3 text-xs'>
+                <span className='truncate font-mono font-medium'>
+                  {item.model}
+                </span>
+                <div className='flex shrink-0 items-center gap-3 font-mono tabular-nums'>
+                  <span className='text-muted-foreground'>
+                    {formatNumber(item.count)} {t('req')}
+                  </span>
+                  <span className='text-muted-foreground hidden sm:inline'>
+                    {formatCompactNumber(item.tokens)} tok
+                  </span>
+                  <span className='font-semibold'>
+                    {formatQuota(item.quota)}
+                  </span>
+                </div>
+              </div>
+              <div className='mt-1.5 flex items-center gap-2'>
+                <div className='bg-muted/80 h-1 flex-1 overflow-hidden rounded-full'>
+                  <div
+                    className='bg-primary h-full rounded-full transition-all'
+                    style={{ width: `${Math.max(sharePct, 2)}%` }}
+                  />
+                </div>
+                <span className='text-muted-foreground w-8 text-right font-mono text-[11px] tabular-nums'>
+                  {sharePct}%
+                </span>
+              </div>
+            </Link>
+          )
+        })}
+      </div>
+    )
+  }
+
+  const renderRecentLogsSection = () => {
+    if (recentLogsQuery.isLoading) {
+      return (
+        <div className='space-y-2 p-4'>
+          {['r1', 'r2', 'r3'].map((k) => (
+            <Skeleton key={k} className='h-9 w-full' />
+          ))}
+        </div>
+      )
+    }
+    if (recentLogs.length === 0) {
+      return (
+        <div className='text-muted-foreground py-8 text-center text-xs'>
+          {t('No recent requests')}
+        </div>
+      )
+    }
+    return (
+      <div className='w-full'>
+        <table className='w-full table-fixed text-xs'>
+          <thead>
+            <tr className='border-border/60 bg-muted/30 text-muted-foreground border-b text-left'>
+              <th className='w-24 px-5 py-2 font-medium'>{t('Time')}</th>
+              <th className='w-20 px-3 py-2 font-medium'>{t('Status')}</th>
+              <th className='px-3 py-2 font-medium'>{t('Model')}</th>
+              <th className='hidden px-3 py-2 font-medium md:table-cell'>
+                {t('API Key')}
+              </th>
+              <th className='w-44 px-3 py-2 text-right font-medium'>
+                {t('Tokens (In / Out / Cache)')}
+              </th>
+              <th className='w-32 px-3 py-2 text-right font-medium'>
+                {t('Latency')}
+              </th>
+              <th className='w-28 px-5 py-2 text-right font-medium'>
+                {t('Cost')}
+              </th>
+            </tr>
+          </thead>
+          <tbody className='divide-border/50 divide-y'>
+            {recentLogs.map((log) => {
+              const isError = log.type === 5
+              const { frt, cacheTokens } = parseLogTelemetry(log.other)
+              return (
+                <tr
+                  key={log.id}
+                  className='hover:bg-muted/30 transition-colors'
+                >
+                  <td className='text-muted-foreground px-5 py-2.5 font-mono tabular-nums'>
+                    {formatTimeClock(log.created_at)}
+                  </td>
+                  <td className='px-3 py-2.5'>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 font-medium',
+                        isError
+                          ? 'text-rose-500'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'size-1.5 rounded-full',
+                          isError ? 'bg-rose-500' : 'bg-emerald-500'
+                        )}
+                      />
+                      {isError ? t('Error') : t('Success')}
+                    </span>
+                  </td>
+                  <td className='truncate px-3 py-2.5 font-mono font-medium'>
+                    {log.model_name || '-'}
+                  </td>
+                  <td className='text-muted-foreground hidden truncate px-3 py-2.5 md:table-cell'>
+                    {log.token_name || '-'}
+                  </td>
+                  <td className='px-3 py-2.5 text-right font-mono tabular-nums'>
+                    {isError ? (
+                      <span className='text-muted-foreground'>—</span>
+                    ) : (
+                      <span>
+                        {formatCompactNumber(log.prompt_tokens ?? 0)} /{' '}
+                        {formatCompactNumber(log.completion_tokens ?? 0)}
+                        {cacheTokens > 0 ? (
+                          <span className='text-emerald-600 dark:text-emerald-400'>
+                            {' '}
+                            ({formatCompactNumber(cacheTokens)})
+                          </span>
+                        ) : null}
+                      </span>
+                    )}
+                  </td>
+                  <td className='text-muted-foreground px-3 py-2.5 text-right font-mono tabular-nums'>
+                    {log.use_time ? `${log.use_time}s` : '—'}
+                    {frt ? ` · ${frt}ms` : ''}
+                  </td>
+                  <td className='px-5 py-2.5 text-right font-mono font-semibold tabular-nums'>
+                    {isError ? (
+                      <span className='text-rose-500'>$0</span>
+                    ) : (
+                      formatQuota(log.quota ?? 0)
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    )
   }
 
   return (
     <div className='flex flex-col gap-4'>
-      {setupGuideExpanded ? (
-        <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
-          <CardStaggerItem className='bg-card h-full overflow-hidden rounded-2xl border shadow-xs'>
-            <div className='relative h-full overflow-hidden p-4 sm:p-5'>
-              <SetupGuideBackdrop />
-              <div className='relative grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]'>
-                <div className='flex min-w-0 flex-col gap-5'>
-                  <div className='flex flex-wrap items-start justify-between gap-3'>
-                    <div className='flex max-w-2xl flex-col gap-1'>
-                      <div className='text-muted-foreground flex items-center gap-2 text-xs font-medium tracking-wider uppercase'>
-                        <ListChecks className='size-3.5' aria-hidden='true' />
-                        {t('Get started')}
-                      </div>
-                      <h3 className='text-xl font-semibold tracking-tight sm:text-2xl'>
-                        {t('Build on your API gateway in minutes')}
-                      </h3>
-                      <p className='text-muted-foreground max-w-xl text-sm leading-relaxed'>
-                        {t(
-                          'A focused home for keys, balance, routing, and service health.'
-                        )}
-                      </p>
-                    </div>
-                    <div className='flex flex-wrap items-center gap-2'>
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        onClick={handleSetupGuideToggle}
-                      >
-                        <ChevronUp data-icon='inline-start' />
-                        {t('Hide setup guide')}
-                      </Button>
-                      <Button size='sm' render={<Link to='/keys' />}>
-                        <KeyRound data-icon='inline-start' />
-                        {t('Create API Key')}
-                      </Button>
-                    </div>
-                  </div>
+      {/* Minimal command strip — no bloated header */}
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <div className='flex flex-wrap items-center gap-2.5'>
+          <span className='bg-emerald-500 size-2 rounded-full' />
+          <span className='text-sm font-semibold'>
+            {user?.display_name || user?.username || t('Workspace')}
+          </span>
+          {user?.group ? <GroupBadge group={user.group} /> : null}
+          <span className='text-muted-foreground hidden text-xs sm:inline'>
+            · {activeKeyCount} {t('active keys')}
+          </span>
+        </div>
 
-                  <ol className='bg-background/45 rounded-2xl border p-2 backdrop-blur'>
-                    {startSteps.map((step, index) => (
-                      <StartStepItem
-                        key={step.title}
-                        step={step}
-                        index={index}
-                        isLast={index === startSteps.length - 1}
-                      />
-                    ))}
-                  </ol>
-                </div>
+        <div className='flex flex-wrap items-center gap-2'>
+          <div className='bg-card/80 inline-flex items-center rounded-lg border p-0.5'>
+            {RANGE_OPTIONS.map((opt) => (
+              <button
+                key={opt.days}
+                type='button'
+                onClick={() => setRangeDays(opt.days)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  rangeDays === opt.days
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
 
-                <RequestPreview
-                  example={requestExample}
-                  signals={heroSignals}
-                />
-              </div>
-            </div>
-          </CardStaggerItem>
-
-          <CardStaggerItem className='bg-card h-full rounded-2xl border p-4 shadow-xs sm:p-5'>
-            <div className='flex h-full flex-col gap-4'>
-              <div className='flex flex-col gap-1'>
-                <div className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
-                  {t('Recommended actions')}
-                </div>
-                <h3 className='text-lg font-semibold tracking-tight'>
-                  {t('Keep the platform ready')}
-                </h3>
-              </div>
-              <div className='grid gap-2'>
-                {visibleQuickActions.map((action) => (
-                  <QuickActionItem key={action.title} action={action} />
-                ))}
-              </div>
-            </div>
-          </CardStaggerItem>
-        </CardStaggerContainer>
-      ) : (
-        <CardStaggerContainer>
-          <CardStaggerItem className='bg-card overflow-hidden rounded-2xl border shadow-xs'>
-            <div className='relative overflow-hidden px-4 py-3 sm:px-5'>
-              <SetupGuideBackdrop compact />
-              <div className='relative flex flex-wrap items-center justify-between gap-3'>
-                <div className='flex min-w-0 items-center gap-3'>
-                  <span className='bg-background/70 flex size-9 shrink-0 items-center justify-center rounded-xl border shadow-xs'>
-                    <Check className='text-success size-4' aria-hidden='true' />
-                  </span>
-                  <div className='min-w-0'>
-                    <div className='flex items-center gap-2'>
-                      <h3 className='truncate text-sm font-semibold'>
-                        {setupComplete
-                          ? t('Setup guide complete')
-                          : t('Setup guide')}
-                      </h3>
-                      <span className='text-muted-foreground bg-background/60 rounded-md border px-2 py-0.5 text-xs'>
-                        {t('Setup progress: {{completed}}/{{total}}', {
-                          completed: completedStepCount,
-                          total: startSteps.length,
-                        })}
-                      </span>
-                    </div>
-                    <p className='text-muted-foreground line-clamp-1 text-xs'>
-                      {setupComplete
-                        ? t(
-                            'Your setup guide is collapsed so usage stays in focus.'
-                          )
-                        : t('Setup guide is collapsed. Expand it anytime.')}
-                    </p>
-                  </div>
-                </div>
-
-                <div className='flex flex-wrap items-center gap-2'>
-                  {visibleQuickActions.map((action) => (
-                    <CompactQuickAction key={action.title} action={action} />
-                  ))}
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    className='bg-background/70 h-8 min-w-28'
-                    onClick={handleSetupGuideToggle}
-                  >
-                    <ChevronDown data-icon='inline-start' />
-                    {t('Show setup guide')}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </CardStaggerItem>
-        </CardStaggerContainer>
-      )}
-
-      <SummaryCards />
-
-      {showContentPanels && (
-        <CardStaggerContainer
-          className={cn(
-            'grid grid-cols-1 gap-4',
-            showLeftContentPanels &&
-              showUptimePanel &&
-              'xl:grid-cols-[minmax(0,1fr)_22rem]'
-          )}
-        >
-          {showLeftContentPanels && (
-            <div
+      {/* Unified Hairline 5-Metric Matrix — one crisp surface, zero floating boxes */}
+      <section
+        data-hairline-surface=''
+        className='bg-card divide-border/70 grid grid-cols-2 divide-x divide-y overflow-hidden rounded-xl border sm:grid-cols-3 lg:grid-cols-5 lg:divide-y-0'
+      >
+        {/* 1. Balance */}
+        <div className='flex flex-col justify-between p-4'>
+          <div className='flex items-center justify-between gap-2'>
+            <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+              {t('Current Balance')}
+            </span>
+            <Link
+              to='/wallet'
+              className='group border-primary/25 bg-primary/10 text-primary hover:bg-primary/16 inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors'
+            >
+              <span>{t('Top up')}</span>
+              <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+            </Link>
+          </div>
+          <div className='mt-2 flex items-baseline gap-2'>
+            <span className='text-foreground font-mono text-2xl font-bold tracking-tight tabular-nums'>
+              {formatQuota(remainQuota)}
+            </span>
+            <span
               className={cn(
-                'grid min-w-0 grid-cols-1 gap-4',
-                (showApiInfoPanel || showAnnouncementsPanel || showFAQPanel) &&
-                  'lg:grid-cols-2'
+                'rounded-full px-1.5 py-0.5 text-[10px] font-medium',
+                runwayTone === 'success' &&
+                  'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+                runwayTone === 'warning' &&
+                  'bg-amber-500/12 text-amber-600 dark:text-amber-400',
+                runwayTone === 'destructive' &&
+                  'bg-rose-500/12 text-rose-600 dark:text-rose-400'
               )}
             >
-              {isAdmin && (
-                <CardStaggerItem className='lg:col-span-2'>
-                  <PerformanceHealthPanel />
-                </CardStaggerItem>
-              )}
-              {showApiInfoPanel && (
-                <CardStaggerItem>
-                  <ApiInfoPanel />
-                </CardStaggerItem>
-              )}
-              {showAnnouncementsPanel && (
-                <CardStaggerItem>
-                  <AnnouncementsPanel />
-                </CardStaggerItem>
-              )}
-              {showFAQPanel && (
-                <CardStaggerItem>
-                  <FAQPanel />
-                </CardStaggerItem>
-              )}
+              {runwayText}
+            </span>
+          </div>
+          <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
+            {t('Total Usage')}: {formatQuota(usedQuota)}
+          </div>
+        </div>
+
+        {/* 2. Period Spend */}
+        <div className='flex flex-col justify-between p-4'>
+          <div className='flex items-center justify-between'>
+            <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+              {t('Period Spend')}
+            </span>
+            <span className='text-muted-foreground font-mono text-[11px]'>
+              {rangeOption.label}
+            </span>
+          </div>
+          <div className='text-foreground mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums'>
+            {quotaQuery.isLoading ? '—' : formatQuota(periodStats.quota)}
+          </div>
+          <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
+            {t('Avg/day')}: {formatQuota(Math.round(dailyBurn))}
+          </div>
+        </div>
+
+        {/* 3. Requests */}
+        <div className='flex flex-col justify-between p-4'>
+          <div className='flex items-center justify-between'>
+            <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+              {t('API Requests')}
+            </span>
+            <span className='text-muted-foreground font-mono text-[11px]'>
+              {rangeOption.label}
+            </span>
+          </div>
+          <div className='text-foreground mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums'>
+            {quotaQuery.isLoading ? '—' : formatNumber(periodStats.count)}
+          </div>
+          <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
+            {t('All-time')}: {formatCompactNumber(totalRequests)}
+          </div>
+        </div>
+
+        {/* 4. Tokens */}
+        <div className='flex flex-col justify-between p-4'>
+          <div className='flex items-center justify-between'>
+            <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+              {t('Token Volume')}
+            </span>
+            <span className='text-muted-foreground font-mono text-[11px]'>
+              {rangeOption.label}
+            </span>
+          </div>
+          <div className='text-foreground mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums'>
+            {quotaQuery.isLoading
+              ? '—'
+              : formatCompactNumber(periodStats.tokens)}
+          </div>
+          <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
+            {periodStats.modelCount} {t('active models')}
+          </div>
+        </div>
+
+        {/* 5. Recent TTFT & Errors */}
+        <div className='col-span-2 flex flex-col justify-between p-4 sm:col-span-1'>
+          <div className='flex items-center justify-between'>
+            <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+              {t('Response Telemetry')}
+            </span>
+            <Link
+              to='/usage-logs/$section'
+              params={{ section: 'common' }}
+              className='group border-border/70 bg-background/70 text-foreground/80 hover:border-primary/35 hover:bg-primary/8 hover:text-primary inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors'
+            >
+              <span>{t('Logs')}</span>
+              <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+            </Link>
+          </div>
+          <div className='mt-2 flex items-baseline gap-2.5 font-mono tabular-nums'>
+            <span className='text-foreground text-2xl font-bold tracking-tight'>
+              {telemetrySummary.avgFrt > 0
+                ? `${telemetrySummary.avgFrt}ms`
+                : '—'}
+            </span>
+            <span className='text-muted-foreground text-xs'>TTFT</span>
+          </div>
+          <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
+            {telemetrySummary.errors > 0 ? (
+              <span className='text-rose-500'>
+                {telemetrySummary.errors} {t('recent errors')}
+              </span>
+            ) : (
+              <span className='text-emerald-600 dark:text-emerald-400'>
+                {t('No recent errors')}
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Main Workspace Canvas + Side Memo Sticky-Note Announcements */}
+      <div
+        className={cn(
+          'grid grid-cols-1 items-stretch gap-4',
+          showAnnouncementsPanel && announcements.length > 0
+            ? 'xl:grid-cols-[minmax(0,1fr)_300px]'
+            : ''
+        )}
+      >
+        <div className='flex min-w-0 flex-col gap-4'>
+          {/* Main Unified Hairline Split Canvas: Trend (7 cols) | Top Models (5 cols) — guaranteed 100% aligned top & bottom */}
+          <section
+            data-hairline-surface=''
+            className='bg-card divide-border/70 grid grid-cols-1 divide-y overflow-hidden rounded-xl border xl:grid-cols-12 xl:divide-x xl:divide-y-0'
+          >
+            {/* Left: Trend Chart */}
+            <div className='flex min-w-0 flex-col xl:col-span-7'>
+              <div className='border-border/60 flex h-12 shrink-0 items-center justify-between gap-2 border-b px-5'>
+                <div className='flex min-w-0 items-center gap-1.5'>
+                  <h2 className='truncate text-sm font-semibold'>
+                    {t('Usage Trend')}
+                  </h2>
+                  <span className='text-muted-foreground shrink-0 text-xs'>
+                    ({rangeOption.label})
+                  </span>
+                </div>
+                <div className='flex shrink-0 items-center gap-2'>
+                  <div className='bg-muted/60 inline-flex rounded-md border p-0.5'>
+                    {(
+                      [
+                        { id: 'quota', label: t('Spend') },
+                        { id: 'count', label: t('Requests') },
+                        { id: 'tokens', label: t('Tokens') },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type='button'
+                        onClick={() => setTrendMetric(tab.id)}
+                        className={cn(
+                          'rounded px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-colors',
+                          trendMetric === tab.id
+                            ? 'bg-background text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <Link
+                    to='/dashboard/$section'
+                    params={{ section: 'models' }}
+                    className='group border-border/70 bg-background/70 text-foreground/80 hover:border-primary/35 hover:bg-primary/8 hover:text-primary inline-flex shrink-0 items-center gap-0.5 rounded-md border px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors'
+                  >
+                    <span>{t('Analytics')}</span>
+                    <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+                  </Link>
+                </div>
+              </div>
+              <div className='h-[220px] w-full p-3'>{trendChartBody}</div>
             </div>
-          )}
-          {showUptimePanel && (
-            <CardStaggerItem>
-              <UptimePanel />
-            </CardStaggerItem>
-          )}
-        </CardStaggerContainer>
-      )}
+
+            {/* Right: Top Models */}
+            <div className='flex min-w-0 flex-col xl:col-span-5'>
+              <div className='border-border/60 flex h-12 shrink-0 items-center justify-between gap-2 border-b px-5'>
+                <h2 className='truncate text-sm font-semibold'>
+                  {t('Top Models')}
+                </h2>
+                <Link
+                  to='/dashboard/$section'
+                  params={{ section: 'models' }}
+                  className='group border-border/70 bg-background/70 text-foreground/80 hover:border-primary/35 hover:bg-primary/8 hover:text-primary inline-flex shrink-0 items-center gap-0.5 rounded-md border px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors'
+                >
+                  <span>{t('View breakdown')}</span>
+                  <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+                </Link>
+              </div>
+              <div className='flex-1'>{topModelsBody}</div>
+            </div>
+          </section>
+
+          {/* Full-width Recent Requests Stream — complete columns visible with zero horizontal scroll */}
+          <section
+            data-hairline-surface=''
+            className='bg-card flex-1 overflow-hidden rounded-xl border'
+          >
+            <div className='border-border/60 flex h-12 shrink-0 items-center justify-between gap-2 border-b px-5'>
+              <div className='flex items-center gap-2'>
+                <h2 className='text-sm font-semibold'>
+                  {t('Recent Activity')}
+                </h2>
+                <span className='text-muted-foreground text-xs'>
+                  {t('Latest API requests and errors')}
+                </span>
+              </div>
+              <Link
+                to='/usage-logs/$section'
+                params={{ section: 'common' }}
+                className='group border-primary/25 bg-primary/8 text-primary hover:bg-primary/14 inline-flex shrink-0 items-center gap-0.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors'
+              >
+                <span>{t('All logs')}</span>
+                <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+              </Link>
+            </div>
+
+            {renderRecentLogsSection()}
+          </section>
+        </div>
+
+        {/* Right Side Bulletin / Sticky Memo Note Block */}
+        {showAnnouncementsPanel && announcements.length > 0 ? (
+          <aside
+            aria-label={t('Announcements')}
+            className='flex h-full flex-col overflow-hidden rounded-xl border border-amber-300/65 bg-amber-50/75 shadow-xs dark:border-amber-500/25 dark:bg-amber-950/20'
+          >
+            <div className='h-1 w-full bg-gradient-to-r from-amber-400/90 via-amber-500/80 to-orange-400/75' />
+            <div className='flex h-11 shrink-0 items-center justify-between gap-2 border-b border-amber-300/45 px-4 dark:border-amber-500/20'>
+              <div className='flex items-center gap-2'>
+                <span className='flex size-6 items-center justify-center rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300'>
+                  <Pin className='size-3.5 rotate-12' />
+                </span>
+                <h2 className='text-sm font-semibold text-amber-950 dark:text-amber-100'>
+                  {t('Announcements')}
+                </h2>
+              </div>
+              <span className='rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-800 tabular-nums dark:text-amber-200'>
+                {announcements.length}
+              </span>
+            </div>
+
+            <div className='flex flex-1 flex-col gap-2.5 p-3'>
+              {announcements.slice(0, 6).map((item, idx) => (
+                <button
+                  key={item.id ?? `announcement-memo-${idx}`}
+                  type='button'
+                  onClick={() => setSelectedAnnouncement(item)}
+                  className={cn(
+                    'group rounded-lg border p-3 text-left transition-all hover:shadow-xs',
+                    item.pinned
+                      ? 'border-amber-400/75 bg-amber-100/55 hover:border-amber-500/80 hover:bg-amber-100/80 dark:border-amber-400/35 dark:bg-amber-900/30 dark:hover:bg-amber-900/45'
+                      : 'border-amber-300/45 bg-white/80 hover:border-amber-400/80 hover:bg-white dark:border-amber-500/20 dark:bg-amber-950/35 dark:hover:border-amber-400/40 dark:hover:bg-amber-950/55'
+                  )}
+                >
+                  {item.pinned ? (
+                    <div className='mb-1.5 inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200'>
+                      <Pin className='size-2.5' />
+                      <span>{t('Pinned')}</span>
+                    </div>
+                  ) : null}
+                  <div className='flex items-start gap-2'>
+                    <span
+                      className={cn(
+                        'mt-1.5 size-1.5 shrink-0 rounded-full',
+                        getAnnouncementColorClass(item.type)
+                      )}
+                    />
+                    <p className='text-foreground line-clamp-3 flex-1 text-xs leading-relaxed font-medium'>
+                      {getPreviewText(item.content)}
+                    </p>
+                  </div>
+                  <div className='mt-2 flex items-center justify-between gap-2 pl-3.5'>
+                    {item.publishDate ? (
+                      <time className='text-muted-foreground font-mono text-[11px] tabular-nums'>
+                        {formatDateTimeObject(new Date(item.publishDate))}
+                      </time>
+                    ) : (
+                      <span />
+                    )}
+                    <ChevronRight className='text-muted-foreground group-hover:text-foreground size-3.5 transition-transform group-hover:translate-x-0.5' />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </aside>
+        ) : null}
+      </div>
+
+      <AnnouncementDetailModal
+        open={selectedAnnouncement !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedAnnouncement(null)
+        }}
+        announcement={selectedAnnouncement}
+      />
     </div>
   )
 }

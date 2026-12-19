@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 
 const STATUS_RELATED_KEYS = new Set([
   'HeaderNavModules',
+  'general_setting.docs_link',
+  'About',
   'HomePageStyle',
   'HomeDownloadURL',
   'HomeQQGroup',

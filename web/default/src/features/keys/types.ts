@@ -94,6 +94,39 @@ export interface ApiKeyFormData {
   cross_group_retry: boolean
 }
 
+export interface UserApiEndpointItem {
+  id: number
+  route: string
+  description: string
+  color: string
+  url: string
+  unlock_type: 'none' | 'recharge' | 'consume'
+  unlock_threshold: number
+  current_value: number
+  unlocked: boolean
+  is_default?: boolean
+}
+
+export interface UserEffectiveLimits {
+  group: string
+  rate_limit_enabled: boolean
+  rate_limit_duration_minutes: number
+  rate_limit_count: number
+  rate_limit_success_count: number
+  concurrency_limit_enabled: boolean
+  concurrency_limit_count: number
+  current_concurrency?: number
+  current_rpm?: number
+  max_user_tokens: number
+}
+
+export interface TokenAccessOverview {
+  endpoints: UserApiEndpointItem[]
+  limits: UserEffectiveLimits
+  total_recharge_usd: number
+  total_consume_usd: number
+}
+
 // ============================================================================
 // Dialog Types
 // ============================================================================
@@ -103,4 +136,3 @@ export type ApiKeysDialogType =
   | 'update'
   | 'delete'
   | 'batch-delete'
-  | 'cc-switch'

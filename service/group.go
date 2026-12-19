@@ -9,6 +9,7 @@ import (
 
 func GetUserUsableGroups(userGroup string) map[string]string {
 	groupsCopy := setting.GetUserUsableGroupsCopy()
+	autoExplicitlyRemoved := false
 	if userGroup != "" {
 		specialSettings, b := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.Get(userGroup)
 		if b {
@@ -17,6 +18,9 @@ func GetUserUsableGroups(userGroup string) map[string]string {
 				if strings.HasPrefix(specialGroup, "-:") {
 					// 移除分组
 					groupToRemove := strings.TrimPrefix(specialGroup, "-:")
+					if groupToRemove == "auto" {
+						autoExplicitlyRemoved = true
+					}
 					delete(groupsCopy, groupToRemove)
 				} else if strings.HasPrefix(specialGroup, "+:") {
 					// 添加分组
@@ -28,12 +32,43 @@ func GetUserUsableGroups(userGroup string) map[string]string {
 				}
 			}
 		}
-		// 如果userGroup不在UserUsableGroups中，返回UserUsableGroups + userGroup
-		if _, ok := groupsCopy[userGroup]; !ok {
+		// 如果userGroup本身也是模型/渠道分组且不在UserUsableGroups中，返回UserUsableGroups + userGroup
+		// 纯用户角色（未在GroupRatio中定义）不作为模型路由分组暴露
+		if _, ok := groupsCopy[userGroup]; !ok && ratio_setting.ContainsGroupRatio(userGroup) {
 			groupsCopy[userGroup] = "用户分组"
 		}
 	}
+	// 开启默认使用自动分组且自动分组顺序非空时，系统内置自动提供 auto 分组，无需管理员手动创建
+	if setting.DefaultUseAutoGroup && len(setting.GetAutoGroups()) > 0 && !autoExplicitlyRemoved {
+		if _, exists := groupsCopy["auto"]; !exists {
+			groupsCopy["auto"] = "自动分组"
+		}
+	}
 	return groupsCopy
+}
+
+// ResolveDefaultUsingGroup picks the default model/channel routing group for a token
+// without an explicit group when the user's group is a pure user role (not in GroupRatio).
+func ResolveDefaultUsingGroup(userGroup string) string {
+	if ratio_setting.ContainsGroupRatio(userGroup) {
+		return userGroup
+	}
+	usable := GetUserUsableGroups(userGroup)
+	if _, hasAuto := usable["auto"]; hasAuto && len(GetUserAutoGroup(userGroup)) > 0 {
+		return "auto"
+	}
+	if _, hasDefault := usable["default"]; hasDefault && ratio_setting.ContainsGroupRatio("default") {
+		return "default"
+	}
+	if ratio_setting.ContainsGroupRatio("default") {
+		return "default"
+	}
+	for groupName := range usable {
+		if groupName != "auto" && ratio_setting.ContainsGroupRatio(groupName) {
+			return groupName
+		}
+	}
+	return userGroup
 }
 
 func GroupInUserUsableGroups(userGroup, groupName string) bool {

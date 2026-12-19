@@ -1,62 +1,83 @@
 <!doctype html>
 <html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-<head>
-  <meta charset="UTF-8" />
-  <link rel="icon" type="image/png" href="/logo.png" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-
-  <!-- Primary Meta Tags -->
-  <title>Cooper-API | New API</title>
-  <meta name="title" content="Cooper-API | New API" />
-  <meta name="description" lang="zh" content="Cooper-API 基于 New API 提供高速稳定的 API 聚合服务" />
-  <meta name="description" lang="en" content="Cooper-API provides fast, reliable API aggregation" />
-  <meta name="theme-color" content="#fff" />
-  <meta name="google" content="notranslate" />
-  <!-- Run before the hashed entry scripts, even when a stale shell cannot boot React. -->
-  <script>
-    var bundleReloading = false
-    window.recoverMissingBundle = function () {
-      try {
-        if (bundleReloading || !navigator.onLine) return
-        var key = 'newapi:bundle-reload'
-        var now = Date.now()
-        if (now - Number(sessionStorage.getItem(key)) < 60000) return
-        sessionStorage.setItem(key, String(now))
-        bundleReloading = true
-        location.reload()
-      } catch (_) {
-        // Avoid a refresh loop if storage is blocked.
+    <!-- Primary Meta Tags -->
+    <title>Cooper-API | New API</title>
+    <meta name="title" content="Cooper-API | New API" />
+    <meta
+      name="description"
+      lang="zh"
+      content="Cooper-API 基于 New API 提供高速稳定的 API 聚合服务"
+    />
+    <meta
+      name="description"
+      lang="en"
+      content="Cooper-API provides fast, reliable API aggregation"
+    />
+    <meta name="theme-color" content="#fff" />
+    <meta name="google" content="notranslate" />
+    <!-- Run before the hashed entry scripts, even when a stale shell cannot boot React. -->
+    <script>
+      var bundleReloading = false
+      window.recoverMissingBundle = function () {
+        try {
+          if (bundleReloading || !navigator.onLine) return
+          var key = 'newapi:bundle-reload'
+          var now = Date.now()
+          if (now - Number(sessionStorage.getItem(key)) < 60000) return
+          sessionStorage.setItem(key, String(now))
+          bundleReloading = true
+          location.reload()
+        } catch (_) {
+          // Avoid a refresh loop if storage is blocked.
+        }
       }
-    }
-    window.addEventListener('error', function (event) {
-      var node = event.target
-      if (!(node instanceof HTMLScriptElement ||
-            (node instanceof HTMLLinkElement && node.rel === 'stylesheet'))) return
-      var src = node.src || node.href
-      if (!src) return
-      var url = new URL(src, location.href)
-      if (url.origin !== location.origin ||
-          !/^\/static\/(js|css)\/(?:async\/)?[\w.-]+\.[a-f0-9]{8,64}\.\1$/.test(url.pathname)) return
-      // A lazy import can fail during a hover preload, outside the router
-      // error boundary. Confirm that the asset is gone before reloading.
-      if (url.pathname.includes('/async/')) {
-        fetch(url, { method: 'HEAD', cache: 'no-store', redirect: 'error' })
-          .then(function (response) {
-            if (response.status === 404 || response.status === 410) window.recoverMissingBundle()
-          })
-          .catch(function () {})
-        return
-      }
-      window.recoverMissingBundle()
-    }, true)
-  </script>
-  <!--umami-->
-  <!--Google Analytics-->
-</head>
+      window.addEventListener(
+        'error',
+        function (event) {
+          var node = event.target
+          if (
+            !(
+              node instanceof HTMLScriptElement ||
+              (node instanceof HTMLLinkElement && node.rel === 'stylesheet')
+            )
+          )
+            return
+          var src = node.src || node.href
+          if (!src) return
+          var url = new URL(src, location.href)
+          if (
+            url.origin !== location.origin ||
+            !/^\/static\/(js|css)\/(?:async\/)?[\w.-]+\.[a-f0-9]{8,64}\.\1$/.test(
+              url.pathname
+            )
+          )
+            return
+          // A lazy import can fail during a hover preload, outside the router
+          // error boundary. Confirm that the asset is gone before reloading.
+          if (url.pathname.includes('/async/')) {
+            fetch(url, { method: 'HEAD', cache: 'no-store', redirect: 'error' })
+              .then(function (response) {
+                if (response.status === 404 || response.status === 410)
+                  window.recoverMissingBundle()
+              })
+              .catch(function () {})
+            return
+          }
+          window.recoverMissingBundle()
+        },
+        true
+      )
+    </script>
+    <!--umami-->
+    <!--Google Analytics-->
+  </head>
 
-<body>
-  <div id="root" class="notranslate" translate="no"></div>
-</body>
-
+  <body>
+    <div id="root" class="notranslate" translate="no"></div>
+  </body>
 </html>

@@ -28,6 +28,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { useHomePageContent } from './hooks'
 
+const BullsHome = lazy(() => import('./bulls-home'))
 const StandardHome = lazy(() => import('./standard-home'))
 const OceanHome = lazy(() =>
   import('./ocean-home').then(({ OceanHome }) => ({ default: OceanHome }))
@@ -63,12 +64,28 @@ export function Home() {
     }
   }, [isUrl, syncIframePreferences])
 
+  const bulls = !content && status?.home_page_style === 'bulls'
+  const loadingScreen = (
+    <main
+      className={
+        bulls
+          ? 'grid min-h-screen place-items-center bg-[#160f0c] text-[#fff5db]'
+          : 'text-muted-foreground grid min-h-screen place-items-center'
+      }
+    >
+      {t('Loading...')}
+    </main>
+  )
   if (!isLoaded || (!content && (loading || isPlaceholderData))) {
     return (
-      <PublicLayout showMainContainer={false} headerProps={{ quiet: true }}>
-        <main className='flex min-h-screen items-center justify-center'>
-          <div className='text-muted-foreground'>{t('Loading...')}</div>
-        </main>
+      <PublicLayout
+        showMainContainer={false}
+        headerProps={{
+          quiet: true,
+          className: bulls ? 'dark text-white' : undefined,
+        }}
+      >
+        {loadingScreen}
       </PublicLayout>
     )
   }
@@ -126,22 +143,19 @@ export function Home() {
   }
 
   const standard = status?.home_page_style === 'standard'
-  const BuiltInHome = standard ? StandardHome : OceanHome
+  let BuiltInHome = OceanHome
+  if (standard) BuiltInHome = StandardHome
+  if (bulls) BuiltInHome = BullsHome
+  const headerClass = bulls ? 'ocean-header bulls-header' : 'ocean-header'
   return (
     <PublicLayout
       showMainContainer={false}
       headerProps={{
-        className: standard ? undefined : 'ocean-header',
+        className: standard ? undefined : headerClass,
         quiet: true,
       }}
     >
-      <Suspense
-        fallback={
-          <main className='grid min-h-screen place-items-center'>
-            {t('Loading...')}
-          </main>
-        }
-      >
+      <Suspense fallback={loadingScreen}>
         <BuiltInHome isAuthenticated={isAuthenticated} />
       </Suspense>
     </PublicLayout>

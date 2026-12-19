@@ -37,9 +37,9 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
-  SettingsControlGroup,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
@@ -180,6 +180,10 @@ export function ClaudeSettingsCard({ defaultValues }: ClaudeSettingsCardProps) {
     }
   }
 
+  const isThinkingAdapterEnabled = form.watch(
+    'claude.thinking_adapter_enabled'
+  )
+
   return (
     <SettingsSection title={t('Claude')}>
       <Form {...form}>
@@ -189,90 +193,121 @@ export function ClaudeSettingsCard({ defaultValues }: ClaudeSettingsCardProps) {
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
           />
-          <FormField
-            control={form.control}
-            name='claude.model_headers_settings'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Request Header Overrides')}</FormLabel>
-                <FormControl>
-                  <Textarea rows={8} {...field} />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Provide per-model header overrides as JSON. Useful for enabling beta features such as expanded context windows.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
 
-          <FormField
-            control={form.control}
-            name='claude.default_max_tokens'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Default Max Tokens')}</FormLabel>
-                <FormControl>
-                  <Textarea rows={8} {...field} />
-                </FormControl>
-                <FormDescription>
-                  {t('Example')}{' '}
-                  {`{ "default": 8192, "claude-3-haiku-20240307": 4096, "claude-3-opus-20240229": 4096, "claude-3-7-sonnet-20250219-thinking": 8192 }`}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
+          <SettingsCategoryCard
+            title={t('Headers & Token Defaults')}
+            description={t(
+              'Override Anthropic beta headers and default max_tokens limits for specific Claude models.'
             )}
-          />
-
-          <SettingsControlGroup>
-            <FormField
-              control={form.control}
-              name='claude.thinking_adapter_enabled'
-              render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>{t('Thinking Suffix Adapter')}</FormLabel>
+          >
+            <div className='grid gap-5 md:grid-cols-2'>
+              <FormField
+                control={form.control}
+                name='claude.model_headers_settings'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Request Header Overrides')}</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        rows={7}
+                        className='font-mono text-sm'
+                        {...field}
+                      />
+                    </FormControl>
                     <FormDescription>
                       {t(
-                        'Adapt `-thinking` suffix requests to Anthropic native thinking behavior while keeping billing predictable.'
+                        'Provide per-model header overrides as JSON. Useful for enabling beta features such as expanded context windows.'
                       )}
                     </FormDescription>
-                  </SettingsSwitchContent>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
-            />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-            <FormField
-              control={form.control}
-              name='claude.thinking_adapter_budget_tokens_percentage'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Budget Tokens Ratio')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      value={String(field.value ?? '')}
-                      onChange={(event) => field.onChange(event.target.value)}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {t(
-                      'Budget tokens = max tokens × ratio. Accepts a decimal between 0.1 and 1.'
+              <FormField
+                control={form.control}
+                name='claude.default_max_tokens'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Default Max Tokens')}</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        rows={7}
+                        className='font-mono text-sm'
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Example')}{' '}
+                      {`{ "default": 8192, "claude-3-haiku-20240307": 4096, "claude-3-opus-20240229": 4096, "claude-3-7-sonnet-20250219-thinking": 8192 }`}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </SettingsCategoryCard>
+
+          <SettingsCategoryCard
+            title={t('Thinking Suffix Adapter')}
+            description={t(
+              'Map -thinking model suffixes to native Anthropic extended thinking budgets.'
+            )}
+          >
+            <div className='space-y-4'>
+              <FormField
+                control={form.control}
+                name='claude.thinking_adapter_enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='py-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Thinking Suffix Adapter')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Adapt `-thinking` suffix requests to Anthropic native thinking behavior while keeping billing predictable.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              {isThinkingAdapterEnabled ? (
+                <div className='border-border/60 border-t pt-4'>
+                  <FormField
+                    control={form.control}
+                    name='claude.thinking_adapter_budget_tokens_percentage'
+                    render={({ field }) => (
+                      <FormItem className='max-w-sm'>
+                        <FormLabel>{t('Budget Tokens Ratio')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            value={String(field.value ?? '')}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Budget tokens = max tokens × ratio. Accepts a decimal between 0.1 and 1.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
                     )}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </SettingsControlGroup>
+                  />
+                </div>
+              ) : null}
+            </div>
+          </SettingsCategoryCard>
         </SettingsForm>
       </Form>
     </SettingsSection>

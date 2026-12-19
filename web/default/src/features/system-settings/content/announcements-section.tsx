@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Plus, Trash2, Save } from 'lucide-react'
+import { Pin, PinOff, Plus, Trash2, Save } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -59,10 +59,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import dayjs from '@/lib/dayjs'
 
-import { SettingsSwitchField } from '../components/settings-form-layout'
+import {
+  SettingsCategoryCard,
+  SettingsSwitchContent,
+  SettingsSwitchField,
+  SettingsSwitchItem,
+} from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
@@ -72,6 +78,7 @@ type Announcement = {
   publishDate: string
   type: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
   extra?: string
+  pinned?: boolean
 }
 
 type AnnouncementsSectionProps = {
@@ -96,6 +103,7 @@ const announcementSchema = z.object({
       'Extra must be less than 100 characters'
     )
     .optional(),
+  pinned: z.boolean().optional(),
 })
 
 type AnnouncementFormValues = z.infer<typeof announcementSchema>
@@ -158,6 +166,7 @@ export function AnnouncementsSection({
       publishDate: new Date().toISOString(),
       type: 'default',
       extra: '',
+      pinned: false,
     },
   })
 
@@ -201,6 +210,7 @@ export function AnnouncementsSection({
       publishDate: new Date().toISOString(),
       type: 'default',
       extra: '',
+      pinned: false,
     })
     setShowDialog(true)
   }
@@ -212,8 +222,24 @@ export function AnnouncementsSection({
       publishDate: announcement.publishDate,
       type: announcement.type,
       extra: announcement.extra || '',
+      pinned: Boolean(announcement.pinned),
     })
     setShowDialog(true)
+  }
+
+  const handleTogglePin = (announcement: Announcement) => {
+    const nextPinned = !announcement.pinned
+    setAnnouncements((prev) =>
+      prev.map((item) =>
+        item.id === announcement.id ? { ...item, pinned: nextPinned } : item
+      )
+    )
+    setHasChanges(true)
+    toast.success(
+      nextPinned
+        ? t('Announcement pinned. Click "Save Settings" to apply.')
+        : t('Announcement unpinned. Click "Save Settings" to apply.')
+    )
   }
 
   const handleDelete = (announcement: Announcement) => {
@@ -297,6 +323,9 @@ export function AnnouncementsSection({
 
   const sortedAnnouncements = useMemo(() => {
     return [...announcements].sort((a, b) => {
+      const aPinned = Boolean(a.pinned)
+      const bPinned = Boolean(b.pinned)
+      if (aPinned !== bPinned) return aPinned ? -1 : 1
       return (
         new Date(b.publishDate).getTime() - new Date(a.publishDate).getTime()
       )
@@ -319,136 +348,184 @@ export function AnnouncementsSection({
   return (
     <SettingsSection title={t('Announcements')}>
       <div className='space-y-4'>
-        <div className='flex flex-wrap items-center justify-between gap-2'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <Button onClick={handleAdd} size='sm'>
-              <Plus className='mr-2 h-4 w-4' />
-              {t('Add Announcement')}
-            </Button>
-            <Button
-              onClick={handleBatchDelete}
-              size='sm'
-              variant='destructive'
-              disabled={selectedIds.length === 0}
-            >
-              <Trash2 className='mr-2 h-4 w-4' />
-              {t('Delete (')}
-              {selectedIds.length})
-            </Button>
-            <Button
-              onClick={handleSaveAll}
-              size='sm'
-              variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
-            >
-              <Save className='mr-2 h-4 w-4' />
-              {updateOption.isPending ? t('Saving...') : t('Save Settings')}
-            </Button>
-          </div>
+        <SettingsCategoryCard
+          title={t('Announcement Visibility')}
+          description={t(
+            'Control whether platform announcements appear in the dashboard bulletin and top notification bell.'
+          )}
+        >
           <SettingsSwitchField
             checked={isEnabled}
             onCheckedChange={handleToggleEnabled}
-            label={t('Enabled')}
+            label={t('Enable announcements')}
+            description={t(
+              'Applies to both the dashboard sticky note and the header notification bell.'
+            )}
             className='py-0'
           />
-        </div>
+        </SettingsCategoryCard>
 
-        {announcements.length >= 100 && (
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'When saving more than 100 announcements, the oldest existing announcements are removed automatically.'
-            )}
-          </p>
-        )}
-
-        <StaticDataTable
-          data={sortedAnnouncements}
-          getRowKey={(announcement) => announcement.id}
-          emptyContent={t(
-            'No announcements yet. Click "Add Announcement" to create one.'
+        <SettingsCategoryCard
+          title={t('Announcement List')}
+          description={t(
+            'Create, edit, or remove announcements. Changes take effect after clicking Save Settings.'
           )}
-          columns={[
-            {
-              id: 'select',
-              header: (
-                <Checkbox
-                  checked={
-                    selectedIds.length === announcements.length &&
-                    announcements.length > 0
-                  }
-                  onCheckedChange={toggleSelectAll}
-                />
-              ),
-              className: 'w-12',
-              cell: (announcement) => (
-                <Checkbox
-                  checked={selectedIds.includes(announcement.id)}
-                  onCheckedChange={(checked) =>
-                    toggleSelectOne(announcement.id, checked as boolean)
-                  }
-                />
-              ),
-            },
-            {
-              id: 'content',
-              header: t('Content'),
-              cellClassName: 'max-w-xs truncate',
-              cell: (announcement) => announcement.content,
-            },
-            {
-              id: 'publish-date',
-              header: t('Publish Date'),
-              cell: (announcement) => (
-                <div className='flex flex-col gap-1'>
-                  <span className='text-sm font-medium'>
-                    {getRelativeTime(announcement.publishDate)}
-                  </span>
-                  <span className='text-muted-foreground text-xs'>
-                    {dayjs(announcement.publishDate).format(
-                      'YYYY-MM-DD HH:mm:ss'
-                    )}
-                  </span>
-                </div>
-              ),
-            },
-            {
-              id: 'type',
-              header: t('Type'),
-              cell: (announcement) => (
-                <StatusBadge
-                  label={
-                    typeOptions.find((opt) => opt.value === announcement.type)
-                      ?.label
-                  }
-                  variant={
-                    typeOptions.find((opt) => opt.value === announcement.type)
-                      ?.badgeVariant ?? 'neutral'
-                  }
-                  copyable={false}
-                />
-              ),
-            },
-            {
-              id: 'extra',
-              header: t('Extra'),
-              cellClassName: 'text-muted-foreground max-w-xs truncate',
-              cell: (announcement) => announcement.extra || '-',
-            },
-            {
-              id: 'actions',
-              header: t('Actions'),
-              cell: (announcement) => (
-                <StaticRowActions
-                  editLabel={t('Edit')}
-                  deleteLabel={t('Delete')}
-                  menuLabel={t('Open menu')}
-                  onEdit={() => handleEdit(announcement)}
-                  onDelete={() => handleDelete(announcement)}
-                />
-              ),
-            },
-          ]}
-        />
+        >
+          <div className='space-y-4'>
+            <div className='flex flex-wrap items-center gap-2'>
+              <Button onClick={handleAdd} size='sm'>
+                <Plus className='mr-2 h-4 w-4' />
+                {t('Add Announcement')}
+              </Button>
+              <Button
+                onClick={handleBatchDelete}
+                size='sm'
+                variant='destructive'
+                disabled={selectedIds.length === 0}
+              >
+                <Trash2 className='mr-2 h-4 w-4' />
+                {t('Delete (')}
+                {selectedIds.length})
+              </Button>
+              <Button
+                onClick={handleSaveAll}
+                size='sm'
+                variant={hasChanges ? 'default' : 'secondary'}
+                disabled={!hasChanges || updateOption.isPending}
+              >
+                <Save className='mr-2 h-4 w-4' />
+                {updateOption.isPending ? t('Saving...') : t('Save Settings')}
+              </Button>
+            </div>
+
+            {announcements.length >= 100 && (
+              <p className='text-muted-foreground text-sm'>
+                {t(
+                  'When saving more than 100 announcements, the oldest existing announcements are removed automatically.'
+                )}
+              </p>
+            )}
+
+            <StaticDataTable
+              data={sortedAnnouncements}
+              getRowKey={(announcement) => announcement.id}
+              emptyContent={t(
+                'No announcements yet. Click "Add Announcement" to create one.'
+              )}
+              columns={[
+                {
+                  id: 'select',
+                  header: (
+                    <Checkbox
+                      checked={
+                        selectedIds.length === announcements.length &&
+                        announcements.length > 0
+                      }
+                      onCheckedChange={toggleSelectAll}
+                    />
+                  ),
+                  className: 'w-12',
+                  cell: (announcement) => (
+                    <Checkbox
+                      checked={selectedIds.includes(announcement.id)}
+                      onCheckedChange={(checked) =>
+                        toggleSelectOne(announcement.id, checked as boolean)
+                      }
+                    />
+                  ),
+                },
+                {
+                  id: 'content',
+                  header: t('Content'),
+                  cellClassName: 'max-w-xs',
+                  cell: (announcement) => (
+                    <div className='flex items-center gap-2'>
+                      {announcement.pinned ? (
+                        <StatusBadge
+                          label={t('Pinned')}
+                          variant='warning'
+                          copyable={false}
+                        />
+                      ) : null}
+                      <span className='truncate'>{announcement.content}</span>
+                    </div>
+                  ),
+                },
+                {
+                  id: 'publish-date',
+                  header: t('Publish Date'),
+                  cell: (announcement) => (
+                    <div className='flex flex-col gap-1'>
+                      <span className='text-sm font-medium'>
+                        {getRelativeTime(announcement.publishDate)}
+                      </span>
+                      <span className='text-muted-foreground text-xs'>
+                        {dayjs(announcement.publishDate).format(
+                          'YYYY-MM-DD HH:mm:ss'
+                        )}
+                      </span>
+                    </div>
+                  ),
+                },
+                {
+                  id: 'type',
+                  header: t('Type'),
+                  cell: (announcement) => (
+                    <StatusBadge
+                      label={
+                        typeOptions.find((opt) => opt.value === announcement.type)
+                          ?.label
+                      }
+                      variant={
+                        typeOptions.find((opt) => opt.value === announcement.type)
+                          ?.badgeVariant ?? 'neutral'
+                      }
+                      copyable={false}
+                    />
+                  ),
+                },
+                {
+                  id: 'extra',
+                  header: t('Extra'),
+                  cellClassName: 'text-muted-foreground max-w-xs truncate',
+                  cell: (announcement) => announcement.extra || '-',
+                },
+                {
+                  id: 'actions',
+                  header: t('Actions'),
+                  cell: (announcement) => (
+                    <div className='flex items-center gap-1'>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon'
+                        className='size-8'
+                        title={announcement.pinned ? t('Unpin') : t('Pin to top')}
+                        aria-label={
+                          announcement.pinned ? t('Unpin') : t('Pin to top')
+                        }
+                        onClick={() => handleTogglePin(announcement)}
+                      >
+                        {announcement.pinned ? (
+                          <PinOff className='size-4 text-amber-600 dark:text-amber-400' />
+                        ) : (
+                          <Pin className='text-muted-foreground size-4' />
+                        )}
+                      </Button>
+                      <StaticRowActions
+                        editLabel={t('Edit')}
+                        deleteLabel={t('Delete')}
+                        menuLabel={t('Open menu')}
+                        onEdit={() => handleEdit(announcement)}
+                        onDelete={() => handleDelete(announcement)}
+                      />
+                    </div>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        </SettingsCategoryCard>
       </div>
 
       <Dialog
@@ -596,6 +673,28 @@ export function AnnouncementsSection({
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='pinned'
+              render={({ field }) => (
+                <SettingsSwitchItem className='rounded-lg border px-3.5 py-3'>
+                  <SettingsSwitchContent>
+                    <FormLabel>{t('Pin to top')}</FormLabel>
+                    <FormDescription>
+                      {t(
+                        'Keep this announcement pinned at the top of the dashboard bulletin and notification bell.'
+                      )}
+                    </FormDescription>
+                  </SettingsSwitchContent>
+                  <FormControl>
+                    <Switch
+                      checked={Boolean(field.value)}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                </SettingsSwitchItem>
               )}
             />
           </form>

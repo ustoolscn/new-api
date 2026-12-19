@@ -16,154 +16,210 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { Plus } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { getRouteApi } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
-import { Button } from '@/components/ui/button'
+import { FormDescriptionModeProvider } from '@/components/ui/form'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { SettingsPageProvider } from '@/features/system-settings/components/settings-page-context'
+import {
+  getOptionValue,
+  useSystemOptions,
+} from '@/features/system-settings/hooks/use-system-options'
+import { RatioSettingsCard } from '@/features/system-settings/models/ratio-settings-card'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { listDeployments } from './api'
-import { DeploymentAccessGuard } from './components/deployment-access-guard'
-import { DeploymentsTable } from './components/deployments-table'
-import { CreateDeploymentDrawer } from './components/dialogs/create-deployment-drawer'
 import { ModelsDialogs } from './components/models-dialogs'
 import { ModelsPrimaryButtons } from './components/models-primary-buttons'
-import { ModelsProvider, useModels } from './components/models-provider'
+import { ModelsProvider } from './components/models-provider'
 import { ModelsTable } from './components/models-table'
-import { useModelDeploymentSettings } from './hooks/use-model-deployment-settings'
-import { deploymentsQueryKeys } from './lib'
-import {
-  type ModelsSectionId,
-  MODELS_DEFAULT_SECTION,
-  MODELS_SECTION_IDS,
-} from './section-registry'
+import { UnsetModelsTable } from './components/unset-models-table'
+
+type ModelsViewTab = 'metadata' | 'unset-models' | 'tool-prices'
 
 const route = getRouteApi('/_authenticated/models/$section')
 
-const SECTION_META: Record<ModelsSectionId, { titleKey: string }> = {
-  metadata: {
-    titleKey: 'Metadata',
-  },
-  deployments: {
-    titleKey: 'Deployments',
-  },
+const defaultModelPricingOptions = {
+  ModelPrice: '',
+  ModelRatio: '',
+  CacheRatio: '',
+  CreateCacheRatio: '',
+  CompletionRatio: '',
+  ImageRatio: '',
+  AudioRatio: '',
+  AudioCompletionRatio: '',
+  ExposeRatioEnabled: false,
+  'billing_setting.billing_mode': '{}',
+  'billing_setting.billing_expr': '{}',
+  'billing_setting.video_price': '{}',
+  'tool_price_setting.prices': '{}',
+  TopupGroupRatio: '',
+  GroupRatio: '',
+  UserUsableGroups: '',
+  GroupGroupRatio: '',
+  AutoGroups: '',
+  DefaultUseAutoGroup: false,
+  'group_ratio_setting.group_special_usable_group': '{}',
+}
+
+function ToolPricesPanel() {
+  const { t } = useTranslation()
+  const { data, isLoading } = useSystemOptions()
+
+  const settings = useMemo(
+    () => getOptionValue(data?.data, defaultModelPricingOptions),
+    [data?.data]
+  )
+
+  if (isLoading) {
+    return (
+      <div className='text-muted-foreground flex min-h-40 items-center justify-center text-sm'>
+        {t('Loading settings...')}
+      </div>
+    )
+  }
+
+  return (
+    <RatioSettingsCard
+      key='tool-prices'
+      titleKey='Tool prices'
+      modelDefaults={{
+        ModelPrice: settings.ModelPrice,
+        ModelRatio: settings.ModelRatio,
+        CacheRatio: settings.CacheRatio,
+        CreateCacheRatio: settings.CreateCacheRatio,
+        CompletionRatio: settings.CompletionRatio,
+        ImageRatio: settings.ImageRatio,
+        AudioRatio: settings.AudioRatio,
+        AudioCompletionRatio: settings.AudioCompletionRatio,
+        ExposeRatioEnabled: settings.ExposeRatioEnabled,
+        BillingMode: settings['billing_setting.billing_mode'],
+        BillingExpr: settings['billing_setting.billing_expr'],
+        VideoPrice: settings['billing_setting.video_price'],
+      }}
+      groupDefaults={{
+        TopupGroupRatio: settings.TopupGroupRatio,
+        GroupRatio: settings.GroupRatio,
+        UserUsableGroups: settings.UserUsableGroups,
+        GroupGroupRatio: settings.GroupGroupRatio,
+        AutoGroups: settings.AutoGroups,
+        DefaultUseAutoGroup: settings.DefaultUseAutoGroup,
+        GroupSpecialUsableGroup:
+          settings['group_ratio_setting.group_special_usable_group'],
+      }}
+      toolPricesDefault={settings['tool_price_setting.prices']}
+      visibleTabs={['tool-prices']}
+    />
+  )
 }
 
 function ModelsContent() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
-  const { tabCategory, setTabCategory } = useModels()
-  const params = route.useParams()
-  const activeSection = (params.section ??
-    MODELS_DEFAULT_SECTION) as ModelsSectionId
+  const user = useAuthStore((s) => s.auth.user)
+  const canEditPricing = user?.role === ROLE.SUPER_ADMIN
+  const search = route.useSearch()
+  const navigate = route.useNavigate()
+  const [actionsContainer, setActionsContainer] =
+    useState<HTMLDivElement | null>(null)
+  const [titleStatusContainer, setTitleStatusContainer] =
+    useState<HTMLSpanElement | null>(null)
 
-  // Deployment create dialog state
-  const [createDeploymentOpen, setCreateDeploymentOpen] = useState(false)
+  const rawTab = search.tab
+  const activeTab: ModelsViewTab =
+    rawTab === 'unset-models'
+      ? 'unset-models'
+      : canEditPricing && rawTab === 'tool-prices'
+        ? 'tool-prices'
+        : 'metadata'
 
-  // keep context state in sync (for components that rely on it)
-  useEffect(() => {
-    if (tabCategory !== activeSection) {
-      setTabCategory(activeSection)
-    }
-  }, [activeSection, setTabCategory, tabCategory])
-
-  const handleSectionChange = useCallback(
-    (section: string) => {
-      void navigate({
-        to: '/models/$section',
-        params: { section: section as ModelsSectionId },
-      })
-    },
-    [navigate]
-  )
-
-  const meta = SECTION_META[activeSection] ?? SECTION_META.metadata
+  const handleTabChange = (next: string) => {
+    const tab = next as ModelsViewTab
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        tab: tab === 'metadata' ? undefined : tab,
+      }),
+      resetScroll: false,
+    })
+  }
 
   return (
-    <>
-      <SectionPageLayout fixedContent>
-        <SectionPageLayout.Title>{t(meta.titleKey)}</SectionPageLayout.Title>
-        <SectionPageLayout.Actions>
-          {activeSection === 'metadata' ? (
-            <ModelsPrimaryButtons />
-          ) : (
-            <Button onClick={() => setCreateDeploymentOpen(true)} size='sm'>
-              <Plus className='h-4 w-4' />
-              {t('Create deployment')}
-            </Button>
-          )}
-        </SectionPageLayout.Actions>
-        <SectionPageLayout.Content>
-          <div className='flex h-full min-h-0 flex-col gap-4'>
-            <Tabs value={activeSection} onValueChange={handleSectionChange}>
-              <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
-                {MODELS_SECTION_IDS.map((section) => (
-                  <TabsTrigger key={section} value={section}>
-                    {t(SECTION_META[section].titleKey)}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-            <div className='min-h-0 flex-1'>
-              {activeSection === 'metadata' ? (
+    <FormDescriptionModeProvider mode='tooltip'>
+      <SettingsPageProvider
+        actionsContainer={actionsContainer}
+        titleStatusContainer={titleStatusContainer}
+      >
+        <SectionPageLayout>
+          <SectionPageLayout.Title>
+            <span className='inline-flex max-w-full min-w-0 items-center gap-2 align-middle'>
+              <span className='truncate'>{t('Models')}</span>
+              <span
+                ref={setTitleStatusContainer}
+                className='inline-flex min-w-0 shrink-0 items-center'
+              />
+            </span>
+          </SectionPageLayout.Title>
+          <SectionPageLayout.Actions>
+            {activeTab === 'tool-prices' ? (
+              <div
+                ref={setActionsContainer}
+                className='flex flex-wrap items-center justify-end gap-2'
+              />
+            ) : (
+              <ModelsPrimaryButtons
+                defaultOnlyUnset={activeTab === 'unset-models'}
+              />
+            )}
+          </SectionPageLayout.Actions>
+          <SectionPageLayout.Content>
+            <div className='flex w-full flex-col gap-4'>
+              <Tabs value={activeTab} onValueChange={handleTabChange}>
+                <div className='border-border/70 border-b'>
+                  <TabsList
+                    variant='line'
+                    className='h-9 w-fit max-w-full flex-wrap justify-start gap-1 rounded-none bg-transparent p-0'
+                  >
+                    <TabsTrigger
+                      value='metadata'
+                      className='flex-none rounded-none px-3 py-2 text-xs font-medium after:bg-primary after:bottom-0'
+                    >
+                      {t('Model Metadata')}
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value='unset-models'
+                      className='flex-none rounded-none px-3 py-2 text-xs font-medium after:bg-primary after:bottom-0'
+                    >
+                      {t('Unset Models')}
+                    </TabsTrigger>
+                    {canEditPricing ? (
+                      <TabsTrigger
+                        value='tool-prices'
+                        className='flex-none rounded-none px-3 py-2 text-xs font-medium after:bg-primary after:bottom-0'
+                      >
+                        {t('Tool prices')}
+                      </TabsTrigger>
+                    ) : null}
+                  </TabsList>
+                </div>
+              </Tabs>
+
+              {activeTab === 'metadata' ? (
                 <ModelsTable />
+              ) : activeTab === 'unset-models' ? (
+                <UnsetModelsTable />
               ) : (
-                <DeploymentsSection />
+                <ToolPricesPanel />
               )}
             </div>
-          </div>
-        </SectionPageLayout.Content>
-      </SectionPageLayout>
+          </SectionPageLayout.Content>
+        </SectionPageLayout>
 
-      <ModelsDialogs />
-      <CreateDeploymentDrawer
-        open={createDeploymentOpen}
-        onOpenChange={setCreateDeploymentOpen}
-      />
-    </>
-  )
-}
-
-function DeploymentsSection() {
-  const queryClient = useQueryClient()
-  const {
-    loading: deploymentLoading,
-    loadingPhase,
-    isIoNetEnabled,
-    connectionLoading,
-    connectionOk,
-    connectionError,
-    testConnection,
-  } = useModelDeploymentSettings()
-
-  // Prefetch deployments list while connection check is in progress.
-  useEffect(() => {
-    if (isIoNetEnabled && loadingPhase === 'connection') {
-      const defaultParams = { p: 1, page_size: 10 }
-      queryClient.prefetchQuery({
-        queryKey: deploymentsQueryKeys.list(defaultParams),
-        queryFn: () => listDeployments(defaultParams),
-        staleTime: 30 * 1000,
-      })
-    }
-  }, [isIoNetEnabled, loadingPhase, queryClient])
-
-  return (
-    <DeploymentAccessGuard
-      loading={deploymentLoading}
-      loadingPhase={loadingPhase}
-      isEnabled={isIoNetEnabled}
-      connectionLoading={connectionLoading}
-      connectionOk={connectionOk}
-      connectionError={connectionError}
-      onRetry={testConnection}
-    >
-      <DeploymentsTable />
-    </DeploymentAccessGuard>
+        <ModelsDialogs />
+      </SettingsPageProvider>
+    </FormDescriptionModeProvider>
   )
 }
 

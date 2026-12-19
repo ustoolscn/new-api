@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
+import type { CellContext, ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 
 import { BadgeCell, TruncatedCell } from '@/components/data-table'
@@ -45,6 +45,14 @@ import {
   IpRestrictionsCell,
 } from './api-keys-cells'
 import { DataTableRowActions } from './data-table-row-actions'
+
+function ApiKeyColumnCell({ row }: CellContext<ApiKey, unknown>) {
+  return <ApiKeyCell apiKey={row.original} />
+}
+
+function ApiKeyRowActionsCell({ row }: CellContext<ApiKey, unknown>) {
+  return <DataTableRowActions row={row} />
+}
 
 function getQuotaProgressColor(percentage: number): string {
   if (percentage <= 10) return '[&_[data-slot=progress-indicator]]:bg-rose-500'
@@ -105,10 +113,30 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
     {
       accessorKey: 'name',
       header: t('Name'),
-      cell: ({ row }) => (
-        <span className='font-medium'>{row.getValue('name')}</span>
-      ),
-      size: 180,
+      cell: ({ row }) => {
+        const apiKey = row.original
+        const hasModelLimits =
+          apiKey.model_limits_enabled && Boolean(apiKey.model_limits?.trim())
+        const hasIpLimits = Boolean(apiKey.allow_ips?.trim())
+        return (
+          <div className='min-w-0'>
+            <div className='truncate font-medium'>{row.getValue('name')}</div>
+            {(hasModelLimits || hasIpLimits) && (
+              <div className='text-muted-foreground mt-0.5 flex flex-wrap items-center gap-1 text-[10px]'>
+                {hasModelLimits && (
+                  <span className='bg-muted rounded px-1 py-0.5'>
+                    {t('Models')}
+                  </span>
+                )}
+                {hasIpLimits && (
+                  <span className='bg-muted rounded px-1 py-0.5'>IP</span>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      },
+      size: 190,
       meta: { mobileTitle: true },
     },
     {
@@ -134,9 +162,9 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
       id: 'key',
       accessorKey: 'key',
       header: t('API Key'),
-      cell: ({ row }) => <ApiKeyCell apiKey={row.original} />,
+      cell: ApiKeyColumnCell,
       enableSorting: false,
-      size: 260,
+      size: 155,
     },
     {
       id: 'quota',
@@ -329,7 +357,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
     {
       id: 'actions',
       header: () => t('Actions'),
-      cell: ({ row }) => <DataTableRowActions row={row} />,
+      cell: ApiKeyRowActionsCell,
       meta: { pinned: 'right' as const },
     },
   ]

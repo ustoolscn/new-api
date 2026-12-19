@@ -36,11 +36,11 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -136,9 +136,13 @@ function normalizeJsonText(value: string, fallback: string) {
 
 type GlobalSettingsCardProps = {
   defaultValues: GlobalModelSettingsFormValues
+  hidePingSection?: boolean
 }
 
-export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
+export function GlobalSettingsCard({
+  defaultValues,
+  hidePingSection = false,
+}: GlobalSettingsCardProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
@@ -201,212 +205,243 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
           />
-          <FormField
-            control={form.control}
-            name='global.pass_through_request_enabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Enable Request Passthrough')}</FormLabel>
-                  <FormDescription>
-                    {t(
-                      'Forward requests directly to upstream providers without any post-processing.'
-                    )}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
+          <SettingsCategoryCard
+            title={t('Passthrough & Thinking Suffixes')}
+            description={t(
+              'Control direct upstream request forwarding and specify models that bypass automatic thinking suffix handling.'
             )}
-          />
+          >
+            <div className='space-y-4'>
+              <FormField
+                control={form.control}
+                name='global.pass_through_request_enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='py-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Enable Request Passthrough')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Forward requests directly to upstream providers without any post-processing.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
 
-          <FormField
-            control={form.control}
-            name='global.thinking_model_blacklist'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>
-                  {t('Models that skip thinking suffix processing')}
-                </FormLabel>
-                <FormControl>
-                  <Textarea
-                    rows={4}
-                    placeholder={`${t('Example:')}\n${thinkingBlacklistExample}`}
-                    {...field}
-                    onChange={(event) => field.onChange(event.target.value)}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Models listed here will not automatically append or remove -thinking / -nothinking suffixes.'
+              <div className='border-border/60 border-t pt-4'>
+                <FormField
+                  control={form.control}
+                  name='global.thinking_model_blacklist'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('Models that skip thinking suffix processing')}
+                      </FormLabel>
+                      <FormControl>
+                        <Textarea
+                          rows={4}
+                          className='font-mono text-sm'
+                          placeholder={`${t('Example:')}\n${thinkingBlacklistExample}`}
+                          {...field}
+                          onChange={(event) =>
+                            field.onChange(event.target.value)
+                          }
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Models listed here will not automatically append or remove -thinking / -nothinking suffixes.'
+                        )}
+                      </FormDescription>
+                      <div className='flex flex-wrap gap-2'>
+                        <Button
+                          type='button'
+                          variant='outline'
+                          size='sm'
+                          onClick={() =>
+                            formatJsonField('global.thinking_model_blacklist')
+                          }
+                        >
+                          {t('Format JSON')}
+                        </Button>
+                      </div>
+                      <FormMessage />
+                    </FormItem>
                   )}
-                </FormDescription>
-                <div className='flex flex-wrap gap-2'>
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={() =>
-                      formatJsonField('global.thinking_model_blacklist')
-                    }
-                  >
-                    {t('Format JSON')}
-                  </Button>
-                </div>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+                />
+              </div>
+            </div>
+          </SettingsCategoryCard>
 
-          <Separator />
-
-          <div className='space-y-4'>
-            <div className='flex items-center gap-2'>
-              <h3 className='text-base font-semibold'>
-                {t('ChatCompletions -> Responses Compatibility')}
-              </h3>
+          <SettingsCategoryCard
+            title={t('ChatCompletions -> Responses Compatibility')}
+            badge={
               <StatusBadge
                 label={t('Preview')}
                 variant='neutral'
                 copyable={false}
               />
-            </div>
-
-            <Alert>
-              <AlertTitle>{t('Warning')}</AlertTitle>
-              <AlertDescription>
-                {t(
-                  'This feature is experimental. Configuration format and behavior may change.'
-                )}
-              </AlertDescription>
-            </Alert>
-
-            <FormField
-              control={form.control}
-              name='global.chat_completions_to_responses_policy'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Policy JSON')}</FormLabel>
-                  <FormControl>
-                    <Textarea
-                      rows={8}
-                      placeholder={`${t('Example (specific channels):')}\n${chatToResponsesPolicyExample}\n\n${t('Example (all channels):')}\n${chatToResponsesPolicyAllChannelsExample}`}
-                      {...field}
-                      onChange={(event) => field.onChange(event.target.value)}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    {t('Empty value will be saved as {}.')}
-                  </FormDescription>
-                  <div className='flex flex-wrap gap-2'>
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      onClick={() =>
-                        form.setValue(
-                          'global.chat_completions_to_responses_policy',
-                          chatToResponsesPolicyExample,
-                          { shouldDirty: true }
-                        )
-                      }
-                    >
-                      {t('Fill example (specific channels)')}
-                    </Button>
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      onClick={() =>
-                        form.setValue(
-                          'global.chat_completions_to_responses_policy',
-                          chatToResponsesPolicyAllChannelsExample,
-                          { shouldDirty: true }
-                        )
-                      }
-                    >
-                      {t('Fill example (all channels)')}
-                    </Button>
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      onClick={() =>
-                        formatJsonField(
-                          'global.chat_completions_to_responses_policy'
-                        )
-                      }
-                    >
-                      {t('Format JSON')}
-                    </Button>
-                  </div>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          <Separator />
-
-          <FormField
-            control={form.control}
-            name='general_setting.ping_interval_enabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Keep-alive Ping')}</FormLabel>
-                  <FormDescription>
-                    {t(
-                      'Periodically send ping frames to keep streaming connections active.'
-                    )}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
+            }
+            description={t(
+              'Experimental policy for translating OpenAI ChatCompletions calls to the Responses API on matched channels and models.'
             )}
-          />
-
-          <FormField
-            control={form.control}
-            name='general_setting.ping_interval_seconds'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Ping Interval (seconds)')}</FormLabel>
-                <FormControl>
-                  <Input
-                    type='number'
-                    min={1}
-                    disabled={!pingEnabled}
-                    className='w-24'
-                    value={
-                      field.value === undefined || field.value === null
-                        ? ''
-                        : String(field.value)
-                    }
-                    onChange={(event) => field.onChange(event.target.value)}
-                    onBlur={field.onBlur}
-                    name={field.name}
-                    ref={field.ref}
-                  />
-                </FormControl>
-                <FormDescription>
+          >
+            <div className='space-y-4'>
+              <Alert>
+                <AlertTitle>{t('Warning')}</AlertTitle>
+                <AlertDescription>
                   {t(
-                    'Recommended to keep this high to avoid upstream throttling.'
+                    'This feature is experimental. Configuration format and behavior may change.'
                   )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+                </AlertDescription>
+              </Alert>
+
+              <FormField
+                control={form.control}
+                name='global.chat_completions_to_responses_policy'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Policy JSON')}</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        rows={7}
+                        className='font-mono text-sm'
+                        placeholder={`${t('Example (specific channels):')}\n${chatToResponsesPolicyExample}\n\n${t('Example (all channels):')}\n${chatToResponsesPolicyAllChannelsExample}`}
+                        {...field}
+                        onChange={(event) => field.onChange(event.target.value)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Empty value will be saved as {}.')}
+                    </FormDescription>
+                    <div className='flex flex-wrap gap-2'>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={() =>
+                          form.setValue(
+                            'global.chat_completions_to_responses_policy',
+                            chatToResponsesPolicyExample,
+                            { shouldDirty: true }
+                          )
+                        }
+                      >
+                        {t('Fill example (specific channels)')}
+                      </Button>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={() =>
+                          form.setValue(
+                            'global.chat_completions_to_responses_policy',
+                            chatToResponsesPolicyAllChannelsExample,
+                            { shouldDirty: true }
+                          )
+                        }
+                      >
+                        {t('Fill example (all channels)')}
+                      </Button>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={() =>
+                          formatJsonField(
+                            'global.chat_completions_to_responses_policy'
+                          )
+                        }
+                      >
+                        {t('Format JSON')}
+                      </Button>
+                    </div>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </SettingsCategoryCard>
+
+          {!hidePingSection ? (
+            <SettingsCategoryCard
+              title={t('Streaming Keep-alive')}
+              description={t(
+                'Send periodic SSE ping frames during long-running generations to prevent proxy or CDN idle timeouts.'
+              )}
+            >
+              <div className='space-y-4'>
+                <FormField
+                  control={form.control}
+                  name='general_setting.ping_interval_enabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem className='py-0'>
+                      <SettingsSwitchContent>
+                        <FormLabel>{t('Keep-alive Ping')}</FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Periodically send ping frames to keep streaming connections active.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+
+                {pingEnabled ? (
+                  <div className='border-border/60 border-t pt-4'>
+                    <FormField
+                      control={form.control}
+                      name='general_setting.ping_interval_seconds'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Ping Interval (seconds)')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              min={1}
+                              className='w-32'
+                              value={
+                                field.value === undefined ||
+                                field.value === null
+                                  ? ''
+                                  : String(field.value)
+                              }
+                              onChange={(event) =>
+                                field.onChange(event.target.value)
+                              }
+                              onBlur={field.onBlur}
+                              name={field.name}
+                              ref={field.ref}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Recommended to keep this high to avoid upstream throttling.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </SettingsCategoryCard>
+          ) : null}
         </SettingsForm>
       </Form>
     </SettingsSection>

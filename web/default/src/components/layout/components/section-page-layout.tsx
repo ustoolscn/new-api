@@ -57,6 +57,7 @@ SectionPageLayoutBreadcrumb.displayName = 'SectionPageLayout.Breadcrumb'
 export type SectionPageLayoutProps = {
   children: ReactNode
   fixedContent?: boolean
+  hideHeader?: boolean
 }
 
 export function SectionPageLayout(props: SectionPageLayoutProps) {
@@ -73,57 +74,66 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
   Children.forEach(props.children, (node) => {
     if (!isValidElement(node)) return
     const child = node as ReactElement<SlotProps>
-    if (child.type === SectionPageLayoutTitle) title = child.props.children
-    else if (child.type === SectionPageLayoutDescription)
+    if (child.type === SectionPageLayoutTitle) {
+      title = child.props.children
+    } else if (child.type === SectionPageLayoutDescription) {
       description = child.props.children
-    else if (child.type === SectionPageLayoutActions)
+    } else if (child.type === SectionPageLayoutActions) {
       actions = child.props.children
-    else if (child.type === SectionPageLayoutContent)
+    } else if (child.type === SectionPageLayoutContent) {
       content = child.props.children
-    else if (child.type === SectionPageLayoutBreadcrumb)
+    } else if (child.type === SectionPageLayoutBreadcrumb) {
       breadcrumb = child.props.children
+    }
   })
+
+  const showHeader = !props.hideHeader && (title != null || actions != null || breadcrumb != null)
 
   return (
     <PageFooterProvider container={footerContainer}>
       <Main>
-        <div className='shrink-0 px-3 pt-3 pb-2.5 sm:px-4 sm:pt-5 sm:pb-3'>
-          {breadcrumb != null && (
-            <div className='mb-2 sm:mb-3'>{breadcrumb}</div>
-          )}
-          <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:gap-x-4'>
-            <div className='min-w-0 flex-1'>
-              <h2 className='truncate text-base font-bold tracking-tight sm:text-lg'>
-                {title}
-              </h2>
-              {description != null && (
-                <p className='text-muted-foreground mt-1 text-sm'>
-                  {description}
-                </p>
+        <div className='mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 py-4 sm:px-6 lg:px-8'>
+          {showHeader && (
+            <div
+              data-cinematic-page-head=''
+              className='mb-4 shrink-0'
+            >
+              {breadcrumb != null && (
+                <div className='mb-1.5'>{breadcrumb}</div>
               )}
-            </div>
-            {actions != null && (
-              <div className='flex shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-x-4'>
-                {actions}
+              <div className='flex min-h-8 items-center justify-between gap-4'>
+                <div className='flex min-w-0 flex-1 items-baseline gap-x-3'>
+                  {title != null && (
+                    <h1
+                      data-cinematic-page-title=''
+                      className='shrink-0 truncate text-lg leading-7 font-semibold tracking-tight sm:text-xl sm:leading-7'
+                    >
+                      {title}
+                    </h1>
+                  )}
+                  {description != null && (
+                    <p className='text-muted-foreground hidden min-w-0 truncate text-xs sm:block sm:text-sm'>
+                      {description}
+                    </p>
+                  )}
+                </div>
+                {actions != null && (
+                  <div className='flex shrink-0 items-center justify-end gap-2'>
+                    {actions}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </div>
+            </div>
+          )}
 
-        <div
-          className={
-            props.fixedContent
-              ? 'min-h-0 flex-1 overflow-hidden px-3 pt-1 pb-3 sm:px-4 sm:pt-1.5 sm:pb-4'
-              : 'min-h-0 flex-1 overflow-auto px-3 pt-1 pb-3 sm:px-4 sm:pt-1.5 sm:pb-4'
-          }
-        >
-          {content}
-        </div>
+          <div className='w-full'>{content}</div>
 
-        <div
-          ref={setFooterContainer}
-          className='bg-background shrink-0 border-t px-3 py-2.5 empty:hidden sm:px-4 sm:py-3'
-        />
+          <div
+            ref={setFooterContainer}
+            data-cinematic-footer='console'
+            className='mt-4 shrink-0 empty:hidden'
+          />
+        </div>
       </Main>
     </PageFooterProvider>
   )

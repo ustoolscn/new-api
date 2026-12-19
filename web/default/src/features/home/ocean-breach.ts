@@ -31,6 +31,7 @@ type BreachFrame = {
 }
 
 type Breach = {
+  preload(aspect: number, now: number, still: boolean, progress: number): void
   update(
     now: number,
     aspect: number,
@@ -89,6 +90,7 @@ export function createBreach(
   let bufferStart = 0
   let started = false
   let finished = false
+  let attached = false
   let playback = 0
   let lastTime = 0
   let lastAdvance = 0
@@ -101,6 +103,10 @@ export function createBreach(
     video.pause()
     video.removeAttribute('src')
     video.load()
+    if (attached) {
+      video.remove?.()
+      attached = false
+    }
   }
 
   function finish(): void {
@@ -147,10 +153,26 @@ export function createBreach(
     video.muted = true
     video.playsInline = true
     video.disableRemotePlayback = true
+    // Keep detached video elements in the DOM tree so browsers do not throttle
+    // decoding or requestVideoFrameCallback in power-saving modes.
+    if (
+      !direct &&
+      !video.isConnected &&
+      typeof home.appendChild === 'function'
+    ) {
+      video.setAttribute?.('aria-hidden', 'true')
+      video.tabIndex = -1
+      if (video.style) {
+        video.style.cssText =
+          'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0.001;pointer-events:none;z-index:-2'
+      }
+      home.appendChild(video)
+      attached = true
+    }
     video.addEventListener('ended', finish)
     video.addEventListener('error', finish)
     // A paused preload can stop after just the first few hundred KB. Keep
-    // the decoder active at frame zero while building a lead for the spray.
+    // the decoder active at frame zero while building a brief lead.
     video.preload = 'auto'
     video.src = portrait
       ? (direct?.portrait ?? portraitClip)
@@ -164,6 +186,16 @@ export function createBreach(
     }
     doc.addEventListener('visibilitychange', visibility)
     play()
+  }
+
+  function preload(
+    aspect: number,
+    now: number,
+    still: boolean,
+    progress: number
+  ): void {
+    if (finished || started || doc.hidden || still || progress > 0.035) return
+    start(aspect, now)
   }
 
   function update(
@@ -185,24 +217,28 @@ export function createBreach(
     if (progress > 0.035) reveal()
     if (buffering) {
       const ranges = video.buffered
-      const seconds = (now - bufferStart) / 1000
+      const seconds = Math.max(0, (now - bufferStart) / 1000)
       const fraction =
         ranges.length && video.duration > 0 ? ranges.end(0) / video.duration : 0
-      // The wide shot spends nearly half its bytes in seconds 5–8.
-      // Reserve more on slow links, but bound the wait for capped buffers.
+      // Give up promptly if the network delivers no bytes at all.
       if (!fraction && !video.currentTime && seconds >= 3) {
         finish()
         return
       }
-      // Fast connections can start before a browser caps its idle preload.
-      const fast = seconds <= 0.7 && fraction >= 0.26
-      const target = Math.max(0.43, seconds / (seconds + 6.5))
-      if (!video.currentTime && seconds < 8 && !fast && fraction < target) {
+      // Start quickly once enough lead is buffered, and never hold an empty
+      // ocean for more than 2.5s if the browser caps playbackRate=0 prefetch.
+      const fast = seconds <= 0.6 && fraction >= 0.18
+      const enough = fraction >= 0.35
+      const timedOut =
+        seconds >= 2.5 &&
+        (fraction > 0 || video.readyState >= video.HAVE_CURRENT_DATA)
+      if (!video.currentTime && !fast && !enough && !timedOut) {
         return
       }
       buffering = false
       video.playbackRate = 1
       lastAdvance = now
+      if (video.paused) play()
     }
     const elapsed = video.currentTime
     if (elapsed !== lastTime) lastAdvance = now
@@ -227,6 +263,7 @@ export function createBreach(
   }
 
   return {
+    preload,
     update,
     get finished() {
       return finished

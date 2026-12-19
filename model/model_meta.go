@@ -5,9 +5,160 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 
 	"gorm.io/gorm"
 )
+
+const (
+	ModelTypeLLM       = "llm"
+	ModelTypeImage     = "image"
+	ModelTypeVideo     = "video"
+	ModelTypeAudio     = "audio"
+	ModelTypeEmbedding = "embedding"
+	ModelTypeRerank    = "rerank"
+)
+
+var validModalitiesOrder = []string{"text", "image", "audio", "video", "file"}
+
+// NormalizeModelType validates and normalizes a model type string.
+func NormalizeModelType(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case ModelTypeLLM, "chat", "text":
+		return ModelTypeLLM
+	case ModelTypeImage:
+		return ModelTypeImage
+	case ModelTypeVideo:
+		return ModelTypeVideo
+	case ModelTypeAudio, "tts", "stt", "speech":
+		return ModelTypeAudio
+	case ModelTypeEmbedding, "embeddings":
+		return ModelTypeEmbedding
+	case ModelTypeRerank:
+		return ModelTypeRerank
+	default:
+		return ""
+	}
+}
+
+// ParseModelModalities parses either a JSON string array or a comma-separated
+// list into canonical, deduplicated modality tokens.
+func ParseModelModalities(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var items []string
+	if strings.HasPrefix(trimmed, "[") {
+		_ = common.Unmarshal([]byte(trimmed), &items)
+	} else {
+		items = strings.Split(trimmed, ",")
+	}
+	present := make(map[string]bool, len(items))
+	for _, item := range items {
+		norm := strings.ToLower(strings.TrimSpace(item))
+		if norm != "" {
+			present[norm] = true
+		}
+	}
+	out := make([]string, 0, len(present))
+	for _, m := range validModalitiesOrder {
+		if present[m] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// NormalizeModelModalitiesList deduplicates and orders a slice of modality strings.
+func NormalizeModelModalitiesList(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	present := make(map[string]bool, len(items))
+	for _, item := range items {
+		norm := strings.ToLower(strings.TrimSpace(item))
+		if norm != "" {
+			present[norm] = true
+		}
+	}
+	out := make([]string, 0, len(present))
+	for _, m := range validModalitiesOrder {
+		if present[m] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// InferModelType resolves the model category from explicit metadata, output
+// modalities, supported endpoints, and model-name heuristics.
+func InferModelType(modelName string, explicitType string, outputModalities []string, endpoints []constant.EndpointType) string {
+	if norm := NormalizeModelType(explicitType); norm != "" {
+		return norm
+	}
+	hasTextOut, hasImageOut, hasVideoOut, hasAudioOut := false, false, false, false
+	for _, m := range outputModalities {
+		switch strings.ToLower(strings.TrimSpace(m)) {
+		case "text":
+			hasTextOut = true
+		case "image":
+			hasImageOut = true
+		case "video":
+			hasVideoOut = true
+		case "audio":
+			hasAudioOut = true
+		}
+	}
+	if hasVideoOut && !hasTextOut {
+		return ModelTypeVideo
+	}
+	if hasImageOut && !hasTextOut {
+		return ModelTypeImage
+	}
+	if hasAudioOut && !hasTextOut {
+		return ModelTypeAudio
+	}
+
+	lower := strings.ToLower(strings.TrimSpace(modelName))
+	if strings.Contains(lower, "rerank") {
+		return ModelTypeRerank
+	}
+	if strings.Contains(lower, "embed") || strings.Contains(lower, "bge-") || strings.Contains(lower, "m3e") {
+		return ModelTypeEmbedding
+	}
+	for _, kw := range []string{"sora", "veo", "kling", "vidu", "runway", "luma", "hailuo", "minimax-video", "seedance", "jimeng-video", "cogvideo", "pika", "wan2", "wan-", "video"} {
+		if strings.Contains(lower, kw) {
+			return ModelTypeVideo
+		}
+	}
+	for _, kw := range []string{"dall-e", "gpt-image", "imagen", "flux", "midjourney", "mj_", "sdxl", "stable-diffusion", "seedream", "grok-2-image", "qwen-image", "cogview", "kolors", "ideogram", "recraft", "wanx", "banana"} {
+		if strings.Contains(lower, kw) {
+			return ModelTypeImage
+		}
+	}
+	for _, kw := range []string{"tts", "whisper", "transcribe", "speech", "suno", "cosyvoice", "fish-speech"} {
+		if strings.Contains(lower, kw) {
+			return ModelTypeAudio
+		}
+	}
+
+	for _, ep := range endpoints {
+		switch strings.ToLower(string(ep)) {
+		case "image-generation", "image-edit", "midjourney":
+			return ModelTypeImage
+		case "video", "openai-video":
+			return ModelTypeVideo
+		case "embeddings":
+			return ModelTypeEmbedding
+		case "rerank", "jina-rerank":
+			return ModelTypeRerank
+		case "audio", "audio-speech", "audio-transcription":
+			return ModelTypeAudio
+		}
+	}
+	return ModelTypeLLM
+}
 
 const (
 	NameRuleExact = iota
@@ -27,9 +178,14 @@ type Model struct {
 	Description  string         `json:"description,omitempty" gorm:"type:text"`
 	Icon         string         `json:"icon,omitempty" gorm:"type:varchar(128)"`
 	Tags         string         `json:"tags,omitempty" gorm:"type:varchar(255)"`
-	VendorID     int            `json:"vendor_id,omitempty" gorm:"index"`
-	Endpoints    string         `json:"endpoints,omitempty" gorm:"type:text"`
-	Status       int            `json:"status" gorm:"default:1"`
+	VendorID         int            `json:"vendor_id,omitempty" gorm:"index"`
+	Endpoints        string         `json:"endpoints,omitempty" gorm:"type:text"`
+	ModelType        string         `json:"model_type,omitempty" gorm:"size:32;default:''"`
+	InputModalities  string         `json:"input_modalities,omitempty" gorm:"size:255;default:''"`
+	OutputModalities string         `json:"output_modalities,omitempty" gorm:"size:255;default:''"`
+	ContextLength    int            `json:"context_length,omitempty" gorm:"default:0"`
+	MaxOutputTokens  int            `json:"max_output_tokens,omitempty" gorm:"default:0"`
+	Status           int            `json:"status" gorm:"default:1"`
 	SyncOfficial int            `json:"sync_official" gorm:"default:1"`
 	CreatedTime  int64          `json:"created_time" gorm:"bigint"`
 	UpdatedTime  int64          `json:"updated_time" gorm:"bigint"`
@@ -76,9 +232,10 @@ func IsModelNameDuplicated(id int, name string) (bool, error) {
 
 func (mi *Model) Update() error {
 	mi.UpdatedTime = common.GetTimestamp()
+	mi.ModelType = NormalizeModelType(mi.ModelType)
 	// 使用 Select 强制更新所有字段，包括零值
 	return DB.Model(&Model{}).Where("id = ?", mi.Id).
-		Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").
+		Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "model_type", "input_modalities", "output_modalities", "context_length", "max_output_tokens", "status", "sync_official", "name_rule", "updated_time").
 		Updates(mi).Error
 }
 

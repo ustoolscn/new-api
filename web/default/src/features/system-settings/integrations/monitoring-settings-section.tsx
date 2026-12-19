@@ -43,7 +43,9 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
+import { QuotaCurrencyInput } from '../components/quota-currency-input'
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -193,160 +195,190 @@ export function MonitoringSettingsSection({
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
           />
-          <FormField
-            control={form.control}
-            name='QuotaRemindThreshold'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Quota reminder (tokens)')}</FormLabel>
-                <FormControl>
-                  <Input
-                    type='number'
-                    min={0}
-                    step={1}
-                    value={field.value}
-                    onChange={(event) => field.onChange(event.target.value)}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t('Send email alerts when a user falls below this quota')}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
+          <SettingsCategoryCard
+            title={t('Low Balance Alerts')}
+            description={t(
+              'Automatically send email reminders when a user account drops below the configured quota threshold.'
             )}
-          />
-
-          <div>
-            <h4 className='font-medium'>{t('Model performance metrics')}</h4>
-            <p className='text-muted-foreground mt-1 text-xs'>
-              {t(
-                'Collect relay latency and success-rate metrics for the model square.'
-              )}
-            </p>
-          </div>
-
-          <div className='grid grid-cols-1 gap-4 md:grid-cols-4'>
+          >
             <FormField
               control={form.control}
-              name='perf_metrics_setting.enabled'
+              name='QuotaRemindThreshold'
               render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>
-                      {t('Enable model performance metrics')}
-                    </FormLabel>
-                  </SettingsSwitchContent>
+                <FormItem className='max-w-sm'>
+                  <FormLabel>{t('Low balance alert threshold')}</FormLabel>
                   <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name='perf_metrics_setting.flush_interval'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Flush interval (minutes)')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='number'
-                      min={1}
-                      step={1}
-                      {...safeNumberFieldProps(field)}
-                      disabled={!perfMetricsEnabled}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name='perf_metrics_setting.bucket_time'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Aggregation bucket')}</FormLabel>
-                  <Select
-                    items={[
-                      { value: 'minute', label: t('1 minute') },
-                      { value: '5min', label: t('5 minutes') },
-                      { value: 'hour', label: t('1 hour') },
-                    ]}
-                    value={field.value}
-                    onValueChange={field.onChange}
-                    disabled={!perfMetricsEnabled}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        <SelectItem value='minute'>{t('1 minute')}</SelectItem>
-                        <SelectItem value='5min'>{t('5 minutes')}</SelectItem>
-                        <SelectItem value='hour'>{t('1 hour')}</SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name='perf_metrics_setting.retention_days'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Retention days')}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='number'
-                      min={0}
-                      step={1}
-                      {...safeNumberFieldProps(field)}
-                      disabled={!perfMetricsEnabled}
+                    <QuotaCurrencyInput
+                      value={field.value}
+                      allowEmpty
+                      onChange={(raw) =>
+                        field.onChange(raw === '' ? '' : String(raw))
+                      }
+                      onBlur={field.onBlur}
+                      name={field.name}
                     />
                   </FormControl>
                   <FormDescription>
-                    {t('0 means data is kept permanently')}
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-          <FormField
-            control={form.control}
-            name='perf_metrics_setting.show_cache_hit_rate'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>
-                    {t('Show cache hit rates on Service Status')}
-                  </FormLabel>
-                  <FormDescription>
                     {t(
-                      'Requests below 50% cache hit rate are excluded from P10 and the sample count.'
-                    )}{' '}
-                    {t(
-                      'Hiding rates keeps collecting statistics and preserves historical data.'
+                      'Send an email alert when a user’s remaining balance drops below this amount.'
                     )}
                   </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </SettingsCategoryCard>
+
+          <SettingsCategoryCard
+            title={t('Service Status & Square Display')}
+            description={t(
+              'Reuse passive relay metrics for Service Status and Model Square charts without sending extra upstream probe requests.'
             )}
-          />
+          >
+            <div className='space-y-4'>
+              <div className='divide-border/50 divide-y'>
+                <FormField
+                  control={form.control}
+                  name='perf_metrics_setting.enabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem className='pt-0'>
+                      <SettingsSwitchContent>
+                        <FormLabel>
+                          {t('Enable model performance metrics')}
+                        </FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Collect relay latency and success-rate metrics for the model square.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='perf_metrics_setting.show_cache_hit_rate'
+                  render={({ field }) => (
+                    <SettingsSwitchItem className='pb-0'>
+                      <SettingsSwitchContent>
+                        <FormLabel>
+                          {t('Show cache hit rates on Service Status')}
+                        </FormLabel>
+                        <FormDescription>
+                          {t(
+                            'Requests below 50% cache hit rate are excluded from P10 and the sample count.'
+                          )}{' '}
+                          {t(
+                            'Hiding rates keeps collecting statistics and preserves historical data.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+              </div>
+
+              {perfMetricsEnabled ? (
+                <details className='border-border/60 border-t pt-3'>
+                  <summary className='text-muted-foreground hover:text-foreground cursor-pointer text-xs font-medium select-none'>
+                    {t('Advanced metrics storage settings')}
+                  </summary>
+                  <div className='mt-3 grid grid-cols-1 gap-4 md:grid-cols-3'>
+                    <FormField
+                      control={form.control}
+                      name='perf_metrics_setting.flush_interval'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Flush interval (minutes)')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              min={1}
+                              step={1}
+                              {...safeNumberFieldProps(field)}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='perf_metrics_setting.bucket_time'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Aggregation bucket')}</FormLabel>
+                          <Select
+                            items={[
+                              { value: 'minute', label: t('1 minute') },
+                              { value: '5min', label: t('5 minutes') },
+                              { value: 'hour', label: t('1 hour') },
+                            ]}
+                            value={field.value}
+                            onValueChange={field.onChange}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent alignItemWithTrigger={false}>
+                              <SelectGroup>
+                                <SelectItem value='minute'>
+                                  {t('1 minute')}
+                                </SelectItem>
+                                <SelectItem value='5min'>
+                                  {t('5 minutes')}
+                                </SelectItem>
+                                <SelectItem value='hour'>
+                                  {t('1 hour')}
+                                </SelectItem>
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='perf_metrics_setting.retention_days'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Retention days')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type='number'
+                              min={0}
+                              step={1}
+                              {...safeNumberFieldProps(field)}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t('0 means data is kept permanently')}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                </details>
+              ) : null}
+            </div>
+          </SettingsCategoryCard>
         </SettingsForm>
       </Form>
     </SettingsSection>

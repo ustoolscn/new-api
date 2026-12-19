@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { type Table } from '@tanstack/react-table'
 import { X } from 'lucide-react'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -53,7 +54,9 @@ export function DataTableBulkActions<TData>({
   children,
 }: DataTableBulkActionsProps<TData>): React.ReactNode | null {
   const { t } = useTranslation()
-  const selectedRows = table.getFilteredSelectedRowModel().rows
+  const selectedRows = table.options.manualFiltering
+    ? table.getSelectedRowModel().rows
+    : table.getFilteredSelectedRowModel().rows
   const selectedCount = selectedRows.length
   const toolbarRef = useRef<HTMLDivElement>(null)
   const buttonsRef = useRef<NodeListOf<HTMLButtonElement> | null>(null)
@@ -146,7 +149,7 @@ export function DataTableBulkActions<TData>({
     return null
   }
 
-  return (
+  const toolbarNode = (
     <>
       {/* Live region for screen reader announcements */}
       <div
@@ -167,7 +170,7 @@ export function DataTableBulkActions<TData>({
         onKeyDown={handleKeyDown}
         className={cn(
           'fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-xl',
-          'transition-all delay-100 duration-300 ease-out hover:scale-105',
+          'transition-all duration-200 ease-out',
           'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none'
         )}
       >
@@ -175,7 +178,7 @@ export function DataTableBulkActions<TData>({
           className={cn(
             'p-2 shadow-xl',
             'rounded-xl border',
-            'bg-background/95 supports-[backdrop-filter]:bg-background/60 backdrop-blur-lg',
+            'bg-background/95 supports-[backdrop-filter]:bg-background/85 backdrop-blur-lg',
             'flex items-center gap-x-2'
           )}
         >
@@ -235,4 +238,10 @@ export function DataTableBulkActions<TData>({
       </div>
     </>
   )
+
+  if (typeof document === 'undefined') {
+    return toolbarNode
+  }
+
+  return createPortal(toolbarNode, document.body)
 }

@@ -88,6 +88,7 @@ export default defineConfig(({ envMode }) => {
     },
     tools: {
       rspack: {
+        module: { rules: [{ test: /\.glb$/i, type: 'asset/resource' }] },
         plugins: [
           tanstackRouter({
             target: 'react',

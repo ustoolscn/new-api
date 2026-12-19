@@ -21,11 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { api } from '@/lib/api'
 
-import {
-  strategyDefaults,
-  type SharedStrategy,
-  type StrategySource,
-} from './strategy'
+import { strategyDefaults, type SharedStrategy } from './strategy'
 
 export const strategiesUrl = '/api/channel/group-routing/strategies'
 export const strategiesKey = ['route-strategies'] as const
@@ -37,28 +33,23 @@ export function useDefaultQuestion() {
   )
 }
 
-export function useRouteStrategies(
-  options: { sources?: boolean; enabled?: boolean } = {}
-) {
+export function useRouteStrategies(options: { enabled?: boolean } = {}) {
   const defaultQuestion = useDefaultQuestion()
-  const sources = options.sources ?? false
   return useQuery({
-    queryKey: [...strategiesKey, sources],
+    queryKey: strategiesKey,
     enabled: options.enabled,
     queryFn: async ({ signal }) => {
       const { data } = await api.get<{
         success: boolean
         message: string
-        data: { items: SharedStrategy[]; sources?: StrategySource[] }
-      }>(strategiesUrl, { params: { sources }, signal })
+        data: { items: SharedStrategy[] }
+      }>(strategiesUrl, { signal })
       if (!data.success) throw new Error(data.message)
       return {
-        items: data.data.items.map((item) => ({
+        items: (data.data.items ?? []).map((item) => ({
           ...item,
-          settings: strategyDefaults(item.settings, defaultQuestion),
-        })),
-        sources: (data.data.sources ?? []).map((item) => ({
-          ...item,
+          is_default: !!item.is_default,
+          groups: item.groups ?? [],
           settings: strategyDefaults(item.settings, defaultQuestion),
         })),
       }

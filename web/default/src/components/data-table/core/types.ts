@@ -52,6 +52,7 @@ export type DataTableViewProps<TData> = {
     row: Row<TData>,
     helpers: DataTableRenderRowHelpers
   ) => React.ReactNode
+  renderRowExtra?: (row: Row<TData>, colSpan: number) => React.ReactNode
   getRowClassName?: (row: Row<TData>) => string | undefined
   getColumnClassName?: DataTableColumnClassName
   pinnedColumns?: DataTablePinnedColumn[]

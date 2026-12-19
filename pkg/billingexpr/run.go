@@ -61,8 +61,24 @@ func runProgram(prog *vm.Program, params TokenParams, request RequestInput) (flo
 		"cc1h": params.CC1h,
 		"img":  params.Img,
 		"img_o": params.ImgO,
-		"ai":   params.AI,
-		"ao":   params.AO,
+		"ai":                params.AI,
+		"ao":                params.AO,
+		"sec":               params.Sec,
+		"in_sec":            params.InSec,
+		"fps":               params.FPS,
+		"res":               params.Res,
+		"has_input_video":   params.HasInputVideo,
+		"has_input_content": params.HasInputContent,
+		// flat(usd) and usd(amount) convert direct USD amounts (per-call or
+		// per-second) into the engine's internal $/1M-token scale so unified
+		// formulas can freely combine token rates, per-call charges, and
+		// duration-based charges without manual * 1000000 scaling.
+		"flat": func(amount float64) float64 {
+			return amount * 1_000_000
+		},
+		"usd": func(amount float64) float64 {
+			return amount * 1_000_000
+		},
 		"tier": func(name string, value float64) float64 {
 			trace.MatchedTier = name
 			trace.Cost = value

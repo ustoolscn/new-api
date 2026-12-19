@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-.ocean-header nav {
+.ocean-header:not([data-scrolled='true']) nav {
   color: white;
   --foreground: white;
   --muted-foreground: rgba(255, 255, 255, 0.89);
@@ -25,11 +25,19 @@ For commercial licensing, please contact support@quantumnous.com
   --primary-foreground: #033875;
   text-shadow: 0 1px 8px #002e6d44;
 }
-.ocean-header nav a:hover {
+.ocean-header:not([data-scrolled='true']) nav a:hover {
   opacity: 0.82;
 }
 .ocean-header[data-scrolled='true'] nav {
-  background: rgba(0, 29, 53, 0.32);
+  /* Follow the active light/dark theme tokens while avoiding an expensive
+     real-time backdrop-filter blur pass over the WebGL canvas. */
+  backdrop-filter: none;
+  background-color: color-mix(in oklab, var(--background) 92%, transparent);
+  color: var(--foreground);
+  text-shadow: none;
+}
+.dark .ocean-header[data-scrolled='true'] nav {
+  background-color: color-mix(in oklab, var(--background) 88%, transparent);
 }
 .ocean-home {
   position: relative;
@@ -73,9 +81,6 @@ For commercial licensing, please contact support@quantumnous.com
   pointer-events: none;
   will-change: opacity;
 }
-.ocean-home:has(.ocean-fallback) .ocean-guide {
-  backdrop-filter: none;
-}
 .ocean-scene::after {
   content: '';
   position: absolute;
@@ -104,6 +109,9 @@ For commercial licensing, please contact support@quantumnous.com
   align-items: center;
   text-shadow: 0 2px 16px #00295399;
   view-timeline: --chapter block;
+}
+.ocean-home section:focus:not(:focus-visible) {
+  outline: none;
 }
 .ocean-home button {
   cursor: pointer;
@@ -141,6 +149,7 @@ For commercial licensing, please contact support@quantumnous.com
   z-index: 5;
   /* The shared button:active transform scales on press. Keep the center stable. */
   translate: 0 -50%;
+  will-change: opacity, translate;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -151,8 +160,9 @@ For commercial licensing, please contact support@quantumnous.com
   padding: 19px 0 8px;
   border-radius: 100px;
   border: 1px solid #e2fcff6b;
-  background: linear-gradient(156deg, #10415c96, #01253dba);
-  backdrop-filter: blur(14px) saturate(1.3);
+  /* Avoid a real-time backdrop-filter pass over the 60fps WebGL canvas; it
+     stalls Skia FinishPaintRenderPass right as the whale hits the water. */
+  background: linear-gradient(156deg, #0c3d59d9, #021d33e6);
   color: white;
   box-shadow:
     0 8px 32px #001a3240,
@@ -177,7 +187,7 @@ For commercial licensing, please contact support@quantumnous.com
 }
 .ocean-home:not([data-dive-ready])
   .ocean-guide[aria-controls='ocean-models']:not(:focus-visible) {
-  animation: ocean-wait 18s step-end backwards;
+  animation: ocean-wait 12s step-end backwards;
 }
 .ocean-home[data-dive-ready] .ocean-guide {
   animation: ocean-arrive 0.66s ease-out backwards;
@@ -234,8 +244,8 @@ For commercial licensing, please contact support@quantumnous.com
 .ocean-guide-arrow svg {
   animation: ocean-drop 2.2s ease-in-out 0.2s infinite;
 }
-/* Keep the glass layer composited before the tail hits the water. A fully
-   transparent layer defers the first blur pass until the middle of the shot. */
+/* Keep the guide rasterized before the tail hits the water. Starting from
+   opacity: 0 defers Skia layer rasterization until splash-down. */
 @keyframes ocean-wait {
   from {
     opacity: 0.005;
@@ -396,7 +406,6 @@ For commercial licensing, please contact support@quantumnous.com
 @keyframes surface-title {
   from {
     opacity: 0;
-    filter: blur(8px);
     transform: translateY(12px);
   }
 }
@@ -685,19 +694,16 @@ For commercial licensing, please contact support@quantumnous.com
     }
     @keyframes rise-through-water {
       0% {
-        opacity: 0;
-        filter: blur(10px);
+        opacity: 0.004;
         transform: translateY(-16svh) scale(0.92);
       }
       36%,
       64% {
         opacity: 1;
-        filter: blur(0);
         transform: none;
       }
       100% {
         opacity: 0;
-        filter: blur(8px);
         transform: translateY(15svh) scale(1.06);
       }
     }

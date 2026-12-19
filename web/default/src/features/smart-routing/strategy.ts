@@ -41,23 +41,19 @@ export const strategy = z.object({
   iq: z.boolean(),
   iq_minimum: z.number().int().min(1).max(30),
   iq_success: z.number().min(0.01).max(100),
-  iq_interval: z.number().int().min(1).max(60),
+  iq_interval: z.number().int().min(1).max(1440),
   question: z.string(),
   keywords: z.string(),
-  interval: z.number().int().min(1).max(60),
-  window: z.number().int().min(1).max(120),
+  interval: z.number().int().min(1).max(1440),
+  window: z.number().int().min(1).max(1440),
   minimum: z.number().int().min(1).max(100000),
   success: z.number().positive().max(100),
   image_latency: z.number().int().min(1).max(600000),
   latency: z.number().int().min(1).max(120000),
 })
-export type Preset = {
-  strategy_id?: number
-  strategy_revision?: string
-  local?: boolean
-  name: string
-  settings: z.infer<typeof strategy>
-}
+
+export type StrategySettings = z.infer<typeof strategy>
+
 export const schema = strategy
   .extend({
     enabled: z.boolean(),
@@ -85,15 +81,22 @@ export const schema = strategy
     ),
   })
   .refine((p) => p.window >= p.interval)
+
 export type Policy = z.infer<typeof schema>
 
-export type SharedStrategy = Preset & { id: number; revision: string }
-export type StrategySource = Preset & { group: string }
+export type SharedStrategy = {
+  id: number
+  name: string
+  revision: string
+  is_default: boolean
+  settings: StrategySettings
+  groups: string[]
+}
 
 export function strategyDefaults(
-  policy: Partial<Preset['settings']> & { ranking?: RankKey },
+  policy: Partial<StrategySettings> & { ranking?: RankKey },
   defaultQuestion: string
-): Preset['settings'] {
+): StrategySettings {
   return {
     cost_band_percent: policy.cost_band_percent ?? 0,
     interval: policy.interval || 1,
@@ -125,7 +128,7 @@ export function strategyDefaults(
 
 const decisionKeys = strategy.keyof().options
 
-export function sameStrategy(a: Preset['settings'], b: Preset['settings']) {
+export function sameStrategy(a: StrategySettings, b: StrategySettings) {
   return decisionKeys.every((key) =>
     key === 'rank_order'
       ? a.rank_order.length === b.rank_order.length &&
@@ -134,34 +137,8 @@ export function sameStrategy(a: Preset['settings'], b: Preset['settings']) {
   )
 }
 
-// Reuse the link, even when a local name collision required a suffix.
-export function groupCopy(item: SharedStrategy, presets: Preset[]): Preset {
-  const linked = presets.find((p) => p.strategy_id === item.id)
-  if (linked && linked.strategy_revision === item.revision) return linked
-  let name = linked?.name ?? item.name
-  for (let i = 2; ; i++) {
-    const existing = presets.find((preset) => preset.name === name)
-    if (
-      !existing ||
-      existing === linked ||
-      (!existing.local &&
-        !existing.strategy_id &&
-        sameStrategy(existing.settings, item.settings))
-    ) {
-      return {
-        name,
-        settings: item.settings,
-        strategy_id: item.id,
-        strategy_revision: item.revision,
-      }
-    }
-    const suffix = ` (${i})`
-    name = [...item.name].slice(0, 40 - suffix.length).join('') + suffix
-  }
-}
-
 // Preserve opt-in probes, billing settings and group-specific IQ prompts.
-export function balancedStrategy(): Partial<Preset['settings']> {
+export function balancedStrategy(): Partial<StrategySettings> {
   return {
     rank_order: ['cost', 'latency', 'success'],
     cost_band_percent: 50,

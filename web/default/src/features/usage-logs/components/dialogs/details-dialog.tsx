@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import {
@@ -34,13 +33,25 @@ import {
   Info,
   LogIn,
 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
+import {
+  sideDrawerContentClassName,
+  sideDrawerFormClassName,
+  sideDrawerHeaderClassName,
+} from '@/components/drawer-layout'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Label } from '@/components/ui/label'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { DynamicPricingBreakdown } from '@/features/pricing/components/dynamic-pricing-breakdown'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
@@ -930,34 +941,134 @@ export function DetailsDialog(props: DetailsDialogProps) {
     reasoningEffortVariant = 'yellow'
   }
 
+  const totalTimeMs =
+    typeof props.log.use_time === 'number' && props.log.use_time > 0
+      ? props.log.use_time * 1000
+      : 0
+  const ttftMs = typeof other?.frt === 'number' && other.frt > 0 ? other.frt : 0
+  const ttftPct =
+    totalTimeMs > 0 && ttftMs > 0
+      ? Math.min(100, Math.max(4, Math.round((ttftMs / totalTimeMs) * 100)))
+      : 0
+  const cacheReadTokens = Number(other?.cache_tokens ?? 0)
+  const promptTokensTotal = Number(props.log.prompt_tokens ?? 0)
+  const cacheHitPct =
+    promptTokensTotal > 0 && cacheReadTokens > 0
+      ? Math.min(100, Math.round((cacheReadTokens / promptTokensTotal) * 100))
+      : null
+
   return (
-    <Dialog
-      open={props.open}
-      onOpenChange={props.onOpenChange}
-      title={
-        <>
-          {t('Log Details')}
-          <StatusBadge
-            label={t(typeConfig.label)}
-            variant={typeConfig.color as StatusBadgeProps['variant']}
-            size='sm'
-            copyable={false}
-          />
-        </>
-      }
-      description={t('View the complete details for this log entry')}
-      contentClassName={cn(
-        'min-w-0 overflow-hidden',
-        'max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:w-[calc(100vw-1.5rem)] max-sm:max-w-[calc(100vw-1.5rem)] max-sm:p-4',
-        isTieredBilling ? 'sm:max-w-4xl lg:max-w-5xl' : 'sm:max-w-lg'
-      )}
-      headerClassName='max-sm:gap-1'
-      titleClassName='flex items-center gap-2 text-base'
-      descriptionClassName='sr-only'
-      contentHeight='min(72dvh, 720px)'
-      bodyClassName='pr-2 sm:pr-4'
-    >
-      <div className='w-full max-w-full min-w-0 space-y-2.5 overflow-x-hidden py-1 sm:space-y-3'>
+    <Sheet open={props.open} onOpenChange={props.onOpenChange}>
+      <SheetContent
+        side='right'
+        className={sideDrawerContentClassName(
+          isTieredBilling ? 'sm:max-w-3xl' : 'sm:max-w-xl'
+        )}
+      >
+        <SheetHeader className={sideDrawerHeaderClassName()}>
+          <div className='flex items-center justify-between gap-2 pe-6'>
+            <SheetTitle className='flex min-w-0 items-center gap-2 text-base'>
+              <span className='truncate'>
+                {props.log.model_name || t('Log Details')}
+              </span>
+              <StatusBadge
+                label={t(typeConfig.label)}
+                variant={typeConfig.color as StatusBadgeProps['variant']}
+                size='sm'
+                copyable={false}
+              />
+            </SheetTitle>
+          </div>
+          <SheetDescription className='sr-only'>
+            {t('View the complete details for this log entry')}
+          </SheetDescription>
+        </SheetHeader>
+
+        <div className={sideDrawerFormClassName('gap-3')}>
+          {/* Diagnostic Telemetry Strip (cost + timing waterfall + cache hit) */}
+          {showTiming && (
+            <div className='border-border/80 bg-muted/25 space-y-2.5 rounded-xl border p-3'>
+              <div className='grid grid-cols-3 gap-2'>
+                <div>
+                  <div className='text-muted-foreground text-[11px]'>
+                    {t('Cost')}
+                  </div>
+                  <div className='font-mono text-sm font-semibold tabular-nums'>
+                    {formatLogQuota(props.log.quota)}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-muted-foreground text-[11px]'>
+                    {t('Tokens')}
+                  </div>
+                  <div className='font-mono text-sm font-semibold tabular-nums'>
+                    {formatTokens(
+                      (props.log.prompt_tokens || 0) +
+                        (props.log.completion_tokens || 0)
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className='text-muted-foreground text-[11px]'>
+                    {t('Duration')}
+                  </div>
+                  <div className='font-mono text-sm font-semibold tabular-nums'>
+                    {formatUseTime(props.log.use_time)}
+                  </div>
+                </div>
+              </div>
+
+              {totalTimeMs > 0 && ttftMs > 0 && (
+                <div className='space-y-1'>
+                  <div className='text-muted-foreground flex items-center justify-between text-[11px]'>
+                    <span>
+                      TTFT{' '}
+                      <strong className='text-foreground font-mono'>
+                        {ttftMs >= 1000
+                          ? `${(ttftMs / 1000).toFixed(2)}s`
+                          : `${Math.round(ttftMs)}ms`}
+                      </strong>
+                    </span>
+                    <span>
+                      {t('Generation')}{' '}
+                      <strong className='text-foreground font-mono'>
+                        {Math.max(0, (totalTimeMs - ttftMs) / 1000).toFixed(2)}s
+                      </strong>
+                    </span>
+                  </div>
+                  <div className='bg-muted flex h-2 overflow-hidden rounded-full'>
+                    <div
+                      className='bg-amber-500/85 h-full'
+                      style={{ width: `${ttftPct}%` }}
+                    />
+                    <div
+                      className='bg-primary/85 h-full flex-1'
+                      style={{ width: `${100 - ttftPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {cacheHitPct !== null && (
+                <div className='space-y-1'>
+                  <div className='text-muted-foreground flex items-center justify-between text-[11px]'>
+                    <span>{t('Cache hit')}</span>
+                    <span className='font-mono font-semibold text-emerald-500'>
+                      {cacheHitPct}% ({formatTokens(cacheReadTokens)})
+                    </span>
+                  </div>
+                  <div className='bg-muted h-1.5 overflow-hidden rounded-full'>
+                    <div
+                      className='h-full rounded-full bg-emerald-500'
+                      style={{ width: `${cacheHitPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className='w-full max-w-full min-w-0 space-y-2.5 overflow-x-hidden py-1 sm:space-y-3'>
         {/* Overview section - key identifiers */}
         <div className='min-w-0 space-y-1'>
           {props.log.request_id && (
@@ -1650,8 +1761,10 @@ export function DetailsDialog(props: DetailsDialogProps) {
             </div>
           </div>
         )}
-      </div>
-    </Dialog>
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
   )
 }
 

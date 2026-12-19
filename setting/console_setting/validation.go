@@ -133,12 +133,54 @@ func validateApiInfo(apiInfoStr string) error {
 		if err := checkDangerousContent(route, i+1, "API信息"); err != nil {
 			return err
 		}
+
+		if unlockTypeRaw, exists := apiInfo["unlock_type"]; exists && unlockTypeRaw != nil {
+			unlockType, ok := unlockTypeRaw.(string)
+			if !ok {
+				return fmt.Errorf("第%d个API信息的解锁门槛类型格式无效", i+1)
+			}
+			switch unlockType {
+			case "", "none", "recharge", "consume":
+			default:
+				return fmt.Errorf("第%d个API信息的解锁门槛类型无效", i+1)
+			}
+		}
+
+		if thresholdRaw, exists := apiInfo["unlock_threshold"]; exists && thresholdRaw != nil {
+			threshold, ok := thresholdRaw.(float64)
+			if !ok || threshold < 0 {
+				return fmt.Errorf("第%d个API信息的解锁门槛金额必须为非负数字", i+1)
+			}
+		}
 	}
 	return nil
 }
 
 func GetApiInfo() []map[string]interface{} {
 	return getJSONList(GetConsoleSetting().ApiInfo)
+}
+
+// GetPublicApiInfo returns API endpoint entries safe for unauthenticated status responses.
+// Any gated endpoint (recharge/consume threshold > 0) has its URL stripped.
+func GetPublicApiInfo() []map[string]interface{} {
+	items := GetApiInfo()
+	result := make([]map[string]interface{}, 0, len(items))
+	for _, item := range items {
+		cloned := make(map[string]interface{}, len(item)+1)
+		for k, v := range item {
+			cloned[k] = v
+		}
+		unlockType, _ := item["unlock_type"].(string)
+		threshold, _ := item["unlock_threshold"].(float64)
+		if (unlockType == "recharge" || unlockType == "consume") && threshold > 0 {
+			cloned["url"] = ""
+			cloned["unlocked"] = false
+		} else {
+			cloned["unlocked"] = true
+		}
+		result = append(result, cloned)
+	}
+	return result
 }
 
 func validateAnnouncements(announcementsStr string) error {
@@ -177,13 +219,17 @@ func NormalizeAnnouncements(value string) (string, error) {
 		index     int
 		published time.Time
 		existing  bool
+		pinned    bool
 	}
 	order := make([]entry, len(list))
 	for i, item := range list {
 		id, ok := item["id"].(float64)
-		order[i] = entry{i, getPublishTime(item), ok && previous[id]}
+		order[i] = entry{i, getPublishTime(item), ok && previous[id], isPinnedAnnouncement(item)}
 	}
 	sort.SliceStable(order, func(i, j int) bool {
+		if order[i].pinned != order[j].pinned {
+			return !order[i].pinned
+		}
 		if order[i].existing != order[j].existing {
 			return order[i].existing
 		}
@@ -272,6 +318,15 @@ func validateFAQ(faqStr string) error {
 	return nil
 }
 
+func isPinnedAnnouncement(item map[string]interface{}) bool {
+	if v, ok := item["pinned"]; ok {
+		if b, ok2 := v.(bool); ok2 {
+			return b
+		}
+	}
+	return false
+}
+
 func getPublishTime(item map[string]interface{}) time.Time {
 	if v, ok := item["publishDate"]; ok {
 		if s, ok2 := v.(string); ok2 {
@@ -286,6 +341,11 @@ func getPublishTime(item map[string]interface{}) time.Time {
 func GetAnnouncements() []map[string]interface{} {
 	list := getJSONList(GetConsoleSetting().Announcements)
 	sort.SliceStable(list, func(i, j int) bool {
+		pi := isPinnedAnnouncement(list[i])
+		pj := isPinnedAnnouncement(list[j])
+		if pi != pj {
+			return pi
+		}
 		return getPublishTime(list[i]).After(getPublishTime(list[j]))
 	})
 	return list

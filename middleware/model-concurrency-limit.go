@@ -25,6 +25,30 @@ func modelRequestConcurrencyKey(userId int) string {
 	return fmt.Sprintf("%s:user:%d", modelRequestConcurrencyLimitMark, userId)
 }
 
+// GetUserCurrentConcurrency returns the user's current in-flight request count.
+func GetUserCurrentConcurrency(ctx context.Context, userId int) int {
+	if userId <= 0 {
+		return 0
+	}
+	key := modelRequestConcurrencyKey(userId)
+	if common.RedisEnabled && common.RDB != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		val, err := common.RDB.Get(ctx, key).Int()
+		if err != nil || val < 0 {
+			return 0
+		}
+		return val
+	}
+	modelRequestConcurrencyStore.Lock()
+	defer modelRequestConcurrencyStore.Unlock()
+	if val := modelRequestConcurrencyStore.counts[key]; val > 0 {
+		return val
+	}
+	return 0
+}
+
 func acquireMemoryModelRequestConcurrency(key string, limit int) bool {
 	if limit <= 0 {
 		return true

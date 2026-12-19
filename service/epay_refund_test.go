@@ -83,8 +83,6 @@ func TestEpayV1Refund(t *testing.T) {
 			epayRefundHTTP = &client
 			operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey = server.URL+"/merchant/", "1234", testKey
 			settings := operation_setting.GetPaymentSetting()
-			settings.ComplianceConfirmed = true
-			settings.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 			settings.EpayRefundEnabled = false
 			seedUser(t, 71, 0)
 			order := &model.TopUp{UserId: 71, TradeNo: "topup-1", PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusPending,

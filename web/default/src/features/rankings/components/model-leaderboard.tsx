@@ -16,124 +16,155 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Trophy } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { getLobeIcon } from '@/lib/lobe-icon'
+import { cn } from '@/lib/utils'
 
-import { formatTokens } from '../lib/format'
+import { formatShare, formatTokens } from '../lib/format'
 import type { ModelRanking } from '../types'
 import { ModelLink, VendorLink } from './entity-links'
 import { GrowthText } from './growth-text'
 
 type ModelLeaderboardProps = {
   rows: ModelRanking[]
-  /** Density variant. `compact` is used inside per-category sections; the
-   * default fits the larger overall "Top Models" section. */
   variant?: 'default' | 'compact'
-  /** Optional cap (rows beyond this are dropped). */
   limit?: number
 }
 
+function rankBadgeClass(rank: number) {
+  if (rank === 1) {
+    return 'bg-amber-500/15 text-amber-700 border-amber-500/30 dark:text-amber-300'
+  }
+  if (rank === 2) {
+    return 'bg-slate-400/15 text-slate-700 border-slate-400/35 dark:text-slate-300'
+  }
+  if (rank === 3) {
+    return 'bg-orange-500/15 text-orange-700 border-orange-500/30 dark:text-orange-300'
+  }
+  return 'border-transparent text-muted-foreground'
+}
+
 /**
- * Two-column model leaderboard list: "rank · model
- * (with vendor below) · tokens (with growth below)" rendering. Splits
- * `rows` evenly between the two columns so the visual rhythm matches a
- * single ranked list rather than two independent lists.
- *
- * Both the model name and vendor name are clickable: model jumps to
- * `/pricing/{modelName}` and vendor jumps to `/pricing?vendor={vendor}`.
+ * Primary dense leaderboard card with relative usage bars, share percentage,
+ * and period-over-period growth.
  */
+export function ModelLeaderboardCard(props: { rows: ModelRanking[] }) {
+  const { t } = useTranslation()
+
+  return (
+    <div
+      data-hairline-surface=''
+      data-cinematic-card='panel'
+      className='bg-card/85 overflow-hidden rounded-xl border'
+    >
+      <header className='border-border/60 flex items-center justify-between gap-2 border-b px-4 py-2.5'>
+        <div className='flex items-baseline gap-2'>
+          <h2 className='text-foreground inline-flex items-center gap-1.5 text-sm font-semibold tracking-tight'>
+            <Trophy className='size-3.5 text-amber-500' />
+            {t('LLM Leaderboard')}
+          </h2>
+          <span className='text-muted-foreground hidden text-xs sm:inline'>
+            {t('Compare the most popular models on the platform')}
+          </span>
+        </div>
+        <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+          {t('{{count}} models', { count: props.rows.length })}
+        </span>
+      </header>
+
+      {props.rows.length === 0 ? (
+        <div className='text-muted-foreground/80 px-5 py-10 text-center text-sm'>
+          {t('No models match the selected filters')}
+        </div>
+      ) : (
+        <ModelLeaderboard rows={props.rows} />
+      )}
+    </div>
+  )
+}
+
 export function ModelLeaderboard(props: ModelLeaderboardProps) {
+  const { t } = useTranslation()
   const limited = props.limit ? props.rows.slice(0, props.limit) : props.rows
-  const half = Math.ceil(limited.length / 2)
-  const left = limited.slice(0, half)
-  const right = limited.slice(half)
-  const variant = props.variant ?? 'default'
+  const maxTokens = Math.max(limited[0]?.total_tokens ?? 0, 1)
 
   if (limited.length === 0) {
     return null
   }
 
   return (
-    <div className='grid grid-cols-1 gap-x-8 md:grid-cols-2'>
-      <ModelList rows={left} variant={variant} />
-      {right.length > 0 && <ModelList rows={right} variant={variant} />}
-    </div>
-  )
-}
+    <div className='divide-border/50 divide-y'>
+      <div className='bg-muted/30 text-muted-foreground hidden grid-cols-[40px_minmax(0,1fr)_140px_96px_68px_68px] items-center gap-3 px-4 py-2 text-[11px] font-medium sm:grid'>
+        <span className='text-center'>#</span>
+        <span>{t('Model')}</span>
+        <span>{t('Volume')}</span>
+        <span className='text-right'>{t('Tokens')}</span>
+        <span className='text-right'>{t('Share')}</span>
+        <span className='text-right'>{t('Trend')}</span>
+      </div>
 
-function ModelList(props: {
-  rows: ModelRanking[]
-  variant: 'default' | 'compact'
-}) {
-  const { t } = useTranslation()
-  const compact = props.variant === 'compact'
-  return (
-    <ul>
-      {props.rows.map((row) => (
-        <li
-          key={row.model_name}
-          className={
-            compact
-              ? 'flex items-center gap-3 py-2'
-              : 'flex items-center gap-3 py-2.5'
-          }
-        >
-          <span className='text-muted-foreground/80 w-6 shrink-0 text-right font-mono text-xs tabular-nums'>
-            {row.rank}.
-          </span>
-          <span className='shrink-0'>
-            {getLobeIcon(row.vendor_icon, compact ? 20 : 22)}
-          </span>
-          <div className='min-w-0 flex-1'>
-            <ModelLink
-              modelName={row.model_name}
-              className={
-                compact
-                  ? 'text-foreground block truncate font-mono text-xs font-medium'
-                  : 'text-foreground block truncate font-mono text-sm font-medium'
-              }
+      <ul className='divide-border/50 divide-y'>
+        {limited.map((row) => {
+          const pct = Math.max(3, Math.round((row.total_tokens / maxTokens) * 100))
+          return (
+            <li
+              key={row.model_name}
+              className='hover:bg-muted/30 flex items-center gap-3 px-4 py-2 transition-colors sm:grid sm:grid-cols-[40px_minmax(0,1fr)_140px_96px_68px_68px]'
             >
-              {row.model_name}
-            </ModelLink>
-            <p
-              className={
-                compact
-                  ? 'text-muted-foreground/80 truncate text-[11px] italic'
-                  : 'text-muted-foreground/80 truncate text-xs italic'
-              }
-            >
-              by{' '}
-              <VendorLink vendor={row.vendor}>
-                {row.vendor.toLowerCase()}
-              </VendorLink>
-            </p>
-          </div>
-          <div className='shrink-0 text-right'>
-            <div
-              className={
-                compact
-                  ? 'text-foreground font-mono text-xs font-semibold tabular-nums'
-                  : 'text-foreground font-mono text-sm font-semibold tabular-nums'
-              }
-            >
-              {formatTokens(row.total_tokens)}
-              {!compact && (
-                <>
-                  {' '}
-                  <span className='text-muted-foreground/80 font-normal'>
-                    {t('tokens')}
+              <div className='flex justify-center'>
+                <span
+                  className={cn(
+                    'inline-flex size-6 items-center justify-center rounded-md border font-mono text-xs font-semibold tabular-nums',
+                    rankBadgeClass(row.rank)
+                  )}
+                >
+                  {row.rank}
+                </span>
+              </div>
+
+              <div className='flex min-w-0 flex-1 items-center gap-2.5'>
+                <span className='shrink-0'>
+                  {getLobeIcon(row.vendor_icon, 20)}
+                </span>
+                <div className='min-w-0 flex-1'>
+                  <ModelLink
+                    modelName={row.model_name}
+                    className='text-foreground block truncate font-mono text-[13px] font-medium'
+                  >
+                    {row.model_name}
+                  </ModelLink>
+                  <span className='text-muted-foreground block truncate text-[11px]'>
+                    <VendorLink vendor={row.vendor}>{row.vendor}</VendorLink>
                   </span>
-                </>
-              )}
-            </div>
-            <GrowthText
-              value={row.growth_pct}
-              className={compact ? 'text-[10px]' : 'text-[11px]'}
-            />
-          </div>
-        </li>
-      ))}
-    </ul>
+                </div>
+              </div>
+
+              <div className='hidden items-center sm:flex'>
+                <div className='bg-muted/70 h-1.5 w-full overflow-hidden rounded-full'>
+                  <div
+                    className='bg-primary/80 h-full rounded-full transition-all'
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className='text-foreground shrink-0 text-right font-mono text-xs font-semibold tabular-nums'>
+                {formatTokens(row.total_tokens)}
+              </div>
+
+              <div className='text-muted-foreground hidden text-right font-mono text-xs tabular-nums sm:block'>
+                {formatShare(row.share)}
+              </div>
+
+              <div className='shrink-0 text-right'>
+                <GrowthText value={row.growth_pct} className='text-xs' />
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }

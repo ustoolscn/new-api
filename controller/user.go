@@ -18,7 +18,6 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/QuantumNous/new-api/constant"
 
@@ -451,9 +450,11 @@ func SearchUsers(c *gin.Context) {
 			status = &parsed
 		}
 	}
+	hasReferralsStr := strings.ToLower(strings.TrimSpace(c.Query("has_referrals")))
+	hasReferrals := hasReferralsStr == "true" || hasReferralsStr == "1"
 	pageInfo := common.GetPageQuery(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
-	users, total, err := model.SearchUsers(keyword, group, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
+	users, total, err := model.SearchUsersFiltered(keyword, group, role, status, hasReferrals, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -534,10 +535,6 @@ type TransferAffQuotaRequest struct {
 }
 
 func TransferAffQuota(c *gin.Context) {
-	if !requirePaymentCompliance(c) {
-		return
-	}
-
 	id := c.GetInt("id")
 	user, err := model.GetUserById(id, true)
 	if err != nil {
@@ -699,9 +696,6 @@ func AdminAssignReferralInvitee(c *gin.Context) {
 }
 
 func ClaimReferralCommissions(c *gin.Context) {
-	if !requirePaymentCompliance(c) {
-		return
-	}
 	id := c.GetInt("id")
 	claimedQuota, err := model.ClaimReferralCommissions(id)
 	if err != nil {
@@ -1628,11 +1622,6 @@ func getTopUpLock(userID int) *topUpTryLock {
 }
 
 func TopUp(c *gin.Context) {
-	if !operation_setting.IsPaymentComplianceConfirmed() {
-		common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
-		return
-	}
-
 	id := c.GetInt("id")
 	lock := getTopUpLock(id)
 	if !lock.TryLock() {

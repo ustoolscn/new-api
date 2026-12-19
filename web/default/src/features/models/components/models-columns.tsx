@@ -40,9 +40,15 @@ import {
   getQuotaTypeConfig,
 } from '../constants'
 import { parseModelTags, formatEndpointsDisplay } from '../lib'
+import {
+  formatUsdPriceCompact,
+  summarizeBillingFormula,
+  type ModelPricingEntry,
+} from '../lib/use-model-pricing-map'
 import type { Model, Vendor } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 import { DescriptionCell } from './description-cell'
+import { ModelCapabilitiesCell } from './model-capabilities-badge'
 
 function getCompactModelIcon(iconKey: string) {
   const baseIconKey = iconKey.split('.')[0]
@@ -53,7 +59,10 @@ function getCompactModelIcon(iconKey: string) {
 /**
  * Generate models columns configuration
  */
-export function useModelsColumns(vendors: Vendor[] = []): ColumnDef<Model>[] {
+export function useModelsColumns(
+  vendors: Vendor[] = [],
+  pricingByModel?: Map<string, ModelPricingEntry>
+): ColumnDef<Model>[] {
   const { t } = useTranslation()
 
   // Get translated configs
@@ -134,6 +143,25 @@ export function useModelsColumns(vendors: Vendor[] = []): ColumnDef<Model>[] {
       },
       size: 260,
       minSize: 200,
+    },
+
+    // Model Type & Input/Output Modalities column
+    {
+      id: 'capabilities',
+      header: t('Type & Modalities'),
+      meta: { mobileHidden: true },
+      cell: ({ row }) => {
+        const model = row.original
+        return (
+          <ModelCapabilitiesCell
+            modelType={model.model_type}
+            inputModalities={model.input_modalities}
+            outputModalities={model.output_modalities}
+            contextLength={model.context_length}
+          />
+        )
+      },
+      size: 165,
     },
 
     // Name Rule column
@@ -278,6 +306,107 @@ export function useModelsColumns(vendors: Vendor[] = []): ColumnDef<Model>[] {
       enableSorting: false,
     },
 
+    // Model Pricing column (unified with metadata)
+    {
+      id: 'pricing',
+      header: t('Price'),
+      meta: { mobileHidden: true },
+      cell: ({ row }) => {
+        const modelName = row.original.model_name
+        const entry = pricingByModel?.get(modelName)
+        if (!entry || entry.mode === 'unset') {
+          return (
+            <StatusBadge
+              label={t('Unset price')}
+              variant='warning'
+              size='sm'
+              copyable={false}
+            />
+          )
+        }
+        if (entry.mode === 'formula' && entry.billingExpr) {
+          const summary = summarizeBillingFormula(entry.billingExpr)
+          return (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <div className='flex cursor-help flex-col leading-tight tabular-nums' />
+                  }
+                >
+                  <div className='flex items-center gap-1.5'>
+                    <span className='bg-primary/10 text-primary rounded px-1 py-0.5 text-[10px] font-medium'>
+                      {t(summary.badgeKey)}
+                    </span>
+                    <span className='font-mono text-xs'>{summary.primary}</span>
+                  </div>
+                  {summary.secondary ? (
+                    <span className='text-muted-foreground mt-0.5 font-mono text-[10px]'>
+                      {summary.kind === 'token' ? `${t('Cache')} ` : ''}
+                      {summary.secondary}
+                    </span>
+                  ) : null}
+                </TooltipTrigger>
+                <TooltipContent
+                  side='top'
+                  className='max-w-sm font-mono text-[11px] break-all'
+                >
+                  {summary.expr}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )
+        }
+        if (entry.mode === 'video_seconds' && entry.videoPrice?.prices) {
+          const vals = Object.values(entry.videoPrice.prices).filter((v) =>
+            Number.isFinite(v)
+          )
+          const min = vals.length ? Math.min(...vals) : 0
+          const max = vals.length ? Math.max(...vals) : 0
+          return (
+            <div className='flex items-center gap-1.5 font-mono text-xs tabular-nums'>
+              <span className='bg-amber-500/12 text-amber-700 dark:text-amber-300 rounded px-1 py-0.5 text-[10px] font-medium'>
+                {t('Per-second')}
+              </span>
+              <span>
+                {min === max
+                  ? `${formatUsdPriceCompact(min)}/s`
+                  : `${formatUsdPriceCompact(min)}–${formatUsdPriceCompact(max)}/s`}
+              </span>
+            </div>
+          )
+        }
+        if (entry.mode === 'fixed') {
+          return (
+            <div className='font-mono text-xs tabular-nums'>
+              {formatUsdPriceCompact(entry.fixedPriceUsd)}
+              <span className='text-muted-foreground ml-1 text-[10px]'>
+                /{t('call')}
+              </span>
+            </div>
+          )
+        }
+        return (
+          <div className='flex flex-col leading-tight tabular-nums'>
+            <span className='font-mono text-xs'>
+              {formatUsdPriceCompact(entry.inputUsdPerMillion)} /{' '}
+              {formatUsdPriceCompact(entry.outputUsdPerMillion)}
+              <span className='text-muted-foreground ml-1 text-[10px]'>
+                /1M
+              </span>
+            </span>
+            {entry.cacheReadUsdPerMillion != null ? (
+              <span className='text-muted-foreground font-mono text-[10px]'>
+                {t('Cache')} {formatUsdPriceCompact(entry.cacheReadUsdPerMillion)}
+              </span>
+            ) : null}
+          </div>
+        )
+      },
+      size: 165,
+      enableSorting: false,
+    },
+
     // Tags column
     {
       accessorKey: 'tags',
@@ -399,35 +528,6 @@ export function useModelsColumns(vendors: Vendor[] = []): ColumnDef<Model>[] {
         )
       },
       size: 150,
-      enableSorting: false,
-    },
-
-    // Sync Official column
-    {
-      accessorKey: 'sync_official',
-      header: t('Official Sync'),
-      meta: { mobileHidden: true },
-      cell: ({ row }) => {
-        const syncOfficial = row.getValue('sync_official') as number
-        return (
-          <StatusBadge
-            variant={syncOfficial === 1 ? 'success' : 'warning'}
-            size='sm'
-            copyable={false}
-            className='-ml-1.5 max-w-none shrink-0'
-          >
-            {syncOfficial === 1 ? t('Official Sync') : t('No Sync')}
-          </StatusBadge>
-        )
-      },
-      filterFn: (row, id, value) => {
-        if (!value || value.length === 0 || value.includes('all')) return true
-        const syncOfficial = row.getValue(id) as number
-        if (value.includes('yes')) return syncOfficial === 1
-        if (value.includes('no')) return syncOfficial !== 1
-        return false
-      },
-      size: 100,
       enableSorting: false,
     },
 

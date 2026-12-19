@@ -36,7 +36,6 @@ func TestEpayRefundKeyIsWriteOnly(t *testing.T) {
 }
 
 func TestEpayPaymentNotificationBindsRefundToOriginalTrade(t *testing.T) {
-	confirmPaymentComplianceForTest(t)
 	address, pid, secret, methods := operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey, operation_setting.PayMethods
 	db, logs := model.DB, model.LOG_DB
 	t.Cleanup(func() {

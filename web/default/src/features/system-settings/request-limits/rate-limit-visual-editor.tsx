@@ -69,7 +69,8 @@ export function RateLimitVisualEditor({
   const [editData, setEditData] = useState<RateLimitEntry | null>(null)
 
   const rateLimits = useMemo(() => {
-    const rateParsed = !value || value.trim() === '' ? {} : parseRateLimitMap(value)
+    const rateParsed =
+      !value || value.trim() === '' ? {} : parseRateLimitMap(value)
     const concurrencyParsed =
       !concurrencyValue || concurrencyValue.trim() === ''
         ? {}
@@ -263,6 +264,7 @@ export function RateLimitVisualEditor({
         onOpenChange={setDialogOpen}
         onSave={handleSave}
         editData={editData}
+        existingGroupNames={rateLimits.map((item) => item.groupName)}
       />
     </div>
   )

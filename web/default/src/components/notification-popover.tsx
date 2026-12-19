@@ -17,10 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
-import { Bell, Megaphone } from 'lucide-react'
+import { Bell, Megaphone, Pin } from 'lucide-react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { RichContent } from '@/components/rich-content'
+import { useNotifications } from '@/hooks/use-notifications'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -39,7 +41,6 @@ import {
 } from '@/components/ui/popover'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getAnnouncementColorClass } from '@/lib/colors'
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -50,15 +51,13 @@ interface AnnouncementItem {
   content?: string
   extra?: string
   publishDate?: string | Date
+  pinned?: boolean
 }
 
 interface NotificationPopoverProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   unreadCount: number
-  activeTab: 'notice' | 'announcements'
-  onTabChange: (tab: 'notice' | 'announcements') => void
-  notice: string
   announcements: AnnouncementItem[]
   loading: boolean
   className?: string
@@ -163,7 +162,7 @@ function EmptyState({
   description?: string
 }) {
   return (
-    <Empty className='min-h-48 border-0 p-4'>
+    <Empty className='min-h-40 border-0 p-4'>
       <EmptyHeader>
         <EmptyMedia variant='icon'>{icon}</EmptyMedia>
         <EmptyTitle>{title}</EmptyTitle>
@@ -176,44 +175,10 @@ function EmptyState({
 }
 
 /**
- * Notice tab content
+ * Unified Announcements list content (memoized so open/close state flips never
+ * re-parse announcement Markdown during the exit transition)
  */
-function NoticeContent({
-  notice,
-  loading,
-  t,
-}: {
-  notice: string
-  loading: boolean
-  t: TFunction
-}) {
-  if (loading) {
-    return (
-      <EmptyState
-        icon={<Bell />}
-        title={t('Loading...')}
-        description={t('Latest platform updates and notices')}
-      />
-    )
-  }
-
-  if (!notice) {
-    return (
-      <EmptyState icon={<Bell />} title={t('No announcements at this time')} />
-    )
-  }
-
-  return (
-    <ScrollArea className='h-[min(52vh,28rem)] pr-3'>
-      <RichContent breaks content={notice} />
-    </ScrollArea>
-  )
-}
-
-/**
- * Announcements tab content
- */
-function AnnouncementsContent({
+const AnnouncementsContent = memo(function AnnouncementsContent({
   announcements,
   loading,
   t,
@@ -234,12 +199,15 @@ function AnnouncementsContent({
 
   if (announcements.length === 0) {
     return (
-      <EmptyState icon={<Megaphone />} title={t('No system announcements')} />
+      <EmptyState
+        icon={<Megaphone />}
+        title={t('No announcements at this time')}
+      />
     )
   }
 
   return (
-    <ScrollArea className='h-[min(52vh,28rem)] pr-3'>
+    <ScrollArea className='max-h-[min(56vh,28rem)] pr-3 [&_[data-slot=scroll-area-viewport]]:max-h-[min(56vh,28rem)]'>
       <div className='flex flex-col'>
         {announcements.map((item, idx) => {
           const announcementKey = getAnnouncementRenderKey(item)
@@ -258,8 +226,19 @@ function AnnouncementsContent({
               <div className='py-3'>
                 <div className='flex items-start gap-3'>
                   <AnnouncementDot type={item.type} />
-                  <div className='flex min-w-0 flex-1 flex-col gap-2'>
-                    <div className='text-sm'>
+                  <div className='flex min-w-0 flex-1 flex-col gap-1.5'>
+                    {item.pinned ? (
+                      <div className='flex items-center gap-1'>
+                        <Badge
+                          variant='secondary'
+                          className='border-amber-500/30 bg-amber-500/12 h-5 gap-1 px-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-300'
+                        >
+                          <Pin className='size-2.5' />
+                          {t('Pinned')}
+                        </Badge>
+                      </div>
+                    ) : null}
+                    <div className='text-sm leading-relaxed'>
                       <RichContent breaks content={item.content || ''} />
                     </div>
 
@@ -270,8 +249,8 @@ function AnnouncementsContent({
                     ) : null}
 
                     {absoluteTime ? (
-                      <div className='text-muted-foreground text-xs'>
-                        {relativeTime ? `${relativeTime} • ` : null}
+                      <div className='text-muted-foreground text-xs tabular-nums'>
+                        {relativeTime ? `${relativeTime} · ` : null}
                         {absoluteTime}
                       </div>
                     ) : null}
@@ -285,18 +264,15 @@ function AnnouncementsContent({
       </div>
     </ScrollArea>
   )
-}
+})
 
 /**
- * Notification popover with Notice and Announcements tabs
+ * Unified Announcements notification popover
  */
 export function NotificationPopover({
   open,
   onOpenChange,
   unreadCount,
-  activeTab,
-  onTabChange,
-  notice,
   announcements,
   loading,
   className,
@@ -310,7 +286,7 @@ export function NotificationPopover({
             variant='ghost'
             size='icon'
             className={cn('relative size-9', className)}
-            aria-label={t('Notifications')}
+            aria-label={t('Announcements')}
           />
         }
       >
@@ -328,49 +304,66 @@ export function NotificationPopover({
       <PopoverContent
         align='end'
         sideOffset={8}
-        className='w-[min(26rem,calc(100vw-1rem))] gap-3 p-3'
+        className='w-[min(26rem,calc(100vw-1rem))] gap-3 p-3.5'
       >
-        <PopoverHeader className='gap-1 px-1'>
-          <PopoverTitle>{t('System Announcements')}</PopoverTitle>
-          <p className='text-muted-foreground text-xs'>
-            {t('Latest platform updates and notices')}
-          </p>
+        <PopoverHeader className='flex-row items-center justify-between gap-2 px-0.5'>
+          <div className='min-w-0 space-y-0.5'>
+            <PopoverTitle className='flex items-center gap-1.5'>
+              <Megaphone className='text-primary size-4 shrink-0' />
+              <span>{t('Announcements')}</span>
+            </PopoverTitle>
+            <p className='text-muted-foreground text-xs'>
+              {t('Latest platform updates and notices')}
+            </p>
+          </div>
+          {announcements.length > 0 ? (
+            <Badge
+              variant='secondary'
+              className='shrink-0 font-mono text-[11px] tabular-nums'
+            >
+              {announcements.length}
+            </Badge>
+          ) : null}
         </PopoverHeader>
 
-        <Tabs
-          value={activeTab}
-          onValueChange={onTabChange as (value: string) => void}
-        >
-          <TabsList className='grid w-full grid-cols-2'>
-            <TabsTrigger value='notice' className='gap-1.5'>
-              <Bell className='size-3.5' />
-              {t('Notice')}
-            </TabsTrigger>
-            <TabsTrigger value='announcements' className='gap-1.5'>
-              <Megaphone className='size-3.5' />
-              {t('Timeline')}
-            </TabsTrigger>
-          </TabsList>
+        <Separator />
 
-          <TabsContent value='notice' className='mt-2'>
-            <NoticeContent notice={notice} loading={loading} t={t} />
-          </TabsContent>
+        <AnnouncementsContent
+          announcements={announcements}
+          loading={loading}
+          t={t}
+        />
 
-          <TabsContent value='announcements' className='mt-2'>
-            <AnnouncementsContent
-              announcements={announcements}
-              loading={loading}
-              t={t}
-            />
-          </TabsContent>
-        </Tabs>
-
-        <div className='flex justify-end'>
+        <div className='flex justify-end pt-0.5'>
           <Button size='sm' onClick={() => onOpenChange(false)}>
             {t('Close')}
           </Button>
         </div>
       </PopoverContent>
     </Popover>
+  )
+}
+
+/**
+ * Self-contained header notification bell that isolates popover open/close
+ * state from the surrounding AppHeader / PublicHeader tree.
+ */
+export function HeaderNotificationBell({
+  autoOpen = false,
+  className,
+}: {
+  autoOpen?: boolean
+  className?: string
+}) {
+  const notifications = useNotifications(autoOpen)
+  return (
+    <NotificationPopover
+      open={notifications.popoverOpen}
+      onOpenChange={notifications.setPopoverOpen}
+      unreadCount={notifications.unreadCount}
+      announcements={notifications.announcements}
+      loading={notifications.loading}
+      className={className}
+    />
   )
 }

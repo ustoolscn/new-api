@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -18,7 +19,44 @@ import (
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
+
+// extractRequestResolution extracts and normalizes resolution/size hints from
+// image, video, or general JSON requests (e.g. "480P", "1280x720" -> "720p", "2K" -> "2k").
+func extractRequestResolution(info *relaycommon.RelayInfo, requestInput billingexpr.RequestInput) string {
+	if len(requestInput.Body) > 0 {
+		for _, path := range []string{
+			"resolution",
+			"image_size",
+			"size",
+			"parameters.resolution",
+			"parameters.size",
+			"generationConfig.imageConfig.imageSize",
+		} {
+			if raw := strings.TrimSpace(gjson.GetBytes(requestInput.Body, path).String()); raw != "" {
+				if norm := relaycommon.NormalizeVideoResolution(raw); norm != "" {
+					return norm
+				}
+			}
+		}
+		w := int(gjson.GetBytes(requestInput.Body, "width").Int())
+		h := int(gjson.GetBytes(requestInput.Body, "height").Int())
+		if w > 0 && h > 0 {
+			if norm := relaycommon.NormalizeVideoResolution(fmt.Sprintf("%dx%d", w, h)); norm != "" {
+				return norm
+			}
+		}
+	}
+	if info != nil && info.Request != nil {
+		if imgReq, ok := info.Request.(*dto.ImageRequest); ok && imgReq != nil {
+			if norm := relaycommon.NormalizeVideoResolution(imgReq.Size); norm != "" {
+				return norm
+			}
+		}
+	}
+	return ""
+}
 
 func modelPriceNotConfiguredError(modelName string, userId int) error {
 	if model.IsRootUser(userId) {
@@ -200,11 +238,14 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	return priceData, nil
 }
 
-// ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
+// ModelPriceHelperPerCall 按次/按量/统一公式计费的 PriceHelper (MJ、Task)
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types.PriceData, error) {
 	groupRatioInfo := HandleGroupRatio(c, info)
 	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeVideoSeconds {
 		return modelPriceHelperVideoSeconds(c, info, groupRatioInfo)
+	}
+	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr {
+		return modelPriceHelperTieredPerCall(c, info, groupRatioInfo)
 	}
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
@@ -512,10 +553,14 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 		return types.PriceData{}, err
 	}
 
+	requestRes := extractRequestResolution(info, requestInput)
+
 	rawCost, trace, err := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{
 		P:   float64(promptTokens),
 		C:   float64(estimatedCompletionTokens),
 		Len: float64(promptTokens),
+		FPS: 24,
+		Res: requestRes,
 	}, requestInput)
 	if err != nil {
 		return types.PriceData{}, fmt.Errorf("model %s tiered expr run failed: %w", info.OriginModelName, err)
@@ -548,6 +593,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 		EstimatedQuotaBeforeGroup: quotaBeforeGroup,
 		EstimatedQuotaAfterGroup:  preConsumedQuota,
 		EstimatedTier:             trace.MatchedTier,
+		RequestRes:                requestRes,
 		QuotaPerUnit:              common.QuotaPerUnit,
 		ExprVersion:               billingexpr.ExprVersion(exprStr),
 	}
@@ -562,6 +608,127 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 
 	logger.LogDebug(c, "model_price_helper_tiered result: model=%s preConsume=%d quotaBeforeGroup=%.2f groupRatio=%.2f tier=%s", info.OriginModelName, preConsumedQuota, quotaBeforeGroup, groupRatioInfo.GroupRatio, trace.MatchedTier)
 
+	info.PriceData = priceData
+	return priceData, nil
+}
+
+// modelPriceHelperTieredPerCall evaluates unified billing_expr formulas for
+// task / per-call / video per-second requests (e.g. flat(0.05), usd(sec * 0.10)).
+func modelPriceHelperTieredPerCall(c *gin.Context, info *relaycommon.RelayInfo, groupRatioInfo types.GroupRatioInfo) (types.PriceData, error) {
+	exprStr, ok := billing_setting.GetBillingExpr(info.OriginModelName)
+	if !ok || strings.TrimSpace(exprStr) == "" {
+		return types.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", info.OriginModelName)
+	}
+
+	usedVars := billingexpr.UsedVars(exprStr)
+	params := billingexpr.TokenParams{FPS: 24}
+
+	requestInput, err := ResolveIncomingBillingExprRequestInput(c, info)
+	if err != nil {
+		return types.PriceData{}, err
+	}
+
+	needsVideoTaskVars := usedVars["sec"] || usedVars["in_sec"] || usedVars["fps"] || usedVars["has_input_video"] || usedVars["has_input_content"]
+	if req, reqErr := relaycommon.GetTaskRequest(c); reqErr == nil {
+		markMultipartTaskMedia(c, &req)
+		resolution := relaycommon.NormalizeVideoResolution(req.Size)
+		if resolution == "" && req.Width != nil && req.Height != nil && *req.Width > 0 && *req.Height > 0 {
+			resolution = relaycommon.NormalizeVideoResolution(fmt.Sprintf("%dx%d", *req.Width, *req.Height))
+		}
+		if resolution == "" {
+			resolution = extractRequestResolution(info, requestInput)
+		}
+		params.Res = resolution
+		params.HasInputVideo = req.HasAnyInputVideo()
+		params.HasInputContent = req.HasAnyInputContent()
+
+		if req.FPS != nil && *req.FPS > 0 {
+			if *req.FPS > relaycommon.MaxTaskFPS {
+				return types.PriceData{}, fmt.Errorf("fps must be between 1 and %d", relaycommon.MaxTaskFPS)
+			}
+			params.FPS = float64(*req.FPS)
+		}
+
+		outputSeconds := req.OutputSeconds()
+		if usedVars["sec"] {
+			if outputSeconds <= 0 || outputSeconds > relaycommon.MaxTaskDurationSeconds || math.IsNaN(outputSeconds) || math.IsInf(outputSeconds, 0) {
+				return types.PriceData{}, fmt.Errorf("seconds must be between 1 and %d for per-second billing", relaycommon.MaxTaskDurationSeconds)
+			}
+		}
+		if outputSeconds > 0 {
+			params.Sec = outputSeconds
+		}
+
+		if usedVars["in_sec"] && req.HasAnyInputVideo() {
+			if req.InputVideoSeconds == nil {
+				inputVideoURLs := req.InputVideoURLs()
+				if len(inputVideoURLs) == 0 {
+					return types.PriceData{}, fmt.Errorf("input video URL is required for duration detection")
+				}
+				billedSeconds, probeErr := probeInputVideoBillingSeconds(c.Request.Context(), inputVideoURLs, service.ProbeVideoDurationURL)
+				if probeErr != nil {
+					return types.PriceData{}, probeErr
+				}
+				req.InputVideoSeconds = &billedSeconds
+			}
+			if *req.InputVideoSeconds <= 0 || *req.InputVideoSeconds > relaycommon.MaxTaskDurationSeconds {
+				return types.PriceData{}, fmt.Errorf("input_video_seconds must be between 1 and %d", relaycommon.MaxTaskDurationSeconds)
+			}
+			params.InSec = *req.InputVideoSeconds
+		} else if req.InputVideoSeconds != nil && *req.InputVideoSeconds > 0 {
+			params.InSec = *req.InputVideoSeconds
+		}
+	} else if needsVideoTaskVars {
+		return types.PriceData{}, reqErr
+	} else {
+		params.Res = extractRequestResolution(info, requestInput)
+	}
+
+	rawCost, trace, err := billingexpr.RunExprWithRequest(exprStr, params, requestInput)
+	if err != nil {
+		return types.PriceData{}, fmt.Errorf("model %s tiered expr run failed: %w", info.OriginModelName, err)
+	}
+	if rawCost < 0 || math.IsNaN(rawCost) || math.IsInf(rawCost, 0) {
+		return types.PriceData{}, fmt.Errorf("model %s tiered expr returned invalid cost", info.OriginModelName)
+	}
+
+	priceUSD := rawCost / 1_000_000
+	quotaBeforeGroup := priceUSD * common.QuotaPerUnit
+	quota, clamp := common.QuotaRoundChecked(quotaBeforeGroup * groupRatioInfo.GroupRatio)
+	if clamp != nil {
+		info.QuotaClamp = clamp
+		return types.PriceData{}, clamp
+	}
+
+	freeModel := false
+	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume && (groupRatioInfo.GroupRatio == 0 || priceUSD == 0) {
+		freeModel = true
+		quota = 0
+	}
+
+	exprHash := billingexpr.ExprHashString(exprStr)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:               billing_setting.BillingModeTieredExpr,
+		ModelName:                 info.OriginModelName,
+		ExprString:                exprStr,
+		ExprHash:                  exprHash,
+		GroupRatio:                groupRatioInfo.GroupRatio,
+		EstimatedQuotaBeforeGroup: quotaBeforeGroup,
+		EstimatedQuotaAfterGroup:  quota,
+		EstimatedTier:             trace.MatchedTier,
+		RequestRes:                params.Res,
+		QuotaPerUnit:              common.QuotaPerUnit,
+		ExprVersion:               billingexpr.ExprVersion(exprStr),
+	}
+	info.BillingRequestInput = &requestInput
+
+	priceData := types.PriceData{
+		FreeModel:      freeModel,
+		ModelPrice:     priceUSD,
+		UsePrice:       true,
+		Quota:          quota,
+		GroupRatioInfo: groupRatioInfo,
+	}
 	info.PriceData = priceData
 	return priceData, nil
 }

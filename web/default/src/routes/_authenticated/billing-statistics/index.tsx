@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
+
+import { BillingStatistics } from '@/features/billing-statistics'
 import { canVisitAdminPage } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
-import { BillingStatistics } from '@/features/billing-statistics'
 
 export const Route = createFileRoute('/_authenticated/billing-statistics/')({
   beforeLoad: () => {

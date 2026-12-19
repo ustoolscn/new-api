@@ -41,6 +41,7 @@ const defaultSiteSettings: SiteSettings = {
   HeaderNavModules: '',
   RankingsDisplayMultiplier: '1',
   RankingsDisplayJitterRatio: '0',
+  'general_setting.docs_link': '',
   AITranslationEnabled: false,
   AITranslationBaseURL: 'https://api.openai.com/v1',
   AITranslationAPIKey: '',

@@ -44,7 +44,7 @@
   font-display: swap;
   src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-114-400-normal.woff2')
     format('woff2');
-  unicode-range: U+805A;
+  unicode-range: U+805A, U+725B;
 }
 
 @font-face {
@@ -62,7 +62,7 @@
   font-display: swap;
   src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-117-400-normal.woff2')
     format('woff2');
-  unicode-range: U+7F6E, U+96C6;
+  unicode-range: U+5934, U+7F6E, U+96C6;
 }
 
 @font-face {
@@ -71,7 +71,7 @@
   font-display: swap;
   src: url('@fontsource/zcool-xiaowei/files/zcool-xiaowei-118-400-normal.woff2')
     format('woff2');
-  unicode-range: U+5408, U+5B9A;
+  unicode-range: U+4E09, U+5408, U+5B9A;
 }
 
 @font-face {

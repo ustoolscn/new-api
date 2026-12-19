@@ -17,11 +17,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { cva, type VariantProps } from 'class-variance-authority'
+import * as React from 'react'
 import { useMemo } from 'react'
+import { createPortal } from 'react-dom'
 
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
+import { useFormDescriptionMode } from '@/components/ui/form'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
+
+type FieldContextValue = {
+  descriptionHost: HTMLSpanElement | null
+  setDescriptionHost: (node: HTMLSpanElement | null) => void
+}
+
+const FieldContext = React.createContext<FieldContextValue | null>(null)
 
 function FieldSet({ className, ...props }: React.ComponentProps<'fieldset'>) {
   return (
@@ -90,14 +101,23 @@ function Field({
   orientation = 'vertical',
   ...props
 }: React.ComponentProps<'div'> & VariantProps<typeof fieldVariants>) {
+  const [descriptionHost, setDescriptionHost] =
+    React.useState<HTMLSpanElement | null>(null)
+  const ctxValue = React.useMemo(
+    () => ({ descriptionHost, setDescriptionHost }),
+    [descriptionHost]
+  )
+
   return (
-    <div
-      role='group'
-      data-slot='field'
-      data-orientation={orientation}
-      className={cn(fieldVariants({ orientation }), className)}
-      {...props}
-    />
+    <FieldContext.Provider value={ctxValue}>
+      <div
+        role='group'
+        data-slot='field'
+        data-orientation={orientation}
+        className={cn(fieldVariants({ orientation }), className)}
+        {...props}
+      />
+    </FieldContext.Provider>
   )
 }
 
@@ -116,35 +136,83 @@ function FieldContent({ className, ...props }: React.ComponentProps<'div'>) {
 
 function FieldLabel({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof Label>) {
+  const mode = useFormDescriptionMode()
+  const fieldContext = React.useContext(FieldContext)
+
   return (
     <Label
       data-slot='field-label'
       className={cn(
         'group/field-label peer/field-label has-data-checked:border-primary/30 has-data-checked:bg-primary/5 dark:has-data-checked:border-primary/20 dark:has-data-checked:bg-primary/10 flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50 has-[>[data-slot=field]]:rounded-lg has-[>[data-slot=field]]:border *:data-[slot=field]:p-2.5',
         'has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col',
+        mode === 'tooltip' && 'inline-flex items-center gap-1.5',
         className
       )}
       {...props}
-    />
+    >
+      <span>{children}</span>
+      {mode === 'tooltip' && fieldContext ? (
+        <span
+          ref={fieldContext.setDescriptionHost}
+          className='inline-flex shrink-0 items-center empty:hidden'
+        />
+      ) : null}
+    </Label>
   )
 }
 
-function FieldTitle({ className, ...props }: React.ComponentProps<'div'>) {
+function FieldTitle({
+  className,
+  children,
+  ...props
+}: React.ComponentProps<'div'>) {
+  const mode = useFormDescriptionMode()
+  const fieldContext = React.useContext(FieldContext)
+
   return (
     <div
       data-slot='field-label'
       className={cn(
-        'flex w-fit items-center gap-2 text-sm font-medium group-data-[disabled=true]/field:opacity-50',
+        'flex w-fit items-center gap-1.5 text-sm font-medium group-data-[disabled=true]/field:opacity-50',
         className
       )}
       {...props}
-    />
+    >
+      <span>{children}</span>
+      {mode === 'tooltip' && fieldContext ? (
+        <span
+          ref={fieldContext.setDescriptionHost}
+          className='inline-flex shrink-0 items-center empty:hidden'
+        />
+      ) : null}
+    </div>
   )
 }
 
-function FieldDescription({ className, ...props }: React.ComponentProps<'p'>) {
+function FieldDescription({
+  className,
+  children,
+  inline = false,
+  ...props
+}: React.ComponentProps<'p'> & { inline?: boolean }) {
+  const mode = useFormDescriptionMode()
+  const fieldContext = React.useContext(FieldContext)
+
+  if (!inline && mode === 'tooltip' && fieldContext?.descriptionHost) {
+    return (
+      <>
+        <span className='sr-only'>{children}</span>
+        {createPortal(
+          <FieldHelpTooltip>{children}</FieldHelpTooltip>,
+          fieldContext.descriptionHost
+        )}
+      </>
+    )
+  }
+
   return (
     <p
       data-slot='field-description'
@@ -155,7 +223,9 @@ function FieldDescription({ className, ...props }: React.ComponentProps<'p'>) {
         className
       )}
       {...props}
-    />
+    >
+      {children}
+    </p>
   )
 }
 

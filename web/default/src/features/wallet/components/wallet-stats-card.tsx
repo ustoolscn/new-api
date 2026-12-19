@@ -16,10 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity, BarChart3, WalletCards } from 'lucide-react'
+import { ChevronRight, Gift } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatQuota } from '@/lib/format'
 
@@ -28,75 +27,90 @@ import type { UserWalletData } from '../types'
 interface WalletStatsCardProps {
   user: UserWalletData | null
   loading?: boolean
+  pendingReferralQuota?: number
+  onOpenReferrals?: () => void
 }
 
 export function WalletStatsCard(props: WalletStatsCardProps) {
   const { t } = useTranslation()
   if (props.loading) {
     return (
-      <div className='grid grid-cols-3 divide-x rounded-lg border'>
+      <div
+        data-hairline-surface=''
+        className='bg-card divide-border/70 grid grid-cols-3 divide-x overflow-hidden rounded-xl border'
+      >
         {['balance', 'usage', 'requests'].map((key) => (
-          <div key={key} className='min-w-0 px-2.5 py-2.5 sm:px-5 sm:py-4'>
-            <Skeleton className='h-3.5 w-full' />
-            <Skeleton className='mt-2 h-6 w-full sm:h-7' />
-            <Skeleton className='mt-1.5 hidden h-3.5 w-24 md:block' />
+          <div key={key} className='px-5 py-3.5'>
+            <Skeleton className='h-3 w-20' />
+            <Skeleton className='mt-2 h-6 w-24' />
           </div>
         ))}
       </div>
     )
   }
 
-  const stats: {
-    label: string
-    value: string
-    description: string
-    icon: typeof WalletCards
-    tone: IconBadgeTone
-  }[] = [
-    {
-      label: t('Current Balance'),
-      value: formatQuota(props.user?.quota ?? 0),
-      description: t('Remaining quota'),
-      icon: WalletCards,
-      tone: 'success',
-    },
-    {
-      label: t('Total Usage'),
-      value: formatQuota(props.user?.used_quota ?? 0),
-      description: t('Total consumed quota'),
-      icon: BarChart3,
-      tone: 'info',
-    },
-    {
-      label: t('API Requests'),
-      value: (props.user?.request_count ?? 0).toLocaleString(),
-      description: t('Total requests made'),
-      icon: Activity,
-      tone: 'chart-4',
-    },
-  ]
+  const pendingRewards = props.pendingReferralQuota ?? 0
 
   return (
-    <div className='grid grid-cols-3 divide-x rounded-lg border'>
-      {stats.map((item) => (
-        <div key={item.label} className='min-w-0 px-2.5 py-2.5 sm:px-5 sm:py-4'>
-          <div className='flex items-center gap-1.5 sm:gap-2.5'>
-            <IconBadge tone={item.tone} size='stat'>
-              <item.icon />
-            </IconBadge>
-            <div className='text-muted-foreground truncate text-[11px] font-medium tracking-wider uppercase sm:text-xs'>
-              {item.label}
-            </div>
+    <section
+      data-hairline-surface=''
+      className='bg-card divide-border/70 grid grid-cols-1 divide-y overflow-hidden rounded-xl border sm:grid-cols-3 sm:divide-x sm:divide-y-0'
+    >
+      <div className='flex items-center justify-between gap-3 px-5 py-3.5'>
+        <div>
+          <div className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+            {t('Current Balance')}
           </div>
-
-          <div className='text-foreground mt-1.5 font-mono text-sm font-bold tracking-tight break-all tabular-nums sm:mt-2.5 sm:text-2xl'>
-            {item.value}
-          </div>
-          <div className='text-muted-foreground/60 mt-1 hidden text-xs md:block'>
-            {item.description}
+          <div className='text-foreground mt-1 font-mono text-2xl font-bold tracking-tight tabular-nums'>
+            {formatQuota(props.user?.quota ?? 0)}
           </div>
         </div>
-      ))}
-    </div>
+        {pendingRewards > 0 && props.onOpenReferrals ? (
+          <button
+            type='button'
+            onClick={props.onOpenReferrals}
+            className='group border-primary/25 bg-primary/10 text-primary hover:bg-primary/16 inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors'
+          >
+            <Gift className='size-3.5' />
+            <span className='font-mono tabular-nums'>
+              +{formatQuota(pendingRewards)}
+            </span>
+            <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+          </button>
+        ) : (
+          <span className='text-muted-foreground text-xs'>
+            {t('Remaining quota')}
+          </span>
+        )}
+      </div>
+
+      <div className='flex items-center justify-between gap-3 px-5 py-3.5'>
+        <div>
+          <div className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+            {t('Total Usage')}
+          </div>
+          <div className='text-foreground mt-1 font-mono text-2xl font-bold tracking-tight tabular-nums'>
+            {formatQuota(props.user?.used_quota ?? 0)}
+          </div>
+        </div>
+        <span className='text-muted-foreground text-xs'>
+          {t('Total consumed quota')}
+        </span>
+      </div>
+
+      <div className='flex items-center justify-between gap-3 px-5 py-3.5'>
+        <div>
+          <div className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+            {t('API Requests')}
+          </div>
+          <div className='text-foreground mt-1 font-mono text-2xl font-bold tracking-tight tabular-nums'>
+            {(props.user?.request_count ?? 0).toLocaleString()}
+          </div>
+        </div>
+        <span className='text-muted-foreground text-xs'>
+          {t('Total requests made')}
+        </span>
+      </div>
+    </section>
   )
 }

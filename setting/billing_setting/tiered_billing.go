@@ -99,10 +99,10 @@ func SmokeTestExpr(exprStr string) error {
 
 func smokeTestExpr(exprStr string) error {
 	vectors := []billingexpr.TokenParams{
-		{P: 0, C: 0, Len: 0},
-		{P: 1000, C: 1000, Len: 1000},
-		{P: 100000, C: 100000, Len: 100000},
-		{P: 1000000, C: 1000000, Len: 1000000},
+		{P: 0, C: 0, Len: 0, Sec: 0, InSec: 0, FPS: 24, Res: "720p"},
+		{P: 1000, C: 1000, Len: 1000, Sec: 5, InSec: 2, FPS: 24, Res: "720p", HasInputVideo: true, HasInputContent: true},
+		{P: 100000, C: 100000, Len: 100000, Sec: 10, InSec: 5, FPS: 30, Res: "1080p", HasInputVideo: true},
+		{P: 1000000, C: 1000000, Len: 1000000, Sec: 15, InSec: 0, FPS: 24, Res: "4k"},
 	}
 	requests := []billingexpr.RequestInput{
 		{},

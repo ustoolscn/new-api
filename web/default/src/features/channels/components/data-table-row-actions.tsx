@@ -23,7 +23,6 @@ import {
   BarChart3,
   Boxes,
   Pencil,
-  PlugZap,
   Gauge,
   DollarSign,
   Download,
@@ -34,6 +33,7 @@ import {
   Trash2,
   RefreshCw,
   Loader2,
+  Radar,
 } from 'lucide-react'
 import { useContext, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -71,6 +71,7 @@ import {
 } from '../lib'
 import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
+import { useChannelRouting } from './channel-routing-hub'
 import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
 import { useChannels } from './channels-provider'
 
@@ -83,6 +84,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const layout = useContext(ChannelRowActionsLayoutContext)
   const channel = row.original
   const { setOpen, setCurrentRow, openUsageDrawer, upstream } = useChannels()
+  const routing = useChannelRouting()
   const queryClient = useQueryClient()
   const currentUser = useAuthStore((s) => s.auth.user)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
@@ -100,11 +102,6 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const handleEdit = () => {
     setCurrentRow(channel)
     setOpen('update-channel')
-  }
-
-  const handleTest = () => {
-    setCurrentRow(channel)
-    setOpen('test-channel')
   }
 
   const handleDirectTest = async (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -195,6 +192,32 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         </Tooltip>
       )}
 
+      {routing?.canEditRouting && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                onClick={(e) => {
+                  e.stopPropagation()
+                  routing.openChannelProbeConfig({
+                    id: channel.id,
+                    name: channel.name,
+                  })
+                }}
+                aria-label={t('Channel Probe, IQ & Cost Settings')}
+              />
+            }
+          >
+            <Radar className='text-primary size-4' />
+          </TooltipTrigger>
+          <TooltipContent>
+            {t('Channel Probe, IQ & Cost Settings')}
+          </TooltipContent>
+        </Tooltip>
+      )}
+
       <Tooltip>
         <TooltipTrigger
           render={
@@ -215,27 +238,6 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         </TooltipTrigger>
         <TooltipContent>{t('Test Connection')}</TooltipContent>
       </Tooltip>
-
-      {layout === 'card' && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant='ghost'
-                size='icon-sm'
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleTest()
-                }}
-                aria-label={t('Test Channel Connection')}
-              />
-            }
-          >
-            <PlugZap className='size-4' />
-          </TooltipTrigger>
-          <TooltipContent>{t('Test Channel Connection')}</TooltipContent>
-        </Tooltip>
-      )}
 
       <Tooltip>
         <TooltipTrigger
@@ -282,14 +284,6 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               </DropdownMenuShortcut>
             </DropdownMenuItem>
           )}
-
-          {/* Test Connection */}
-          <DropdownMenuItem onClick={handleTest}>
-            {t('Test Connection')}
-            <DropdownMenuShortcut>
-              <PlugZap size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
 
           {/* Query Balance */}
           <DropdownMenuItem onClick={handleQueryBalance}>

@@ -141,53 +141,10 @@ export async function paySubscriptionStripe(
   return res.data
 }
 
-export async function paySubscriptionCreem(
-  data: SubscriptionPayRequest
-): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/creem/pay', data)
-  return res.data
-}
-
-export async function paySubscriptionWaffoPancake(
-  data: SubscriptionPayRequest
-): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/waffo-pancake/pay', data)
-  return res.data
-}
-
 export async function paySubscriptionBalance(
   data: SubscriptionPayRequest
 ): Promise<SubscriptionPayResponse> {
   const res = await api.post('/api/subscription/balance/pay', data)
-  return res.data
-}
-
-// Mints a Pancake OnetimeProduct (see controller for the OnetimeProduct vs
-// SubscriptionProduct rationale) using persisted creds + StoreID.
-export async function createWaffoPancakeSubscriptionProduct(data: {
-  name: string
-  amount: string
-}): Promise<
-  ApiResponse<{ product_id: string; product_name: string; store_id: string }>
-> {
-  const res = await api.post(
-    '/api/option/waffo-pancake/subscription-product',
-    data
-  )
-  return res.data
-}
-
-// Returns the OnetimeProducts in the saved Pancake store; empty when the
-// gateway isn't fully configured.
-export async function listWaffoPancakeSubscriptionProductOptions(): Promise<
-  ApiResponse<{
-    store_id: string
-    products: { id: string; name: string; status: string }[]
-  }>
-> {
-  const res = await api.get(
-    '/api/option/waffo-pancake/subscription-product-options'
-  )
   return res.data
 }
 
@@ -234,6 +191,6 @@ export async function updateBillingPreference(
 }
 
 export async function getGroups(): Promise<ApiResponse<string[]>> {
-  const res = await api.get('/api/group')
+  const res = await api.get('/api/group', { params: { scope: 'user' } })
   return res.data
 }

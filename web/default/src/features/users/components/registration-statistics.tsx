@@ -78,7 +78,7 @@ function getPresetRange(days: RangePreset) {
   }
 }
 
-export function RegistrationStatistics() {
+export function RegistrationStatistics({ compact = false }: { compact?: boolean } = {}) {
   const { t } = useTranslation()
   const initialRange = getPresetRange(30)
   const [startDate, setStartDate] = useState(initialRange.start)
@@ -139,18 +139,31 @@ export function RegistrationStatistics() {
   const items = statisticsQuery.data?.items ?? []
   const totalRegistrations = statisticsQuery.data?.total_registrations ?? 0
 
+  const chartHeightClass = compact ? 'h-[108px]' : 'h-80'
+  const chartInitialHeight = compact ? 108 : 320
+
   let chartContent: ReactNode
   if (statisticsQuery.isLoading) {
-    chartContent = <Skeleton className='h-80 w-full' />
+    chartContent = <Skeleton className={cn(chartHeightClass, 'w-full')} />
   } else if (statisticsQuery.isError) {
     chartContent = (
-      <div className='text-destructive flex h-80 items-center justify-center rounded-lg border border-dashed text-sm'>
+      <div
+        className={cn(
+          'text-destructive flex items-center justify-center rounded-lg border border-dashed text-xs',
+          chartHeightClass
+        )}
+      >
         {statisticsQuery.error.message}
       </div>
     )
   } else if (totalRegistrations === 0) {
     chartContent = (
-      <div className='text-muted-foreground flex h-80 items-center justify-center rounded-lg border border-dashed text-sm'>
+      <div
+        className={cn(
+          'text-muted-foreground flex items-center justify-center rounded-lg border border-dashed text-xs',
+          chartHeightClass
+        )}
+      >
         {t('No registration data')}
       </div>
     )
@@ -158,33 +171,103 @@ export function RegistrationStatistics() {
     chartContent = (
       <ChartContainer
         config={chartConfig}
-        className='aspect-auto h-80 w-full'
-        initialDimension={{ width: 800, height: 320 }}
+        className={cn('aspect-auto w-full', chartHeightClass)}
+        initialDimension={{ width: compact ? 560 : 800, height: chartInitialHeight }}
       >
-        <BarChart data={items} margin={{ top: 8, right: 8, left: 8 }}>
-          <CartesianGrid vertical={false} />
+        <BarChart
+          data={items}
+          margin={compact ? { top: 4, right: 4, left: 0, bottom: 0 } : { top: 8, right: 8, left: 8 }}
+        >
+          <CartesianGrid vertical={false} strokeDasharray='3 3' opacity={0.45} />
           <XAxis
             dataKey='bucket_label'
             tickLine={false}
             axisLine={false}
-            tickMargin={8}
-            minTickGap={16}
+            tickMargin={compact ? 4 : 8}
+            minTickGap={compact ? 22 : 16}
+            fontSize={compact ? 10 : 12}
           />
           <YAxis
             allowDecimals={false}
             tickLine={false}
             axisLine={false}
-            tickMargin={8}
-            width={44}
+            tickMargin={compact ? 4 : 8}
+            width={compact ? 28 : 44}
+            fontSize={compact ? 10 : 12}
           />
           <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
           <Bar
             dataKey='registration_count'
             fill='var(--color-registration_count)'
-            radius={[4, 4, 0, 0]}
+            radius={[3, 3, 0, 0]}
+            maxBarSize={compact ? 14 : 36}
           />
         </BarChart>
       </ChartContainer>
+    )
+  }
+
+  if (compact) {
+    return (
+      <section
+        data-hairline-surface=''
+        className='border-border/70 bg-card/70 flex flex-col overflow-hidden rounded-xl border'
+      >
+        <div className='border-border/60 flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2'>
+          <div className='flex items-center gap-2'>
+            <UserPlus className='text-primary size-3.5 shrink-0' />
+            <span className='text-xs font-semibold'>
+              {t('Registration Trend')}
+            </span>
+            {statisticsQuery.isLoading ? (
+              <Skeleton className='h-4 w-10' />
+            ) : (
+              <span className='text-primary font-mono text-xs font-semibold tabular-nums'>
+                +{totalRegistrations.toLocaleString()}
+              </span>
+            )}
+          </div>
+
+          <div className='flex items-center gap-1.5'>
+            <div className='bg-muted/60 inline-flex items-center rounded-md border p-0.5'>
+              {RANGE_PRESETS.map((preset) => (
+                <button
+                  key={preset.days}
+                  type='button'
+                  onClick={() => applyPreset(preset.days)}
+                  className={cn(
+                    'rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors',
+                    activePreset === preset.days
+                      ? 'bg-background text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {t(preset.labelKey)}
+                </button>
+              ))}
+            </div>
+
+            <Button
+              type='button'
+              size='icon-sm'
+              variant='ghost'
+              className='text-muted-foreground hover:text-foreground size-6'
+              aria-label={t('Refresh')}
+              disabled={!rangeValid || statisticsQuery.isFetching}
+              onClick={() => statisticsQuery.refetch()}
+            >
+              <RefreshCw
+                className={cn(
+                  'size-3',
+                  statisticsQuery.isFetching && 'animate-spin'
+                )}
+              />
+            </Button>
+          </div>
+        </div>
+
+        <div className='px-3 py-2'>{chartContent}</div>
+      </section>
     )
   }
 

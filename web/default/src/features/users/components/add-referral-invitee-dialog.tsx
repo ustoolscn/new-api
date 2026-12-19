@@ -70,9 +70,13 @@ export function AddReferralInviteeDialog(props: AddReferralInviteeDialogProps) {
       setIdentifier('')
       props.onOpenChange(false)
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['admin-referral-overview'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['admin-referral-overview'],
+        }),
         queryClient.invalidateQueries({ queryKey: ['admin-referral-users'] }),
-        queryClient.invalidateQueries({ queryKey: ['invitee-activity-report'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['invitee-activity-report'],
+        }),
         queryClient.invalidateQueries({ queryKey: ['users'] }),
       ])
       props.onSuccess?.()

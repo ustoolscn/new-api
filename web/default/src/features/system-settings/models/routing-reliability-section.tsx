@@ -33,20 +33,12 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
 
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -63,25 +55,17 @@ const numericString = z.string().refine((value) => {
   return !Number.isNaN(Number(trimmed)) && Number(trimmed) >= 0
 }, 'Enter a non-negative number or leave empty')
 
-const channelTestModes = ['scheduled_all', 'passive_recovery'] as const
-type ChannelTestMode = (typeof channelTestModes)[number]
-
 const routingReliabilitySchema = z
   .object({
     RetryTimes: z.coerce.number().min(0).max(10),
     ChannelDisableThreshold: numericString,
     AutomaticDisableChannelEnabled: z.boolean(),
-    AutomaticEnableChannelEnabled: z.boolean(),
     AutomaticDisableKeywords: z.string(),
     AutomaticDisableStatusCodes: z.string(),
     AutomaticRetryStatusCodes: z.string(),
-    monitor_setting: z.object({
-      auto_test_channel_enabled: z.boolean(),
-      auto_test_channel_minutes: z.coerce
-        .number()
-        .int()
-        .min(1, 'Interval must be at least 1 minute'),
-      channel_test_mode: z.enum(channelTestModes),
+    general_setting: z.object({
+      ping_interval_enabled: z.boolean(),
+      ping_interval_seconds: z.coerce.number().int().min(1),
     }),
   })
   .superRefine((values, ctx) => {
@@ -120,13 +104,15 @@ type RoutingReliabilitySectionProps = {
     RetryTimes: number
     ChannelDisableThreshold: string
     AutomaticDisableChannelEnabled: boolean
-    AutomaticEnableChannelEnabled: boolean
+    AutomaticEnableChannelEnabled?: boolean
     AutomaticDisableKeywords: string
     AutomaticDisableStatusCodes: string
     AutomaticRetryStatusCodes: string
-    'monitor_setting.auto_test_channel_enabled': boolean
-    'monitor_setting.auto_test_channel_minutes': number
-    'monitor_setting.channel_test_mode': ChannelTestMode
+    'monitor_setting.auto_test_channel_enabled'?: boolean
+    'monitor_setting.auto_test_channel_minutes'?: number
+    'monitor_setting.channel_test_mode'?: string
+    'general_setting.ping_interval_enabled': boolean
+    'general_setting.ping_interval_seconds': number
   }
 }
 
@@ -138,17 +124,11 @@ type NormalizedRoutingReliabilityValues = {
   RetryTimes: number
   ChannelDisableThreshold: string
   AutomaticDisableChannelEnabled: boolean
-  AutomaticEnableChannelEnabled: boolean
   AutomaticDisableKeywords: string
   AutomaticDisableStatusCodes: string
   AutomaticRetryStatusCodes: string
-  'monitor_setting.auto_test_channel_enabled': boolean
-  'monitor_setting.auto_test_channel_minutes': number
-  'monitor_setting.channel_test_mode': ChannelTestMode
-}
-
-function normalizeChannelTestMode(value?: string): ChannelTestMode {
-  return value === 'passive_recovery' ? 'passive_recovery' : 'scheduled_all'
+  'general_setting.ping_interval_enabled': boolean
+  'general_setting.ping_interval_seconds': number
 }
 
 const buildFormDefaults = (
@@ -157,20 +137,14 @@ const buildFormDefaults = (
   RetryTimes: defaults.RetryTimes ?? 0,
   ChannelDisableThreshold: defaults.ChannelDisableThreshold ?? '',
   AutomaticDisableChannelEnabled: defaults.AutomaticDisableChannelEnabled,
-  AutomaticEnableChannelEnabled: defaults.AutomaticEnableChannelEnabled,
   AutomaticDisableKeywords: normalizeLineEndings(
     defaults.AutomaticDisableKeywords ?? ''
   ),
   AutomaticDisableStatusCodes: defaults.AutomaticDisableStatusCodes ?? '',
   AutomaticRetryStatusCodes: defaults.AutomaticRetryStatusCodes ?? '',
-  monitor_setting: {
-    auto_test_channel_enabled:
-      defaults['monitor_setting.auto_test_channel_enabled'],
-    auto_test_channel_minutes:
-      defaults['monitor_setting.auto_test_channel_minutes'],
-    channel_test_mode: normalizeChannelTestMode(
-      defaults['monitor_setting.channel_test_mode']
-    ),
+  general_setting: {
+    ping_interval_enabled: defaults['general_setting.ping_interval_enabled'],
+    ping_interval_seconds: defaults['general_setting.ping_interval_seconds'],
   },
 })
 
@@ -180,7 +154,6 @@ const normalizeDefaults = (
   RetryTimes: defaults.RetryTimes ?? 0,
   ChannelDisableThreshold: (defaults.ChannelDisableThreshold ?? '').trim(),
   AutomaticDisableChannelEnabled: defaults.AutomaticDisableChannelEnabled,
-  AutomaticEnableChannelEnabled: defaults.AutomaticEnableChannelEnabled,
   AutomaticDisableKeywords: normalizeLineEndings(
     defaults.AutomaticDisableKeywords ?? ''
   ),
@@ -190,13 +163,10 @@ const normalizeDefaults = (
   AutomaticRetryStatusCodes: parseHttpStatusCodeRules(
     defaults.AutomaticRetryStatusCodes ?? ''
   ).normalized,
-  'monitor_setting.auto_test_channel_enabled':
-    defaults['monitor_setting.auto_test_channel_enabled'],
-  'monitor_setting.auto_test_channel_minutes':
-    defaults['monitor_setting.auto_test_channel_minutes'],
-  'monitor_setting.channel_test_mode': normalizeChannelTestMode(
-    defaults['monitor_setting.channel_test_mode']
-  ),
+  'general_setting.ping_interval_enabled':
+    defaults['general_setting.ping_interval_enabled'],
+  'general_setting.ping_interval_seconds':
+    defaults['general_setting.ping_interval_seconds'],
 })
 
 const normalizeFormValues = (
@@ -205,7 +175,6 @@ const normalizeFormValues = (
   RetryTimes: values.RetryTimes,
   ChannelDisableThreshold: values.ChannelDisableThreshold.trim(),
   AutomaticDisableChannelEnabled: values.AutomaticDisableChannelEnabled,
-  AutomaticEnableChannelEnabled: values.AutomaticEnableChannelEnabled,
   AutomaticDisableKeywords: normalizeLineEndings(
     values.AutomaticDisableKeywords
   ),
@@ -215,11 +184,10 @@ const normalizeFormValues = (
   AutomaticRetryStatusCodes: parseHttpStatusCodeRules(
     values.AutomaticRetryStatusCodes
   ).normalized,
-  'monitor_setting.auto_test_channel_enabled':
-    values.monitor_setting.auto_test_channel_enabled,
-  'monitor_setting.auto_test_channel_minutes':
-    values.monitor_setting.auto_test_channel_minutes,
-  'monitor_setting.channel_test_mode': values.monitor_setting.channel_test_mode,
+  'general_setting.ping_interval_enabled':
+    values.general_setting.ping_interval_enabled,
+  'general_setting.ping_interval_seconds':
+    values.general_setting.ping_interval_seconds,
 })
 
 export function RoutingReliabilitySection({
@@ -249,7 +217,7 @@ export function RoutingReliabilitySection({
 
   const autoDisableStatusCodes = form.watch('AutomaticDisableStatusCodes')
   const autoRetryStatusCodes = form.watch('AutomaticRetryStatusCodes')
-  const channelTestMode = form.watch('monitor_setting.channel_test_mode')
+  const pingEnabled = form.watch('general_setting.ping_interval_enabled')
   const autoDisableParsed = useMemo(
     () => parseHttpStatusCodeRules(autoDisableStatusCodes),
     [autoDisableStatusCodes]
@@ -290,11 +258,13 @@ export function RoutingReliabilitySection({
             isSaving={updateOption.isPending}
           />
 
-          <div className='flex min-w-0 flex-col gap-4'>
-            <div className='flex flex-col gap-1'>
-              <h4 className='text-sm font-medium'>{t('Request retry')}</h4>
-            </div>
-            <div className='grid min-w-0 gap-6 xl:grid-cols-[minmax(12rem,24rem)_minmax(0,1fr)]'>
+          <SettingsCategoryCard
+            title={t('Request retry')}
+            description={t(
+              'Configure automatic failover retries and which upstream HTTP status codes trigger a retry.'
+            )}
+          >
+            <div className='grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)]'>
               <FormField
                 control={form.control}
                 name='RetryTimes'
@@ -347,27 +317,25 @@ export function RoutingReliabilitySection({
                 )}
               />
             </div>
-          </div>
+          </SettingsCategoryCard>
 
-          <Separator />
-
-          <div className='flex min-w-0 flex-col gap-4'>
-            <div className='flex flex-col gap-1'>
-              <h4 className='text-sm font-medium'>
-                {t('Channel health checks')}
-              </h4>
-            </div>
-            <div className='grid min-w-0 gap-6 lg:grid-cols-3'>
+          <SettingsCategoryCard
+            title={t('Streaming Keep-alive')}
+            description={t(
+              'Send periodic SSE ping frames during long-running generations to prevent proxy or CDN idle timeouts.'
+            )}
+          >
+            <div className='space-y-4'>
               <FormField
                 control={form.control}
-                name='monitor_setting.auto_test_channel_enabled'
+                name='general_setting.ping_interval_enabled'
                 render={({ field }) => (
-                  <SettingsSwitchItem>
+                  <SettingsSwitchItem className='py-0'>
                     <SettingsSwitchContent>
-                      <FormLabel>{t('Scheduled channel tests')}</FormLabel>
+                      <FormLabel>{t('Keep-alive Ping')}</FormLabel>
                       <FormDescription>
                         {t(
-                          'Automatically probe all channels in the background'
+                          'Periodically send ping frames to keep streaming connections active.'
                         )}
                       </FormDescription>
                     </SettingsSwitchContent>
@@ -381,115 +349,48 @@ export function RoutingReliabilitySection({
                 )}
               />
 
-              <FormField
-                control={form.control}
-                name='monitor_setting.channel_test_mode'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Channel test mode')}</FormLabel>
-                    <Select
-                      items={[
-                        {
-                          value: 'scheduled_all',
-                          label: t('Scheduled full test'),
-                        },
-                        {
-                          value: 'passive_recovery',
-                          label: t('Passive recovery only'),
-                        },
-                      ]}
-                      value={field.value}
-                      onValueChange={field.onChange}
-                    >
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent alignItemWithTrigger={false}>
-                        <SelectGroup>
-                          <SelectItem value='scheduled_all'>
-                            {t('Scheduled full test')}
-                          </SelectItem>
-                          <SelectItem value='passive_recovery'>
-                            {t('Passive recovery only')}
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    <FormDescription>
-                      {t(
-                        'Scheduled full test probes non-manually-disabled channels; passive recovery only checks auto-disabled channels after real request failures.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='monitor_setting.auto_test_channel_minutes'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Test interval (minutes)')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={1}
-                        step={1}
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {channelTestMode === 'passive_recovery'
-                        ? t(
-                            'How frequently the system checks auto-disabled channels for recovery'
-                          )
-                        : t('How frequently the system tests all channels')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='AutomaticEnableChannelEnabled'
-                render={({ field }) => (
-                  <SettingsSwitchItem>
-                    <SettingsSwitchContent>
-                      <FormLabel>{t('Re-enable on success')}</FormLabel>
-                      <FormDescription>
-                        {t(
-                          'Bring channels back online after successful checks'
-                        )}
-                      </FormDescription>
-                    </SettingsSwitchContent>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </SettingsSwitchItem>
-                )}
-              />
+              {pingEnabled ? (
+                <div className='border-border/60 border-t pt-4'>
+                  <FormField
+                    control={form.control}
+                    name='general_setting.ping_interval_seconds'
+                    render={({ field }) => (
+                      <FormItem className='max-w-xs'>
+                        <FormLabel>{t('Ping Interval (seconds)')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            min={1}
+                            step={1}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Recommended to keep this between 15 and 30 seconds to avoid upstream throttling.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              ) : null}
             </div>
-          </div>
+          </SettingsCategoryCard>
 
-          <Separator />
-
-          <div className='flex min-w-0 flex-col gap-4'>
-            <div className='flex flex-col gap-1'>
-              <h4 className='text-sm font-medium'>{t('Auto-disable rules')}</h4>
-            </div>
-            <div className='grid min-w-0 gap-6 lg:grid-cols-2'>
+          <SettingsCategoryCard
+            title={t('Auto-disable rules')}
+            description={t(
+              'Automatically isolate faulty upstream channels based on response latency, HTTP status codes, or error keywords.'
+            )}
+          >
+            <div className='space-y-4'>
               <FormField
                 control={form.control}
                 name='AutomaticDisableChannelEnabled'
                 render={({ field }) => (
-                  <SettingsSwitchItem>
+                  <SettingsSwitchItem className='py-0'>
                     <SettingsSwitchContent>
                       <FormLabel>{t('Disable on failure')}</FormLabel>
                       <FormDescription>
@@ -506,60 +407,67 @@ export function RoutingReliabilitySection({
                 )}
               />
 
-              <FormField
-                control={form.control}
-                name='ChannelDisableThreshold'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Disable threshold (seconds)')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={0}
-                        step={1}
-                        value={field.value}
-                        onChange={(event) => field.onChange(event.target.value)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Automatically disable channels exceeding this response time'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='AutomaticDisableStatusCodes'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Auto-disable status codes')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder={t('e.g. 401, 403, 429, 500-599')}
-                        value={field.value}
-                        onChange={(event) => field.onChange(event.target.value)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Accepts comma-separated status codes and inclusive ranges.'
-                      )}{' '}
-                      {autoDisableParsed.ok &&
-                        autoDisableParsed.normalized &&
-                        autoDisableParsed.normalized !== field.value.trim() && (
-                          <span className='text-muted-foreground'>
-                            {t('Normalized:')} {autoDisableParsed.normalized}
-                          </span>
+              <div className='border-border/60 grid min-w-0 items-start gap-5 border-t pt-4 md:grid-cols-2'>
+                <FormField
+                  control={form.control}
+                  name='ChannelDisableThreshold'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Disable threshold (seconds)')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min={0}
+                          step={1}
+                          value={field.value}
+                          onChange={(event) =>
+                            field.onChange(event.target.value)
+                          }
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Automatically disable channels exceeding this response time'
                         )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='AutomaticDisableStatusCodes'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Auto-disable status codes')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder={t('e.g. 401, 403, 429, 500-599')}
+                          value={field.value}
+                          onChange={(event) =>
+                            field.onChange(event.target.value)
+                          }
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Accepts comma-separated status codes and inclusive ranges.'
+                        )}{' '}
+                        {autoDisableParsed.ok &&
+                          autoDisableParsed.normalized &&
+                          autoDisableParsed.normalized !==
+                            field.value.trim() && (
+                            <span className='text-muted-foreground'>
+                              {t('Normalized:')} {autoDisableParsed.normalized}
+                            </span>
+                          )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
 
               <FormField
                 control={form.control}
@@ -569,7 +477,7 @@ export function RoutingReliabilitySection({
                     <FormLabel>{t('Failure keywords')}</FormLabel>
                     <FormControl>
                       <Textarea
-                        rows={6}
+                        rows={5}
                         placeholder={t('one keyword per line')}
                         {...field}
                         onChange={(event) => field.onChange(event.target.value)}
@@ -585,7 +493,7 @@ export function RoutingReliabilitySection({
                 )}
               />
             </div>
-          </div>
+          </SettingsCategoryCard>
         </SettingsForm>
       </Form>
     </SettingsSection>

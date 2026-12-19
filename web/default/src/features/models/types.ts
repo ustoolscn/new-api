@@ -30,6 +30,16 @@ export interface BoundChannel {
   type: number
 }
 
+export type ModelTypeId =
+  | 'llm'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'embedding'
+  | 'rerank'
+
+export type ModelModality = 'text' | 'image' | 'audio' | 'video' | 'file'
+
 /**
  * Model entity from API
  */
@@ -41,6 +51,11 @@ export interface Model {
   tags?: string
   vendor_id?: number
   endpoints?: string
+  model_type?: string
+  input_modalities?: string
+  output_modalities?: string
+  context_length?: number
+  max_output_tokens?: number
   status: number
   sync_official: number
   created_time: number
@@ -150,6 +165,38 @@ export interface GetVendorResponse {
   success: boolean
   message?: string
   data?: Vendor
+}
+
+export interface OpenRouterCatalogModel {
+  id: string
+  slug: string
+  canonical_slug?: string
+  name: string
+  provider: string
+  icon: string
+  description: string
+  context_length: number
+  max_completion_tokens: number
+  model_type?: string
+  input_modalities: string[]
+  output_modalities: string[]
+  supported_parameters?: string[]
+  tags: string[]
+  endpoints: string
+  prompt_per_million: number | null
+  completion_per_million: number | null
+  cache_read_per_million: number | null
+  cache_write_per_million: number | null
+}
+
+export interface OpenRouterCatalogResponse {
+  success: boolean
+  message?: string
+  data?: {
+    items: OpenRouterCatalogModel[]
+    total: number
+    fetched_at: number
+  }
 }
 
 /**

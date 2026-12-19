@@ -11,7 +11,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
@@ -109,6 +108,7 @@ type User struct {
 	// Computed referral fields for admin user list (not persisted).
 	InviteCount             int64                      `json:"invite_count" gorm:"-"`
 	ReferralCommissionTotal int64                      `json:"referral_commission_total" gorm:"-"`
+	ReferralPendingQuota    int64                      `json:"referral_pending_quota" gorm:"-"`
 	ReferralRevenueTotal    int64                      `json:"referral_revenue_total" gorm:"-"`
 	DeletedAt               gorm.DeletedAt             `gorm:"index"`
 	LinuxDOId               string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
@@ -440,6 +440,10 @@ func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (use
 }
 
 func SearchUsers(keyword string, group string, role *int, status *int, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
+	return SearchUsersFiltered(keyword, group, role, status, false, startIdx, num, sortOptions...)
+}
+
+func SearchUsersFiltered(keyword string, group string, role *int, status *int, hasReferrals bool, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
 	var users []*User
 	var total int64
 	var err error
@@ -458,19 +462,21 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 	// 构建基础查询
 	query := tx.Unscoped().Model(&User{})
 
-	// 构建搜索条件
-	likeCondition := "username LIKE ? OR email LIKE ? OR phone LIKE ? OR display_name LIKE ?"
-	likeArgs := []interface{}{"%" + keyword + "%", "%" + keyword + "%", "%" + keyword + "%", "%" + keyword + "%"}
+	if strings.TrimSpace(keyword) != "" {
+		// 构建搜索条件
+		likeCondition := "username LIKE ? OR email LIKE ? OR phone LIKE ? OR display_name LIKE ?"
+		likeArgs := []interface{}{"%" + keyword + "%", "%" + keyword + "%", "%" + keyword + "%", "%" + keyword + "%"}
 
-	// 尝试将关键字转换为整数ID
-	keywordInt, err := strconv.Atoi(keyword)
-	if err == nil {
-		// 如果是数字，同时搜索ID和其他字段
-		likeCondition = "id = ? OR " + likeCondition
-		likeArgs = append([]interface{}{keywordInt}, likeArgs...)
+		// 尝试将关键字转换为整数ID
+		keywordInt, convErr := strconv.Atoi(keyword)
+		if convErr == nil {
+			// 如果是数字，同时搜索ID和其他字段
+			likeCondition = "id = ? OR " + likeCondition
+			likeArgs = append([]interface{}{keywordInt}, likeArgs...)
+		}
+
+		query = query.Where("("+likeCondition+")", likeArgs...)
 	}
-
-	query = query.Where("("+likeCondition+")", likeArgs...)
 	if group != "" {
 		query = query.Where(commonGroupCol+" = ?", group)
 	}
@@ -483,6 +489,14 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 		} else {
 			query = query.Where("deleted_at IS NULL").Where("status = ?", *status)
 		}
+	}
+	if hasReferrals {
+		inviterIds := tx.Model(&User{}).Select("inviter_id").Where("inviter_id > 0")
+		commissionInviterIds := tx.Model(&ReferralCommission{}).Select("inviter_id").Where("inviter_id > 0")
+		query = query.Where(
+			"(aff_count > ? OR aff_quota > ? OR aff_history > ? OR id IN (?) OR id IN (?))",
+			0, 0, 0, inviterIds, commissionInviterIds,
+		)
 	}
 
 	// 获取总数
@@ -528,8 +542,9 @@ func fillUsersReferralStats(users []*User) error {
 		}
 		userIds = append(userIds, user.Id)
 		userById[user.Id] = user
-		// Default revenue to registration invite rewards; commission is added below.
+		// Default revenue & pending to registration invite rewards; commission is added below.
 		user.ReferralRevenueTotal = int64(user.AffHistoryQuota)
+		user.ReferralPendingQuota = int64(user.AffQuota)
 	}
 	if len(userIds) == 0 {
 		return nil
@@ -554,12 +569,16 @@ func fillUsersReferralStats(users []*User) error {
 	}
 
 	type commissionAggregate struct {
-		InviterId  int
-		TotalQuota int64
+		InviterId    int
+		TotalQuota   int64
+		PendingQuota int64
 	}
 	var commissionAggregates []commissionAggregate
 	if err := DB.Model(&ReferralCommission{}).
-		Select("inviter_id, COALESCE(SUM(commission_quota), 0) AS total_quota").
+		Select(
+			"inviter_id, COALESCE(SUM(commission_quota), 0) AS total_quota, COALESCE(SUM(CASE WHEN status = ? THEN commission_quota ELSE 0 END), 0) AS pending_quota",
+			ReferralCommissionStatusPending,
+		).
 		Where("inviter_id IN ?", userIds).
 		Group("inviter_id").
 		Scan(&commissionAggregates).Error; err != nil {
@@ -571,6 +590,7 @@ func fillUsersReferralStats(users []*User) error {
 			continue
 		}
 		user.ReferralCommissionTotal = aggregate.TotalQuota
+		user.ReferralPendingQuota = int64(user.AffQuota) + aggregate.PendingQuota
 		user.ReferralRevenueTotal = int64(user.AffHistoryQuota) + aggregate.TotalQuota
 	}
 	return nil
@@ -829,7 +849,7 @@ func (user *User) finishInsert(inviterId int) {
 	if common.QuotaForNewUser > 0 {
 		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(common.QuotaForNewUser)))
 	}
-	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
+	if inviterId != 0 {
 		if common.QuotaForInvitee > 0 {
 			_ = GrantUserQuota(user.Id, common.QuotaForInvitee)
 			RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(common.QuotaForInvitee)))
@@ -886,7 +906,7 @@ func (user *User) FinalizeOAuthUserCreation(inviterId int) {
 	if common.QuotaForNewUser > 0 {
 		RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("新用户注册赠送 %s", logger.LogQuota(common.QuotaForNewUser)))
 	}
-	if inviterId != 0 && operation_setting.IsPaymentComplianceConfirmed() {
+	if inviterId != 0 {
 		if common.QuotaForInvitee > 0 {
 			_ = GrantUserQuota(user.Id, common.QuotaForInvitee)
 			RecordLog(user.Id, LogTypeSystem, fmt.Sprintf("使用邀请码赠送 %s", logger.LogQuota(common.QuotaForInvitee)))

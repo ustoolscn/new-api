@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute } from '@tanstack/react-router'
+
 import { Chat2LinkPage } from '../chat2link'
 
 export const Route = createFileRoute('/_authenticated/chat/')({

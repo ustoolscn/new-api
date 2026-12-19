@@ -28,6 +28,10 @@ import { canVisitAdminPage } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 
 const modelsSearchSchema = z.object({
+  tab: z
+    .enum(['metadata', 'pricing', 'unset-models', 'tool-prices'])
+    .optional()
+    .catch(undefined),
   page: z.number().optional().catch(1),
   pageSize: z.number().optional().catch(10),
   filter: z.string().optional().catch(''),
@@ -44,17 +48,17 @@ export const Route = createFileRoute('/_authenticated/models/$section')({
   beforeLoad: ({ params }) => {
     const { auth } = useAuthStore.getState()
 
-    if (!canVisitAdminPage(auth.user, `/models/${params.section}`)) {
-      throw redirect({
-        to: '/403',
-      })
-    }
-
     const validSections = MODELS_SECTION_IDS as unknown as string[]
     if (!validSections.includes(params.section)) {
       throw redirect({
         to: '/models/$section',
         params: { section: MODELS_DEFAULT_SECTION },
+      })
+    }
+
+    if (!canVisitAdminPage(auth.user, `/models/${params.section}`)) {
+      throw redirect({
+        to: '/403',
       })
     }
   },

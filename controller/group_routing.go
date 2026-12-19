@@ -70,10 +70,6 @@ func GetGroupRouting(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err := model.MarkRouteStrategyLinks(&p); err != nil {
-		common.ApiError(c, err)
-		return
-	}
 	data := gin.H{"revision": revision, "group_ratio": ratio_setting.GetGroupRatio(group), "policy": p, "channels": members}
 	if s := model.CurrentRoute(group); s != nil {
 		health, err := s.DisplayMemberHealth(members)
@@ -147,7 +143,7 @@ func SaveGroupRouting(c *gin.Context) {
 
 func GetRouteStrategies(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	library, err := model.LoadRouteStrategies(c.Query("sources") == "true")
+	library, err := model.LoadRouteStrategies()
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -183,6 +179,9 @@ func DeleteRouteStrategy(c *gin.Context) {
 	if err := model.DeleteRouteStrategy(id, c.Query("revision")); err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if _, err := model.RefreshRoutes(); err != nil {
+		common.SysError(err.Error())
 	}
 	common.ApiSuccess(c, nil)
 }
@@ -235,7 +234,7 @@ func refreshGroupRouting() {
 				common.SysError("routing history: " + err.Error())
 			}
 		}
-		iq := s.Policy.IQ && s.NextIQ <= now && claimRouteAction(s, "next_iq", now, int64(s.Policy.IQInterval*60))
+		iq := s.Policy.IQ && s.NextIQ <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return !r.Image && r.Model != "" }) && claimRouteAction(s, "next_iq", now, int64(s.Policy.IQInterval*60))
 		ordinary := s.NextProbe <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Model != "" }) && claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60))
 		if iq || ordinary {
 			batches = append(batches, batch{s, iq, ordinary})

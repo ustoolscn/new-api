@@ -38,6 +38,20 @@ import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import type { ApiKey } from '../types'
 import { useApiKeys } from './api-keys-provider'
 
+function formatCompactApiKey(rawKey: string): string {
+  const clean = (rawKey || '').replace(/^sk-/i, '').trim()
+  if (!clean) return 'sk-…'
+  const starIdx = clean.indexOf('*')
+  if (starIdx !== -1) {
+    const head = clean.slice(0, Math.min(4, starIdx))
+    const tailPart = clean.replace(/^[^*]*\*+/, '')
+    const tail = tailPart.slice(-4)
+    if (head && tail) return `sk-${head}…${tail}`
+  }
+  if (clean.length <= 10) return `sk-${clean}`
+  return `sk-${clean.slice(0, 4)}…${clean.slice(-4)}`
+}
+
 export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
   const { t } = useTranslation()
   const {
@@ -53,6 +67,7 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
   const resolvedFullKey = resolvedKeys[apiKey.id]
   const isCopied = copiedKeyId === apiKey.id
   const maskedKey = `sk-${apiKey.key}`
+  const compactKey = formatCompactApiKey(apiKey.key)
 
   const handlePopoverOpen = useCallback(
     (open: boolean) => {
@@ -83,18 +98,19 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
   }
 
   return (
-    <div className='flex max-w-full min-w-0 items-center'>
+    <div className='flex w-fit max-w-full min-w-0 items-center gap-0.5'>
       <Popover open={popoverOpen} onOpenChange={handlePopoverOpen}>
         <PopoverTrigger
           render={
             <Button
               variant='ghost'
               size='sm'
-              className='text-muted-foreground h-7 max-w-full min-w-0 justify-start truncate px-0 font-mono text-xs hover:bg-transparent aria-expanded:bg-transparent'
+              title={t('Click to view full API key')}
+              className='text-muted-foreground hover:text-foreground h-7 w-auto justify-start px-1 font-mono text-xs tabular-nums hover:bg-muted/50 aria-expanded:bg-muted/60'
             />
           }
         >
-          <span className='truncate'>{maskedKey}</span>
+          <span className='whitespace-nowrap'>{compactKey}</span>
         </PopoverTrigger>
         <PopoverContent
           className='w-auto max-w-[min(90vw,28rem)]'

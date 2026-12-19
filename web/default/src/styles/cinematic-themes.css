@@ -1,0 +1,1420 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+
+/* ============================================================================
+ * Cinematic Site-Wide Visual Architectures
+ *
+ * Two distinct, full-experience design systems tied to HomePageStyle:
+ *   1. `whale-abyss`  — Pelagic luminous glass, underwater caustics & god rays,
+ *                       fluid contours, iridescent cyan refraction lines.
+ *   2. `bulls-ember`  — Architectural basalt & sunlit sandstone, gilded 1px
+ *                       drafting hairlines, chamfered brass accents, ember glow.
+ *
+ * The `standard` (`default`) preset is completely untouched.
+ * ============================================================================ */
+
+:root {
+  --font-display:
+    'Cormorant Garamond', 'Lora Variable', 'Noto Serif SC', 'Songti SC',
+    'STSong', Georgia, serif;
+}
+
+/* ── Shared Ambient Backdrop Layers ─────────────────────────────────────── */
+.cinematic-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+.cinematic-backdrop[data-variant='stage'] {
+  position: absolute;
+}
+.cinematic-sky,
+.cinematic-rays,
+.cinematic-grid,
+.cinematic-particles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ── Whale Abyss Ambient Atmosphere ─────────────────────────────────────── */
+.cinematic-backdrop[data-cinematic-backdrop='whale-abyss'] .cinematic-sky {
+  background:
+    radial-gradient(
+      ellipse 78% 52% at 16% -6%,
+      oklch(0.74 0.125 215 / 26%) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 64% 48% at 86% 6%,
+      oklch(0.62 0.145 240 / 20%) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 56% 42% at 50% 102%,
+      oklch(0.78 0.095 200 / 16%) 0%,
+      transparent 72%
+    );
+}
+.dark
+  .cinematic-backdrop[data-cinematic-backdrop='whale-abyss']
+  .cinematic-sky {
+  background:
+    radial-gradient(
+      ellipse 80% 58% at 18% -10%,
+      oklch(0.56 0.145 216 / 34%) 0%,
+      transparent 66%
+    ),
+    radial-gradient(
+      ellipse 66% 52% at 86% 4%,
+      oklch(0.45 0.15 244 / 30%) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 70% 45% at 50% 106%,
+      oklch(0.32 0.095 228 / 45%) 0%,
+      transparent 72%
+    );
+}
+
+/* Underwater sun-shaft rays slowly breathing from the surface */
+.cinematic-backdrop[data-cinematic-backdrop='whale-abyss'] .cinematic-rays {
+  background: repeating-linear-gradient(
+    112deg,
+    transparent 0%,
+    transparent 7%,
+    oklch(0.76 0.12 208 / 11%) 10%,
+    transparent 14%,
+    transparent 24%,
+    oklch(0.66 0.14 232 / 8%) 28%,
+    transparent 33%
+  );
+  mask-image: radial-gradient(
+    ellipse 90% 72% at 32% 0%,
+    black 10%,
+    transparent 78%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 90% 72% at 32% 0%,
+    black 10%,
+    transparent 78%
+  );
+  transform-origin: 30% 0%;
+  animation: whale-ray-sway 18s ease-in-out infinite alternate;
+}
+.dark
+  .cinematic-backdrop[data-cinematic-backdrop='whale-abyss']
+  .cinematic-rays {
+  background: repeating-linear-gradient(
+    112deg,
+    transparent 0%,
+    transparent 7%,
+    oklch(0.78 0.13 205 / 14%) 10%,
+    transparent 14%,
+    transparent 24%,
+    oklch(0.66 0.14 235 / 10%) 28%,
+    transparent 33%
+  );
+}
+.cinematic-backdrop[data-cinematic-backdrop='whale-abyss'][data-variant='console']
+  .cinematic-rays {
+  opacity: 0.55;
+}
+.cinematic-backdrop[data-cinematic-backdrop='whale-abyss'] .cinematic-grid {
+  background-image: radial-gradient(
+    oklch(0.55 0.1 224 / 12%) 1px,
+    transparent 1px
+  );
+  background-size: 32px 32px;
+  mask-image: radial-gradient(
+    ellipse 85% 65% at 50% 10%,
+    black 0%,
+    transparent 75%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 85% 65% at 50% 10%,
+    black 0%,
+    transparent 75%
+  );
+  opacity: 0.35;
+}
+.dark
+  .cinematic-backdrop[data-cinematic-backdrop='whale-abyss']
+  .cinematic-grid {
+  background-image: radial-gradient(
+    oklch(0.78 0.11 210 / 16%) 1px,
+    transparent 1px
+  );
+  opacity: 0.42;
+}
+
+/* ── Bulls Ember Ambient Atmosphere ─────────────────────────────────────── */
+.cinematic-backdrop[data-cinematic-backdrop='bulls-ember'] .cinematic-sky {
+  background:
+    radial-gradient(
+      ellipse 78% 54% at 84% -6%,
+      oklch(0.76 0.14 68 / 25%) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 64% 48% at 14% 8%,
+      oklch(0.68 0.13 42 / 18%) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 70% 42% at 50% 104%,
+      oklch(0.82 0.08 78 / 22%) 0%,
+      transparent 70%
+    );
+}
+.dark
+  .cinematic-backdrop[data-cinematic-backdrop='bulls-ember']
+  .cinematic-sky {
+  background:
+    radial-gradient(
+      ellipse 78% 56% at 84% -8%,
+      oklch(0.62 0.16 52 / 34%) 0%,
+      transparent 64%
+    ),
+    radial-gradient(
+      ellipse 60% 48% at 12% 10%,
+      oklch(0.46 0.13 38 / 26%) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 72% 48% at 50% 108%,
+      oklch(0.32 0.08 44 / 48%) 0%,
+      transparent 70%
+    );
+}
+
+/* Diagonal caldera sunset light band */
+.cinematic-backdrop[data-cinematic-backdrop='bulls-ember'] .cinematic-rays {
+  background: linear-gradient(
+    128deg,
+    transparent 18%,
+    oklch(0.76 0.14 62 / 11%) 38%,
+    oklch(0.72 0.15 44 / 6%) 52%,
+    transparent 74%
+  );
+  transform-origin: 75% 0%;
+  animation: ember-beam-drift 20s ease-in-out infinite alternate;
+}
+.dark
+  .cinematic-backdrop[data-cinematic-backdrop='bulls-ember']
+  .cinematic-rays {
+  background: linear-gradient(
+    128deg,
+    transparent 16%,
+    oklch(0.74 0.16 58 / 15%) 38%,
+    oklch(0.62 0.16 36 / 9%) 54%,
+    transparent 74%
+  );
+}
+.cinematic-backdrop[data-cinematic-backdrop='bulls-ember'][data-variant='console']
+  .cinematic-rays {
+  opacity: 0.6;
+}
+
+/* Architectural hairline drafting grid */
+.cinematic-backdrop[data-cinematic-backdrop='bulls-ember'] .cinematic-grid {
+  background-image:
+    linear-gradient(to right, oklch(0.55 0.06 60 / 8%) 1px, transparent 1px),
+    linear-gradient(to bottom, oklch(0.55 0.06 60 / 8%) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(
+    ellipse 88% 72% at 50% 12%,
+    black 0%,
+    transparent 76%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 88% 72% at 50% 12%,
+    black 0%,
+    transparent 76%
+  );
+}
+.dark
+  .cinematic-backdrop[data-cinematic-backdrop='bulls-ember']
+  .cinematic-grid {
+  background-image:
+    linear-gradient(to right, oklch(0.84 0.08 74 / 9%) 1px, transparent 1px),
+    linear-gradient(to bottom, oklch(0.84 0.08 74 / 9%) 1px, transparent 1px);
+}
+
+@keyframes whale-ray-sway {
+  0% {
+    transform: skewX(-4deg) translateX(-1.5%);
+    opacity: 0.78;
+  }
+  100% {
+    transform: skewX(4deg) translateX(2.5%);
+    opacity: 1;
+  }
+}
+
+@keyframes ember-beam-drift {
+  0% {
+    transform: translateX(-2%) scale(1);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(2.5%) scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes cinematic-shimmer {
+  0% {
+    transform: translateX(-130%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(230%) skewX(-18deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cinematic-rays {
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+ * Shared Cinematic Typography & Structural Markers
+ * ============================================================================ */
+[data-theme-preset='whale-abyss'] .cinematic-display,
+[data-theme-preset='bulls-ember'] .cinematic-display {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+}
+
+.cinematic-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+.cinematic-kicker::before {
+  content: '';
+  width: 1.75rem;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.7;
+}
+[data-theme-preset='whale-abyss'] .cinematic-kicker::before {
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, currentColor);
+}
+
+/* ============================================================================
+ * 1. WHALE ABYSS — Full Component Transformation
+ *    Luminous pelagic glass, fluid borders, refractive top specular lines
+ * ============================================================================ */
+
+/* Cards: pelagic translucent glass with top specular cyan highlight */
+[data-theme-preset='whale-abyss']
+  :is([data-slot='card'], [data-cinematic-card]) {
+  position: relative;
+  border-radius: 1.125rem;
+  border-color: oklch(0.68 0.09 224 / 26%);
+  background: linear-gradient(
+    162deg,
+    oklch(0.999 0.003 220 / 90%) 0%,
+    oklch(0.976 0.012 224 / 82%) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 88%) inset,
+    0 12px 32px -18px oklch(0.32 0.09 238 / 20%);
+  transition:
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s ease;
+}
+[data-theme-preset='whale-abyss']
+  :is([data-slot='card'], [data-cinematic-card])::before {
+  content: '';
+  position: absolute;
+  inset-inline: 14%;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    oklch(0.64 0.14 214 / 62%),
+    transparent
+  );
+}
+[data-theme-preset='whale-abyss']
+  :is([data-slot='card'], [data-cinematic-card]):hover {
+  border-color: oklch(0.58 0.13 222 / 42%);
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 95%) inset,
+    0 18px 40px -16px oklch(0.35 0.12 234 / 26%);
+}
+[data-theme-preset='whale-abyss'] [data-cinematic-card='interactive']:hover {
+  transform: translateY(-2px);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  :is([data-slot='card'], [data-cinematic-card]) {
+  border-color: oklch(0.75 0.1 214 / 19%);
+  background: linear-gradient(
+    162deg,
+    oklch(0.235 0.032 234 / 82%) 0%,
+    oklch(0.185 0.026 240 / 86%) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(0.82 0.09 210 / 16%) inset,
+    0 14px 36px -14px oklch(0.06 0.03 245 / 68%);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  :is([data-slot='card'], [data-cinematic-card])::before {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    oklch(0.8 0.13 206 / 64%),
+    transparent
+  );
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  :is([data-slot='card'], [data-cinematic-card]):hover {
+  border-color: oklch(0.76 0.13 208 / 38%);
+  box-shadow:
+    0 1px 0 0 oklch(0.86 0.11 206 / 24%) inset,
+    0 20px 44px -14px oklch(0.05 0.03 245 / 78%);
+}
+
+/* Primary Buttons: liquid cobalt-to-cyan gradient + hover light sweep */
+[data-theme-preset='whale-abyss']
+  [data-slot='button'][class*='bg-primary']:not([class*='bg-primary/']) {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-image: linear-gradient(
+    115deg,
+    oklch(0.47 0.15 244) 0%,
+    oklch(0.55 0.145 224) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 28%) inset,
+    0 8px 22px -8px oklch(0.46 0.16 236 / 58%);
+  transition:
+    transform 0.22s ease,
+    box-shadow 0.25s ease,
+    filter 0.22s ease;
+}
+[data-theme-preset='whale-abyss']
+  [data-slot='button'][class*='bg-primary']:not([class*='bg-primary/'])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.28),
+    transparent
+  );
+  transform: translateX(-130%) skewX(-18deg);
+  pointer-events: none;
+}
+[data-theme-preset='whale-abyss']
+  [data-slot='button'][class*='bg-primary']:not([class*='bg-primary/']):hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 36%) inset,
+    0 12px 28px -8px oklch(0.5 0.16 226 / 70%);
+}
+[data-theme-preset='whale-abyss']
+  [data-slot='button'][class*='bg-primary']:not(
+    [class*='bg-primary/']
+  ):hover::after {
+  animation: cinematic-shimmer 0.72s ease;
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  [data-slot='button'][class*='bg-primary']:not([class*='bg-primary/']) {
+  background-image: linear-gradient(
+    115deg,
+    oklch(0.76 0.125 206) 0%,
+    oklch(0.68 0.14 226) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 42%) inset,
+    0 8px 26px -6px oklch(0.7 0.15 212 / 48%);
+}
+
+/* Console Shell: Sidebar + Header + Page Title */
+[data-theme-preset='whale-abyss'] [data-slot='sidebar-wrapper'],
+[data-theme-preset='whale-abyss'] [data-slot='sidebar-inset'] {
+  background: transparent;
+  box-shadow: none;
+}
+[data-theme-preset='whale-abyss'] [data-slot='sidebar-inner'] {
+  background: linear-gradient(
+    180deg,
+    oklch(0.974 0.012 222 / 84%) 0%,
+    oklch(0.955 0.016 228 / 88%) 100%
+  );
+  border-color: oklch(0.74 0.08 224 / 24%);
+}
+[data-theme-preset='whale-abyss']
+  [data-variant='inset']
+  [data-slot='sidebar-inner'] {
+  border-radius: 1rem;
+  border: 1px solid oklch(0.72 0.09 224 / 22%);
+  box-shadow: 0 10px 30px -18px oklch(0.32 0.09 238 / 18%);
+}
+.dark [data-theme-preset='whale-abyss'] [data-slot='sidebar-inner'] {
+  background: linear-gradient(
+    180deg,
+    oklch(0.165 0.028 240 / 86%) 0%,
+    oklch(0.145 0.026 244 / 92%) 100%
+  );
+  border-color: oklch(0.76 0.1 214 / 15%);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  [data-variant='inset']
+  [data-slot='sidebar-inner'] {
+  border-color: oklch(0.76 0.1 214 / 16%);
+  box-shadow: 0 14px 36px -16px oklch(0.05 0.03 245 / 72%);
+}
+[data-theme-preset='whale-abyss'] [data-slot='sidebar-group-label'] {
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 0.68rem;
+  color: oklch(0.46 0.08 228);
+}
+.dark [data-theme-preset='whale-abyss'] [data-slot='sidebar-group-label'] {
+  color: oklch(0.72 0.08 214);
+}
+[data-theme-preset='whale-abyss'] [data-cinematic-footer='console'] {
+  background: oklch(0.98 0.008 224 / 78%);
+  border-color: oklch(0.72 0.08 224 / 22%);
+}
+.dark [data-theme-preset='whale-abyss'] [data-cinematic-footer='console'] {
+  background: oklch(0.165 0.024 238 / 80%);
+  border-color: oklch(0.76 0.1 214 / 15%);
+}
+[data-theme-preset='whale-abyss'] [data-cinematic-credit-panel] {
+  background: linear-gradient(
+    145deg,
+    oklch(0.945 0.028 214 / 72%) 0%,
+    oklch(0.968 0.018 228 / 65%) 55%,
+    oklch(0.938 0.036 206 / 68%) 100%
+  );
+}
+.dark [data-theme-preset='whale-abyss'] [data-cinematic-credit-panel] {
+  background: linear-gradient(
+    145deg,
+    oklch(0.24 0.048 216 / 72%) 0%,
+    oklch(0.195 0.034 234 / 76%) 55%,
+    oklch(0.23 0.052 206 / 68%) 100%
+  );
+}
+[data-theme-preset='whale-abyss'] [data-cinematic-chip] {
+  border-radius: 9999px;
+}
+[data-theme-preset='whale-abyss'] [data-cinematic-chip][data-active='true'] {
+  border-color: oklch(0.58 0.14 222 / 48%);
+  background: oklch(0.56 0.14 224 / 13%);
+  color: var(--primary);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  [data-cinematic-chip][data-active='true'] {
+  border-color: oklch(0.76 0.13 210 / 48%);
+  background: oklch(0.74 0.13 210 / 16%);
+}
+[data-theme-preset='whale-abyss']
+  [data-slot='sidebar-menu-button'][data-active='true'] {
+  position: relative;
+  border-radius: 0.75rem;
+  background: linear-gradient(
+    90deg,
+    oklch(0.55 0.14 232 / 14%) 0%,
+    oklch(0.65 0.12 212 / 6%) 100%
+  );
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px oklch(0.58 0.12 226 / 22%) inset;
+}
+[data-theme-preset='whale-abyss']
+  [data-slot='sidebar-menu-button'][data-active='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    oklch(0.74 0.13 206),
+    oklch(0.52 0.15 238)
+  );
+  box-shadow: 0 0 10px oklch(0.68 0.14 214 / 65%);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  [data-slot='sidebar-menu-button'][data-active='true'] {
+  background: linear-gradient(
+    90deg,
+    oklch(0.74 0.13 212 / 18%) 0%,
+    oklch(0.62 0.13 230 / 6%) 100%
+  );
+  box-shadow: 0 0 0 1px oklch(0.76 0.12 210 / 26%) inset;
+}
+
+[data-theme-preset='whale-abyss'] [data-cinematic-header='console'] {
+  background: oklch(0.985 0.008 224 / 78%);
+  border-bottom: 1px solid oklch(0.7 0.09 224 / 20%);
+}
+.dark [data-theme-preset='whale-abyss'] [data-cinematic-header='console'] {
+  background: oklch(0.165 0.024 238 / 80%);
+  border-bottom: 1px solid oklch(0.76 0.11 214 / 15%);
+}
+[data-theme-preset='whale-abyss'] [data-cinematic-header='console']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 8%;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    oklch(0.64 0.14 216 / 52%),
+    transparent
+  );
+}
+
+[data-theme-preset='whale-abyss'] [data-cinematic-page-head] {
+  position: relative;
+  padding-bottom: 0.65rem;
+}
+[data-theme-preset='whale-abyss'] [data-cinematic-page-head]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    oklch(0.62 0.13 222 / 34%),
+    oklch(0.68 0.08 220 / 12%) 55%,
+    transparent
+  );
+}
+[data-theme-preset='whale-abyss'] [data-cinematic-page-title] {
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+[data-theme-preset='whale-abyss'] [data-hairline-surface] {
+  background: oklch(0.996 0.004 224 / 86%);
+  border: 1px solid oklch(0.68 0.075 224 / 22%);
+  box-shadow: 0 1px 2px oklch(0.24 0.05 235 / 4%);
+}
+.dark [data-theme-preset='whale-abyss'] [data-hairline-surface] {
+  background: oklch(0.175 0.024 238 / 86%);
+  border: 1px solid oklch(0.74 0.1 216 / 16%);
+  box-shadow: 0 1px 2px oklch(0.05 0.02 240 / 28%);
+}
+
+/* Tables & Tabs */
+[data-theme-preset='whale-abyss'] [data-slot='table-header'] {
+  background: oklch(0.955 0.014 224 / 70%);
+}
+.dark [data-theme-preset='whale-abyss'] [data-slot='table-header'] {
+  background: oklch(0.22 0.028 236 / 72%);
+}
+[data-theme-preset='whale-abyss'] [data-slot='table-row']:hover {
+  background: oklch(0.72 0.11 218 / 8%);
+}
+.dark [data-theme-preset='whale-abyss'] [data-slot='table-row']:hover {
+  background: oklch(0.74 0.12 214 / 9%);
+}
+[data-theme-preset='whale-abyss'] [data-slot='tabs-list']:not([data-variant='line']) {
+  border-radius: 9999px;
+  background: oklch(0.945 0.016 224 / 80%);
+  box-shadow: 0 0 0 1px oklch(0.72 0.08 224 / 22%) inset;
+}
+.dark [data-theme-preset='whale-abyss'] [data-slot='tabs-list']:not([data-variant='line']) {
+  background: oklch(0.21 0.026 238 / 85%);
+  box-shadow: 0 0 0 1px oklch(0.76 0.1 214 / 18%) inset;
+}
+[data-theme-preset='whale-abyss']
+  [data-slot='tabs-list']:not([data-variant='line'])
+  [data-slot='tabs-trigger'] {
+  border-radius: 9999px;
+}
+
+/* ============================================================================
+ * 2. BULLS EMBER — Full Component Transformation
+ *    Architectural basalt & sandstone, gilded 1px drafting hairlines, corner ticks
+ * ============================================================================ */
+
+/* Cards: crisp architectural slate/sandstone + gilded hairline & corner bevel */
+[data-theme-preset='bulls-ember']
+  :is([data-slot='card'], [data-cinematic-card]) {
+  position: relative;
+  border-radius: 0.625rem;
+  border-color: oklch(0.68 0.08 66 / 28%);
+  background: linear-gradient(
+    168deg,
+    oklch(0.996 0.005 84 / 92%) 0%,
+    oklch(0.972 0.011 78 / 86%) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 85%) inset,
+    0 12px 28px -18px oklch(0.28 0.04 48 / 22%);
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s ease;
+}
+[data-theme-preset='bulls-ember']
+  :is([data-slot='card'], [data-cinematic-card])::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2.5rem;
+  height: 2px;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(90deg, oklch(0.62 0.145 54), transparent);
+}
+[data-theme-preset='bulls-ember']
+  :is([data-slot='card'], [data-cinematic-card])::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  pointer-events: none;
+  z-index: 1;
+  border-right: 1px solid oklch(0.64 0.12 58 / 38%);
+  border-bottom: 1px solid oklch(0.64 0.12 58 / 38%);
+  border-bottom-right-radius: 0.625rem;
+}
+[data-theme-preset='bulls-ember']
+  :is([data-slot='card'], [data-cinematic-card]):hover {
+  border-color: oklch(0.62 0.13 56 / 46%);
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 92%) inset,
+    0 18px 36px -16px oklch(0.32 0.06 48 / 30%);
+}
+[data-theme-preset='bulls-ember'] [data-cinematic-card='interactive']:hover {
+  transform: translateY(-2px);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is([data-slot='card'], [data-cinematic-card]) {
+  border-color: oklch(0.82 0.09 72 / 20%);
+  background: linear-gradient(
+    168deg,
+    oklch(0.232 0.016 48 / 86%) 0%,
+    oklch(0.188 0.013 46 / 90%) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(0.86 0.09 76 / 12%) inset,
+    0 14px 36px -14px oklch(0.06 0.01 40 / 72%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is([data-slot='card'], [data-cinematic-card])::before {
+  background: linear-gradient(90deg, oklch(0.8 0.135 70), transparent);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is([data-slot='card'], [data-cinematic-card])::after {
+  border-right-color: oklch(0.82 0.12 72 / 34%);
+  border-bottom-color: oklch(0.82 0.12 72 / 34%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is([data-slot='card'], [data-cinematic-card]):hover {
+  border-color: oklch(0.8 0.13 70 / 40%);
+  box-shadow:
+    0 1px 0 0 oklch(0.88 0.11 76 / 20%) inset,
+    0 20px 44px -14px oklch(0.04 0.01 40 / 82%);
+}
+
+/* Primary Buttons: burnished copper-amber bevel + gilded shimmer */
+[data-theme-preset='bulls-ember']
+  [data-slot='button'][class*='bg-primary']:not([class*='bg-primary/']) {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  background-image: linear-gradient(
+    118deg,
+    oklch(0.55 0.145 48) 0%,
+    oklch(0.64 0.145 64) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(0.95 0.08 82 / 32%) inset,
+    0 8px 22px -8px oklch(0.5 0.15 50 / 56%);
+  transition:
+    transform 0.22s ease,
+    box-shadow 0.25s ease;
+}
+[data-theme-preset='bulls-ember']
+  [data-slot='button'][class*='bg-primary']:not([class*='bg-primary/'])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 244, 214, 0.34),
+    transparent
+  );
+  transform: translateX(-130%) skewX(-18deg);
+  pointer-events: none;
+}
+[data-theme-preset='bulls-ember']
+  [data-slot='button'][class*='bg-primary']:not([class*='bg-primary/']):hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 0 0 oklch(0.98 0.06 84 / 42%) inset,
+    0 12px 28px -8px oklch(0.56 0.16 54 / 68%);
+}
+[data-theme-preset='bulls-ember']
+  [data-slot='button'][class*='bg-primary']:not(
+    [class*='bg-primary/']
+  ):hover::after {
+  animation: cinematic-shimmer 0.72s ease;
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  [data-slot='button'][class*='bg-primary']:not([class*='bg-primary/']) {
+  background-image: linear-gradient(
+    118deg,
+    oklch(0.82 0.125 74) 0%,
+    oklch(0.72 0.145 56) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(0.98 0.05 86 / 44%) inset,
+    0 8px 26px -6px oklch(0.72 0.145 64 / 45%);
+}
+
+/* Console Shell: Architectural Sidebar + Gilded Header + Editorial Title */
+[data-theme-preset='bulls-ember'] [data-slot='sidebar-wrapper'],
+[data-theme-preset='bulls-ember'] [data-slot='sidebar-inset'] {
+  background: transparent;
+  box-shadow: none;
+}
+[data-theme-preset='bulls-ember'] [data-slot='sidebar-inner'] {
+  background: linear-gradient(
+    180deg,
+    oklch(0.968 0.011 80 / 88%) 0%,
+    oklch(0.948 0.014 76 / 92%) 100%
+  );
+  border-color: oklch(0.68 0.08 66 / 26%);
+}
+[data-theme-preset='bulls-ember']
+  [data-variant='inset']
+  [data-slot='sidebar-inner'] {
+  border-radius: 0.625rem;
+  border: 1px solid oklch(0.68 0.08 66 / 28%);
+  box-shadow: 0 12px 28px -18px oklch(0.28 0.04 48 / 20%);
+}
+.dark [data-theme-preset='bulls-ember'] [data-slot='sidebar-inner'] {
+  background: linear-gradient(
+    180deg,
+    oklch(0.168 0.013 46 / 90%) 0%,
+    oklch(0.142 0.012 44 / 94%) 100%
+  );
+  border-color: oklch(0.82 0.08 74 / 16%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  [data-variant='inset']
+  [data-slot='sidebar-inner'] {
+  border-color: oklch(0.82 0.09 72 / 18%);
+  box-shadow: 0 14px 36px -16px oklch(0.04 0.01 40 / 76%);
+}
+[data-theme-preset='bulls-ember'] [data-slot='sidebar-group-label'] {
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 0.68rem;
+  color: oklch(0.48 0.07 58);
+}
+.dark [data-theme-preset='bulls-ember'] [data-slot='sidebar-group-label'] {
+  color: oklch(0.76 0.08 72);
+}
+[data-theme-preset='bulls-ember'] [data-cinematic-footer='console'] {
+  background: oklch(0.98 0.008 82 / 84%);
+  border-color: oklch(0.68 0.08 66 / 24%);
+}
+.dark [data-theme-preset='bulls-ember'] [data-cinematic-footer='console'] {
+  background: oklch(0.17 0.013 46 / 84%);
+  border-color: oklch(0.82 0.08 74 / 16%);
+}
+[data-theme-preset='bulls-ember'] [data-cinematic-credit-panel] {
+  background: linear-gradient(
+    145deg,
+    oklch(0.95 0.024 72 / 74%) 0%,
+    oklch(0.968 0.014 80 / 68%) 55%,
+    oklch(0.938 0.032 60 / 72%) 100%
+  );
+}
+.dark [data-theme-preset='bulls-ember'] [data-cinematic-credit-panel] {
+  background: linear-gradient(
+    145deg,
+    oklch(0.248 0.034 54 / 76%) 0%,
+    oklch(0.195 0.018 46 / 80%) 55%,
+    oklch(0.255 0.042 64 / 72%) 100%
+  );
+}
+[data-theme-preset='bulls-ember'] [data-cinematic-chip] {
+  border-radius: 0.375rem;
+}
+[data-theme-preset='bulls-ember'] [data-cinematic-chip][data-active='true'] {
+  border-color: oklch(0.62 0.13 56 / 52%);
+  background: oklch(0.62 0.13 56 / 13%);
+  color: var(--primary);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  [data-cinematic-chip][data-active='true'] {
+  border-color: oklch(0.8 0.13 70 / 48%);
+  background: oklch(0.78 0.13 70 / 16%);
+}
+[data-theme-preset='bulls-ember']
+  [data-slot='sidebar-menu-button'][data-active='true'] {
+  position: relative;
+  border-radius: 0.375rem;
+  background: linear-gradient(
+    90deg,
+    oklch(0.62 0.14 56 / 14%) 0%,
+    oklch(0.68 0.12 68 / 4%) 100%
+  );
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px oklch(0.62 0.12 58 / 26%) inset;
+}
+[data-theme-preset='bulls-ember']
+  [data-slot='sidebar-menu-button'][data-active='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 14%;
+  bottom: 14%;
+  width: 3px;
+  background: linear-gradient(180deg, oklch(0.82 0.13 76), oklch(0.58 0.15 48));
+  box-shadow: 0 0 10px oklch(0.72 0.14 64 / 55%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  [data-slot='sidebar-menu-button'][data-active='true'] {
+  background: linear-gradient(
+    90deg,
+    oklch(0.78 0.13 70 / 18%) 0%,
+    oklch(0.66 0.13 54 / 5%) 100%
+  );
+  box-shadow: 0 0 0 1px oklch(0.8 0.12 72 / 28%) inset;
+}
+
+[data-theme-preset='bulls-ember'] [data-cinematic-header='console'] {
+  background: oklch(0.982 0.008 82 / 84%);
+  border-bottom: 1px solid oklch(0.66 0.08 64 / 22%);
+}
+.dark [data-theme-preset='bulls-ember'] [data-cinematic-header='console'] {
+  background: oklch(0.172 0.013 46 / 84%);
+  border-bottom: 1px solid oklch(0.82 0.09 74 / 16%);
+}
+[data-theme-preset='bulls-ember'] [data-cinematic-header='console']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 6%;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    oklch(0.74 0.14 66 / 58%),
+    transparent
+  );
+}
+
+[data-theme-preset='bulls-ember'] [data-cinematic-page-head] {
+  position: relative;
+  padding-bottom: 0.65rem;
+}
+[data-theme-preset='bulls-ember'] [data-cinematic-page-head]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    oklch(0.7 0.135 60 / 42%),
+    oklch(0.72 0.08 70 / 14%) 52%,
+    transparent
+  );
+}
+[data-theme-preset='bulls-ember'] [data-cinematic-page-title] {
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+[data-theme-preset='bulls-ember'] [data-hairline-surface] {
+  background: oklch(0.992 0.005 84 / 88%);
+  border: 1px solid oklch(0.64 0.075 66 / 24%);
+  box-shadow: 0 1px 2px oklch(0.24 0.03 50 / 4%);
+}
+.dark [data-theme-preset='bulls-ember'] [data-hairline-surface] {
+  background: oklch(0.18 0.014 48 / 88%);
+  border: 1px solid oklch(0.8 0.09 72 / 18%);
+  box-shadow: 0 1px 2px oklch(0.05 0.01 40 / 32%);
+}
+
+/* Tables & Tabs */
+[data-theme-preset='bulls-ember'] [data-slot='table-header'] {
+  background: oklch(0.946 0.013 78 / 78%);
+}
+.dark [data-theme-preset='bulls-ember'] [data-slot='table-header'] {
+  background: oklch(0.225 0.015 48 / 80%);
+}
+[data-theme-preset='bulls-ember'] [data-slot='table-row']:hover {
+  background: oklch(0.7 0.12 64 / 8%);
+}
+.dark [data-theme-preset='bulls-ember'] [data-slot='table-row']:hover {
+  background: oklch(0.78 0.13 70 / 9%);
+}
+[data-theme-preset='bulls-ember'] [data-slot='tabs-list']:not([data-variant='line']) {
+  border-radius: 0.5rem;
+  background: oklch(0.94 0.014 78 / 85%);
+  box-shadow: 0 0 0 1px oklch(0.68 0.08 66 / 26%) inset;
+}
+.dark [data-theme-preset='bulls-ember'] [data-slot='tabs-list']:not([data-variant='line']) {
+  background: oklch(0.215 0.014 48 / 88%);
+  box-shadow: 0 0 0 1px oklch(0.82 0.09 72 / 18%) inset;
+}
+
+/* ============================================================================
+ * 3. Public Cinematic Hero Banners (Pricing, Rankings, Service Status)
+ * ============================================================================ */
+[data-theme-preset='whale-abyss'] [data-cinematic-hero],
+[data-theme-preset='bulls-ember'] [data-cinematic-hero] {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0.875rem;
+  padding: 1rem 1.25rem;
+}
+
+[data-theme-preset='whale-abyss'] [data-cinematic-hero] {
+  background: linear-gradient(
+    142deg,
+    oklch(0.992 0.009 218 / 88%) 0%,
+    oklch(0.955 0.025 224 / 78%) 56%,
+    oklch(0.935 0.035 212 / 72%) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 90%) inset,
+    0 24px 60px -28px oklch(0.32 0.11 236 / 26%),
+    0 0 0 1px oklch(0.66 0.1 220 / 28%);
+}
+.dark [data-theme-preset='whale-abyss'] [data-cinematic-hero] {
+  background: linear-gradient(
+    142deg,
+    oklch(0.23 0.042 232 / 86%) 0%,
+    oklch(0.18 0.032 240 / 88%) 58%,
+    oklch(0.22 0.048 214 / 78%) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(0.82 0.11 206 / 22%) inset,
+    0 28px 70px -24px oklch(0.05 0.03 245 / 85%),
+    0 0 0 1px oklch(0.75 0.12 212 / 22%);
+}
+
+[data-theme-preset='bulls-ember'] [data-cinematic-hero] {
+  border-radius: 0.875rem;
+  background: linear-gradient(
+    138deg,
+    oklch(0.99 0.01 82 / 92%) 0%,
+    oklch(0.954 0.024 72 / 84%) 58%,
+    oklch(0.932 0.034 62 / 78%) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 88%) inset,
+    0 24px 60px -28px oklch(0.32 0.07 48 / 26%),
+    0 0 0 1px oklch(0.66 0.1 62 / 30%);
+}
+.dark [data-theme-preset='bulls-ember'] [data-cinematic-hero] {
+  background: linear-gradient(
+    138deg,
+    oklch(0.235 0.024 46 / 90%) 0%,
+    oklch(0.185 0.016 44 / 92%) 56%,
+    oklch(0.245 0.038 56 / 82%) 100%
+  );
+  box-shadow:
+    0 1px 0 0 oklch(0.86 0.11 76 / 18%) inset,
+    0 28px 70px -24px oklch(0.04 0.01 40 / 88%),
+    0 0 0 1px oklch(0.8 0.11 70 / 24%);
+}
+
+/* ============================================================================
+ * 4. Auth Cinematic Split-Stage Styling
+ * ============================================================================ */
+.auth-cinematic-visual {
+  position: relative;
+  overflow: hidden;
+}
+.auth-cinematic-plate {
+  position: absolute;
+  inset: -4%;
+  width: 108%;
+  height: 108%;
+  object-fit: cover;
+  animation: auth-plate-drift 26s ease-in-out infinite alternate;
+}
+@keyframes auth-plate-drift {
+  0% {
+    transform: scale(1.02) translate3d(-1%, -0.5%, 0);
+  }
+  100% {
+    transform: scale(1.09) translate3d(1.5%, 1%, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-cinematic-plate {
+    animation: none;
+  }
+  [data-theme-preset='whale-abyss'] [data-cinematic-card='interactive']:hover,
+  [data-theme-preset='bulls-ember'] [data-cinematic-card='interactive']:hover {
+    transform: none;
+  }
+}
+
+/* ============================================================================
+ * 5. Unified Cinematic Overlays, Dialogs, Sheets, Popovers & Filter Menus
+ *    Aligns every modal, drawer (e.g., edit API key, theme preferences),
+ *    notification popover, select dropdown, and filter popover with the
+ *    active Whale Abyss / Bulls Ember visual architecture.
+ * ============================================================================ */
+
+/* ── Whale Abyss Overlays & Surfaces ─────────────────────────────────────── */
+[data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='dialog-overlay'],
+    [data-slot='sheet-overlay'],
+    [data-slot='alert-dialog-overlay']
+  ) {
+  background: oklch(0.2 0.045 234 / 32%);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='dialog-overlay'],
+    [data-slot='sheet-overlay'],
+    [data-slot='alert-dialog-overlay']
+  ) {
+  background: oklch(0.08 0.025 242 / 58%);
+}
+
+[data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='dialog-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='sheet-content']
+  ) {
+  background: linear-gradient(
+    166deg,
+    oklch(0.997 0.005 220 / 98%) 0%,
+    oklch(0.974 0.012 224 / 97%) 100%
+  );
+  border-color: oklch(0.66 0.09 222 / 26%);
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 90%) inset,
+    0 24px 64px -22px oklch(0.24 0.08 236 / 26%),
+    0 0 0 1px oklch(0.7 0.085 222 / 14%);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='dialog-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='sheet-content']
+  ) {
+  background: linear-gradient(
+    166deg,
+    oklch(0.205 0.032 236 / 94%) 0%,
+    oklch(0.158 0.024 242 / 94%) 100%
+  );
+  border-color: oklch(0.74 0.11 214 / 22%);
+  box-shadow:
+    0 1px 0 0 oklch(0.84 0.1 206 / 16%) inset,
+    0 28px 72px -20px oklch(0.04 0.02 246 / 82%),
+    0 0 0 1px oklch(0.72 0.11 216 / 14%);
+}
+
+[data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='popover-content'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='select-content'],
+    [data-slot='combobox-content']
+  ) {
+  background: linear-gradient(
+    165deg,
+    oklch(0.997 0.005 220 / 98%) 0%,
+    oklch(0.972 0.013 224 / 97%) 100%
+  );
+  border-color: oklch(0.66 0.09 222 / 24%);
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 88%) inset,
+    0 18px 42px -18px oklch(0.24 0.08 236 / 26%),
+    0 0 0 1px oklch(0.7 0.085 222 / 14%);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='popover-content'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='select-content'],
+    [data-slot='combobox-content']
+  ) {
+  background: linear-gradient(
+    165deg,
+    oklch(0.21 0.032 236 / 95%) 0%,
+    oklch(0.165 0.024 242 / 94%) 100%
+  );
+  border-color: oklch(0.74 0.11 214 / 22%);
+  box-shadow:
+    0 1px 0 0 oklch(0.84 0.1 206 / 16%) inset,
+    0 20px 48px -18px oklch(0.04 0.02 246 / 80%),
+    0 0 0 1px oklch(0.72 0.11 216 / 14%);
+}
+
+[data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='sheet-header'],
+    [data-slot='dialog-header'],
+    [data-slot='sheet-footer'],
+    [data-slot='dialog-footer']
+  ) {
+  background: oklch(0.985 0.01 222 / 72%);
+  border-color: oklch(0.68 0.075 224 / 22%);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='sheet-header'],
+    [data-slot='dialog-header'],
+    [data-slot='sheet-footer'],
+    [data-slot='dialog-footer']
+  ) {
+  background: oklch(0.185 0.028 238 / 76%);
+  border-color: oklch(0.74 0.1 216 / 18%);
+}
+
+[data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='dropdown-menu-item']:focus,
+    [data-slot='dropdown-menu-checkbox-item']:focus,
+    [data-slot='dropdown-menu-radio-item']:focus,
+    [data-slot='select-item']:focus,
+    [data-slot='command-item'][data-selected='true']
+  ) {
+  background: oklch(0.7 0.11 218 / 13%);
+}
+.dark
+  [data-theme-preset='whale-abyss']
+  :is(
+    [data-slot='dropdown-menu-item']:focus,
+    [data-slot='dropdown-menu-checkbox-item']:focus,
+    [data-slot='dropdown-menu-radio-item']:focus,
+    [data-slot='select-item']:focus,
+    [data-slot='command-item'][data-selected='true']
+  ) {
+  background: oklch(0.74 0.12 214 / 16%);
+}
+
+/* ── Bulls Ember Overlays & Surfaces ─────────────────────────────────────── */
+[data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='dialog-overlay'],
+    [data-slot='sheet-overlay'],
+    [data-slot='alert-dialog-overlay']
+  ) {
+  background: oklch(0.2 0.03 52 / 32%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='dialog-overlay'],
+    [data-slot='sheet-overlay'],
+    [data-slot='alert-dialog-overlay']
+  ) {
+  background: oklch(0.08 0.015 44 / 60%);
+}
+
+[data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='dialog-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='sheet-content']
+  ) {
+  background: linear-gradient(
+    166deg,
+    oklch(0.997 0.005 84 / 98%) 0%,
+    oklch(0.974 0.012 76 / 97%) 100%
+  );
+  border-color: oklch(0.66 0.085 64 / 28%);
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 88%) inset,
+    0 24px 64px -22px oklch(0.26 0.045 48 / 26%),
+    0 0 0 1px oklch(0.68 0.08 66 / 14%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='dialog-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='sheet-content']
+  ) {
+  background: linear-gradient(
+    166deg,
+    oklch(0.21 0.018 48 / 95%) 0%,
+    oklch(0.162 0.013 44 / 95%) 100%
+  );
+  border-color: oklch(0.8 0.095 72 / 22%);
+  box-shadow:
+    0 1px 0 0 oklch(0.86 0.1 76 / 14%) inset,
+    0 28px 72px -20px oklch(0.04 0.01 40 / 84%),
+    0 0 0 1px oklch(0.78 0.09 70 / 14%);
+}
+
+[data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='popover-content'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='select-content'],
+    [data-slot='combobox-content']
+  ) {
+  background: linear-gradient(
+    165deg,
+    oklch(0.997 0.005 84 / 98%) 0%,
+    oklch(0.972 0.012 76 / 97%) 100%
+  );
+  border-color: oklch(0.66 0.085 64 / 26%);
+  box-shadow:
+    0 1px 0 0 oklch(1 0 0 / 86%) inset,
+    0 18px 42px -18px oklch(0.26 0.045 48 / 26%),
+    0 0 0 1px oklch(0.68 0.08 66 / 14%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='popover-content'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='select-content'],
+    [data-slot='combobox-content']
+  ) {
+  background: linear-gradient(
+    165deg,
+    oklch(0.215 0.018 48 / 95%) 0%,
+    oklch(0.168 0.014 44 / 95%) 100%
+  );
+  border-color: oklch(0.8 0.095 72 / 22%);
+  box-shadow:
+    0 1px 0 0 oklch(0.86 0.1 76 / 14%) inset,
+    0 20px 48px -18px oklch(0.04 0.01 40 / 82%),
+    0 0 0 1px oklch(0.78 0.09 70 / 14%);
+}
+
+[data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='sheet-header'],
+    [data-slot='dialog-header'],
+    [data-slot='sheet-footer'],
+    [data-slot='dialog-footer']
+  ) {
+  background: oklch(0.985 0.009 80 / 76%);
+  border-color: oklch(0.66 0.08 64 / 22%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='sheet-header'],
+    [data-slot='dialog-header'],
+    [data-slot='sheet-footer'],
+    [data-slot='dialog-footer']
+  ) {
+  background: oklch(0.19 0.016 46 / 78%);
+  border-color: oklch(0.8 0.09 72 / 18%);
+}
+
+[data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='dropdown-menu-item']:focus,
+    [data-slot='dropdown-menu-checkbox-item']:focus,
+    [data-slot='dropdown-menu-radio-item']:focus,
+    [data-slot='select-item']:focus,
+    [data-slot='command-item'][data-selected='true']
+  ) {
+  background: oklch(0.7 0.12 64 / 12%);
+}
+.dark
+  [data-theme-preset='bulls-ember']
+  :is(
+    [data-slot='dropdown-menu-item']:focus,
+    [data-slot='dropdown-menu-checkbox-item']:focus,
+    [data-slot='dropdown-menu-radio-item']:focus,
+    [data-slot='select-item']:focus,
+    [data-slot='command-item'][data-selected='true']
+  ) {
+  background: oklch(0.78 0.13 70 / 16%);
+}
+
+/* Command palette & facet filter list inside popovers: let glass show through */
+[data-theme-preset='whale-abyss'] [data-slot='command'],
+[data-theme-preset='bulls-ember'] [data-slot='command'] {
+  background: transparent;
+}

@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Check, Copy, Download } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -228,7 +228,13 @@ function OceanTitle() {
   )
 }
 
-export function OceanHome({ isAuthenticated }: { isAuthenticated: boolean }) {
+export function OceanHome({
+  isAuthenticated,
+  terrain,
+}: {
+  isAuthenticated: boolean
+  terrain?: ReactNode
+}) {
   const { t } = useTranslation()
   const {
     data: vendors = [],
@@ -245,8 +251,8 @@ export function OceanHome({ isAuthenticated }: { isAuthenticated: boolean }) {
   const [selected, setSelected] = useState<number>()
   const active = vendors.find((v) => v.id === selected) ?? vendors[0]
   return (
-    <main className='ocean-home'>
-      <OceanScene />
+    <main className={terrain ? 'ocean-home bulls-home' : 'ocean-home'}>
+      {terrain ?? <OceanScene />}
       <section className='ocean-hero' id='ocean-surface' tabIndex={-1}>
         <div className='ocean-heading'>
           <p className='ocean-kicker'>
@@ -265,7 +271,7 @@ export function OceanHome({ isAuthenticated }: { isAuthenticated: boolean }) {
           </div>
         </div>
       </section>
-      <OceanGuide />
+      <OceanGuide overland={!!terrain} />
       <section className='ocean-catalog' id='ocean-models' tabIndex={-1}>
         <div className='ocean-panel'>
           <h2 className='ocean-kicker'>

@@ -25,13 +25,6 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
@@ -56,9 +49,11 @@ type RewardMetricProps = {
 
 function RewardMetric(props: RewardMetricProps) {
   return (
-    <div>
-      <p className='text-muted-foreground text-xs'>{props.label}</p>
-      <p className='mt-1 font-semibold tabular-nums'>{props.value}</p>
+    <div className='flex items-baseline gap-1.5 whitespace-nowrap'>
+      <span className='text-muted-foreground text-xs'>{props.label}</span>
+      <span className='text-foreground font-mono text-sm font-semibold tabular-nums'>
+        {props.value}
+      </span>
     </div>
   )
 }
@@ -69,153 +64,148 @@ export function ReferralRewardsCard(props: ReferralRewardsCardProps) {
   const commissionPending = props.overview?.pending_quota ?? 0
   const claimEnabled = props.overview?.claim_enabled === true
 
-  return (
-    <Card data-card-hover='false'>
-      <CardHeader>
-        <CardTitle>{t('Referral rewards')}</CardTitle>
-        <CardDescription>
-          {t(
-            'Earn a fixed reward for successful invitations and ongoing commission from eligible top-ups.'
-          )}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className='grid gap-4 lg:grid-cols-2'>
-        {[0, 1].map((index) =>
-          props.loading ? (
-            <Skeleton key={index} className='h-56 rounded-xl' />
-          ) : null
-        )}
-        {!props.loading ? (
-          <>
-            <div className='bg-muted/20 flex flex-col gap-5 rounded-xl border p-4 sm:p-5'>
-              <div className='flex items-start gap-3'>
-                <IconBadge tone='primary' size='lg'>
-                  <HugeiconsIcon icon={UserMultiple02Icon} strokeWidth={1.8} />
-                </IconBadge>
-                <div>
-                  <h3 className='font-semibold'>{t('Registration rewards')}</h3>
-                  <p className='text-muted-foreground mt-1 text-sm'>
-                    {t('{{amount}} for each rewarded invite', {
-                      amount: formatQuota(
-                        props.overview?.invite_reward_quota ?? 0
-                      ),
-                    })}
-                  </p>
-                </div>
-              </div>
-              <div className='grid grid-cols-3 gap-3'>
-                <RewardMetric
-                  label={t('Pending rewards')}
-                  value={formatQuota(invitePending)}
-                />
-                <RewardMetric
-                  label={t('Total earned')}
-                  value={formatQuota(
-                    props.overview?.invite_reward_total_quota ?? 0
-                  )}
-                />
-                <RewardMetric
-                  label={t('Rewarded invites')}
-                  value={String(props.overview?.rewarded_invite_count ?? 0)}
-                />
-              </div>
-              {!props.readonly ? (
-                <Button
-                  type='button'
-                  className='mt-auto w-full'
-                  disabled={
-                    invitePending <= 0 ||
-                    !claimEnabled ||
-                    props.claimingInviteRewards
-                  }
-                  onClick={props.onClaimInviteRewards}
-                >
-                  {props.claimingInviteRewards ? (
-                    <Spinner data-icon='inline-start' />
-                  ) : (
-                    <HugeiconsIcon
-                      icon={WalletAdd02Icon}
-                      strokeWidth={2}
-                      data-icon='inline-start'
-                    />
-                  )}
-                  {invitePending > 0
-                    ? t('Claim {{amount}}', {
-                        amount: formatQuota(invitePending),
-                      })
-                    : t('Nothing to claim')}
-                </Button>
-              ) : null}
-            </div>
+  if (props.loading) {
+    return (
+      <section
+        data-hairline-surface=''
+        className='bg-card divide-border/70 grid grid-cols-1 divide-y overflow-hidden rounded-xl border lg:grid-cols-2 lg:divide-x lg:divide-y-0'
+      >
+        {[0, 1].map((index) => (
+          <div key={index} className='px-4 py-3.5'>
+            <Skeleton className='h-4 w-32' />
+            <Skeleton className='mt-2 h-6 w-full' />
+          </div>
+        ))}
+      </section>
+    )
+  }
 
-            <div className='bg-muted/20 flex flex-col gap-5 rounded-xl border p-4 sm:p-5'>
-              <div className='flex items-start gap-3'>
-                <IconBadge tone='success' size='lg'>
-                  <HugeiconsIcon icon={Coins01Icon} strokeWidth={1.8} />
-                </IconBadge>
-                <div>
-                  <h3 className='font-semibold'>{t('Top-up commissions')}</h3>
-                  <p className='text-muted-foreground mt-1 text-sm'>
-                    {t('{{rate}}% of eligible credited top-ups', {
-                      rate: props.overview?.commission_rate ?? 0,
-                    })}
-                  </p>
-                </div>
-              </div>
-              <div className='grid grid-cols-3 gap-3'>
-                <RewardMetric
-                  label={t('Pending commission')}
-                  value={formatQuota(commissionPending)}
-                />
-                <RewardMetric
-                  label={t('Claimed')}
-                  value={formatQuota(props.overview?.claimed_quota ?? 0)}
-                />
-                <RewardMetric
-                  label={t('Total commission')}
-                  value={formatQuota(props.overview?.total_quota ?? 0)}
-                />
-              </div>
-              {!props.readonly ? (
-                <Button
-                  type='button'
-                  className='mt-auto w-full'
-                  disabled={
-                    commissionPending <= 0 ||
-                    !claimEnabled ||
-                    props.claimingCommission
-                  }
-                  onClick={props.onClaimCommission}
-                >
-                  {props.claimingCommission ? (
-                    <Spinner data-icon='inline-start' />
-                  ) : (
-                    <HugeiconsIcon
-                      icon={WalletAdd02Icon}
-                      strokeWidth={2}
-                      data-icon='inline-start'
-                    />
-                  )}
-                  {commissionPending > 0
-                    ? t('Claim {{amount}}', {
-                        amount: formatQuota(commissionPending),
-                      })
-                    : t('Nothing to claim')}
-                </Button>
-              ) : null}
-            </div>
-          </>
-        ) : null}
-        {!props.readonly &&
-        !claimEnabled &&
-        (invitePending > 0 || commissionPending > 0) ? (
-          <p className='text-muted-foreground text-sm lg:col-span-2'>
-            {t(
-              'Reward claiming is unavailable until payment compliance is confirmed.'
+  return (
+    <section
+      data-hairline-surface=''
+      className='bg-card divide-border/70 grid grid-cols-1 divide-y overflow-hidden rounded-xl border lg:grid-cols-2 lg:divide-x lg:divide-y-0'
+    >
+      {/* Registration rewards */}
+      <div className='flex flex-wrap items-center justify-between gap-3 px-4 py-3'>
+        <div className='min-w-0 flex-1 space-y-1.5'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <IconBadge tone='primary' size='sm'>
+              <HugeiconsIcon icon={UserMultiple02Icon} strokeWidth={1.8} />
+            </IconBadge>
+            <h3 className='text-sm font-semibold'>
+              {t('Registration rewards')}
+            </h3>
+            <span className='text-muted-foreground text-xs'>
+              {t('{{amount}} for each rewarded invite', {
+                amount: formatQuota(props.overview?.invite_reward_quota ?? 0),
+              })}
+            </span>
+          </div>
+          <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
+            <RewardMetric
+              label={t('Pending rewards')}
+              value={formatQuota(invitePending)}
+            />
+            <RewardMetric
+              label={t('Total earned')}
+              value={formatQuota(
+                props.overview?.invite_reward_total_quota ?? 0
+              )}
+            />
+            <RewardMetric
+              label={t('Rewarded invites')}
+              value={String(props.overview?.rewarded_invite_count ?? 0)}
+            />
+          </div>
+        </div>
+        {!props.readonly ? (
+          <Button
+            type='button'
+            size='sm'
+            className='h-8 shrink-0 gap-1.5 px-3.5 text-xs'
+            disabled={
+              invitePending <= 0 ||
+              !claimEnabled ||
+              props.claimingInviteRewards
+            }
+            onClick={props.onClaimInviteRewards}
+          >
+            {props.claimingInviteRewards ? (
+              <Spinner data-icon='inline-start' />
+            ) : (
+              <HugeiconsIcon
+                icon={WalletAdd02Icon}
+                strokeWidth={2}
+                data-icon='inline-start'
+              />
             )}
-          </p>
+            {invitePending > 0
+              ? t('Claim {{amount}}', {
+                  amount: formatQuota(invitePending),
+                })
+              : t('Nothing to claim')}
+          </Button>
         ) : null}
-      </CardContent>
-    </Card>
+      </div>
+
+      {/* Top-up commissions */}
+      <div className='flex flex-wrap items-center justify-between gap-3 px-4 py-3'>
+        <div className='min-w-0 flex-1 space-y-1.5'>
+          <div className='flex flex-wrap items-center gap-2'>
+            <IconBadge tone='success' size='sm'>
+              <HugeiconsIcon icon={Coins01Icon} strokeWidth={1.8} />
+            </IconBadge>
+            <h3 className='text-sm font-semibold'>{t('Top-up commissions')}</h3>
+            <span className='text-muted-foreground text-xs'>
+              {t('{{rate}}% of eligible credited top-ups', {
+                rate: props.overview?.commission_rate ?? 0,
+              })}
+            </span>
+          </div>
+          <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
+            <RewardMetric
+              label={t('Pending commission')}
+              value={formatQuota(commissionPending)}
+            />
+            <RewardMetric
+              label={t('Claimed')}
+              value={formatQuota(props.overview?.claimed_quota ?? 0)}
+            />
+            <RewardMetric
+              label={t('Total commission')}
+              value={formatQuota(props.overview?.total_quota ?? 0)}
+            />
+          </div>
+        </div>
+        {!props.readonly ? (
+          <Button
+            type='button'
+            size='sm'
+            className='h-8 shrink-0 gap-1.5 px-3.5 text-xs'
+            disabled={
+              commissionPending <= 0 ||
+              !claimEnabled ||
+              props.claimingCommission
+            }
+            onClick={props.onClaimCommission}
+          >
+            {props.claimingCommission ? (
+              <Spinner data-icon='inline-start' />
+            ) : (
+              <HugeiconsIcon
+                icon={WalletAdd02Icon}
+                strokeWidth={2}
+                data-icon='inline-start'
+              />
+            )}
+            {commissionPending > 0
+              ? t('Claim {{amount}}', {
+                  amount: formatQuota(commissionPending),
+                })
+              : t('Nothing to claim')}
+          </Button>
+        ) : null}
+      </div>
+    </section>
   )
 }

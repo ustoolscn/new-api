@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Search, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -68,10 +68,35 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
-import { createModel, updateModel, getModel, getVendors } from '../../api'
+import {
+  createModel,
+  getModel,
+  getOpenRouterCatalog,
+  getVendors,
+  updateModel,
+} from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
 import { modelsQueryKeys, vendorsQueryKeys, parseModelTags } from '../../lib'
-import type { Model } from '../../types'
+import {
+  findMatchingVendorId,
+  matchOpenRouterModel,
+} from '../../lib/openrouter-match'
+import {
+  buildTokenFormula,
+  convertEntryToFormula,
+  useModelPricingMap,
+} from '../../lib/use-model-pricing-map'
+import type { Model, ModelModality, OpenRouterCatalogModel } from '../../types'
+import {
+  INPUT_MODALITY_OPTIONS,
+  MODEL_TYPE_OPTIONS,
+  ModalityIcon,
+  OUTPUT_MODALITY_OPTIONS,
+  parseModalities,
+  serializeModalities,
+} from '../model-capabilities-badge'
+import { OpenRouterModelPickerDialog } from '../dialogs/openrouter-model-picker-dialog'
+import { UnifiedFormulaPricingEditor } from './unified-formula-pricing-editor'
 
 const modelDrawerFormSchema = z.object({
   id: z.number().optional(),
@@ -81,6 +106,11 @@ const modelDrawerFormSchema = z.object({
   tags: z.array(z.string()),
   vendor_id: z.number().optional(),
   endpoints: z.string(),
+  model_type: z.string(),
+  input_modalities: z.array(z.string()),
+  output_modalities: z.array(z.string()),
+  context_length: z.number().min(0),
+  max_output_tokens: z.number().min(0),
   name_rule: z.number(),
   status: z.boolean(),
   sync_official: z.boolean(),
@@ -104,6 +134,30 @@ export function ModelMutateDrawer({
   const currentModelId = currentRow?.id
   const isEditing = Boolean(currentModelId)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [refreshingCatalog, setRefreshingCatalog] = useState(false)
+  const [matchedSourceId, setMatchedSourceId] = useState<string | null>(null)
+
+  const { canManagePricing, pricingByModel, saveModelPricing } =
+    useModelPricingMap()
+  const [billingExpr, setBillingExpr] = useState('')
+  const [formulaEditorVersion, setFormulaEditorVersion] = useState(0)
+  const [pricingDirty, setPricingDirty] = useState(false)
+
+  const openRouterQuery = useQuery({
+    queryKey: ['models', 'openrouter-catalog'],
+    queryFn: async () => {
+      const res = await getOpenRouterCatalog()
+      if (!res.success || !res.data) {
+        throw new Error(res.message || 'Failed to fetch OpenRouter catalog')
+      }
+      return res.data
+    },
+    enabled: open,
+    staleTime: 10 * 60 * 1000,
+    retry: 1,
+  })
+  const openRouterCatalog = openRouterQuery.data?.items ?? []
 
   // Fetch vendors for dropdown
   const { data: vendorsData } = useQuery({
@@ -135,14 +189,26 @@ export function ModelMutateDrawer({
       tags: [],
       vendor_id: undefined,
       endpoints: '',
+      model_type: '',
+      input_modalities: ['text'],
+      output_modalities: ['text'],
+      context_length: 0,
+      max_output_tokens: 0,
       name_rule: 0,
       status: true,
-      sync_official: true,
+      sync_official: false,
     },
   })
 
-  // Load model data for editing.
+  // Load model data & unified billing formula for editing/creation.
   useEffect(() => {
+    const syncPricingState = (modelName: string) => {
+      const existing = pricingByModel.get(modelName.trim())
+      setPricingDirty(false)
+      setBillingExpr(convertEntryToFormula(existing))
+      setFormulaEditorVersion((v) => v + 1)
+    }
+
     if (open && isEditing && modelData?.data) {
       const model = modelData.data
       form.reset({
@@ -153,25 +219,163 @@ export function ModelMutateDrawer({
         tags: parseModelTags(model.tags),
         vendor_id: model.vendor_id,
         endpoints: model.endpoints || '',
+        model_type: model.model_type || '',
+        input_modalities: parseModalities(model.input_modalities),
+        output_modalities: parseModalities(model.output_modalities),
+        context_length: model.context_length || 0,
+        max_output_tokens: model.max_output_tokens || 0,
         name_rule: model.name_rule || 0,
         status: model.status === 1,
         sync_official: model.sync_official === 1,
       })
+      syncPricingState(model.model_name)
     } else if (open && !isEditing) {
-      // Pre-fill model name if passed from missing models
+      setMatchedSourceId(null)
+      const initialName = currentRow?.model_name || ''
       form.reset({
-        model_name: currentRow?.model_name || '',
+        model_name: initialName,
         description: '',
         icon: '',
         tags: [],
         vendor_id: undefined,
         endpoints: '',
+        model_type: '',
+        input_modalities: ['text'],
+        output_modalities: ['text'],
+        context_length: 0,
+        max_output_tokens: 0,
         name_rule: 0,
         status: true,
-        sync_official: true,
+        sync_official: false,
       })
+      syncPricingState(initialName)
     }
-  }, [open, isEditing, modelData, currentRow, form])
+  }, [open, isEditing, modelData, currentRow, form, pricingByModel])
+
+  const applyOpenRouterModel = useCallback(
+    (item: OpenRouterCatalogModel) => {
+      const currentName = form.getValues('model_name').trim()
+      if (!currentName) {
+        form.setValue('model_name', item.slug || item.id, {
+          shouldDirty: true,
+          shouldValidate: true,
+        })
+      }
+      if (item.description) {
+        form.setValue('description', item.description, { shouldDirty: true })
+      }
+      if (item.icon) {
+        form.setValue('icon', item.icon, { shouldDirty: true })
+      }
+      const matchedVendorId = findMatchingVendorId(vendors, item.provider)
+      if (matchedVendorId) {
+        form.setValue('vendor_id', matchedVendorId, { shouldDirty: true })
+      }
+      if (item.tags.length > 0) {
+        form.setValue('tags', item.tags, { shouldDirty: true })
+      }
+      if (item.endpoints) {
+        form.setValue('endpoints', item.endpoints, { shouldDirty: true })
+      }
+      if (item.model_type) {
+        form.setValue('model_type', item.model_type, { shouldDirty: true })
+      }
+      if (item.input_modalities?.length > 0) {
+        form.setValue(
+          'input_modalities',
+          parseModalities(item.input_modalities),
+          { shouldDirty: true }
+        )
+      }
+      if (item.output_modalities?.length > 0) {
+        form.setValue(
+          'output_modalities',
+          parseModalities(item.output_modalities),
+          { shouldDirty: true }
+        )
+      }
+      if (item.context_length > 0) {
+        form.setValue('context_length', item.context_length, {
+          shouldDirty: true,
+        })
+      }
+      if (item.max_completion_tokens > 0) {
+        form.setValue('max_output_tokens', item.max_completion_tokens, {
+          shouldDirty: true,
+        })
+      }
+      if (canManagePricing && item.prompt_per_million != null) {
+        const nextExpr = buildTokenFormula({
+          inputUsd: item.prompt_per_million,
+          outputUsd: item.completion_per_million ?? item.prompt_per_million,
+          cacheReadUsd: item.cache_read_per_million ?? undefined,
+          cacheWriteUsd: item.cache_write_per_million ?? undefined,
+        })
+        setBillingExpr(nextExpr)
+        setFormulaEditorVersion((v) => v + 1)
+        setPricingDirty(true)
+      }
+      setMatchedSourceId(item.id)
+      toast.success(
+        t('OpenRouter parameters & prices filled for {{model}}. Review and adjust before saving.', {
+          model: item.name,
+        })
+      )
+    },
+    [canManagePricing, form, t, vendors]
+  )
+
+  const handleRefreshOpenRouterCatalog = useCallback(async () => {
+    setRefreshingCatalog(true)
+    try {
+      const res = await getOpenRouterCatalog({ refresh: true })
+      if (!res.success || !res.data) {
+        throw new Error(res.message || t('Operation failed'))
+      }
+      queryClient.setQueryData(['models', 'openrouter-catalog'], res.data)
+      toast.success(
+        t('OpenRouter catalog refreshed ({{count}} models)', {
+          count: res.data.total,
+        })
+      )
+    } catch (error: unknown) {
+      toast.error((error as Error)?.message || t('Operation failed'))
+    } finally {
+      setRefreshingCatalog(false)
+    }
+  }, [queryClient, t])
+
+  const handleAutoMatchOpenRouter = useCallback(async () => {
+    const modelName = form.getValues('model_name').trim()
+    let catalog = openRouterCatalog
+    if (catalog.length === 0) {
+      const res = await openRouterQuery.refetch()
+      catalog = res.data?.items ?? []
+    }
+    if (catalog.length === 0) {
+      toast.error(t('Unable to load OpenRouter catalog'))
+      return
+    }
+    if (!modelName) {
+      setPickerOpen(true)
+      return
+    }
+    const result = matchOpenRouterModel(catalog, modelName)
+    if (result.status === 'matched' && result.candidates[0]) {
+      applyOpenRouterModel(result.candidates[0])
+      return
+    }
+    if (result.status === 'ambiguous') {
+      toast.info(
+        t('Multiple OpenRouter candidates matched. Please choose one.')
+      )
+    } else {
+      toast.info(
+        t('No exact OpenRouter match found. Search the catalog manually.')
+      )
+    }
+    setPickerOpen(true)
+  }, [applyOpenRouterModel, form, openRouterCatalog, openRouterQuery, t])
 
   const onSubmit = useCallback(
     async (values: ModelDrawerFormValues): Promise<void> => {
@@ -181,8 +385,17 @@ export function ModelMutateDrawer({
           ...values,
           id: isEditing ? currentModelId : undefined,
           tags: Array.isArray(values.tags) ? values.tags.join(',') : '',
+          model_type: values.model_type || '',
+          input_modalities: serializeModalities(
+            values.input_modalities as ModelModality[]
+          ),
+          output_modalities: serializeModalities(
+            values.output_modalities as ModelModality[]
+          ),
+          context_length: Number(values.context_length) || 0,
+          max_output_tokens: Number(values.max_output_tokens) || 0,
           status: values.status ? 1 : 0,
-          sync_official: values.sync_official ? 1 : 0,
+          sync_official: 0,
         }
 
         const response =
@@ -191,10 +404,26 @@ export function ModelMutateDrawer({
             : await createModel(modelData)
 
         if (response.success) {
+          if (canManagePricing && pricingDirty) {
+            const trimmed = billingExpr.trim()
+            if (trimmed) {
+              await saveModelPricing(values.model_name, {
+                mode: 'formula',
+                billingExpr: trimmed,
+              })
+            } else {
+              await saveModelPricing(values.model_name, { mode: 'unset' })
+            }
+          }
           toast.success(
             isEditing ? t('Update succeeded') : t('Create succeeded')
           )
-          queryClient.invalidateQueries({ queryKey: modelsQueryKeys.lists() })
+          void queryClient.invalidateQueries({
+            queryKey: modelsQueryKeys.lists(),
+          })
+          void queryClient.invalidateQueries({
+            queryKey: modelsQueryKeys.missing(),
+          })
           onOpenChange(false)
         } else {
           toast.error(response.message || t('Operation failed'))
@@ -205,7 +434,17 @@ export function ModelMutateDrawer({
         setIsSubmitting(false)
       }
     },
-    [isEditing, currentModelId, queryClient, onOpenChange, t]
+    [
+      isEditing,
+      currentModelId,
+      canManagePricing,
+      pricingDirty,
+      billingExpr,
+      saveModelPricing,
+      queryClient,
+      onOpenChange,
+      t,
+    ]
   )
 
   const handleFillEndpointTemplate = (templateKey: string) => {
@@ -259,6 +498,227 @@ export function ModelMutateDrawer({
             )}
             className={sideDrawerFormClassName()}
           >
+            {/* OpenRouter Auto-fill Bar */}
+            <SideDrawerSection>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <div>
+                  <h3 className='text-sm font-semibold'>
+                    {t('OpenRouter Auto-Fill')}
+                  </h3>
+                  <p className='text-muted-foreground text-xs'>
+                    {matchedSourceId
+                      ? `${t('Filled from OpenRouter')}: ${matchedSourceId}`
+                      : t(
+                          'Pull description, vendor, icon, tags, and endpoints from OpenRouter and customize freely.'
+                        )}
+                  </p>
+                </div>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    disabled={openRouterQuery.isFetching}
+                    onClick={() => void handleAutoMatchOpenRouter()}
+                    className='gap-1.5'
+                  >
+                    {openRouterQuery.isFetching ? (
+                      <Loader2 className='size-3.5 animate-spin' />
+                    ) : (
+                      <Sparkles className='size-3.5' />
+                    )}
+                    {t('Auto-Fill by Name')}
+                  </Button>
+                  <Button
+                    type='button'
+                    variant='secondary'
+                    size='sm'
+                    onClick={() => setPickerOpen(true)}
+                    className='gap-1.5'
+                  >
+                    <Search className='size-3.5' />
+                    {t('Browse OpenRouter')}
+                  </Button>
+                </div>
+              </div>
+            </SideDrawerSection>
+
+            {/* Model Type & Modalities (Z-API / OpenRouter capability spec) */}
+            <SideDrawerSection>
+              <h3 className='text-sm font-semibold'>
+                {t('Model Type & Modalities')}
+              </h3>
+
+              <FormField
+                control={form.control}
+                name='model_type'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Model Type')}</FormLabel>
+                    <div className='flex flex-wrap gap-1.5'>
+                      <button
+                        type='button'
+                        onClick={() => field.onChange('')}
+                        className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          !field.value
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-border/70 text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {t('Auto')}
+                      </button>
+                      {MODEL_TYPE_OPTIONS.map((opt) => {
+                        const active = field.value === opt.value
+                        return (
+                          <button
+                            key={opt.value}
+                            type='button'
+                            onClick={() => field.onChange(opt.value)}
+                            className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                              active
+                                ? 'border-primary bg-primary/10 text-primary'
+                                : 'border-border/70 text-muted-foreground hover:text-foreground'
+                            }`}
+                          >
+                            {t(opt.labelKey)}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </FormItem>
+                )}
+              />
+
+              <div className='grid grid-cols-1 items-start gap-3 sm:grid-cols-2'>
+                <FormField
+                  control={form.control}
+                  name='input_modalities'
+                  render={({ field }) => {
+                    const selected = field.value ?? []
+                    const toggle = (m: string) => {
+                      const next = selected.includes(m)
+                        ? selected.filter((x) => x !== m)
+                        : [...selected, m]
+                      field.onChange(next)
+                    }
+                    return (
+                      <FormItem className='content-start'>
+                        <FormLabel>{t('Supported Inputs')}</FormLabel>
+                        <div className='flex flex-wrap items-start gap-1.5'>
+                          {INPUT_MODALITY_OPTIONS.map((opt) => {
+                            const active = selected.includes(opt.value)
+                            return (
+                              <button
+                                key={opt.value}
+                                type='button'
+                                onClick={() => toggle(opt.value)}
+                                className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+                                  active
+                                    ? 'border-primary bg-primary/10 text-primary'
+                                    : 'border-border/70 text-muted-foreground hover:text-foreground'
+                                }`}
+                              >
+                                <ModalityIcon modality={opt.value} />
+                                {t(opt.labelKey)}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </FormItem>
+                    )
+                  }}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='output_modalities'
+                  render={({ field }) => {
+                    const selected = field.value ?? []
+                    const toggle = (m: string) => {
+                      const next = selected.includes(m)
+                        ? selected.filter((x) => x !== m)
+                        : [...selected, m]
+                      field.onChange(next)
+                    }
+                    return (
+                      <FormItem className='content-start'>
+                        <FormLabel>{t('Supported Outputs')}</FormLabel>
+                        <div className='flex flex-wrap items-start gap-1.5'>
+                          {OUTPUT_MODALITY_OPTIONS.map((opt) => {
+                            const active = selected.includes(opt.value)
+                            return (
+                              <button
+                                key={opt.value}
+                                type='button'
+                                onClick={() => toggle(opt.value)}
+                                className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+                                  active
+                                    ? 'border-primary bg-primary/10 text-primary'
+                                    : 'border-border/70 text-muted-foreground hover:text-foreground'
+                                }`}
+                              >
+                                <ModalityIcon modality={opt.value} />
+                                {t(opt.labelKey)}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </FormItem>
+                    )
+                  }}
+                />
+              </div>
+
+              <div className='grid grid-cols-2 gap-3'>
+                <FormField
+                  control={form.control}
+                  name='context_length'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Context Window')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min='0'
+                          placeholder='128000'
+                          className='h-8 font-mono text-xs tabular-nums'
+                          value={field.value || ''}
+                          onChange={(e) =>
+                            field.onChange(
+                              e.target.value ? Number(e.target.value) : 0
+                            )
+                          }
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='max_output_tokens'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Max Output Tokens')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='number'
+                          min='0'
+                          placeholder='16384'
+                          className='h-8 font-mono text-xs tabular-nums'
+                          value={field.value || ''}
+                          onChange={(e) =>
+                            field.onChange(
+                              e.target.value ? Number(e.target.value) : 0
+                            )
+                          }
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              </div>
+            </SideDrawerSection>
+
             {/* Basic Information */}
             <SideDrawerSection>
               <h3 className='text-sm font-semibold'>
@@ -339,7 +799,7 @@ export function ModelMutateDrawer({
                           value ? Number.parseInt(value) : undefined
                         )
                       }
-                      value={field.value ? String(field.value) : undefined}
+                      value={field.value ? String(field.value) : null}
                     >
                       <FormControl>
                         <SelectTrigger>
@@ -489,9 +949,34 @@ export function ModelMutateDrawer({
               />
             </SideDrawerSection>
 
-            {/* Status & Sync */}
+            {/* Unified Formula Pricing Configuration (Super Admin) */}
+            {canManagePricing ? (
+              <SideDrawerSection>
+                <div>
+                  <h3 className='text-sm font-semibold'>
+                    {t('Unified Billing Formula')}
+                  </h3>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Configure per-token, multi-tier, fixed per-call, or per-second video pricing in one unified formula.'
+                    )}
+                  </p>
+                </div>
+
+                <UnifiedFormulaPricingEditor
+                  key={`${currentModelId ?? 'new'}-${formulaEditorVersion}`}
+                  value={billingExpr}
+                  onChange={(next) => {
+                    setBillingExpr(next)
+                    setPricingDirty(true)
+                  }}
+                />
+              </SideDrawerSection>
+            ) : null}
+
+            {/* Status */}
             <SideDrawerSection>
-              <h3 className='text-sm font-semibold'>{t('Status & Sync')}</h3>
+              <h3 className='text-sm font-semibold'>{t('Status')}</h3>
 
               <FormField
                 control={form.control}
@@ -515,32 +1000,25 @@ export function ModelMutateDrawer({
                   </FormItem>
                 )}
               />
-
-              <FormField
-                control={form.control}
-                name='sync_official'
-                render={({ field }) => (
-                  <FormItem className={sideDrawerSwitchItemClassName()}>
-                    <div className='flex flex-col gap-0.5'>
-                      <FormLabel className='text-base'>
-                        {t('Official Sync')}
-                      </FormLabel>
-                      <FormDescription>
-                        {t('Sync this model with official upstream')}
-                      </FormDescription>
-                    </div>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
             </SideDrawerSection>
           </form>
         </Form>
+
+        <OpenRouterModelPickerDialog
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          initialQuery={form.getValues('model_name')}
+          catalog={openRouterCatalog}
+          loading={openRouterQuery.isLoading}
+          refreshing={refreshingCatalog}
+          errorMessage={
+            openRouterQuery.error instanceof Error
+              ? openRouterQuery.error.message
+              : null
+          }
+          onRefresh={() => void handleRefreshOpenRouterCatalog()}
+          onSelect={applyOpenRouterModel}
+        />
 
         <SheetFooter className={sideDrawerFooterClassName()}>
           <SheetClose

@@ -24,12 +24,13 @@ import { BadgeCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
+import { formatQuota } from '@/lib/format'
+
 import {
   formatDuration,
   formatResetPeriod,
   formatSubscriptionPrice,
 } from '../lib'
-import { formatQuota } from '@/lib/format'
 import type { PlanRecord } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 
@@ -147,16 +148,6 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
               {plan.stripe_price_id && (
                 <StatusBadge
                   label='Stripe'
-                  variant='neutral'
-                  copyable={false}
-                />
-              )}
-              {plan.creem_product_id && (
-                <StatusBadge label='Creem' variant='neutral' copyable={false} />
-              )}
-              {plan.waffo_pancake_product_id && (
-                <StatusBadge
-                  label='Waffo Pancake'
                   variant='neutral'
                   copyable={false}
                 />

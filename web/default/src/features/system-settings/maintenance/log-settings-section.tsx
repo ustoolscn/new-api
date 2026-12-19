@@ -56,7 +56,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { api } from '@/lib/api'
 import dayjs from '@/lib/dayjs'
@@ -68,7 +67,7 @@ import {
   startLogCleanupTask,
 } from '../api'
 import {
-  SettingsControlGroup,
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -336,249 +335,269 @@ export function LogSettingsSection({
 
   return (
     <SettingsSection title={t('Log Maintenance')}>
-      <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
-          <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
-            saveLabel='Save log settings'
-          />
-          <FormField
-            control={form.control}
-            name='LogConsumeEnabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Record quota usage')}</FormLabel>
-                  <FormDescription>
-                    {t(
-                      'Track per-request consumption to power usage analytics. Keeping this on increases database writes.'
-                    )}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-                <FormMessage />
-              </SettingsSwitchItem>
-            )}
-          />
+      <div className='space-y-5'>
+        <Form {...form}>
+          <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+            <SettingsPageFormActions
+              onSave={form.handleSubmit(onSubmit)}
+              isSaving={updateOption.isPending}
+              saveLabel='Save log settings'
+            />
 
-          <SettingsControlGroup className='space-y-3'>
-            <div>
-              <h4 className='text-sm font-medium'>{t('Clean history logs')}</h4>
-              <p className='text-muted-foreground text-sm'>
-                {t(
-                  'Remove all log entries created before the selected timestamp.'
-                )}
-              </p>
-            </div>
-            <DateTimePicker value={purgeDate} onChange={setPurgeDate} />
-            <div className='flex flex-wrap gap-3'>
-              {quickSelectOptions.map((option) => (
-                <Button
-                  key={option.label}
-                  type='button'
-                  variant='outline'
-                  onClick={() => setPurgeDate(option.getValue())}
-                >
-                  {t(option.label)}
-                </Button>
-              ))}
-              <Button
-                type='button'
-                variant='destructive'
-                onClick={handleRequestCleanLogs}
-                disabled={isStartingLogCleanup || logCleanupActive}
-              >
-                {isStartingLogCleanup || logCleanupActive
-                  ? t('Cleaning...')
-                  : t('Clean logs')}
-              </Button>
-            </div>
-            {logCleanupTask && (
-              <div className='rounded-md border p-3'>
-                <div className='mb-2 flex items-center justify-between gap-3 text-sm'>
-                  <span className='font-medium'>
-                    {t('Log cleanup progress')}
-                  </span>
-                  <span className='text-muted-foreground tabular-nums'>
-                    {logCleanupProgress}%
-                  </span>
-                </div>
-                <Progress value={logCleanupProgress} />
-                <div className='text-muted-foreground mt-2 text-xs'>
-                  {t('{{processed}} of {{total}} log entries processed.', {
-                    processed: logCleanupProcessed,
-                    total: logCleanupTotal,
-                  })}
-                </div>
-                {logCleanupTask.status === 'failed' && logCleanupTask.error && (
-                  <div className='text-destructive mt-2 text-xs'>
-                    {logCleanupTask.error}
-                  </div>
-                )}
-              </div>
-            )}
-          </SettingsControlGroup>
-        </SettingsForm>
-      </Form>
-
-      <Separator />
-
-      <div className='space-y-4'>
-        <div>
-          <h4 className='font-medium'>{t('Server Log Management')}</h4>
-          <p className='text-muted-foreground mt-1 text-xs'>
-            {t(
-              'Manage server log files. Log files accumulate over time; regular cleanup is recommended to free disk space.'
-            )}
-          </p>
-        </div>
-
-        {serverLogInfo !== null &&
-          (serverLogInfo.enabled ? (
-            <div className='space-y-4'>
-              <div className='rounded-lg border p-4'>
-                <div className='grid grid-cols-2 gap-2 text-sm md:grid-cols-4'>
-                  <div>
-                    <span className='text-muted-foreground'>
-                      {t('Log Directory')}:
-                    </span>{' '}
-                    <span className='font-mono text-xs'>
-                      {serverLogInfo.log_dir}
-                    </span>
-                  </div>
-                  <div>
-                    <span className='text-muted-foreground'>
-                      {t('Log File Count')}:
-                    </span>{' '}
-                    {serverLogInfo.file_count}
-                  </div>
-                  <div>
-                    <span className='text-muted-foreground'>
-                      {t('Total Log Size')}:
-                    </span>{' '}
-                    {formatBytes(serverLogInfo.total_size)}
-                  </div>
-                  {serverLogInfo.oldest_time && serverLogInfo.newest_time && (
-                    <div>
-                      <span className='text-muted-foreground'>
-                        {t('Date Range')}:
-                      </span>{' '}
-                      {dayjs(serverLogInfo.oldest_time).format('YYYY-MM-DD')} ~{' '}
-                      {dayjs(serverLogInfo.newest_time).format('YYYY-MM-DD')}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className='flex flex-wrap items-end gap-3'>
-                <div className='grid gap-1.5'>
-                  <Label className='text-xs'>{t('Cleanup Mode')}</Label>
-                  <Select
-                    items={[
-                      { value: 'by_count', label: t('Retain last N files') },
-                      { value: 'by_days', label: t('Retain last N days') },
-                    ]}
-                    value={serverLogCleanupMode}
-                    onValueChange={(value) =>
-                      value !== null && setServerLogCleanupMode(value)
-                    }
-                  >
-                    <SelectTrigger className='w-[160px]'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        <SelectItem value='by_count'>
-                          {t('Retain last N files')}
-                        </SelectItem>
-                        <SelectItem value='by_days'>
-                          {t('Retain last N days')}
-                        </SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className='grid gap-1.5'>
-                  <Label className='text-xs'>
-                    {serverLogCleanupMode === 'by_count'
-                      ? t('Files to Retain')
-                      : t('Days to Retain')}
-                  </Label>
-                  <Input
-                    type='number'
-                    min={1}
-                    max={serverLogCleanupMode === 'by_count' ? 1000 : 3650}
-                    value={serverLogCleanupValue}
-                    onChange={(event) =>
-                      setServerLogCleanupValue(Number(event.target.value))
-                    }
-                    className='w-[120px]'
-                  />
-                </div>
-                <AlertDialog>
-                  <AlertDialogTrigger
-                    render={
-                      <Button
-                        type='button'
-                        variant='destructive'
-                        size='sm'
-                        disabled={serverLogCleanupLoading}
+            <SettingsCategoryCard
+              title={t('Usage Log Recording')}
+              description={t(
+                'Control whether individual model requests are persisted to the database for usage analytics.'
+              )}
+            >
+              <FormField
+                control={form.control}
+                name='LogConsumeEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='py-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Record quota usage')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Track per-request consumption to power usage analytics. Keeping this on increases database writes.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
                       />
-                    }
-                  >
-                    {serverLogCleanupLoading
-                      ? t('Cleaning...')
-                      : t('Clean Up Log Files')}
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>
-                        {t('Confirm log file cleanup?')}
-                      </AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {serverLogCleanupMode === 'by_count'
-                          ? t(
-                              'Only the last {{value}} log files will be retained; the rest will be deleted.',
-                              {
-                                value: serverLogCleanupValue,
-                              }
-                            )
-                          : t(
-                              'Log files older than {{value}} days will be deleted.',
-                              {
-                                value: serverLogCleanupValue,
-                              }
-                            )}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
-                      <AlertDialogAction
-                        variant='destructive'
-                        onClick={cleanupServerLogFiles}
-                      >
-                        {t('Confirm Cleanup')}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              </div>
-            </div>
-          ) : (
-            <Alert>
-              <AlertDescription>
-                {t(
-                  'Server logging is not enabled (log directory not configured)'
+                    </FormControl>
+                    <FormMessage />
+                  </SettingsSwitchItem>
                 )}
-              </AlertDescription>
-            </Alert>
-          ))}
+              />
+            </SettingsCategoryCard>
+
+            <SettingsCategoryCard
+              title={t('Clean history logs')}
+              description={t(
+                'Permanently delete database log rows created before a chosen date to keep queries fast.'
+              )}
+            >
+              <div className='space-y-4'>
+                <DateTimePicker value={purgeDate} onChange={setPurgeDate} />
+                <div className='flex flex-wrap gap-2'>
+                  {quickSelectOptions.map((option) => (
+                    <Button
+                      key={option.label}
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      onClick={() => setPurgeDate(option.getValue())}
+                    >
+                      {t(option.label)}
+                    </Button>
+                  ))}
+                  <Button
+                    type='button'
+                    variant='destructive'
+                    size='sm'
+                    onClick={handleRequestCleanLogs}
+                    disabled={isStartingLogCleanup || logCleanupActive}
+                  >
+                    {isStartingLogCleanup || logCleanupActive
+                      ? t('Cleaning...')
+                      : t('Clean logs')}
+                  </Button>
+                </div>
+                {logCleanupTask && (
+                  <div className='rounded-md border p-3'>
+                    <div className='mb-2 flex items-center justify-between gap-3 text-sm'>
+                      <span className='font-medium'>
+                        {t('Log cleanup progress')}
+                      </span>
+                      <span className='text-muted-foreground tabular-nums'>
+                        {logCleanupProgress}%
+                      </span>
+                    </div>
+                    <Progress value={logCleanupProgress} />
+                    <div className='text-muted-foreground mt-2 text-xs'>
+                      {t('{{processed}} of {{total}} log entries processed.', {
+                        processed: logCleanupProcessed,
+                        total: logCleanupTotal,
+                      })}
+                    </div>
+                    {logCleanupTask.status === 'failed' &&
+                      logCleanupTask.error && (
+                        <div className='text-destructive mt-2 text-xs'>
+                          {logCleanupTask.error}
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
+            </SettingsCategoryCard>
+          </SettingsForm>
+        </Form>
+
+        <SettingsCategoryCard
+          title={t('Server Log Management')}
+          description={t(
+            'Inspect local server log files and purge older files by count or retention days to free disk space.'
+          )}
+        >
+          {serverLogInfo !== null ? (
+            serverLogInfo.enabled ? (
+              <div className='space-y-4'>
+                <div className='bg-muted/20 rounded-lg border p-3.5'>
+                  <div className='grid grid-cols-2 gap-3 text-sm md:grid-cols-4'>
+                    <div>
+                      <span className='text-muted-foreground block text-xs'>
+                        {t('Log Directory')}
+                      </span>
+                      <span className='font-mono text-xs'>
+                        {serverLogInfo.log_dir}
+                      </span>
+                    </div>
+                    <div>
+                      <span className='text-muted-foreground block text-xs'>
+                        {t('Log File Count')}
+                      </span>
+                      <span className='font-mono font-medium tabular-nums'>
+                        {serverLogInfo.file_count}
+                      </span>
+                    </div>
+                    <div>
+                      <span className='text-muted-foreground block text-xs'>
+                        {t('Total Log Size')}
+                      </span>
+                      <span className='font-mono font-medium tabular-nums'>
+                        {formatBytes(serverLogInfo.total_size)}
+                      </span>
+                    </div>
+                    {serverLogInfo.oldest_time && serverLogInfo.newest_time && (
+                      <div>
+                        <span className='text-muted-foreground block text-xs'>
+                          {t('Date Range')}
+                        </span>
+                        <span className='font-mono text-xs tabular-nums'>
+                          {dayjs(serverLogInfo.oldest_time).format(
+                            'YYYY-MM-DD'
+                          )}{' '}
+                          ~{' '}
+                          {dayjs(serverLogInfo.newest_time).format(
+                            'YYYY-MM-DD'
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className='flex flex-wrap items-end gap-3'>
+                  <div className='grid gap-1.5'>
+                    <Label className='text-xs'>{t('Cleanup Mode')}</Label>
+                    <Select
+                      items={[
+                        { value: 'by_count', label: t('Retain last N files') },
+                        { value: 'by_days', label: t('Retain last N days') },
+                      ]}
+                      value={serverLogCleanupMode}
+                      onValueChange={(value) =>
+                        value !== null && setServerLogCleanupMode(value)
+                      }
+                    >
+                      <SelectTrigger className='w-[160px]'>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          <SelectItem value='by_count'>
+                            {t('Retain last N files')}
+                          </SelectItem>
+                          <SelectItem value='by_days'>
+                            {t('Retain last N days')}
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className='grid gap-1.5'>
+                    <Label className='text-xs'>
+                      {serverLogCleanupMode === 'by_count'
+                        ? t('Files to Retain')
+                        : t('Days to Retain')}
+                    </Label>
+                    <Input
+                      type='number'
+                      min={1}
+                      max={serverLogCleanupMode === 'by_count' ? 1000 : 3650}
+                      value={serverLogCleanupValue}
+                      onChange={(event) =>
+                        setServerLogCleanupValue(Number(event.target.value))
+                      }
+                      className='w-[120px]'
+                    />
+                  </div>
+                  <AlertDialog>
+                    <AlertDialogTrigger
+                      render={
+                        <Button
+                          type='button'
+                          variant='destructive'
+                          size='sm'
+                          disabled={serverLogCleanupLoading}
+                        />
+                      }
+                    >
+                      {serverLogCleanupLoading
+                        ? t('Cleaning...')
+                        : t('Clean Up Log Files')}
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>
+                          {t('Confirm log file cleanup?')}
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {serverLogCleanupMode === 'by_count'
+                            ? t(
+                                'Only the last {{value}} log files will be retained; the rest will be deleted.',
+                                {
+                                  value: serverLogCleanupValue,
+                                }
+                              )
+                            : t(
+                                'Log files older than {{value}} days will be deleted.',
+                                {
+                                  value: serverLogCleanupValue,
+                                }
+                              )}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
+                        <AlertDialogAction
+                          variant='destructive'
+                          onClick={cleanupServerLogFiles}
+                        >
+                          {t('Confirm Cleanup')}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </div>
+              </div>
+            ) : (
+              <Alert>
+                <AlertDescription>
+                  {t(
+                    'Server logging is not enabled (log directory not configured)'
+                  )}
+                </AlertDescription>
+              </Alert>
+            )
+          ) : (
+            <p className='text-muted-foreground text-xs'>{t('Loading...')}</p>
+          )}
+        </SettingsCategoryCard>
       </div>
 
       <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>

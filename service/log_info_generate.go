@@ -334,5 +334,7 @@ func InjectTieredBillingInfo(other map[string]interface{}, relayInfo *relaycommo
 		if result.RequestMultiplier != nil {
 			other["request_multiplier"] = *result.RequestMultiplier
 		}
+	} else if snap.EstimatedTier != "" {
+		other["matched_tier"] = snap.EstimatedTier
 	}
 }

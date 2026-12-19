@@ -278,14 +278,22 @@ function renderTableBodyContent<TData>(
     return renderEmptyState(props, colSpan)
   }
 
-  return rows.map((row) =>
-    props.renderRow
+  return rows.map((row) => {
+    const mainRow = props.renderRow
       ? props.renderRow(row, {
           getCellClassName: (columnId, className) =>
             cn(getColumnClassName(columnId, 'cell'), className),
         })
       : renderDefaultRow(props, row, getColumnClassName)
-  )
+    const extraRow = props.renderRowExtra?.(row, colSpan)
+    if (!extraRow) return mainRow
+    return (
+      <React.Fragment key={row.id}>
+        {mainRow}
+        {extraRow}
+      </React.Fragment>
+    )
+  })
 }
 
 function renderEmptyState<TData>(

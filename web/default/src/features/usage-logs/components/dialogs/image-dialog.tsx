@@ -16,10 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Download, ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -101,11 +103,37 @@ export function ImageDialog({
             )}
           </div>
 
-          {/* Image URL */}
-          <div className='bg-muted mt-4 rounded-md p-3'>
-            <p className='text-muted-foreground font-mono text-xs break-all'>
+          {/* Image URL & Actions */}
+          <div className='bg-muted mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md p-3'>
+            <p className='text-muted-foreground min-w-0 flex-1 font-mono text-xs break-all'>
               {imageUrl}
             </p>
+            <div className='flex shrink-0 items-center gap-1.5'>
+              <Button
+                size='sm'
+                variant='outline'
+                render={
+                  <a href={imageUrl} target='_blank' rel='noopener noreferrer' />
+                }
+              >
+                <ExternalLink className='size-3.5' />
+                {t('Open')}
+              </Button>
+              <Button
+                size='sm'
+                render={
+                  <a
+                    href={imageUrl}
+                    download
+                    target='_blank'
+                    rel='noopener noreferrer'
+                  />
+                }
+              >
+                <Download className='size-3.5' />
+                {t('Download')}
+              </Button>
+            </div>
           </div>
         </div>
       </ScrollArea>

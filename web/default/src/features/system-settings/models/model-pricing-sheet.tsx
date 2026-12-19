@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { AlertTriangle, Save } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertTriangle, Save, Sparkles } from 'lucide-react'
 import {
   forwardRef,
   useCallback,
@@ -28,10 +29,14 @@ import {
 } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { getOpenRouterCatalog } from '@/features/models/api'
+import { OpenRouterModelPickerDialog } from '@/features/models/components/dialogs/openrouter-model-picker-dialog'
+import type { OpenRouterCatalogModel } from '@/features/models/types'
 import {
   Field,
   FieldDescription,
@@ -168,7 +173,21 @@ export const ModelPricingEditorPanel = forwardRef<
   const [videoRows, setVideoRows] = useState<VideoPriceRow[]>([])
   const [nextVideoRowId, setNextVideoRowId] = useState(3)
   const [editorReloadToken, setEditorReloadToken] = useState(0)
+  const [pickerOpen, setPickerOpen] = useState(false)
   const isEditMode = !!editData
+
+  const openRouterCatalogQuery = useQuery({
+    queryKey: ['openrouter-catalog'],
+    enabled: pickerOpen,
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const res = await getOpenRouterCatalog()
+      if (!res.success || !res.data?.items) {
+        throw new Error(res.message || 'Failed to load OpenRouter catalog')
+      }
+      return res.data.items
+    },
+  })
 
   const form = useForm<ModelPricingFormValues>({
     resolver: zodResolver(createModelPricingSchema(t)),
@@ -568,6 +587,46 @@ export const ModelPricingEditorPanel = forwardRef<
     [form, validatePricingValues, buildSubmitData]
   )
 
+  const handleApplyOpenRouterModel = (item: OpenRouterCatalogModel) => {
+    if (item.prompt_per_million == null) {
+      toast.info(t('Selected OpenRouter model has no token price metadata'))
+      return
+    }
+    setPricingMode('per-token')
+    if (!isEditMode && !form.getValues('name').trim()) {
+      setFormValue('name', item.slug || item.id)
+    }
+    const nextPrompt = formatPricingNumber(item.prompt_per_million)
+    const nextLanePrices: Record<LaneKey, string> = {
+      ...lanePrices,
+      completion:
+        item.completion_per_million != null
+          ? formatPricingNumber(item.completion_per_million)
+          : '',
+      cache:
+        item.cache_read_per_million != null
+          ? formatPricingNumber(item.cache_read_per_million)
+          : '',
+      createCache:
+        item.cache_write_per_million != null
+          ? formatPricingNumber(item.cache_write_per_million)
+          : '',
+    }
+    const nextLaneEnabled: Record<LaneKey, boolean> = {
+      ...laneEnabled,
+      completion: item.completion_per_million != null,
+      cache: item.cache_read_per_million != null,
+      createCache: item.cache_write_per_million != null,
+    }
+    setPromptPrice(nextPrompt)
+    setLanePrices(nextLanePrices)
+    setLaneEnabled(nextLaneEnabled)
+    syncLaneRatios(nextPrompt, nextLanePrices, nextLaneEnabled)
+    toast.success(
+      t('Filled prices from OpenRouter ({{model}})', { model: item.id })
+    )
+  }
+
   const showActions = Boolean(onSave)
 
   return (
@@ -578,14 +637,44 @@ export const ModelPricingEditorPanel = forwardRef<
       )}
     >
       <div className='border-b p-4'>
-        <div className='flex flex-wrap items-start justify-between gap-3'>
+        <div className='flex flex-wrap items-center justify-between gap-3'>
           <div className='min-w-0'>
             <h3 className='truncate text-base font-medium'>
               {isEditMode ? t('Edit model pricing') : t('Add model pricing')}
             </h3>
           </div>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='h-8 text-xs'
+            onClick={() => setPickerOpen(true)}
+          >
+            <Sparkles className='text-primary mr-1.5 size-3.5' />
+            {t('Fill price from OpenRouter')}
+          </Button>
         </div>
       </div>
+
+      <OpenRouterModelPickerDialog
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        initialQuery={form.watch('name')}
+        catalog={openRouterCatalogQuery.data ?? []}
+        loading={openRouterCatalogQuery.isLoading}
+        refreshing={openRouterCatalogQuery.isFetching}
+        errorMessage={
+          openRouterCatalogQuery.error instanceof Error
+            ? openRouterCatalogQuery.error.message
+            : null
+        }
+        onRefresh={() => {
+          void getOpenRouterCatalog({ refresh: true }).then(() =>
+            openRouterCatalogQuery.refetch()
+          )
+        }}
+        onSelect={handleApplyOpenRouterModel}
+      />
 
       <Form {...form}>
         <form

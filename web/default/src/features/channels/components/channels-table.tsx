@@ -25,7 +25,7 @@ import type {
   Row,
 } from '@tanstack/react-table'
 import { Eye, EyeOff } from 'lucide-react'
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -60,7 +60,7 @@ import {
   getChannelTypeLabel,
 } from '../lib'
 import type { Channel, ChannelSortBy } from '../types'
-import { ChannelCard } from './channel-card'
+import { ChannelGroupBreakdownRow } from './channel-routing-cells'
 import { useChannelsColumns } from './channels-columns'
 import { useChannels } from './channels-provider'
 import { DataTableBulkActions } from './data-table-bulk-actions'
@@ -68,7 +68,6 @@ import { DataTableBulkActions } from './data-table-bulk-actions'
 const route = getRouteApi('/_authenticated/channels/')
 const CHANNELS_COLUMN_VISIBILITY_STORAGE_KEY = 'channels:column-visibility'
 const CHANNELS_COLUMN_SIZING_STORAGE_KEY = 'channels:column-sizing'
-const CHANNELS_VIEW_MODE_STORAGE_KEY = 'channels:view-mode'
 const CHANNELS_STATUS_FILTER_STORAGE_KEY = 'channel-status-filter'
 
 const CHANNEL_SORTABLE_COLUMNS = new Set<ChannelSortBy>([
@@ -99,6 +98,18 @@ export function ChannelsTable() {
 
   // Table state
   const [sorting, setSorting] = useState<SortingState>([])
+  const [expandedChannelIds, setExpandedChannelIds] = useState<Set<number>>(
+    () => new Set()
+  )
+
+  const handleToggleExpandChannel = useCallback((channelId: number) => {
+    setExpandedChannelIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(channelId)) next.delete(channelId)
+      else next.add(channelId)
+      return next
+    })
+  }, [])
 
   // URL state management
   const {
@@ -303,8 +314,29 @@ export function ChannelsTable() {
   const totalCount = data?.data?.total || 0
   const typeCounts = data?.data?.type_counts
 
-  // Columns configuration
-  const columns = useChannelsColumns({ enableSelection: batchMode })
+  const activeGroupValue =
+    groupFilter.length > 0 && !groupFilter.includes('all') ? groupFilter[0] : ''
+
+  const handleSelectGroupFilter = useCallback(
+    (groupName: string) => {
+      handleColumnFiltersChange((prev) => {
+        const rest = prev.filter((item) => item.id !== 'group')
+        if (!groupName) return rest
+        return [...rest, { id: 'group', value: [groupName] }]
+      })
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onColumnFiltersChange]
+  )
+
+  // Columns configuration (auto-switches between All Channels asset mode and Focused Group mode)
+  const columns = useChannelsColumns({
+    enableSelection: batchMode,
+    activeGroup: activeGroupValue,
+    expandedChannelIds,
+    onToggleExpandChannel: handleToggleExpandChannel,
+    onSelectGroup: handleSelectGroupFilter,
+  })
 
   // React Table instance
   const { table } = useDataTable({
@@ -406,23 +438,34 @@ export function ChannelsTable() {
   ]
 
   return (
-    <DataTablePage
+    <div className='flex flex-col gap-3'>
+      <DataTablePage
       table={table}
       columns={columns}
       isLoading={isLoading}
       isFetching={isFetching}
+      renderRowExtra={(row, colSpan) => {
+        if (
+          activeGroupValue ||
+          isTagAggregateRow(row.original) ||
+          !expandedChannelIds.has(row.original.id)
+        ) {
+          return null
+        }
+        return (
+          <ChannelGroupBreakdownRow
+            channel={row.original}
+            colSpan={colSpan}
+            sensitiveVisible={sensitiveVisible}
+            onSelectGroup={handleSelectGroupFilter}
+          />
+        )
+      }}
       emptyTitle={t('No Channels Found')}
       emptyDescription={t(
         'No channels available. Create your first channel to get started.'
       )}
       skeletonKeyPrefix='channel-skeleton'
-      enableCardView
-      viewModeStorageKey={CHANNELS_VIEW_MODE_STORAGE_KEY}
-      renderCard={(row, { isSelected }) => (
-        <ChannelCard row={row} isSelected={isSelected} />
-      )}
-      cardGridClassName='grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-3'
-      applyHeaderSize
       toolbarProps={{
         searchPlaceholder: t('Filter by name, ID, or key...'),
         searchDebounceMs: 500,
@@ -439,26 +482,35 @@ export function ChannelsTable() {
             className='w-full sm:w-[150px] lg:w-[180px]'
           />
         ),
-        filters: [
-          {
-            columnId: 'status',
-            title: t('Status'),
-            options: [...CHANNEL_STATUS_OPTIONS],
-            singleSelect: true,
-          },
-          {
-            columnId: 'type',
-            title: t('Type'),
-            options: typeFilterOptions,
-            singleSelect: true,
-          },
-          {
-            columnId: 'group',
-            title: t('Group'),
-            options: groupFilterOptions,
-            singleSelect: true,
-          },
-        ],
+        filters: activeGroupValue
+          ? [
+              {
+                columnId: 'status',
+                title: t('Status'),
+                options: [...CHANNEL_STATUS_OPTIONS],
+                singleSelect: true,
+              },
+            ]
+          : [
+              {
+                columnId: 'status',
+                title: t('Status'),
+                options: [...CHANNEL_STATUS_OPTIONS],
+                singleSelect: true,
+              },
+              {
+                columnId: 'type',
+                title: t('Type'),
+                options: typeFilterOptions,
+                singleSelect: true,
+              },
+              {
+                columnId: 'group',
+                title: t('Group'),
+                options: groupFilterOptions,
+                singleSelect: true,
+              },
+            ],
         preActions: (
           <Tooltip>
             <TooltipTrigger
@@ -491,5 +543,6 @@ export function ChannelsTable() {
       }}
       bulkActions={batchMode ? <DataTableBulkActions table={table} /> : null}
     />
+    </div>
   )
 }

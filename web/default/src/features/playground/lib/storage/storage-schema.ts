@@ -24,6 +24,17 @@ export const MAX_STORED_MESSAGES_BYTES = 1024 * 1024
 export const MAX_LOADED_MESSAGES_CHARS = 120_000
 export const MAX_LOADED_MESSAGE_CHARS = 40_000
 
+const mediaSkillSelectionSchema = z.object({
+  group: z.string(),
+  model: z.string(),
+})
+
+const chatSkillsSchema = z.object({
+  image: mediaSkillSelectionSchema.optional(),
+  video: mediaSkillSelectionSchema.optional(),
+  webSearch: z.boolean().optional(),
+})
+
 export const playgroundConfigSchema = z.object({
   model: z.string().optional(),
   group: z.string().optional(),
@@ -34,6 +45,9 @@ export const playgroundConfigSchema = z.object({
   presence_penalty: z.number().optional(),
   seed: z.number().nullable().optional(),
   stream: z.boolean().optional(),
+  systemPrompt: z.string().optional(),
+  reasoningEffort: z.enum(['', 'low', 'medium', 'high']).optional(),
+  skills: chatSkillsSchema.optional(),
 })
 
 export const parameterEnabledSchema = z.object({
@@ -71,11 +85,19 @@ const reasoningSchema = z.object({
   durationMs: z.number().optional(),
 })
 
+const generatedImageSchema = z.object({
+  url: z.string(),
+  revisedPrompt: z.string().optional(),
+})
+
 const messageSchema = z.object({
   key: z.string(),
   from: messageRoleSchema,
   versions: z.array(messageVersionSchema).min(1),
+  model: z.string().optional(),
   imageUrls: z.array(z.string()).optional(),
+  generatedImages: z.array(generatedImageSchema).optional(),
+  isCompactionSummary: z.boolean().optional(),
   createdAt: z.number().optional(),
   startedAt: z.number().optional(),
   completedAt: z.number().optional(),

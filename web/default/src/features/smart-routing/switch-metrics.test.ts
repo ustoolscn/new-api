@@ -19,7 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { switchRows, switchValue } from './switch-metrics'
+
+import { intervalText, switchRows, switchValue } from './switch-metrics'
 
 test('switches follow the route direction even with a preset and lower destination ID', () => {
   const [from, to] = switchRows({
@@ -50,4 +51,22 @@ test('slow burst is distinct from median, parallel changes and unknown formats a
     switchRows({ previous: '—', selected: 'legacy', detail: '' }),
     []
   )
+})
+
+test('intervalText handles non-BCP47 i18next codes like zhCN and zhTW without throwing', () => {
+  for (const locale of [
+    'zhCN',
+    'zhTW',
+    'en',
+    'ja',
+    'invalid_code',
+    undefined,
+  ]) {
+    const formatted = intervalText(3665, locale)
+    assert.ok(
+      formatted.length > 0,
+      `expected non-empty output for ${String(locale)}`
+    )
+  }
+  assert.equal(intervalText(90, 'en'), '1m 30s')
 })

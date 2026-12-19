@@ -17,26 +17,42 @@ import (
 )
 
 func Playground(c *gin.Context) {
-	var newAPIError *types.NewAPIError
+	playgroundRelay(c, types.RelayFormatOpenAI)
+}
 
-	defer func() {
-		if newAPIError != nil {
-			c.JSON(newAPIError.StatusCode, gin.H{
-				"error": newAPIError.ToOpenAIError(),
-			})
-		}
-	}()
+func PlaygroundImage(c *gin.Context) {
+	playgroundRelay(c, types.RelayFormatOpenAIImage)
+}
 
-	useAccessToken := c.GetBool("use_access_token")
-	if useAccessToken {
-		newAPIError = types.NewError(errors.New("暂不支持使用 access token"), types.ErrorCodeAccessDenied, types.ErrOptionWithSkipRetry())
+func PlaygroundVideoSubmit(c *gin.Context) {
+	if err := setupPlaygroundSessionToken(c, types.RelayFormatTask); err != nil {
+		c.JSON(err.StatusCode, gin.H{"error": err.ToOpenAIError()})
 		return
 	}
+	RelayTask(c)
+}
 
-	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, nil, nil)
-	if err != nil {
-		newAPIError = types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+func PlaygroundVideoFetch(c *gin.Context) {
+	if c.GetBool("use_access_token") {
+		err := types.NewError(errors.New("暂不支持使用 access token"), types.ErrorCodeAccessDenied, types.ErrOptionWithSkipRetry())
+		c.JSON(err.StatusCode, gin.H{"error": err.ToOpenAIError()})
 		return
+	}
+	userId := c.GetInt("id")
+	if userCache, err := model.GetUserCache(userId); err == nil {
+		userCache.WriteContext(c)
+	}
+	RelayTaskFetch(c)
+}
+
+func setupPlaygroundSessionToken(c *gin.Context, format types.RelayFormat) *types.NewAPIError {
+	if c.GetBool("use_access_token") {
+		return types.NewError(errors.New("暂不支持使用 access token"), types.ErrorCodeAccessDenied, types.ErrOptionWithSkipRetry())
+	}
+
+	relayInfo, err := relaycommon.GenRelayInfo(c, format, nil, nil)
+	if err != nil {
+		return types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
 
 	userId := c.GetInt("id")
@@ -44,8 +60,7 @@ func Playground(c *gin.Context) {
 	// Write user context to ensure acceptUnsetRatio is available
 	userCache, err := model.GetUserCache(userId)
 	if err != nil {
-		newAPIError = types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
-		return
+		return types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 	}
 	userCache.WriteContext(c)
 
@@ -55,8 +70,17 @@ func Playground(c *gin.Context) {
 		Group:  relayInfo.UsingGroup,
 	}
 	_ = middleware.SetupContextForToken(c, tempToken)
+	return nil
+}
 
-	Relay(c, types.RelayFormatOpenAI)
+func playgroundRelay(c *gin.Context, format types.RelayFormat) {
+	if newAPIError := setupPlaygroundSessionToken(c, format); newAPIError != nil {
+		c.JSON(newAPIError.StatusCode, gin.H{
+			"error": newAPIError.ToOpenAIError(),
+		})
+		return
+	}
+	Relay(c, format)
 }
 
 func UploadPlaygroundImage(c *gin.Context) {

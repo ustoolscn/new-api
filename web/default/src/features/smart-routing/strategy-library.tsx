@@ -18,8 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { CopyPlus, Pencil, Plus, Save, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -37,9 +38,8 @@ import {
   strategyDefaults,
   type Policy,
   type SharedStrategy,
-  type StrategySource,
 } from './strategy'
-import { StrategyFields, StrategyTabs, selectClass } from './strategy-fields'
+import { StrategyFields, StrategyTabs } from './strategy-fields'
 import {
   useDefaultQuestion,
   useRouteStrategies,
@@ -47,9 +47,13 @@ import {
   strategiesUrl,
 } from './use-route-strategies'
 
-export function StrategyLibrary(props: { active: boolean; canEdit: boolean }) {
+export function StrategyLibrary(props: {
+  active: boolean
+  canEdit: boolean
+  initialStrategyId?: number
+}) {
   const { t } = useTranslation()
-  const query = useRouteStrategies({ sources: true, enabled: props.active })
+  const query = useRouteStrategies({ enabled: props.active })
   if (query.data) {
     return <LibraryEditor {...query.data} {...props} />
   }
@@ -75,67 +79,110 @@ function initialValues(item: SharedStrategy): Policy {
 
 function LibraryEditor({
   items,
-  sources,
   active,
   canEdit,
+  initialStrategyId,
 }: {
   items: SharedStrategy[]
-  sources: StrategySource[]
   active: boolean
   canEdit: boolean
+  initialStrategyId?: number
 }) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const question = useDefaultQuestion()
-  const blank = () => ({
+  const defaultLabel = t('Default strategy')
+  const displayName = (item: Pick<SharedStrategy, 'is_default' | 'name'>) =>
+    item.is_default ? defaultLabel : item.name
+  const blank = (): SharedStrategy => ({
     id: 0,
     name: '',
     revision: '',
+    is_default: false,
+    groups: [],
     settings: strategyDefaults(balancedStrategy(), question),
   })
   // Hold the loaded revision until the user explicitly selects a different
-  // template. A background refresh must never rebase an unsaved edit.
+  // strategy. A background refresh must never rebase an unsaved edit.
   const [selected, setSelected] = useState<SharedStrategy>(
-    () => items[0] ?? blank()
+    () => items.find((p) => p.id === initialStrategyId) ?? items[0] ?? blank()
   )
   const [name, setName] = useState(selected.name)
   const [tab, setTab] = useState('strategy')
   const [deletion, setDeletion] = useState({ open: false, target: selected })
   const [pending, setPending] = useState<SharedStrategy>()
   const [removing, setRemoving] = useState(false)
-  // Browser navigation can hide this panel while a dialog is portalled to body.
-  // Dismiss the confirmation without discarding the editor draft.
-  useEffect(() => {
-    if (active) return
-    setPending(undefined)
-    setDeletion((dialog) => (dialog.open ? { ...dialog, open: false } : dialog))
-  }, [active])
+  const [handledInitialId, setHandledInitialId] = useState<number | undefined>(
+    initialStrategyId
+  )
   const form = useForm<Policy>({
     resolver: zodResolver(schema),
     defaultValues: initialValues(selected),
   })
   const { isDirty, isSubmitting } = form.formState
   const busy = isSubmitting || removing
-  const linkedGroups = [
-    ...new Set(
-      sources.filter((s) => s.strategy_id === selected.id).map((s) => s.group)
-    ),
-  ]
-  const changed = isDirty || name !== selected.name
+  const liveSelected = items.find((p) => p.id === selected.id)
+  const linkedGroups = liveSelected?.groups ?? selected.groups
+  const changed = isDirty || (!selected.is_default && name !== selected.name)
   const outdated =
     !!selected.id &&
     !items.some((p) => p.id === selected.id && p.revision === selected.revision)
-  function open(item: SharedStrategy) {
-    setSelected(item)
-    setPending(undefined)
-    setName(item.name)
-    setTab('strategy')
-    form.reset(initialValues(item))
-  }
+  const open = useCallback(
+    (item: SharedStrategy) => {
+      setSelected(item)
+      setPending(undefined)
+      setName(item.name)
+      setTab('strategy')
+      form.reset(initialValues(item))
+    },
+    [form]
+  )
   function choose(item: SharedStrategy) {
-    if (changed) setPending(item)
-    else open(item)
+    if (changed) {
+      setPending(item)
+    } else {
+      open(item)
+    }
   }
+  // Browser navigation can hide this panel while a dialog is portalled to body.
+  // Dismiss the confirmation without discarding the editor draft.
+  useEffect(() => {
+    if (active) {
+      return
+    }
+    setPending(undefined)
+    setDeletion((dialog) => (dialog.open ? { ...dialog, open: false } : dialog))
+  }, [active])
+  useEffect(() => {
+    if (
+      !active ||
+      !initialStrategyId ||
+      initialStrategyId === handledInitialId
+    ) {
+      return
+    }
+    const target = items.find((p) => p.id === initialStrategyId)
+    if (!target) {
+      return
+    }
+    setHandledInitialId(initialStrategyId)
+    if (target.id === selected.id) {
+      return
+    }
+    if (changed) {
+      setPending(target)
+    } else {
+      open(target)
+    }
+  }, [
+    active,
+    initialStrategyId,
+    handledInitialId,
+    items,
+    selected.id,
+    changed,
+    open,
+  ])
   function refresh() {
     return Promise.all(
       [
@@ -148,8 +195,17 @@ function LibraryEditor({
   }
   const save = form.handleSubmit(
     async (values) => {
-      const key = name.trim()
-      if (!key || items.some((p) => p.id !== selected.id && p.name === key)) {
+      const key = selected.is_default ? selected.name : name.trim()
+      if (
+        !selected.is_default &&
+        (!key ||
+          key === defaultLabel ||
+          items.some(
+            (p) =>
+              p.id !== selected.id &&
+              (p.name === key || (p.is_default && key === p.name))
+          ))
+      ) {
         setTab('strategy')
         toast.error(t('Choose a unique strategy name'))
         return
@@ -182,6 +238,8 @@ function LibraryEditor({
         await refresh()
         open({
           ...data.data,
+          is_default: !!data.data.is_default,
+          groups: data.data.groups ?? linkedGroups,
           settings: strategyDefaults(data.data.settings, question),
         })
         toast.success(t('Saved successfully'))
@@ -214,6 +272,7 @@ function LibraryEditor({
   async function remove() {
     if (!active || !canEdit || !deletion.open || busy) return
     const { target } = deletion
+    if (target.is_default) return
     setRemoving(true)
     try {
       const { data } = await api.delete(strategiesUrl, {
@@ -232,6 +291,19 @@ function LibraryEditor({
       setDeletion({ open: false, target })
       setRemoving(false)
     }
+  }
+  const deleteTargetGroups =
+    items.find((p) => p.id === deletion.target.id)?.groups ??
+    deletion.target.groups
+  let saveHint = t('Saving updates all groups linked to this strategy.')
+  if (selected.is_default) {
+    saveHint = t(
+      'Saving updates all groups using the default strategy, including unconfigured groups.'
+    )
+  } else if (linkedGroups.length > 0) {
+    saveHint = t('Saving updates all {{count}} groups using this strategy.', {
+      count: linkedGroups.length,
+    })
   }
   return (
     <div className='grid max-w-7xl items-start gap-5 text-sm lg:grid-cols-[17rem_minmax(0,1fr)]'>
@@ -257,7 +329,14 @@ function LibraryEditor({
               className='hover:bg-muted/50 aria-pressed:border-primary/35 aria-pressed:bg-primary/5 min-w-0 cursor-pointer space-y-1 rounded-lg border border-transparent p-2.5 text-left'
               onClick={() => choose(p)}
             >
-              <span className='block font-medium break-all'>{p.name}</span>
+              <span className='flex items-center gap-1.5 font-medium break-all'>
+                <span className='min-w-0 flex-1'>{displayName(p)}</span>
+                {p.is_default && (
+                  <span className='bg-primary/10 text-primary shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium'>
+                    {t('Default')}
+                  </span>
+                )}
+              </span>
               <span className='text-muted-foreground block text-xs'>
                 {p.settings.rank_order
                   .map((key) => t(rankings[key]))
@@ -273,41 +352,12 @@ function LibraryEditor({
                   )}
                 <span>· TTFT P50 ≤ {p.settings.latency / 1000} s</span>
               </span>
+              <span className='text-muted-foreground block text-xs tabular-nums'>
+                {t('Groups')} · {p.groups.length}
+              </span>
             </button>
           ))}
-          {!items.length && (
-            <p className='text-muted-foreground py-3 text-center text-xs'>
-              {t('No saved strategies yet')}
-            </p>
-          )}
         </div>
-        {canEdit && !!sources.length && (
-          <label className='block space-y-2 border-t pt-3 text-xs font-medium'>
-            {t('Import from a group')}
-            <select
-              value=''
-              disabled={busy}
-              className={selectClass}
-              onChange={(e) => {
-                const source = sources[Number(e.target.value)]
-                if (!source || !e.target.value) return
-                choose({
-                  id: 0,
-                  revision: '',
-                  name: source.name || source.group,
-                  settings: source.settings,
-                })
-              }}
-            >
-              <option value=''>{t('Select a group strategy')}</option>
-              {sources.map((p, index) => (
-                <option key={JSON.stringify([p.group, p.name])} value={index}>
-                  {p.group} · {p.name || t('Current settings')}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
       </aside>
       {(canEdit || selected.id > 0) && (
         <form
@@ -319,21 +369,37 @@ function LibraryEditor({
           }}
         >
           <div className='flex flex-wrap items-center justify-between gap-3'>
-            <label className='min-w-0 flex-1 space-y-1.5 text-sm font-medium'>
-              <span className='flex items-center gap-1.5'>
-                <Pencil className='size-3.5' />
-                {t('Strategy name')}
-              </span>
-              <Input
-                className='max-w-sm'
-                required
-                disabled={!canEdit || busy}
-                maxLength={40}
-                value={name}
-                placeholder={t('Strategy name')}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
+            {selected.is_default ? (
+              <div className='min-w-0 flex-1 space-y-1'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <h3 className='text-base font-semibold'>{defaultLabel}</h3>
+                  <span className='bg-primary/10 text-primary rounded-full px-2.5 py-0.5 text-xs font-medium'>
+                    {t('Default')}
+                  </span>
+                </div>
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'All groups without another strategy assigned use this default strategy.'
+                  )}
+                </p>
+              </div>
+            ) : (
+              <label className='min-w-0 flex-1 space-y-1.5 text-sm font-medium'>
+                <span className='flex items-center gap-1.5'>
+                  <Pencil className='size-3.5' />
+                  {t('Strategy name')}
+                </span>
+                <Input
+                  className='max-w-sm'
+                  required
+                  disabled={!canEdit || busy}
+                  maxLength={40}
+                  value={name}
+                  placeholder={t('Strategy name')}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+            )}
             {canEdit && !!selected.id && (
               <div className='flex flex-wrap gap-2'>
                 <Button
@@ -356,30 +422,51 @@ function LibraryEditor({
                   <CopyPlus />
                   {t('Save as strategy')}
                 </Button>
-                <Button
-                  type='button'
-                  variant='ghost'
-                  className='text-destructive'
-                  disabled={busy || outdated}
-                  onClick={() => setDeletion({ open: true, target: selected })}
-                >
-                  <Trash2 />
-                  {t('Delete')}
-                </Button>
+                {!selected.is_default && (
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    className='text-destructive'
+                    disabled={busy || outdated}
+                    onClick={() =>
+                      setDeletion({ open: true, target: selected })
+                    }
+                  >
+                    <Trash2 />
+                    {t('Delete')}
+                  </Button>
+                )}
               </div>
             )}
           </div>
-          {linkedGroups.length > 0 && (
-            <div className='flex flex-wrap gap-2 items-center text-xs text-muted-foreground'>
-              {t('Groups')}
-              {linkedGroups.map((group) => (
-                <span
-                  key={group}
-                  className='rounded-full bg-primary/10 text-primary px-2.5 py-1 font-medium'
-                >
-                  {group}
-                </span>
-              ))}
+          {selected.id > 0 && (
+            <div className='text-muted-foreground flex flex-wrap items-center gap-2 text-xs'>
+              <span>
+                {t('Groups')} ({linkedGroups.length})
+              </span>
+              {linkedGroups.length > 0 ? (
+                linkedGroups.map((group) =>
+                  canEdit && !changed ? (
+                    <Link
+                      key={group}
+                      to='/smart-routing'
+                      search={{ group }}
+                      className='bg-primary/10 text-primary hover:bg-primary/15 rounded-full px-2.5 py-1 font-medium'
+                    >
+                      {group}
+                    </Link>
+                  ) : (
+                    <span
+                      key={group}
+                      className='bg-primary/10 text-primary rounded-full px-2.5 py-1 font-medium'
+                    >
+                      {group}
+                    </span>
+                  )
+                )
+              ) : (
+                <span>{t('No groups using this strategy yet.')}</span>
+              )}
             </div>
           )}
           <StrategyTabs tab={tab} setTab={setTab} />
@@ -393,7 +480,7 @@ function LibraryEditor({
           )}
           <div className='bg-background bottom-0 flex flex-wrap items-center gap-3 border-t py-3 sm:sticky'>
             <p className='text-muted-foreground min-w-48 flex-1 text-xs'>
-              {t('Saving updates all groups linked to this strategy.')}
+              {saveHint}
             </p>
             {canEdit && (
               <Button type='submit' disabled={busy || outdated}>
@@ -407,10 +494,22 @@ function LibraryEditor({
       <ConfirmDialog
         open={deletion.open}
         onOpenChange={(open) => setDeletion({ ...deletion, open })}
-        title={t('Delete strategy “{{name}}”?', { name: deletion.target.name })}
-        desc={t(
-          'Linked groups will keep their current settings as local strategies.'
-        )}
+        title={t('Delete strategy “{{name}}”?', {
+          name: displayName(deletion.target),
+        })}
+        desc={
+          deleteTargetGroups.length > 0
+            ? t(
+                '{{count}} groups ({{groups}}) will automatically switch back to the default strategy.',
+                {
+                  count: deleteTargetGroups.length,
+                  groups: deleteTargetGroups.join(', '),
+                }
+              )
+            : t(
+                'This strategy is not used by any group and will be permanently deleted.'
+              )
+        }
         destructive
         confirmText={t('Delete')}
         handleConfirm={() => void remove()}

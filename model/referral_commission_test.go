@@ -26,16 +26,10 @@ func TestReferralCommissionCreatedOnceAndClaimedToBalance(t *testing.T) {
 
 	paymentSetting := operation_setting.GetPaymentSetting()
 	originalRate := paymentSetting.ReferralCommissionRate
-	originalConfirmed := paymentSetting.ComplianceConfirmed
-	originalVersion := paymentSetting.ComplianceTermsVersion
 	t.Cleanup(func() {
 		paymentSetting.ReferralCommissionRate = originalRate
-		paymentSetting.ComplianceConfirmed = originalConfirmed
-		paymentSetting.ComplianceTermsVersion = originalVersion
 	})
 	paymentSetting.ReferralCommissionRate = 10
-	paymentSetting.ComplianceConfirmed = true
-	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 
 	inviter := &User{
 		Id:              701,
@@ -55,13 +49,13 @@ func TestReferralCommissionCreatedOnceAndClaimedToBalance(t *testing.T) {
 		Amount:          20,
 		Money:           20,
 		TradeNo:         "referral-commission-topup",
-		PaymentMethod:   PaymentMethodWaffoPancake,
-		PaymentProvider: PaymentProviderWaffoPancake,
+		PaymentMethod:   PaymentMethodStripe,
+		PaymentProvider: PaymentProviderStripe,
 		Status:          common.TopUpStatusPending,
 	}
 	require.NoError(t, topUp.Insert())
-	require.NoError(t, RechargeWaffoPancake(topUp.TradeNo))
-	require.NoError(t, RechargeWaffoPancake(topUp.TradeNo))
+	require.NoError(t, Recharge(topUp.TradeNo, "cus_test", "127.0.0.1"))
+	require.Error(t, Recharge(topUp.TradeNo, "cus_test", "127.0.0.1"))
 
 	expectedRechargeQuota := common.QuotaFromFloat(20 * common.QuotaPerUnit)
 	expectedCommissionQuota := expectedRechargeQuota / 10
@@ -109,16 +103,10 @@ func TestReferralOverviewUsesSuccessfulTopUpsWithoutCommissionRows(t *testing.T)
 
 	paymentSetting := operation_setting.GetPaymentSetting()
 	originalRate := paymentSetting.ReferralCommissionRate
-	originalConfirmed := paymentSetting.ComplianceConfirmed
-	originalVersion := paymentSetting.ComplianceTermsVersion
 	t.Cleanup(func() {
 		paymentSetting.ReferralCommissionRate = originalRate
-		paymentSetting.ComplianceConfirmed = originalConfirmed
-		paymentSetting.ComplianceTermsVersion = originalVersion
 	})
 	paymentSetting.ReferralCommissionRate = 0
-	paymentSetting.ComplianceConfirmed = true
-	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 
 	inviter := &User{Id: 711, Username: "topup-stats-inviter", Status: common.UserStatusEnabled, AffCode: "topup-stats-inviter-code"}
 	invitee := &User{Id: 712, Username: "topup-stats-invitee", Status: common.UserStatusEnabled, AffCode: "topup-stats-invitee-code", InviterId: inviter.Id}
@@ -128,13 +116,12 @@ func TestReferralOverviewUsesSuccessfulTopUpsWithoutCommissionRows(t *testing.T)
 	require.NoError(t, DB.Create(otherUser).Error)
 
 	topUps := []TopUp{
-		{UserId: invitee.Id, Amount: 2, Money: 2, TradeNo: "referral-topup-waffo", PaymentMethod: PaymentMethodWaffo, PaymentProvider: PaymentProviderWaffo, Status: common.TopUpStatusSuccess},
+		{UserId: invitee.Id, Amount: 2, Money: 14, TradeNo: "referral-topup-epay", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess},
 		{UserId: invitee.Id, Amount: 3, Money: 3.5, TradeNo: "referral-topup-stripe", PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusSuccess},
-		{UserId: invitee.Id, Amount: 1234, Money: 10, TradeNo: "referral-topup-creem", PaymentMethod: PaymentMethodCreem, PaymentProvider: PaymentProviderCreem, Status: common.TopUpStatusSuccess},
 		{UserId: invitee.Id, Amount: 1, Money: 1.25, TradeNo: "referral-topup-legacy-stripe", PaymentMethod: PaymentMethodStripe, Status: common.TopUpStatusSuccess},
-		{UserId: invitee.Id, Amount: 9, Money: 9, TradeNo: "referral-topup-pending", PaymentMethod: PaymentMethodWaffoPancake, PaymentProvider: PaymentProviderWaffoPancake, Status: common.TopUpStatusPending},
+		{UserId: invitee.Id, Amount: 9, Money: 9, TradeNo: "referral-topup-pending", PaymentMethod: "wxpay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending},
 		{UserId: invitee.Id, Amount: 0, Money: 20, TradeNo: "referral-topup-subscription", PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusSuccess},
-		{UserId: otherUser.Id, Amount: 99, Money: 99, TradeNo: "referral-topup-other-user", PaymentMethod: PaymentMethodWaffo, PaymentProvider: PaymentProviderWaffo, Status: common.TopUpStatusSuccess},
+		{UserId: otherUser.Id, Amount: 99, Money: 99, TradeNo: "referral-topup-other-user", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess},
 	}
 	require.NoError(t, DB.Create(&topUps).Error)
 
@@ -147,10 +134,9 @@ func TestReferralOverviewUsesSuccessfulTopUpsWithoutCommissionRows(t *testing.T)
 	// External subscription companion top-up (amount=0, money=20) is included by paid money.
 	expectedRechargeQuota := int64(common.QuotaFromFloat(2*common.QuotaPerUnit)) +
 		int64(common.QuotaFromFloat(3.5*common.QuotaPerUnit)) +
-		1234 +
 		int64(common.QuotaFromFloat(1.25*common.QuotaPerUnit)) +
 		int64(common.QuotaFromFloat(20*common.QuotaPerUnit))
-	assert.Equal(t, int64(5), items[0].TopUpCount)
+	assert.Equal(t, int64(4), items[0].TopUpCount)
 	assert.Equal(t, expectedRechargeQuota, items[0].RechargeQuotaTotal)
 	assert.Zero(t, items[0].CommissionQuotaTotal)
 	assert.Zero(t, items[0].LastCommissionAt)
@@ -162,16 +148,10 @@ func TestReferralOverviewIncludesExternalSubscriptionAndExcludesBalance(t *testi
 
 	paymentSetting := operation_setting.GetPaymentSetting()
 	originalRate := paymentSetting.ReferralCommissionRate
-	originalConfirmed := paymentSetting.ComplianceConfirmed
-	originalVersion := paymentSetting.ComplianceTermsVersion
 	t.Cleanup(func() {
 		paymentSetting.ReferralCommissionRate = originalRate
-		paymentSetting.ComplianceConfirmed = originalConfirmed
-		paymentSetting.ComplianceTermsVersion = originalVersion
 	})
 	paymentSetting.ReferralCommissionRate = 0
-	paymentSetting.ComplianceConfirmed = true
-	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 
 	inviter := &User{Id: 731, Username: "sub-stats-inviter", Status: common.UserStatusEnabled, AffCode: "sub-stats-inviter-code"}
 	invitee := &User{Id: 732, Username: "sub-stats-invitee", Status: common.UserStatusEnabled, AffCode: "sub-stats-invitee-code", InviterId: inviter.Id}
@@ -183,7 +163,7 @@ func TestReferralOverviewIncludesExternalSubscriptionAndExcludesBalance(t *testi
 	operation_setting.Price = 7
 
 	topUps := []TopUp{
-		{UserId: invitee.Id, Amount: 2, Money: 2, TradeNo: "sub-stats-recharge", PaymentMethod: PaymentMethodWaffo, PaymentProvider: PaymentProviderWaffo, Status: common.TopUpStatusSuccess},
+		{UserId: invitee.Id, Amount: 2, Money: 14, TradeNo: "sub-stats-recharge", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess},
 		{UserId: invitee.Id, Amount: 0, Money: 15, TradeNo: "sub-stats-external", PaymentMethod: PaymentMethodStripe, PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusSuccess},
 		// Epay subscription money is CNY: 140 CNY / Price 7 = 20 USD.
 		{UserId: invitee.Id, Amount: 0, Money: 140, TradeNo: "sub-stats-epay-cny", PaymentMethod: "wxpay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess},
@@ -214,18 +194,12 @@ func TestCompleteEpaySubscriptionOrderCommissionsUSDNotCNY(t *testing.T) {
 
 	paymentSetting := operation_setting.GetPaymentSetting()
 	originalRate := paymentSetting.ReferralCommissionRate
-	originalConfirmed := paymentSetting.ComplianceConfirmed
-	originalVersion := paymentSetting.ComplianceTermsVersion
 	originalPrice := operation_setting.Price
 	t.Cleanup(func() {
 		paymentSetting.ReferralCommissionRate = originalRate
-		paymentSetting.ComplianceConfirmed = originalConfirmed
-		paymentSetting.ComplianceTermsVersion = originalVersion
 		operation_setting.Price = originalPrice
 	})
 	paymentSetting.ReferralCommissionRate = 10
-	paymentSetting.ComplianceConfirmed = true
-	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 	operation_setting.Price = 7
 
 	inviter := &User{Id: 761, Username: "epay-sub-inviter", Status: common.UserStatusEnabled, AffCode: "epay-sub-inviter-code"}
@@ -280,16 +254,10 @@ func TestCompleteSubscriptionOrderCreatesReferralCommission(t *testing.T) {
 
 	paymentSetting := operation_setting.GetPaymentSetting()
 	originalRate := paymentSetting.ReferralCommissionRate
-	originalConfirmed := paymentSetting.ComplianceConfirmed
-	originalVersion := paymentSetting.ComplianceTermsVersion
 	t.Cleanup(func() {
 		paymentSetting.ReferralCommissionRate = originalRate
-		paymentSetting.ComplianceConfirmed = originalConfirmed
-		paymentSetting.ComplianceTermsVersion = originalVersion
 	})
 	paymentSetting.ReferralCommissionRate = 10
-	paymentSetting.ComplianceConfirmed = true
-	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 
 	inviter := &User{Id: 741, Username: "sub-commission-inviter", Status: common.UserStatusEnabled, AffCode: "sub-commission-inviter-code"}
 	invitee := &User{Id: 742, Username: "sub-commission-invitee", Status: common.UserStatusEnabled, AffCode: "sub-commission-invitee-code", InviterId: inviter.Id, Quota: 0}
@@ -346,16 +314,10 @@ func TestPurchaseSubscriptionWithBalanceDoesNotCreateReferralCommission(t *testi
 
 	paymentSetting := operation_setting.GetPaymentSetting()
 	originalRate := paymentSetting.ReferralCommissionRate
-	originalConfirmed := paymentSetting.ComplianceConfirmed
-	originalVersion := paymentSetting.ComplianceTermsVersion
 	t.Cleanup(func() {
 		paymentSetting.ReferralCommissionRate = originalRate
-		paymentSetting.ComplianceConfirmed = originalConfirmed
-		paymentSetting.ComplianceTermsVersion = originalVersion
 	})
 	paymentSetting.ReferralCommissionRate = 10
-	paymentSetting.ComplianceConfirmed = true
-	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 
 	inviter := &User{Id: 751, Username: "sub-balance-inviter", Status: common.UserStatusEnabled, AffCode: "sub-balance-inviter-code"}
 	invitee := &User{Id: 752, Username: "sub-balance-invitee", Status: common.UserStatusEnabled, AffCode: "sub-balance-invitee-code", InviterId: inviter.Id, Quota: common.QuotaFromFloat(100 * common.QuotaPerUnit)}
@@ -510,9 +472,9 @@ func TestInviteeConsumeReportUsesRangeForTopUpCommissionAndConsume(t *testing.T)
 	}).Error)
 
 	require.NoError(t, DB.Create(&[]TopUp{
-		{UserId: inviteeA.Id, Amount: 2, Money: 2, TradeNo: "range-topup-a-prev", PaymentMethod: PaymentMethodWaffo, PaymentProvider: PaymentProviderWaffo, Status: common.TopUpStatusSuccess, CompleteTime: previousMonthStart.Unix() + 100},
-		{UserId: inviteeB.Id, Amount: 3, Money: 3, TradeNo: "range-topup-b-curr", PaymentMethod: PaymentMethodWaffo, PaymentProvider: PaymentProviderWaffo, Status: common.TopUpStatusSuccess, CompleteTime: currentMonthStart.Unix() + 100},
-		{UserId: unrelated.Id, Amount: 9, Money: 9, TradeNo: "range-topup-other", PaymentMethod: PaymentMethodWaffo, PaymentProvider: PaymentProviderWaffo, Status: common.TopUpStatusSuccess, CompleteTime: currentMonthStart.Unix() + 100},
+		{UserId: inviteeA.Id, Amount: 2, Money: 14, TradeNo: "range-topup-a-prev", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: previousMonthStart.Unix() + 100},
+		{UserId: inviteeB.Id, Amount: 3, Money: 21, TradeNo: "range-topup-b-curr", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: currentMonthStart.Unix() + 100},
+		{UserId: unrelated.Id, Amount: 9, Money: 63, TradeNo: "range-topup-other", PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: currentMonthStart.Unix() + 100},
 	}).Error)
 	require.NoError(t, DB.Create(&[]ReferralCommission{
 		{InviterId: inviter.Id, InviteeId: inviteeA.Id, TopUpId: 91001, RechargeQuota: 1000, CommissionQuota: 100, Status: ReferralCommissionStatusPending, CreatedAt: previousMonthStart.Unix() + 200},

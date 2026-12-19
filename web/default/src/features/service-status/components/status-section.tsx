@@ -126,6 +126,7 @@ export function StatusSection({
           visibleGroups.map(({ name, metric, items }) => (
             <article
               key={name}
+              data-cinematic-card='panel'
               className='bg-card min-w-0 overflow-hidden rounded-xl border shadow-xs'
             >
               <div className='grid grid-cols-[minmax(5rem,1fr)_minmax(0,auto)] items-center gap-2 px-3 py-2 sm:px-4 md:grid-cols-[minmax(8rem,15%)_minmax(0,1fr)_auto] md:gap-5'>

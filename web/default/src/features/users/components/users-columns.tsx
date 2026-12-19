@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
+import { UserPlus, UsersRound } from 'lucide-react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BadgeCell, DataTableColumnHeader } from '@/components/data-table'
@@ -42,9 +44,15 @@ import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 import { UserQuotaCell } from './user-quota-cell'
 
-export function useUsersColumns(): ColumnDef<User>[] {
+export function useUsersColumns(options?: {
+  onOpenReferral?: (user: User) => void
+  onAddInvitee?: (user: User) => void
+}): ColumnDef<User>[] {
   const { t } = useTranslation()
-  return [
+  const onOpenReferral = options?.onOpenReferral
+  const onAddInvitee = options?.onAddInvitee
+  return useMemo(
+    () => [
     {
       id: 'select',
       header: ({ table }) => (
@@ -91,9 +99,9 @@ export function useUsersColumns(): ColumnDef<User>[] {
         const remark = row.original.remark
 
         return (
-          <div className='flex min-w-[160px] flex-col gap-1'>
-            <div className='flex items-center gap-2'>
-              <LongText className='max-w-[140px] font-medium'>
+          <div className='flex min-w-[130px] flex-col gap-0.5'>
+            <div className='flex items-center gap-1.5'>
+              <LongText className='max-w-[150px] font-medium'>
                 {username}
               </LongText>
               {remark && (
@@ -101,7 +109,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
                   <TooltipTrigger
                     render={<StatusBadge variant='success' copyable={false} />}
                   >
-                    <LongText className='max-w-[80px]'>{remark}</LongText>
+                    <LongText className='max-w-[72px]'>{remark}</LongText>
                   </TooltipTrigger>
                   <TooltipContent>
                     <p className='text-xs'>{remark}</p>
@@ -110,7 +118,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
               )}
             </div>
             {displayName && displayName !== username && (
-              <LongText className='text-muted-foreground max-w-[180px] text-xs'>
+              <LongText className='text-muted-foreground max-w-[160px] text-xs'>
                 {displayName}
               </LongText>
             )}
@@ -118,7 +126,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
         )
       },
       enableHiding: false,
-      size: 220,
+      size: 180,
       meta: { mobileTitle: true },
     },
     {
@@ -200,10 +208,14 @@ export function useUsersColumns(): ColumnDef<User>[] {
       header: t('Quota'),
       cell: ({ row }) => {
         const user = row.original
-        return <UserQuotaCell used={user.used_quota} remaining={user.quota} />
+        return (
+          <div className='min-w-[160px] max-w-[220px]'>
+            <UserQuotaCell used={user.used_quota} remaining={user.quota} />
+          </div>
+        )
       },
-      size: 300,
-      minSize: 260,
+      size: 210,
+      minSize: 160,
       meta: { mobileOrder: 50 },
     },
     {
@@ -224,7 +236,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
     },
     {
       accessorKey: 'group',
-      header: t('Group'),
+      header: t('Membership Group'),
       cell: ({ row }) => {
         const group = row.getValue('group') as string
         return (
@@ -234,11 +246,11 @@ export function useUsersColumns(): ColumnDef<User>[] {
         )
       },
       filterFn: (row, id, value) => {
-        const group = String(row.getValue(id) || t('User Group')).toLowerCase()
+        const group = String(row.getValue(id) || t('Membership Group')).toLowerCase()
         const searchValue = String(value).toLowerCase()
         return group.includes(searchValue)
       },
-      size: 140,
+      size: 130,
       meta: { mobileOrder: 30 },
     },
     {
@@ -270,84 +282,71 @@ export function useUsersColumns(): ColumnDef<User>[] {
     },
     {
       id: 'invite_info',
-      header: t('Invite Info'),
+      header: t('Referrals & Commission'),
       cell: ({ row }) => {
         const user = row.original
-        // Align with referrals tab: actual invitee count + registration rewards + commissions.
         const inviteCount = user.invite_count ?? user.aff_count ?? 0
         const revenueQuota =
           user.referral_revenue_total ??
           (user.aff_history_quota || 0) + (user.referral_commission_total || 0)
+        const pendingQuota = user.referral_pending_quota ?? user.aff_quota ?? 0
         const inviterId = user.inviter_id || 0
 
         return (
-          <div className='flex max-w-full min-w-0 flex-wrap items-center gap-1 overflow-hidden'>
+          <div className='flex items-center gap-1'>
+            <button
+              type='button'
+              onClick={() => onOpenReferral?.(user)}
+              className='border-border/60 bg-muted/35 hover:border-primary/40 hover:bg-primary/5 group flex cursor-pointer flex-col items-start gap-0.5 rounded-md border px-2 py-1 text-left transition-colors'
+              title={t('View referral & commission details')}
+            >
+              <div className='flex items-center gap-1.5 text-xs tabular-nums'>
+                <UsersRound className='text-primary/80 size-3 shrink-0' />
+                <span className='font-medium'>
+                  {t('Invited')} {inviteCount}
+                </span>
+                <span className='text-muted-foreground'>·</span>
+                <span className='text-primary font-mono font-medium'>
+                  {formatQuota(revenueQuota)}
+                </span>
+              </div>
+              {pendingQuota > 0 || inviterId > 0 ? (
+                <div className='text-muted-foreground flex items-center gap-2 font-mono text-[10px]'>
+                  {pendingQuota > 0 ? (
+                    <span className='text-amber-600 dark:text-amber-400'>
+                      {t('Pending')}: {formatQuota(pendingQuota)}
+                    </span>
+                  ) : null}
+                  {inviterId > 0 ? (
+                    <span>
+                      {t('Inviter')}: #{inviterId}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </button>
+
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <StatusBadge
-                    label={`${t('Invited')}: ${inviteCount}`}
-                    variant='neutral'
-                    copyable={false}
-                    className='cursor-help'
+                  <button
+                    type='button'
+                    onClick={() => onAddInvitee?.(user)}
+                    className='text-muted-foreground hover:border-primary/40 hover:bg-primary/5 hover:text-primary inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border border-transparent transition-colors'
+                    aria-label={t('Add invitee')}
                   />
                 }
-              />
-              <TooltipContent>
-                <p className='text-xs'>{t('Number of users invited')}</p>
-              </TooltipContent>
+              >
+                <UserPlus className='size-3.5' />
+              </TooltipTrigger>
+              <TooltipContent>{t('Add invitee')}</TooltipContent>
             </Tooltip>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <StatusBadge
-                    label={`${t('Revenue')}: ${formatQuota(revenueQuota)}`}
-                    variant='neutral'
-                    copyable={false}
-                    className='cursor-help'
-                  />
-                }
-              />
-              <TooltipContent>
-                <p className='text-xs'>
-                  {t(
-                    'Total invitation revenue including registration rewards and top-up commissions'
-                  )}
-                </p>
-              </TooltipContent>
-            </Tooltip>
-            {inviterId > 0 && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <StatusBadge
-                      label={`${t('Inviter')}: ${inviterId}`}
-                      variant='neutral'
-                      copyable={false}
-                      className='cursor-help'
-                    />
-                  }
-                />
-                <TooltipContent>
-                  <p className='text-xs'>
-                    {t('Invited by user ID')} {inviterId}
-                  </p>
-                </TooltipContent>
-              </Tooltip>
-            )}
-            {inviterId === 0 && (
-              <StatusBadge
-                label={t('No Inviter')}
-                variant='neutral'
-                copyable={false}
-              />
-            )}
           </div>
         )
       },
-      size: 240,
+      size: 215,
       enableSorting: false,
-      meta: { mobileHidden: true },
+      meta: { label: t('Referrals & Commission'), mobileHidden: true },
     },
     {
       accessorKey: 'created_at',
@@ -355,13 +354,13 @@ export function useUsersColumns(): ColumnDef<User>[] {
       cell: ({ row }) => {
         const ts = row.getValue('created_at') as number | undefined
         return (
-          <span className='text-muted-foreground text-sm'>
+          <span className='text-muted-foreground whitespace-nowrap text-sm tabular-nums'>
             {ts ? formatTimestamp(ts) : '-'}
           </span>
         )
       },
-      size: 180,
-      meta: { mobileHidden: true },
+      size: 160,
+      meta: { label: t('Created At'), mobileHidden: true },
     },
     {
       accessorKey: 'last_login_at',
@@ -369,13 +368,13 @@ export function useUsersColumns(): ColumnDef<User>[] {
       cell: ({ row }) => {
         const ts = row.getValue('last_login_at') as number | undefined
         return (
-          <span className='text-muted-foreground text-sm'>
+          <span className='text-muted-foreground whitespace-nowrap text-sm tabular-nums'>
             {ts ? formatTimestamp(ts) : '-'}
           </span>
         )
       },
-      size: 180,
-      meta: { mobileHidden: true },
+      size: 160,
+      meta: { label: t('Last Login'), mobileHidden: true },
     },
     {
       id: 'actions',
@@ -383,5 +382,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
       cell: ({ row }) => <DataTableRowActions row={row} />,
       meta: { pinned: 'right' as const },
     },
-  ]
+    ],
+    [onAddInvitee, onOpenReferral, t]
+  )
 }

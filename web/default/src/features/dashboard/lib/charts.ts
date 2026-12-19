@@ -638,7 +638,7 @@ export function processChartData(
         },
       },
       title: {
-        visible: true,
+        visible: false,
         text: tt('Call Count Distribution'),
       },
       legends: { visible: true, orient: 'left' },
@@ -840,7 +840,7 @@ export function processChartData(
       legends: { visible: true, selectMode: 'single' },
       color: modelColor,
       title: {
-        visible: true,
+        visible: false,
         text: tt('Call Trend'),
       },
       tooltip: {
@@ -917,7 +917,7 @@ export function processChartData(
       legends: { visible: true, selectMode: 'single' },
       color: modelColor,
       title: {
-        visible: true,
+        visible: false,
         text: tt('Call Count Ranking'),
       },
       bar: {
@@ -1084,9 +1084,9 @@ export function processUserChartData(
       Tokens: stats.tokens,
     }))
 
-  const userColorMap = Array.from(new Set([...topUsers, ...topTokenUsers])).reduce<
-    Record<string, string>
-  >((acc, user, i) => {
+  const userColorMap = Array.from(
+    new Set([...topUsers, ...topTokenUsers])
+  ).reduce<Record<string, string>>((acc, user, i) => {
     acc[user] = userColorRange[i % userColorRange.length]
     return acc
   }, {})
@@ -1157,7 +1157,7 @@ export function processUserChartData(
       seriesField: 'User',
       direction: 'horizontal',
       title: {
-        visible: true,
+        visible: false,
         text: tt('User Consumption Ranking'),
         subtext: `${tt('Total:')} ${formatVal(totalQuota)}`,
       },
@@ -1213,7 +1213,7 @@ export function processUserChartData(
       seriesField: 'User',
       stack: false,
       title: {
-        visible: true,
+        visible: false,
         text: tt('User Consumption Trend'),
         subtext: `${tt('Total:')} ${formatVal(totalQuota)}`,
       },
@@ -1294,7 +1294,7 @@ export function processUserChartData(
       seriesField: 'User',
       direction: 'horizontal',
       title: {
-        visible: true,
+        visible: false,
         text: tt('User Token Consumption Ranking'),
         subtext: `${tt('Total:')} ${formatTokens(totalTokens)}`,
       },
@@ -1335,7 +1335,7 @@ export function processUserChartData(
       seriesField: 'User',
       stack: false,
       title: {
-        visible: true,
+        visible: false,
         text: tt('User Token Consumption Trend'),
         subtext: `${tt('Total:')} ${formatTokens(totalTokens)}`,
       },

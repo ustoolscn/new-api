@@ -24,7 +24,7 @@ import { toIntlLocale } from '@/i18n/languages'
 
 const chapters = ['ocean-surface', 'ocean-models', 'hi-ai'] as const
 
-export function OceanGuide() {
+export function OceanGuide({ overland = false }) {
   const { t, i18n } = useTranslation()
   const [chapter, setChapter] = useState(0)
 
@@ -33,6 +33,13 @@ export function OceanGuide() {
     // The catalog can grow past one screen on phones or when more vendors load.
     // Follow the actual chapter boundaries, including manual scrolling back up.
     function sync() {
+      if (overland && sections[0]?.hasAttribute('data-cue')) {
+        const active = sections.findIndex(
+          (section) => section?.getAttribute('data-cue') === 'active'
+        )
+        if (active >= 0) setChapter(active)
+        return
+      }
       const middle = window.innerHeight / 2
       const current = sections.findIndex(
         (section) => section && section.getBoundingClientRect().bottom > middle
@@ -40,25 +47,35 @@ export function OceanGuide() {
       setChapter(current < 0 ? chapters.length - 1 : current)
     }
     const observer = new ResizeObserver(sync)
+    const cue = overland ? new MutationObserver(sync) : null
     for (const section of sections) {
-      if (section) observer.observe(section)
+      if (!section) continue
+      observer.observe(section)
+      cue?.observe(section, { attributeFilter: ['data-cue'] })
     }
     sync()
     window.addEventListener('scroll', sync, { passive: true })
     window.addEventListener('resize', sync)
     return () => {
       observer.disconnect()
+      cue?.disconnect()
       window.removeEventListener('scroll', sync)
       window.removeEventListener('resize', sync)
     }
-  }, [])
+  }, [overland])
 
   const next = chapters[(chapter + 1) % chapters.length]
   const up = next === 'ocean-surface'
   const [label, destination] = {
-    'ocean-surface': [t('Resurface'), t('Home')],
-    'ocean-models': [t('Scroll down'), t('Dive into the models')],
-    'hi-ai': [t('Dive deeper'), t('Hi AI, one-click setup')],
+    'ocean-surface': [overland ? t('Back to top') : t('Resurface'), t('Home')],
+    'ocean-models': [
+      t('Scroll down'),
+      overland ? t('Models') : t('Dive into the models'),
+    ],
+    'hi-ai': [
+      overland ? t('Scroll down') : t('Dive deeper'),
+      t('Hi AI, one-click setup'),
+    ],
   }[next]
 
   return (

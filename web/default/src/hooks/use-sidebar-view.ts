@@ -21,28 +21,41 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { resolveSidebarView } from '@/components/layout/lib/sidebar-view-registry'
-import type { NavGroup, ResolvedSidebarView } from '@/components/layout/types'
+import type {
+  NavGroup,
+  ResolvedSidebarView,
+  SidebarWorkspace,
+} from '@/components/layout/types'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useSidebarConfig } from './use-sidebar-config'
 import { useSidebarData } from './use-sidebar-data'
 
-/** Sentinel key used for the root navigation in animation `key=` props */
-const ROOT_VIEW_KEY = '__root'
+const ADMIN_PATH_PREFIXES = [
+  '/channels',
+  '/smart-routing',
+  '/models',
+  '/iq-gallery',
+  '/users',
+  '/redemption-codes',
+  '/subscriptions',
+  '/order-management',
+  '/invoice-management',
+  '/billing-statistics',
+  '/system-info',
+  '/system-settings',
+]
+
+export function isAdminRoutePath(pathname: string): boolean {
+  return ADMIN_PATH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  )
+}
 
 /**
- * Resolve the active sidebar view for the current location.
- *
- * - Returns the matching nested {@link SidebarView} (with its nav
- *   groups) when the URL belongs to a registered drill-in workspace.
- * - Otherwise returns the root navigation, narrowed by:
- *     · admin-only group visibility (role-based);
- *     · `useSidebarConfig` (admin × user `sidebar_modules` overlay).
- *
- * Nested views are intentionally NOT passed through `useSidebarConfig`
- * — those filters target known dashboard URLs only, and gating is
- * already enforced at the route level (`beforeLoad` redirects).
+ * Resolve the active sidebar view and workspace (`developer` vs `admin`)
+ * for the current location.
  */
 export function useSidebarView(): ResolvedSidebarView {
   const { t } = useTranslation()
@@ -51,18 +64,50 @@ export function useSidebarView(): ResolvedSidebarView {
   const rootSidebarData = useSidebarData()
   const configFilteredRoot = useSidebarConfig(rootSidebarData.navGroups)
 
-  const rootNavGroups = useMemo<NavGroup[]>(() => {
+  const { developerGroups, adminGroups, adminDefaultUrl } = useMemo(() => {
     const role = userRole ?? ROLE.GUEST
     const isAdmin = role >= ROLE.ADMIN
-    return configFilteredRoot
-      .filter((group) => (group.id === 'admin' ? isAdmin : true))
+    const filtered = configFilteredRoot
+      .filter((group) => (group.workspace === 'admin' ? isAdmin : true))
       .map((group) => {
         const items = group.items.filter(
           (item) => item.requiredRole === undefined || role >= item.requiredRole
         )
         return items.length === group.items.length ? group : { ...group, items }
       })
+      .filter((group) => group.items.length > 0)
+
+    const dev: NavGroup[] = []
+    const adm: NavGroup[] = []
+    for (const group of filtered) {
+      if (group.workspace === 'admin') {
+        adm.push(group)
+      } else {
+        dev.push(group)
+      }
+    }
+
+    let firstAdminUrl: string | null = null
+    for (const group of adm) {
+      for (const item of group.items) {
+        if ('url' in item && typeof item.url === 'string') {
+          firstAdminUrl = item.url
+          break
+        }
+      }
+      if (firstAdminUrl) break
+    }
+
+    return {
+      developerGroups: dev,
+      adminGroups: adm,
+      adminDefaultUrl: firstAdminUrl,
+    }
   }, [configFilteredRoot, userRole])
+
+  const hasAdminWorkspace = adminGroups.length > 0
+  const workspace: SidebarWorkspace =
+    hasAdminWorkspace && isAdminRoutePath(pathname) ? 'admin' : 'developer'
 
   const view = resolveSidebarView(pathname)
 
@@ -71,12 +116,18 @@ export function useSidebarView(): ResolvedSidebarView {
       key: view.id,
       view,
       navGroups: view.getNavGroups(t),
+      workspace: 'admin',
+      hasAdminWorkspace,
+      adminDefaultUrl,
     }
   }
 
   return {
-    key: ROOT_VIEW_KEY,
+    key: `__root_${workspace}`,
     view: null,
-    navGroups: rootNavGroups,
+    navGroups: workspace === 'admin' ? adminGroups : developerGroups,
+    workspace,
+    hasAdminWorkspace,
+    adminDefaultUrl,
   }
 }

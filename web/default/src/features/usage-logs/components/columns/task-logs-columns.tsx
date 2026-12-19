@@ -5,25 +5,17 @@ This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU Affero General Public License as
 published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { Music } from 'lucide-react'
+import { Download, Film, ImageIcon, Music } from 'lucide-react'
 /* eslint-disable react-refresh/only-export-components */
 import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -36,6 +28,7 @@ import {
   type AudioClip,
 } from '../dialogs/audio-preview-dialog'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
+import { ImageDialog } from '../dialogs/image-dialog'
 import { useUsageLogsContext } from '../usage-logs-provider'
 import {
   createDurationColumn,
@@ -45,15 +38,136 @@ import {
 
 function parseTaskData(data: unknown): unknown[] {
   if (Array.isArray(data)) return data
+  if (data && typeof data === 'object') return [data]
   if (typeof data === 'string') {
     try {
       const parsed = JSON.parse(data)
-      return Array.isArray(parsed) ? parsed : []
+      if (Array.isArray(parsed)) return parsed
+      if (parsed && typeof parsed === 'object') return [parsed]
+      return []
     } catch {
       return []
     }
   }
   return []
+}
+
+const IMAGE_URL_RE = /\.(png|jpe?g|webp|gif|bmp|avif)(\?|$)/i
+const VIDEO_URL_RE = /\.(mp4|webm|mov|m4v)(\?|$)/i
+
+function isHttpOrDataUrl(v: unknown): v is string {
+  return (
+    typeof v === 'string' &&
+    (v.startsWith('http://') ||
+      v.startsWith('https://') ||
+      v.startsWith('data:image/') ||
+      v.startsWith('/'))
+  )
+}
+
+function isImageAction(action?: string, platform?: string): boolean {
+  const a = (action || '').toUpperCase()
+  const p = (platform || '').toLowerCase()
+  return (
+    p === 'image' ||
+    p === 'mj' ||
+    p === 'midjourney' ||
+    a.includes('IMAGE') ||
+    a === 'IMAGINE' ||
+    a === 'UPSCALE' ||
+    a === 'VARIATION' ||
+    a === 'BLEND' ||
+    a === 'INPAINT' ||
+    a === 'REROLL'
+  )
+}
+
+function isVideoAction(action?: string): boolean {
+  return (
+    action === TASK_ACTIONS.GENERATE ||
+    action === TASK_ACTIONS.TEXT_GENERATE ||
+    action === TASK_ACTIONS.FIRST_TAIL_GENERATE ||
+    action === TASK_ACTIONS.REFERENCE_GENERATE ||
+    action === TASK_ACTIONS.REMIX_GENERATE
+  )
+}
+
+function extractTaskMedia(log: TaskLog): {
+  kind: 'image' | 'video' | 'audio' | 'none'
+  previewUrl?: string
+  downloadUrl?: string
+  imageUrls: string[]
+} {
+  const dataItems = parseTaskData(log.data)
+  if (
+    log.platform === 'suno' &&
+    dataItems.some(
+      (c) =>
+        c && typeof c === 'object' && (c as Record<string, unknown>).audio_url
+    )
+  ) {
+    return { kind: 'audio', imageUrls: [] }
+  }
+
+  const imageUrls: string[] = []
+  const addImage = (u: unknown) => {
+    if (isHttpOrDataUrl(u) && !imageUrls.includes(u)) {
+      imageUrls.push(u)
+    }
+  }
+
+  for (const item of dataItems) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    if (isHttpOrDataUrl(rec.image_url)) addImage(rec.image_url)
+    if (
+      isHttpOrDataUrl(rec.url) &&
+      (IMAGE_URL_RE.test(rec.url) || isImageAction(log.action, log.platform))
+    ) {
+      addImage(rec.url)
+    }
+  }
+
+  const candidateUrl = isHttpOrDataUrl(log.result_url)
+    ? log.result_url
+    : isHttpOrDataUrl(log.fail_reason)
+      ? log.fail_reason
+      : undefined
+
+  if (
+    imageUrls.length > 0 ||
+    (candidateUrl &&
+      (IMAGE_URL_RE.test(candidateUrl) ||
+        candidateUrl.startsWith('data:image/') ||
+        isImageAction(log.action, log.platform)))
+  ) {
+    if (candidateUrl) addImage(candidateUrl)
+    return {
+      kind: 'image',
+      previewUrl: imageUrls[0],
+      downloadUrl: imageUrls[0],
+      imageUrls,
+    }
+  }
+
+  if (
+    isVideoAction(log.action) ||
+    (candidateUrl && VIDEO_URL_RE.test(candidateUrl))
+  ) {
+    const videoPreview =
+      candidateUrl ||
+      (log.task_id ? `/v1/video/generations/${log.task_id}/content` : undefined)
+    if (videoPreview) {
+      return {
+        kind: 'video',
+        previewUrl: videoPreview,
+        downloadUrl: log.result_url || videoPreview,
+        imageUrls: [],
+      }
+    }
+  }
+
+  return { kind: 'none', imageUrls: [] }
 }
 
 function AudioPreviewCell({ log }: { log: TaskLog }) {
@@ -73,10 +187,10 @@ function AudioPreviewCell({ log }: { log: TaskLog }) {
     <>
       <button
         type='button'
-        className='group flex items-center gap-1 text-left text-xs'
+        className='group flex cursor-pointer items-center gap-1.5 text-left text-xs'
         onClick={() => setOpen(true)}
       >
-        <Music className='text-muted-foreground size-3' />
+        <Music className='text-primary size-3.5' />
         <span className='text-foreground leading-snug group-hover:underline'>
           {t('Click to preview audio')}
         </span>
@@ -86,6 +200,116 @@ function AudioPreviewCell({ log }: { log: TaskLog }) {
         onOpenChange={setOpen}
         clips={clips as AudioClip[]}
       />
+    </>
+  )
+}
+
+function ImageResultCell({
+  imageUrl,
+  count,
+  taskId,
+}: {
+  imageUrl: string
+  count: number
+  taskId: string
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type='button'
+        onClick={() => setOpen(true)}
+        className='group inline-flex cursor-pointer items-center gap-2 text-left'
+        title={t('Click to view image')}
+      >
+        <div className='border-border/70 bg-muted/40 relative size-10 shrink-0 overflow-hidden rounded-md border'>
+          <img
+            src={imageUrl}
+            alt={t('Generated image')}
+            className='size-full object-cover transition-transform duration-200 group-hover:scale-105'
+            loading='lazy'
+          />
+        </div>
+        <div className='flex flex-col leading-tight'>
+          <span className='text-foreground inline-flex items-center gap-1 text-xs font-medium group-hover:underline'>
+            <ImageIcon className='text-primary size-3' />
+            {t('Preview image')}
+          </span>
+          {count > 1 ? (
+            <span className='text-muted-foreground text-[10px]'>
+              {count} {t('images')}
+            </span>
+          ) : null}
+        </div>
+      </button>
+      <ImageDialog
+        open={open}
+        onOpenChange={setOpen}
+        imageUrl={imageUrl}
+        taskId={taskId}
+      />
+    </>
+  )
+}
+
+function VideoResultCell({
+  videoUrl,
+  downloadUrl,
+  taskId,
+}: {
+  videoUrl: string
+  downloadUrl?: string
+  taskId: string
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type='button'
+        onClick={() => setOpen(true)}
+        className='border-border/70 bg-muted/35 hover:border-primary/40 hover:bg-primary/5 inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors'
+      >
+        <Film className='text-primary size-3.5' />
+        <span>{t('Preview video')}</span>
+      </button>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title={t('Video Preview')}
+        description={taskId ? `${t('Task ID:')} ${taskId}` : undefined}
+        contentClassName='sm:max-w-3xl'
+        contentHeight='auto'
+      >
+        <div className='space-y-3 py-2'>
+          <div className='bg-black/90 flex max-h-[520px] items-center justify-center overflow-hidden rounded-lg border'>
+            <video
+              src={videoUrl}
+              controls
+              playsInline
+              className='max-h-[520px] w-full object-contain'
+            />
+          </div>
+          <div className='flex justify-end'>
+            <Button
+              size='sm'
+              variant='outline'
+              render={
+                <a
+                  href={downloadUrl || videoUrl}
+                  download
+                  target='_blank'
+                  rel='noopener noreferrer'
+                />
+              }
+            >
+              <Download className='size-3.5' />
+              {t('Download')}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </>
   )
 }
@@ -173,7 +397,7 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
         return (
-          <div className='flex max-w-[170px] flex-col gap-0.5'>
+          <div className='flex max-w-[180px] flex-col gap-0.5'>
             <StatusBadge
               label={taskId}
               copyText={taskId}
@@ -215,50 +439,36 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
     createProgressColumn<TaskLog>({ headerLabel: t('Progress') }),
     {
       accessorKey: 'fail_reason',
-      header: t('Details'),
+      header: t('Result / Details'),
       cell: function DetailsCell({ row }) {
         const log = row.original
         const failReason = row.getValue('fail_reason') as string
-        const status = log.status
+        const isSuccess = log.status === TASK_STATUS.SUCCESS
         const [dialogOpen, setDialogOpen] = useState(false)
 
-        const isSunoSuccess =
-          log.platform === 'suno' && status === TASK_STATUS.SUCCESS
-        if (isSunoSuccess) {
-          const data = parseTaskData(log.data)
-          if (
-            data.some(
-              (c) =>
-                c &&
-                typeof c === 'object' &&
-                (c as Record<string, unknown>).audio_url
-            )
-          ) {
+        if (isSuccess) {
+          const media = extractTaskMedia(log)
+          if (media.kind === 'audio') {
             return <AudioPreviewCell log={log} />
           }
-        }
-
-        const isVideoTask =
-          log.action === TASK_ACTIONS.GENERATE ||
-          log.action === TASK_ACTIONS.TEXT_GENERATE ||
-          log.action === TASK_ACTIONS.FIRST_TAIL_GENERATE ||
-          log.action === TASK_ACTIONS.REFERENCE_GENERATE ||
-          log.action === TASK_ACTIONS.REMIX_GENERATE
-        const isSuccess = status === TASK_STATUS.SUCCESS
-        const isUrl = failReason?.startsWith('http')
-
-        if (isSuccess && isVideoTask && isUrl) {
-          const videoUrl = `/v1/video/generations/${log.task_id}/content`
-          return (
-            <a
-              href={videoUrl}
-              target='_blank'
-              rel='noopener noreferrer'
-              className='text-foreground text-xs hover:underline'
-            >
-              {t('Click to preview video')}
-            </a>
-          )
+          if (media.kind === 'image' && media.previewUrl) {
+            return (
+              <ImageResultCell
+                imageUrl={media.previewUrl}
+                count={media.imageUrls.length}
+                taskId={log.task_id}
+              />
+            )
+          }
+          if (media.kind === 'video' && media.previewUrl) {
+            return (
+              <VideoResultCell
+                videoUrl={media.previewUrl}
+                downloadUrl={media.downloadUrl}
+                taskId={log.task_id}
+              />
+            )
+          }
         }
 
         if (!failReason) {
@@ -285,26 +495,33 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
           </>
         )
       },
-      size: 200,
-      maxSize: 220,
+      size: 210,
+      maxSize: 240,
     },
     {
       id: 'download_link',
-      header: t('Download Link'),
+      header: t('Download'),
       cell: ({ row }) => {
         const log = row.original
-        if (log.status !== TASK_STATUS.SUCCESS || !log.result_url) {
+        if (log.status !== TASK_STATUS.SUCCESS) {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        const media = extractTaskMedia(log)
+        const href = log.result_url || media.downloadUrl
+        if (!href) {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
 
         return (
           <a
-            href={log.result_url}
+            href={href}
+            download
             target='_blank'
             rel='noopener noreferrer'
-            className='text-foreground text-xs hover:underline'
+            className='text-primary inline-flex items-center gap-1 text-xs font-medium hover:underline'
             onClick={(event) => event.stopPropagation()}
           >
+            <Download className='size-3.5' />
             {t('Download')}
           </a>
         )

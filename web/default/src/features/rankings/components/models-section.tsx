@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { VChart } from '@visactor/react-vchart'
-import { BarChart3, Trophy } from 'lucide-react'
+import { BarChart3 } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -26,29 +26,40 @@ import { VCHART_OPTION } from '@/lib/vchart'
 
 import { formatTokens } from '../lib/format'
 import type { ModelHistorySeries, ModelRanking, RankingPeriod } from '../types'
-import { ModelLeaderboard } from './model-leaderboard'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
-  today: 'Hourly token usage by model across the last 24 hours',
-  week: 'Weekly token usage by model across the past few weeks',
-  month: 'Daily token usage by model across the past month',
-  year: 'Weekly token usage by model across the past year',
+  today: 'Hourly token usage (24h)',
+  week: 'Weekly token usage',
+  month: 'Daily token usage (30d)',
+  year: 'Weekly token usage (1y)',
 }
 
-const TOOLTIP_MAX_ROWS = 10
+const MODEL_SERIES_PALETTE = [
+  '#0284c7',
+  '#10b981',
+  '#f59e0b',
+  '#8b5cf6',
+  '#ec4899',
+  '#06b6d4',
+  '#f97316',
+  '#6366f1',
+  '#84cc16',
+  '#94a3b8',
+]
 
-type ModelsSectionProps = {
+const TOOLTIP_MAX_ROWS = 8
+
+type ModelsTrendChartCardProps = {
   history: ModelHistorySeries
   rows: ModelRanking[]
   period: RankingPeriod
 }
 
 /**
- * Combined "Top Models" card: a stacked bar chart showing token usage by
- * model over time, paired below with a two-column LLM Leaderboard. The
- * chart anchors the eye while the leaderboard provides the detailed key.
+ * Compact half-width stacked bar chart for model token volume trends.
+ * Pairs side-by-side at equal height with MarketShareChartCard.
  */
-export function ModelsSection(props: ModelsSectionProps) {
+export function ModelsTrendChartCard(props: ModelsTrendChartCardProps) {
   const { t } = useTranslation()
   const { resolvedTheme, themeReady } = useChartTheme()
   const chartTextColor =
@@ -57,10 +68,17 @@ export function ModelsSection(props: ModelsSectionProps) {
       : 'rgba(15, 23, 42, 0.58)'
   const chartGridColor =
     resolvedTheme === 'dark'
-      ? 'rgba(255, 255, 255, 0.12)'
-      : 'rgba(15, 23, 42, 0.12)'
+      ? 'rgba(255, 255, 255, 0.10)'
+      : 'rgba(15, 23, 42, 0.10)'
 
-  // Order points so the largest model appears at the bottom of every stack.
+  const modelColorMap = useMemo(() => {
+    const map: Record<string, string> = {}
+    props.history.models.forEach((m, idx) => {
+      map[m.name] = MODEL_SERIES_PALETTE[idx % MODEL_SERIES_PALETTE.length]
+    })
+    return map
+  }, [props.history.models])
+
   const orderedPoints = useMemo(() => {
     const order = new Map(
       props.history.models.map((m, idx) => [m.name, idx] as const)
@@ -86,6 +104,8 @@ export function ModelsSection(props: ModelsSectionProps) {
       yField: 'tokens',
       seriesField: 'model',
       stack: true,
+      padding: { top: 8, right: 8, bottom: 2, left: 4 },
+      color: { specified: modelColorMap },
       legends: { visible: false },
       axes: [
         {
@@ -99,6 +119,7 @@ export function ModelsSection(props: ModelsSectionProps) {
         },
         {
           orient: 'left',
+          tick: { tickCount: 4 },
           label: {
             formatMethod: (val: number | string) => formatTokens(Number(val)),
             style: { fill: chartTextColor, fontSize: 10 },
@@ -159,35 +180,38 @@ export function ModelsSection(props: ModelsSectionProps) {
           },
         },
       },
-      animationAppear: { duration: 500 },
+      animationAppear: { duration: 400 },
     }
-  }, [chartGridColor, chartTextColor, orderedPoints, t])
+  }, [chartGridColor, chartTextColor, modelColorMap, orderedPoints, t])
+
+  const topLegend = props.history.models.slice(0, 4)
 
   return (
-    <section className='bg-card overflow-hidden rounded-lg border'>
-      {/* Chart block ----------------------------------------------------- */}
-      <header className='flex items-start justify-between gap-4 px-5 py-4'>
-        <div className='min-w-0 flex-1'>
-          <h2 className='text-foreground inline-flex items-center gap-2 text-base font-semibold'>
-            <BarChart3 className='text-primary size-4' />
+    <div
+      data-hairline-surface=''
+      data-cinematic-card='panel'
+      className='bg-card/85 flex h-full flex-col overflow-hidden rounded-xl border'
+    >
+      <header className='border-border/60 flex items-center justify-between gap-3 border-b px-4 py-2.5'>
+        <div className='flex min-w-0 items-baseline gap-2'>
+          <h2 className='text-foreground inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold tracking-tight'>
+            <BarChart3 className='text-primary size-3.5' />
             {t('Top Models')}
           </h2>
-          <p className='text-muted-foreground mt-1 text-sm'>
+          <span className='text-muted-foreground hidden truncate text-xs sm:inline'>
             {t(PERIOD_DESCRIPTIONS[props.period])}
-          </p>
+          </span>
         </div>
-        <div className='shrink-0 text-right'>
-          <div className='text-foreground font-mono text-2xl font-semibold tabular-nums'>
-            {formatTokens(totalTokens)}
-          </div>
-          <div className='text-muted-foreground/80 text-[10px] font-medium tracking-widest uppercase'>
+        <span className='text-foreground shrink-0 font-mono text-xs font-semibold tabular-nums'>
+          {formatTokens(totalTokens)}{' '}
+          <span className='text-muted-foreground font-normal'>
             {t('tokens')}
-          </div>
-        </div>
+          </span>
+        </span>
       </header>
 
-      <div className='px-5 pb-5'>
-        <div className='h-60 sm:h-72'>
+      <div className='flex flex-1 flex-col justify-between px-3.5 pt-2.5 pb-3'>
+        <div className='h-[180px] w-full'>
           {themeReady && spec ? (
             <VChart
               key={`models-history-${resolvedTheme}-${props.period}`}
@@ -204,29 +228,27 @@ export function ModelsSection(props: ModelsSectionProps) {
             </div>
           )}
         </div>
-      </div>
 
-      {/* Leaderboard block ----------------------------------------------- */}
-      <div className='border-t'>
-        <header className='px-5 pt-4 pb-2'>
-          <h3 className='text-foreground inline-flex items-center gap-2 text-sm font-semibold'>
-            <Trophy className='size-3.5 text-amber-500' />
-            {t('LLM Leaderboard')}
-          </h3>
-          <p className='text-muted-foreground/80 mt-0.5 text-xs'>
-            {t('Compare the most popular models on the platform')}
-          </p>
-        </header>
-        {props.rows.length === 0 ? (
-          <div className='text-muted-foreground/80 px-5 py-8 text-center text-sm'>
-            {t('No models match the selected filters')}
-          </div>
-        ) : (
-          <div className='px-5 pt-1 pb-4'>
-            <ModelLeaderboard rows={props.rows} />
+        {topLegend.length > 0 && (
+          <div className='border-border/50 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2'>
+            {topLegend.map((m) => (
+              <span
+                key={m.name}
+                className='text-muted-foreground inline-flex max-w-[160px] items-center gap-1.5 text-[11px]'
+              >
+                <span
+                  aria-hidden
+                  className='size-2 shrink-0 rounded-full'
+                  style={{ backgroundColor: modelColorMap[m.name] }}
+                />
+                <span className='truncate font-mono'>{m.name}</span>
+              </span>
+            ))}
           </div>
         )}
       </div>
-    </section>
+    </div>
   )
 }
+
+export { ModelsTrendChartCard as ModelsSection }

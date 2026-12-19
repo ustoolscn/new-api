@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { ChartColumn } from 'lucide-react'
 import {
   createContext,
   lazy,
@@ -26,11 +27,11 @@ import {
   type ReactNode,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { hasPermission } from '@/lib/admin-permissions'
-import { useAuthStore } from '@/stores/auth-store'
-import { ChartColumn } from 'lucide-react'
+
 import { Button } from '@/components/ui/button'
 import type { ChannelUsageTarget } from '@/features/channels/types'
+import { hasPermission } from '@/lib/admin-permissions'
+import { useAuthStore } from '@/stores/auth-store'
 
 const ChannelUsageDrawer = lazy(async () => ({
   default: (

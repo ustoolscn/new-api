@@ -34,8 +34,6 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from '@/components/ui/input-group'
-import { cn } from '@/lib/utils'
-
 import {
   Table,
   TableBody,
@@ -44,6 +42,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
 
 import {
   SettingsControlGroup,
@@ -204,9 +203,7 @@ export function VideoPricingEditor(props: {
                 }
               }}
             />
-            <InputGroupAddon align='inline-end'>
-              {t('/ sec')}
-            </InputGroupAddon>
+            <InputGroupAddon align='inline-end'>{t('/ sec')}</InputGroupAddon>
           </InputGroup>
           <FieldDescription>
             {t('Input video duration is detected automatically from the URL.')}
@@ -222,12 +219,7 @@ export function VideoPricingEditor(props: {
               {t('Configure the output video price in USD per second.')}
             </FieldDescription>
           </FieldContent>
-          <Button
-            type='button'
-            variant='outline'
-            size='sm'
-            onClick={addRow}
-          >
+          <Button type='button' variant='outline' size='sm' onClick={addRow}>
             <Plus data-icon='inline-start' />
             {t('Add')}
           </Button>

@@ -98,6 +98,7 @@ export function ProfileSecurityCard({
         icon={<Shield className='h-4 w-4' />}
         iconTone='success'
         disableHoverEffect
+        className='h-full'
       >
         <div className='grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-3'>
           {securityActions.map((item) => (

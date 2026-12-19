@@ -18,8 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { formatQuota } from '@/lib/format'
-import { cn } from '@/lib/utils'
+
 import { Button } from '@/components/ui/button'
 import {
   Sheet,
@@ -28,6 +27,8 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import type { ApiKey } from '@/features/keys/types'
+import { formatQuota } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 type ChatKeySelectSheetProps = {
   open: boolean

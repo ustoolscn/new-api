@@ -76,7 +76,7 @@ import {
   createUser,
   updateUser,
   getUser,
-  getGroups,
+  getUserRoleGroups,
   getPermissionCatalog,
 } from '../api'
 import { BINDING_FIELDS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
@@ -109,10 +109,10 @@ export function UsersMutateDrawer({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
 
-  // Fetch groups
+  // Fetch user role groups (includes pure user roles and model groups)
   const { data: groupsData } = useQuery({
-    queryKey: ['groups'],
-    queryFn: getGroups,
+    queryKey: ['user-role-groups'],
+    queryFn: getUserRoleGroups,
     enabled: open && hasPermission(currentUser, 'groups', 'read'),
     staleTime: 5 * 60 * 1000,
   })

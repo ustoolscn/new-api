@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type LinkProps } from '@tanstack/react-router'
-import { type TFunction } from 'i18next'
+import type { LinkProps } from '@tanstack/react-router'
+import type { TFunction } from 'i18next'
 
 /**
  * Base navigation item type
@@ -69,11 +69,17 @@ export type NavChatPresets = BaseNavItem & {
 export type NavItem = NavCollapsible | NavLink | NavChatPresets
 
 /**
+ * Workspace mode for the split dual-perspective console sidebar.
+ */
+export type SidebarWorkspace = 'developer' | 'admin'
+
+/**
  * Navigation group type - a group of navigation items in sidebar
  */
 export type NavGroup = {
   id?: string
   title: string
+  workspace?: SidebarWorkspace
   items: NavItem[]
 }
 
@@ -139,4 +145,7 @@ export type ResolvedSidebarView = {
   key: string
   view: SidebarView | null
   navGroups: NavGroup[]
+  workspace: SidebarWorkspace
+  hasAdminWorkspace: boolean
+  adminDefaultUrl: string | null
 }

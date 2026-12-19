@@ -16,14 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  Coins01Icon,
-  Copy01Icon,
-  MoneyReceive02Icon,
-  PercentCircleIcon,
-  UserMultiple02Icon,
-  WalletAdd02Icon,
-} from '@hugeicons/core-free-icons'
+import { Copy01Icon, MoneyReceive02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   keepPreviousData,
@@ -36,13 +29,7 @@ import { toast } from 'sonner'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
 import {
   InputGroup,
@@ -67,11 +54,15 @@ import { ReferralRewardsCard } from './components/referral-rewards-card'
 
 const PAGE_SIZE = 10
 
-export function Referrals() {
+interface ReferralsContentProps {
+  onClaimSuccess?: () => void | Promise<void>
+}
+
+export function ReferralsContent({ onClaimSuccess }: ReferralsContentProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const setUser = useAuthStore((state) => state.auth.setUser)
-    const { copyToClipboard } = useCopyToClipboard()
+  const { copyToClipboard } = useCopyToClipboard()
 
   const codeQuery = useQuery({
     queryKey: ['referral-code'],
@@ -109,6 +100,7 @@ export function Referrals() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['referrals'] }),
       refreshCurrentUser(),
+      onClaimSuccess?.(),
     ])
   }
 
@@ -151,134 +143,125 @@ export function Referrals() {
     {
       label: t('Invited users'),
       value: String(overview?.invite_count ?? 0),
-      icon: UserMultiple02Icon,
-      tone: 'info' as const,
     },
     {
       label: t('Rewarded invites'),
       value: String(overview?.rewarded_invite_count ?? 0),
-      icon: WalletAdd02Icon,
-      tone: 'warning' as const,
     },
     {
       label: t('Reward per invite'),
       value: formatQuota(overview?.invite_reward_quota ?? 0),
-      icon: Coins01Icon,
-      tone: 'success' as const,
     },
     {
       label: t('Commission rate'),
       value: `${overview?.commission_rate ?? 0}%`,
-      icon: PercentCircleIcon,
-      tone: 'primary' as const,
     },
   ]
 
   return (
-    <SectionPageLayout>
-      <SectionPageLayout.Title>{t('Referrals')}</SectionPageLayout.Title>
-      <SectionPageLayout.Description>
-        {t(
-          'Invite users, earn registration rewards, and receive commission from their eligible top-ups.'
-        )}
-      </SectionPageLayout.Description>
-      <SectionPageLayout.Content>
-        <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
-          <Card data-card-hover='false'>
-            <CardHeader>
-              <div className='flex items-start gap-3'>
-                <IconBadge tone='primary' size='lg'>
-                  <HugeiconsIcon icon={MoneyReceive02Icon} strokeWidth={1.8} />
-                </IconBadge>
-                <div>
-                  <CardTitle>{t('Your referral link')}</CardTitle>
-                  <CardDescription className='mt-1 max-w-2xl'>
-                    {t(
-                      'Users who register through this link are connected to your account. Successful invitations earn a fixed reward, and eligible top-ups generate commission.'
-                    )}
-                  </CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {codeQuery.isLoading ? (
-                <Skeleton className='h-10 w-full' />
-              ) : (
-                <InputGroup className='h-10'>
-                  <InputGroupInput
-                    value={referralLink}
-                    readOnly
-                    aria-label={t('Referral link')}
-                    className='font-mono text-sm'
-                  />
-                  <InputGroupAddon align='inline-end'>
-                    <InputGroupButton
-                      size='icon-sm'
-                      onClick={() => copyToClipboard(referralLink)}
-                      disabled={!referralLink}
-                      aria-label={t('Copy referral link')}
-                    >
-                      <HugeiconsIcon icon={Copy01Icon} strokeWidth={2} />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                </InputGroup>
-              )}
-            </CardContent>
-          </Card>
-
-          <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
-            {stats.map((stat) => (
-              <Card key={stat.label} data-card-hover='false'>
-                <CardHeader className='gap-3'>
-                  <div className='flex items-center justify-between gap-3'>
-                    <CardDescription>{stat.label}</CardDescription>
-                    <IconBadge tone={stat.tone} size='sm'>
-                      <HugeiconsIcon icon={stat.icon} strokeWidth={2} />
-                    </IconBadge>
-                  </div>
-                  {overviewQuery.isLoading ? (
-                    <Skeleton className='h-8 w-28' />
-                  ) : (
-                    <CardTitle className='text-2xl tabular-nums'>
-                      {stat.value}
-                    </CardTitle>
-                  )}
-                </CardHeader>
-              </Card>
-            ))}
+    <div className='flex w-full flex-col gap-3'>
+      {/* Compact top bar: referral link + 4 key metrics in one unified hairline strip */}
+      <section
+        data-hairline-surface=''
+        className='bg-card divide-border/70 grid grid-cols-1 divide-y overflow-hidden rounded-xl border xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] xl:divide-x xl:divide-y-0'
+      >
+        <div className='flex flex-wrap items-center gap-3 px-4 py-2.5'>
+          <div className='flex shrink-0 items-center gap-2'>
+            <IconBadge tone='primary' size='sm'>
+              <HugeiconsIcon icon={MoneyReceive02Icon} strokeWidth={1.8} />
+            </IconBadge>
+            <span className='text-sm font-semibold whitespace-nowrap'>
+              {t('Your referral link')}
+            </span>
           </div>
+          <div className='min-w-[220px] flex-1'>
+            {codeQuery.isLoading ? (
+              <Skeleton className='h-8 w-full' />
+            ) : (
+              <InputGroup className='h-8'>
+                <InputGroupInput
+                  value={referralLink}
+                  readOnly
+                  aria-label={t('Referral link')}
+                  className='h-8 font-mono text-xs'
+                />
+                <InputGroupAddon align='inline-end'>
+                  <InputGroupButton
+                    size='icon-xs'
+                    onClick={() => copyToClipboard(referralLink)}
+                    disabled={!referralLink}
+                    aria-label={t('Copy referral link')}
+                  >
+                    <HugeiconsIcon icon={Copy01Icon} strokeWidth={2} />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+            )}
+          </div>
+        </div>
 
-          <ReferralRewardsCard
-            overview={overview}
-            loading={overviewQuery.isLoading}
-            claimingInviteRewards={inviteRewardMutation.isPending}
-            claimingCommission={claimMutation.isPending}
-            onClaimInviteRewards={() =>
-              inviteRewardMutation.mutate(
-                overview?.invite_reward_pending_quota ?? 0
-              )
-            }
-            onClaimCommission={() => claimMutation.mutate()}
-          />
+        <div className='divide-border/70 grid grid-cols-2 divide-x divide-y sm:grid-cols-4 sm:divide-y-0'>
+          {stats.map((stat) => (
+            <div key={stat.label} className='flex flex-col justify-center px-3.5 py-2'>
+              <span className='text-muted-foreground truncate text-[11px]'>
+                {stat.label}
+              </span>
+              {overviewQuery.isLoading ? (
+                <Skeleton className='mt-1 h-5 w-14' />
+              ) : (
+                <span className='text-foreground mt-0.5 font-mono text-base font-bold tabular-nums'>
+                  {stat.value}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
 
-          {overviewQuery.isError ? (
-            <Card data-card-hover='false'>
-              <CardContent className='flex flex-col items-center gap-3 py-10 text-center'>
-                <p className='font-medium'>
-                  {t('Failed to load referral information')}
-                </p>
-                <Button
-                  type='button'
-                  variant='outline'
-                  onClick={() => overviewQuery.refetch()}
-                >
-                  {t('Retry')}
-                </Button>
-              </CardContent>
-            </Card>
-          ) : null}
+      <ReferralRewardsCard
+        overview={overview}
+        loading={overviewQuery.isLoading}
+        claimingInviteRewards={inviteRewardMutation.isPending}
+        claimingCommission={claimMutation.isPending}
+        onClaimInviteRewards={() =>
+          inviteRewardMutation.mutate(
+            overview?.invite_reward_pending_quota ?? 0
+          )
+        }
+        onClaimCommission={() => claimMutation.mutate()}
+      />
 
-          <InviteeConsumeCard />
+      {overviewQuery.isError ? (
+        <Card data-card-hover='false'>
+          <CardContent className='flex flex-col items-center gap-3 py-10 text-center'>
+            <p className='font-medium'>
+              {t('Failed to load referral information')}
+            </p>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => overviewQuery.refetch()}
+            >
+              {t('Retry')}
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <InviteeConsumeCard />
+    </div>
+  )
+}
+
+export function Referrals() {
+  const { t } = useTranslation()
+
+  return (
+    <SectionPageLayout hideHeader>
+      <SectionPageLayout.Title>{t('Referrals')}</SectionPageLayout.Title>
+      <SectionPageLayout.Content>
+        <div className='flex w-full flex-col gap-4'>
+          <ReferralsContent />
         </div>
       </SectionPageLayout.Content>
     </SectionPageLayout>

@@ -17,20 +17,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
+import { Plus, Wallet } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { LanguageSwitcher } from '@/components/language-switcher'
-import { NotificationPopover } from '@/components/notification-popover'
+import { HeaderNotificationBell } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { sanitizeRedirect } from '@/features/auth/lib/redirect'
-import { useNotifications } from '@/hooks/use-notifications'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
+import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -91,7 +92,6 @@ export function PublicHeader(props: PublicHeaderProps) {
     logoLoaded,
   } = useSystemConfig()
   const dynamicLinks = useTopNavLinks()
-  const notifications = useNotifications(!props.quiet)
   const routerState = useRouterState()
   const pathname = routerState.location.pathname
 
@@ -208,35 +208,34 @@ export function PublicHeader(props: PublicHeaderProps) {
     [t]
   )
 
+  const isHomeRoute = pathname === '/' || pathname === ''
+  const useSolidBar = !isHomeRoute || scrolled
+
   return (
     <>
       <header
+        data-cinematic-header={useSolidBar ? 'console' : undefined}
         className={cn(
-          'pointer-events-none fixed inset-x-0 top-0 z-50',
+          'fixed inset-x-0 top-0 z-50 transition-colors duration-300',
           props.className
         )}
         data-scrolled={scrolled}
       >
-        <div
+        <nav
           className={cn(
-            'pointer-events-auto mx-auto transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-            scrolled ? 'max-w-[52rem] px-3 pt-3' : 'max-w-7xl px-4 pt-0 md:px-6'
+            'w-full transition-colors duration-300',
+            useSolidBar
+              ? 'border-border/70 bg-background/82 border-b backdrop-blur-xl'
+              : 'border-b border-transparent bg-transparent'
           )}
         >
-          <nav
-            className={cn(
-              'flex items-center justify-between transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-              scrolled
-                ? 'bg-background/60 ring-border/50 h-12 rounded-2xl pr-1.5 pl-4 shadow-[0_2px_16px_-6px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.02)] ring-[0.5px] backdrop-blur-2xl dark:shadow-[0_2px_16px_-6px_rgba(0,0,0,0.4)]'
-                : 'h-16 px-2'
-            )}
-          >
+          <div className='mx-auto flex h-13 w-full max-w-[1440px] items-center gap-3 px-4 sm:px-6 lg:px-8'>
             {/* Logo */}
             <Link
               to={homeUrl}
-              className='group flex min-w-0 flex-1 items-center gap-2.5 sm:flex-none sm:shrink-0'
+              className='group flex shrink-0 items-center gap-2 focus:outline-none'
             >
-              <div className='flex size-7 shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'>
+              <div className='flex size-7 shrink-0 items-center justify-center transition-transform duration-300 group-hover:scale-105'>
                 {logoContent}
               </div>
               <span className='truncate text-sm font-semibold tracking-tight'>
@@ -244,10 +243,21 @@ export function PublicHeader(props: PublicHeaderProps) {
               </span>
             </Link>
 
-            {/* Desktop nav */}
-            <div className='hidden items-center gap-0.5 sm:flex'>
+            <span
+              className='text-border hidden select-none md:inline'
+              aria-hidden='true'
+            >
+              /
+            </span>
+
+            {/* Desktop horizontal nav — aligned with console workspace tabs */}
+            <div className='hidden h-full items-center gap-1 md:flex'>
               {links.map((link) => {
-                const isActive = pathname === link.href
+                const isActive =
+                  link.href === '/'
+                    ? pathname === '/'
+                    : pathname === link.href ||
+                      pathname.startsWith(`${link.href}/`)
                 const linkKey = `${link.href}:${link.title}`
                 if (link.external) {
                   return (
@@ -260,7 +270,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                       tabIndex={link.disabled ? -1 : undefined}
                       onClick={(event) => handleNavLinkClick(event, link)}
                       className={cn(
-                        'text-muted-foreground hover:text-foreground rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
+                        'text-muted-foreground hover:text-foreground relative inline-flex h-full items-center px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors',
                         link.disabled && 'pointer-events-none opacity-50'
                       )}
                     >
@@ -275,59 +285,73 @@ export function PublicHeader(props: PublicHeaderProps) {
                     disabled={link.disabled}
                     onClick={(event) => handleNavLinkClick(event, link)}
                     className={cn(
-                      'rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
+                      'relative inline-flex h-full items-center px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors',
                       isActive
                         ? 'text-foreground'
                         : 'text-muted-foreground hover:text-foreground',
                       link.disabled && 'pointer-events-none opacity-50'
                     )}
                   >
-                    {t(link.title)}
+                    <span>{t(link.title)}</span>
+                    {isActive && (
+                      <span
+                        aria-hidden='true'
+                        className='bg-primary absolute inset-x-2 bottom-0 h-0.5 rounded-full'
+                      />
+                    )}
                   </Link>
                 )
               })}
+            </div>
 
-              {(showLanguageSwitcher ||
-                showThemeSwitch ||
-                showNotifications) && (
-                <div className='bg-border/40 mx-2 h-4 w-px' />
-              )}
+            {/* Right utility cluster — identical order & styling to console AppHeader */}
+            <div className='ms-auto hidden items-center gap-1.5 sm:gap-2 md:flex'>
+              {isAuthenticated && user ? (
+                <Link
+                  to='/wallet'
+                  className={cn(
+                    'hidden items-center gap-2 rounded-full border py-1 pr-1.5 pl-3 text-xs transition-colors lg:inline-flex',
+                    useSolidBar
+                      ? 'border-border/80 bg-card/80 hover:border-primary/40 hover:bg-muted/50'
+                      : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
+                  )}
+                  title={t('Current Balance')}
+                >
+                  <Wallet className='size-3.5 opacity-80' />
+                  <span className='font-mono font-semibold tabular-nums'>
+                    {formatQuota(user.quota ?? 0)}
+                  </span>
+                  <span
+                    className={cn(
+                      'flex size-5 items-center justify-center rounded-full',
+                      useSolidBar
+                        ? 'bg-primary/12 text-primary'
+                        : 'bg-white/20 text-white'
+                    )}
+                  >
+                    <Plus className='size-3' />
+                  </span>
+                </Link>
+              ) : null}
 
+              {showNotifications && <HeaderNotificationBell />}
+              {showThemeSwitch && <ThemeSwitch />}
               {showLanguageSwitcher && (
                 <LanguageSwitcher
                   regionalPrompt={props.quiet ? 'never' : 'desktop'}
                 />
               )}
-              {showThemeSwitch && <ThemeSwitch />}
-              {showNotifications && (
-                <NotificationPopover
-                  open={notifications.popoverOpen}
-                  onOpenChange={notifications.setPopoverOpen}
-                  unreadCount={notifications.unreadCount}
-                  activeTab={notifications.activeTab}
-                  onTabChange={notifications.setActiveTab}
-                  notice={notifications.notice}
-                  announcements={notifications.announcements}
-                  loading={notifications.loading}
-                />
-              )}
-
-              {showAuthButtons && (
-                <>
-                  <div className='bg-border/40 mx-1 h-4 w-px' />
-                  {authAction}
-                </>
-              )}
+              {showAuthButtons && authAction}
             </div>
 
             {/* Mobile: compact actions + hamburger */}
-            <div className='flex shrink-0 items-center gap-1 sm:hidden'>
+            <div className='ms-auto flex shrink-0 items-center gap-1 md:hidden'>
+              {showThemeSwitch && <ThemeSwitch />}
               {showLanguageSwitcher && (
                 <LanguageSwitcher
                   regionalPrompt={props.quiet ? 'never' : 'mobile'}
                 />
               )}
-              {showThemeSwitch && <ThemeSwitch />}
               {showAuthButtons && !loading && isAuthenticated && (
                 <ProfileDropdown />
               )}
@@ -361,8 +385,8 @@ export function PublicHeader(props: PublicHeaderProps) {
                 </div>
               </Button>
             </div>
-          </nav>
-        </div>
+          </div>
+        </nav>
       </header>
 
       {/* Mobile full-screen overlay */}

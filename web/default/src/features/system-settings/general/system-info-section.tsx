@@ -43,6 +43,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsFormGrid,
   SettingsFormGridItem,
@@ -57,8 +58,7 @@ const _systemInfoSchema = z.object({
   ServerAddress: z.string().optional(),
   Logo: z.string().url().optional().or(z.literal('')),
   Footer: z.string().optional(),
-  About: z.string().optional(),
-  HomePageStyle: z.enum(['standard', 'whale']),
+  HomePageStyle: z.enum(['standard', 'whale', 'bulls']),
   HomePageContent: z.string().optional(),
   HomeDownloadURL: z.string().optional(),
   HomeQQGroup: z.string().optional(),
@@ -88,15 +88,18 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   const styles = [
     { value: 'standard', label: t('Standard homepage') },
     { value: 'whale', label: t('Whale Leap') },
+    { value: 'bulls', label: t('Three Bulls in Motion') },
   ]
   const normalizedDefaults: SystemInfoFormValues = {
     SystemName: normalizeValue(defaultValues.SystemName),
     ServerAddress: normalizeValue(defaultValues.ServerAddress),
     Logo: normalizeValue(defaultValues.Logo),
     Footer: normalizeValue(defaultValues.Footer),
-    About: normalizeValue(defaultValues.About),
     HomePageStyle:
-      defaultValues.HomePageStyle === 'standard' ? 'standard' : 'whale',
+      defaultValues.HomePageStyle === 'bulls' ||
+      defaultValues.HomePageStyle === 'standard'
+        ? defaultValues.HomePageStyle
+        : 'whale',
     HomePageContent: normalizeValue(defaultValues.HomePageContent),
     HomeDownloadURL: normalizeValue(defaultValues.HomeDownloadURL),
     HomeQQGroup: normalizeValue(defaultValues.HomeQQGroup),
@@ -134,8 +137,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     ServerAddress: z.string().optional(),
     Logo: z.string().url().optional().or(z.literal('')),
     Footer: z.string().optional(),
-    About: z.string().optional(),
-    HomePageStyle: z.enum(['standard', 'whale']),
+    HomePageStyle: z.enum(['standard', 'whale', 'bulls']),
     HomePageContent: z.string().optional(),
     HomeDownloadURL: homeLink,
     HomeQQGroup: z
@@ -186,248 +188,262 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
               isResetDisabled={!isDirty}
             />
             <FormDirtyIndicator isDirty={isDirty} />
-            <SettingsFormGrid>
-              <FormField
-                control={form.control}
-                name='SystemName'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('System Name')}</FormLabel>
-                    <FormControl>
-                      <Input placeholder={t('New API')} {...field} />
-                    </FormControl>
-                    <FormDescription>
-                      {t('The name displayed across the application')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
 
-              <FormField
-                control={form.control}
-                name='ServerAddress'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Server Address')}</FormLabel>
-                    <FormControl>
-                      <Input placeholder='https://yourdomain.com' {...field} />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'The public URL of your server, used for OAuth callbacks, webhooks, and other external integrations'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='Logo'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Logo URL')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder={t('https://example.com/logo.png')}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t('URL to your logo image (optional)')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='HomePageStyle'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Home page style')}</FormLabel>
-                    <Select
-                      items={styles}
-                      value={field.value}
-                      onValueChange={field.onChange}
-                    >
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent alignItemWithTrigger={false}>
-                        {styles.map(({ value, label }) => (
-                          <SelectItem key={value} value={value}>
-                            {label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormDescription>
-                      {t('Custom home page content overrides this style.')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {(
-                [
-                  ['HomeDownloadURL', t('Hi AI download URL')],
-                  ['HomeQQGroup', t('QQ group number')],
-                  ['HomeQQInviteURL', t('QQ group invite URL')],
-                ] as const
-              ).map(([name, label]) => (
+            {/* 1. Brand & Domain */}
+            <SettingsCategoryCard
+              title={t('Brand & Domain')}
+              description={t(
+                'Core site name, public callback address, and brand logo displayed in headers and browser tabs.'
+              )}
+            >
+              <SettingsFormGrid>
                 <FormField
-                  key={name}
                   control={form.control}
-                  name={name}
+                  name='SystemName'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{label}</FormLabel>
+                      <FormLabel>{t('System Name')}</FormLabel>
+                      <FormControl>
+                        <Input placeholder={t('New API')} {...field} />
+                      </FormControl>
+                      <FormDescription>
+                        {t('The name displayed across the application')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name='ServerAddress'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Server Address')}</FormLabel>
                       <FormControl>
                         <Input
+                          placeholder='https://yourdomain.com'
                           {...field}
-                          inputMode={name === 'HomeQQGroup' ? 'numeric' : 'url'}
                         />
                       </FormControl>
                       <FormDescription>
                         {t(
-                          'Leave blank to hide this action on the built-in homepage.'
+                          'The public URL of your server, used for OAuth callbacks, webhooks, and other external integrations'
                         )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              ))}
-              <FormField
-                control={form.control}
-                name='Footer'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Footer')}</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        placeholder={t(
-                          '© 2025 Your Company. All rights reserved.'
-                        )}
-                        rows={4}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t('Footer text displayed at the bottom of pages')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
 
-              <FormField
-                control={form.control}
-                name='About'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('About')}</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        placeholder={t(
-                          'Enter HTML code (e.g., <p>About us...</p>) or a URL (e.g., https://example.com) to embed as iframe'
-                        )}
-                        rows={4}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Supports HTML markup or iframe embedding. Enter HTML code directly, or provide a complete URL to automatically embed it as an iframe.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                <SettingsFormGridItem span='full'>
+                  <FormField
+                    control={form.control}
+                    name='Logo'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Logo URL')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder={t('https://example.com/logo.png')}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('URL to your logo image (optional)')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </SettingsFormGridItem>
 
-              <SettingsFormGridItem span='full'>
+                <SettingsFormGridItem span='full'>
+                  <FormField
+                    control={form.control}
+                    name='Footer'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Footer')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            placeholder={t(
+                              '© 2025 Your Company. All rights reserved.'
+                            )}
+                            rows={3}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Footer text displayed at the bottom of pages')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </SettingsFormGridItem>
+              </SettingsFormGrid>
+            </SettingsCategoryCard>
+
+            {/* 2. Homepage & Entry Links */}
+            <SettingsCategoryCard
+              title={t('Homepage & Entry Links')}
+              description={t(
+                'Choose the landing theme (Whale Leap, Three Bulls, or Standard), client download links, community group, or custom homepage markup.'
+              )}
+            >
+              <SettingsFormGrid>
                 <FormField
                   control={form.control}
-                  name='HomePageContent'
+                  name='HomePageStyle'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Home Page Content')}</FormLabel>
+                      <FormLabel>{t('Home page style')}</FormLabel>
+                      <Select
+                        items={styles}
+                        value={field.value}
+                        onValueChange={field.onChange}
+                      >
+                        <FormControl>
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent alignItemWithTrigger={false}>
+                          {styles.map(({ value, label }) => (
+                            <SelectItem key={value} value={value}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FormDescription>
+                        {t('Custom home page content overrides this style.')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {(
+                  [
+                    ['HomeDownloadURL', t('Hi AI download URL')],
+                    ['HomeQQGroup', t('QQ group number')],
+                    ['HomeQQInviteURL', t('QQ group invite URL')],
+                  ] as const
+                ).map(([name, label]) => (
+                  <FormField
+                    key={name}
+                    control={form.control}
+                    name={name}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{label}</FormLabel>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            inputMode={
+                              name === 'HomeQQGroup' ? 'numeric' : 'url'
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Leave blank to hide this action on the built-in homepage.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                ))}
+
+                <SettingsFormGridItem span='full'>
+                  <FormField
+                    control={form.control}
+                    name='HomePageContent'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Home Page Content')}</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            placeholder={t('Welcome to our New API...')}
+                            rows={4}
+                            {...field}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Content displayed on the home page (supports Markdown)'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </SettingsFormGridItem>
+              </SettingsFormGrid>
+            </SettingsCategoryCard>
+
+            {/* 3. Legal & Compliance */}
+            <SettingsCategoryCard
+              title={t('Legal & Compliance')}
+              description={t(
+                'Terms of service and privacy policy shown during account sign-up. Leave blank to disable.'
+              )}
+            >
+              <SettingsFormGrid>
+                <FormField
+                  control={form.control}
+                  name='legal.user_agreement'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('User Agreement')}</FormLabel>
                       <FormControl>
                         <Textarea
-                          placeholder={t('Welcome to our New API...')}
-                          rows={6}
+                          placeholder={t(
+                            'Provide Markdown, HTML, or an external URL for the user agreement'
+                          )}
+                          rows={4}
                           {...field}
                         />
                       </FormControl>
                       <FormDescription>
                         {t(
-                          'Content displayed on the home page (supports Markdown)'
+                          'Leave empty to disable the agreement requirement. Supports Markdown, HTML, or a full URL to redirect users.'
                         )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              </SettingsFormGridItem>
 
-              <FormField
-                control={form.control}
-                name='legal.user_agreement'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('User Agreement')}</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        placeholder={t(
-                          'Provide Markdown, HTML, or an external URL for the user agreement'
+                <FormField
+                  control={form.control}
+                  name='legal.privacy_policy'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Privacy Policy')}</FormLabel>
+                      <FormControl>
+                        <Textarea
+                          placeholder={t(
+                            'Provide Markdown, HTML, or an external URL for the privacy policy'
+                          )}
+                          rows={4}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Leave empty to disable the privacy policy requirement. Supports Markdown, HTML, or a full URL to redirect users.'
                         )}
-                        rows={6}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Leave empty to disable the agreement requirement. Supports Markdown, HTML, or a full URL to redirect users.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='legal.privacy_policy'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Privacy Policy')}</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        placeholder={t(
-                          'Provide Markdown, HTML, or an external URL for the privacy policy'
-                        )}
-                        rows={6}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Leave empty to disable the privacy policy requirement. Supports Markdown, HTML, or a full URL to redirect users.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </SettingsFormGrid>
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </SettingsFormGrid>
+            </SettingsCategoryCard>
           </SettingsForm>
         </Form>
       </SettingsSection>

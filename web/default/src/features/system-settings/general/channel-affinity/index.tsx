@@ -24,7 +24,6 @@ import { toast } from 'sonner'
 import { StaticDataTable } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { StatusBadge, StatusBadgeList } from '@/components/status-badge'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -34,10 +33,12 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
 
-import { SettingsSwitchField } from '../../components/settings-form-layout'
+import {
+  SettingsCategoryCard,
+  SettingsSwitchField,
+} from '../../components/settings-form-layout'
 import { SettingsPageActionsPortal } from '../../components/settings-page-context'
 import { SettingsSection } from '../../components/settings-section'
 import { useUpdateOption } from '../../hooks/use-update-option'
@@ -404,271 +405,304 @@ export function ChannelAffinitySection(props: Props) {
   return (
     <>
       <SettingsSection title={t('Channel Affinity')}>
-        <Alert>
-          <AlertDescription className='text-xs'>
-            {t(
-              'Channel affinity reuses the last successful channel based on keys extracted from the request context or JSON body.'
-            )}
-          </AlertDescription>
-        </Alert>
-
-        {/* Basic Settings */}
-        <div className='grid grid-cols-1 gap-4 md:grid-cols-3'>
-          <SettingsSwitchField
-            checked={enabled}
-            onCheckedChange={setEnabled}
-            label={t('Enable')}
-            className='py-0'
-          />
-          <div className='grid gap-1.5'>
-            <Label>{t('Max Entries')}</Label>
-            <Input
-              type='number'
-              min={0}
-              value={maxEntries}
-              onChange={(e) => setMaxEntries(Number(e.target.value))}
-            />
-          </div>
-          <div className='grid gap-1.5'>
-            <Label>{t('Default TTL (seconds)')}</Label>
-            <Input
-              type='number'
-              min={0}
-              value={defaultTtl}
-              onChange={(e) => setDefaultTtl(Number(e.target.value))}
-            />
-          </div>
-        </div>
-
-        <SettingsSwitchField
-          checked={switchOnSuccess}
-          onCheckedChange={setSwitchOnSuccess}
-          label={t('Switch affinity on success')}
-          description={t(
-            'If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.'
-          )}
-        />
-        <SettingsSwitchField
-          checked={keepOnChannelDisabled}
-          onCheckedChange={setKeepOnChannelDisabled}
-          label={t('Keep affinity when channel is disabled')}
-          description={t(
-            'When enabled, keep the affinity entry even if the affinity channel is disabled or no longer usable for the current group/model. Leave it off to delete the entry and select another channel.'
-          )}
-        />
-
-        <Separator />
-
         <SettingsPageActionsPortal>
-          <Button
-            variant={editMode === 'visual' ? 'default' : 'outline'}
-            size='sm'
-            onClick={editMode === 'json' ? switchToVisualMode : undefined}
-          >
-            {t('Visual')}
-          </Button>
-          <Button
-            variant={editMode === 'json' ? 'default' : 'outline'}
-            size='sm'
-            onClick={editMode === 'visual' ? switchToJsonMode : undefined}
-          >
-            JSON
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<Button variant='outline' size='sm' />}
-            >
-              <Plus className='mr-1 h-3 w-3' />
-              {t('Add Rule')}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              <DropdownMenuItem
-                onClick={() => {
-                  setEditingRule(null)
-                  setRuleTemplateKey(null)
-                  setRuleEditorOpen(true)
-                }}
-              >
-                {t('Blank Rule')}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  setEditingRule(null)
-                  setRuleTemplateKey('codexCli')
-                  setRuleEditorOpen(true)
-                }}
-              >
-                Codex CLI
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  setEditingRule(null)
-                  setRuleTemplateKey('claudeCli')
-                  setRuleEditorOpen(true)
-                }}
-              >
-                Claude CLI
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button variant='outline' size='sm' onClick={handleFillTemplates}>
-            <FileText className='mr-1 h-3 w-3' />
-            {t('Fill Templates')}
-          </Button>
           <Button size='sm' onClick={handleSave} disabled={saving}>
             {saving ? t('Saving...') : t('Save')}
           </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={refreshCache}
-            disabled={cacheLoading}
-          >
-            <RefreshCw
-              className={`mr-1 h-3 w-3 ${cacheLoading ? 'animate-spin' : ''}`}
-            />
-            {t('Refresh Cache')}
-          </Button>
-          <Button
-            variant='destructive'
-            size='sm'
-            onClick={() => setClearAllDialogOpen(true)}
-          >
-            {t('Clear All Cache')}
-          </Button>
-          {cacheStats && (
-            <span className='text-muted-foreground text-xs'>
-              {t('Cache Entries')}: {cacheStats.total} /{' '}
-              {cacheStats.cache_capacity}
-            </span>
-          )}
         </SettingsPageActionsPortal>
 
-        {/* Rules Table or JSON Editor */}
-        {editMode === 'visual' ? (
-          <StaticDataTable
-            tableClassName='min-w-max'
-            data={rules}
-            emptyClassName='text-muted-foreground py-8'
-            emptyContent={t('No rules yet')}
-            columns={[
-              {
-                id: 'name',
-                header: t('Name'),
-                cellClassName: 'font-medium',
-                cell: (rule) => rule.name || '-',
-              },
-              {
-                id: 'model-regex',
-                header: t('Model Regex'),
-                cell: (rule) => (
-                  <RuleBadgeList items={rule.model_regex || []} />
-                ),
-              },
-              {
-                id: 'key-sources',
-                header: t('Key Sources'),
-                cell: (rule) => (
-                  <RuleBadgeList
-                    items={(rule.key_sources || []).map(
-                      (src) =>
-                        `${src.type}:${src.type === 'gjson' ? src.path : src.key}`
-                    )}
+        <div className='space-y-5'>
+          <SettingsCategoryCard
+            title={t('Affinity Policy & Cache Limits')}
+            description={t(
+              'Reuse the last successful upstream channel per session or client key to improve prompt cache hit rates.'
+            )}
+          >
+            <div className='space-y-4'>
+              <div className='grid grid-cols-1 gap-4 md:grid-cols-3'>
+                <SettingsSwitchField
+                  checked={enabled}
+                  onCheckedChange={setEnabled}
+                  label={t('Enable')}
+                  className='py-0'
+                />
+                <div className='grid gap-1.5'>
+                  <Label>{t('Max Entries')}</Label>
+                  <Input
+                    type='number'
+                    min={0}
+                    value={maxEntries}
+                    onChange={(e) => setMaxEntries(Number(e.target.value))}
                   />
-                ),
-              },
-              {
-                id: 'ttl',
-                header: t('TTL'),
-                cell: (rule) => rule.ttl_seconds || '-',
-              },
-              {
-                id: 'retry',
-                header: t('Retry'),
-                cell: (rule) => (
-                  <StatusBadge
-                    label={
-                      rule.skip_retry_on_failure ? t('No Retry') : t('Retry')
+                </div>
+                <div className='grid gap-1.5'>
+                  <Label>{t('Default TTL (seconds)')}</Label>
+                  <Input
+                    type='number'
+                    min={0}
+                    value={defaultTtl}
+                    onChange={(e) => setDefaultTtl(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <div className='border-border/60 divide-border/50 divide-y border-t pt-3'>
+                <SettingsSwitchField
+                  checked={switchOnSuccess}
+                  onCheckedChange={setSwitchOnSuccess}
+                  label={t('Switch affinity on success')}
+                  description={t(
+                    'If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.'
+                  )}
+                  className='pt-0'
+                />
+                <SettingsSwitchField
+                  checked={keepOnChannelDisabled}
+                  onCheckedChange={setKeepOnChannelDisabled}
+                  label={t('Keep affinity when channel is disabled')}
+                  description={t(
+                    'When enabled, keep the affinity entry even if the affinity channel is disabled or no longer usable for the current group/model. Leave it off to delete the entry and select another channel.'
+                  )}
+                  className='pb-0'
+                />
+              </div>
+            </div>
+          </SettingsCategoryCard>
+
+          <SettingsCategoryCard
+            title={t('Affinity Matching Rules')}
+            description={t(
+              'Define how affinity keys are extracted from requests and manage live in-memory affinity cache.'
+            )}
+          >
+            <div className='space-y-4'>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Button
+                    variant={editMode === 'visual' ? 'default' : 'outline'}
+                    size='sm'
+                    onClick={
+                      editMode === 'json' ? switchToVisualMode : undefined
                     }
-                    variant={rule.skip_retry_on_failure ? 'danger' : 'neutral'}
-                    copyable={false}
-                  />
-                ),
-              },
-              {
-                id: 'scope',
-                header: t('Scope'),
-                cell: (rule) => {
-                  const scopeItems = [
-                    rule.include_using_group && t('Group'),
-                    rule.include_model_name && t('Model'),
-                    rule.include_rule_name && t('Rule'),
-                  ].filter(Boolean) as string[]
-                  if (scopeItems.length === 0) return '-'
-                  return <RuleBadgeList items={scopeItems} />
-                },
-              },
-              {
-                id: 'cache',
-                header: t('Cache'),
-                cell: (rule) =>
-                  rule.include_rule_name && cacheStats?.by_rule_name
-                    ? cacheStats.by_rule_name[rule.name] || 0
-                    : 'N/A',
-              },
-              {
-                id: 'actions',
-                header: t('Actions'),
-                className: 'text-right',
-                cellClassName: 'text-right',
-                cell: (rule, idx) => (
-                  <div className='flex justify-end gap-1'>
-                    {rule.include_rule_name && (
-                      <Button
-                        variant='ghost'
-                        size='icon'
-                        className='h-7 w-7'
-                        onClick={() => setClearRuleName(rule.name)}
-                        title={t('Clear cache for this rule')}
+                  >
+                    {t('Visual')}
+                  </Button>
+                  <Button
+                    variant={editMode === 'json' ? 'default' : 'outline'}
+                    size='sm'
+                    onClick={
+                      editMode === 'visual' ? switchToJsonMode : undefined
+                    }
+                  >
+                    JSON
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={<Button variant='outline' size='sm' />}
+                    >
+                      <Plus className='mr-1 h-3 w-3' />
+                      {t('Add Rule')}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setEditingRule(null)
+                          setRuleTemplateKey(null)
+                          setRuleEditorOpen(true)
+                        }}
                       >
-                        <X className='h-3 w-3' />
-                      </Button>
-                    )}
-                    <Button
-                      variant='ghost'
-                      size='icon'
-                      className='h-7 w-7'
-                      onClick={() => {
-                        setEditingRule(rule)
-                        setRuleTemplateKey(null)
-                        setRuleEditorOpen(true)
-                      }}
-                    >
-                      <Edit className='h-3 w-3' />
-                    </Button>
-                    <Button
-                      variant='ghost'
-                      size='icon'
-                      className='h-7 w-7'
-                      onClick={() => handleDeleteRule(idx)}
-                    >
-                      <Trash2 className='h-3 w-3' />
-                    </Button>
-                  </div>
-                ),
-              },
-            ]}
-          />
-        ) : (
-          <div className='grid gap-1.5'>
-            <Label>{t('Rules JSON')}</Label>
-            <Textarea
-              className='min-h-[300px] font-mono text-xs'
-              value={jsonText}
-              onChange={(e) => setJsonText(e.target.value)}
-            />
-          </div>
-        )}
+                        {t('Blank Rule')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setEditingRule(null)
+                          setRuleTemplateKey('codexCli')
+                          setRuleEditorOpen(true)
+                        }}
+                      >
+                        Codex CLI
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setEditingRule(null)
+                          setRuleTemplateKey('claudeCli')
+                          setRuleEditorOpen(true)
+                        }}
+                      >
+                        Claude CLI
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    onClick={handleFillTemplates}
+                  >
+                    <FileText className='mr-1 h-3 w-3' />
+                    {t('Fill Templates')}
+                  </Button>
+                </div>
+
+                <div className='flex flex-wrap items-center gap-2'>
+                  {cacheStats && (
+                    <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+                      {t('Cache Entries')}: {cacheStats.total} /{' '}
+                      {cacheStats.cache_capacity}
+                    </span>
+                  )}
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    onClick={refreshCache}
+                    disabled={cacheLoading}
+                  >
+                    <RefreshCw
+                      className={`mr-1 h-3 w-3 ${cacheLoading ? 'animate-spin' : ''}`}
+                    />
+                    {t('Refresh Cache')}
+                  </Button>
+                  <Button
+                    variant='destructive'
+                    size='sm'
+                    onClick={() => setClearAllDialogOpen(true)}
+                  >
+                    {t('Clear All Cache')}
+                  </Button>
+                </div>
+              </div>
+
+              {/* Rules Table or JSON Editor */}
+              {editMode === 'visual' ? (
+                <StaticDataTable
+                  tableClassName='min-w-max'
+                  data={rules}
+                  emptyClassName='text-muted-foreground py-8'
+                  emptyContent={t('No rules yet')}
+                  columns={[
+                    {
+                      id: 'name',
+                      header: t('Name'),
+                      cellClassName: 'font-medium',
+                      cell: (rule) => rule.name || '-',
+                    },
+                    {
+                      id: 'model-regex',
+                      header: t('Model Regex'),
+                      cell: (rule) => (
+                        <RuleBadgeList items={rule.model_regex || []} />
+                      ),
+                    },
+                    {
+                      id: 'key-sources',
+                      header: t('Key Sources'),
+                      cell: (rule) => (
+                        <RuleBadgeList
+                          items={(rule.key_sources || []).map(
+                            (src) =>
+                              `${src.type}:${src.type === 'gjson' ? src.path : src.key}`
+                          )}
+                        />
+                      ),
+                    },
+                    {
+                      id: 'ttl',
+                      header: t('TTL'),
+                      cell: (rule) => rule.ttl_seconds || '-',
+                    },
+                    {
+                      id: 'retry',
+                      header: t('Retry'),
+                      cell: (rule) => (
+                        <StatusBadge
+                          label={
+                            rule.skip_retry_on_failure
+                              ? t('No Retry')
+                              : t('Retry')
+                          }
+                          variant={
+                            rule.skip_retry_on_failure ? 'danger' : 'neutral'
+                          }
+                          copyable={false}
+                        />
+                      ),
+                    },
+                    {
+                      id: 'scope',
+                      header: t('Scope'),
+                      cell: (rule) => {
+                        const scopeItems = [
+                          rule.include_using_group && t('Group'),
+                          rule.include_model_name && t('Model'),
+                          rule.include_rule_name && t('Rule'),
+                        ].filter(Boolean) as string[]
+                        if (scopeItems.length === 0) return '-'
+                        return <RuleBadgeList items={scopeItems} />
+                      },
+                    },
+                    {
+                      id: 'cache',
+                      header: t('Cache'),
+                      cell: (rule) =>
+                        rule.include_rule_name && cacheStats?.by_rule_name
+                          ? cacheStats.by_rule_name[rule.name] || 0
+                          : 'N/A',
+                    },
+                    {
+                      id: 'actions',
+                      header: t('Actions'),
+                      className: 'text-right',
+                      cellClassName: 'text-right',
+                      cell: (rule, idx) => (
+                        <div className='flex justify-end gap-1'>
+                          {rule.include_rule_name && (
+                            <Button
+                              variant='ghost'
+                              size='icon'
+                              className='h-7 w-7'
+                              onClick={() => setClearRuleName(rule.name)}
+                              title={t('Clear cache for this rule')}
+                            >
+                              <X className='h-3 w-3' />
+                            </Button>
+                          )}
+                          <Button
+                            variant='ghost'
+                            size='icon'
+                            className='h-7 w-7'
+                            onClick={() => {
+                              setEditingRule(rule)
+                              setRuleTemplateKey(null)
+                              setRuleEditorOpen(true)
+                            }}
+                          >
+                            <Edit className='h-3 w-3' />
+                          </Button>
+                          <Button
+                            variant='ghost'
+                            size='icon'
+                            className='h-7 w-7'
+                            onClick={() => handleDeleteRule(idx)}
+                          >
+                            <Trash2 className='h-3 w-3' />
+                          </Button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              ) : (
+                <div className='grid gap-1.5'>
+                  <Label>{t('Rules JSON')}</Label>
+                  <Textarea
+                    className='min-h-[300px] font-mono text-xs'
+                    value={jsonText}
+                    onChange={(e) => setJsonText(e.target.value)}
+                  />
+                </div>
+              )}
+            </div>
+          </SettingsCategoryCard>
+        </div>
       </SettingsSection>
 
       <RuleEditorDialog

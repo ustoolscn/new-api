@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { Eye, EyeOff } from 'lucide-react'
+import { AlertTriangle, Clock, Eye, EyeOff } from 'lucide-react'
 import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -37,6 +37,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
 import { buildSearchParams } from '../lib/filter'
@@ -107,11 +108,13 @@ function buildSearchSourceKey(values: {
 
 interface CommonLogsFilterBarProps<TData> {
   table: Table<TData>
+  probeMode?: boolean
 }
 
 export function CommonLogsFilterBar<TData>(
   props: CommonLogsFilterBarProps<TData>
 ) {
+  const probeMode = Boolean(props.probeMode)
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -409,17 +412,139 @@ export function CommonLogsFilterBar<TData>(
     </>
   )
 
+  const handleQuickRange = useCallback(
+    (preset: '1h' | 'today' | '24h' | '7d') => {
+      const now = new Date()
+      let start = new Date(now)
+      if (preset === '1h') {
+        start = new Date(now.getTime() - 60 * 60 * 1000)
+      } else if (preset === 'today') {
+        start.setHours(0, 0, 0, 0)
+      } else if (preset === '24h') {
+        start = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+      } else {
+        start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+      }
+      const nextFilters: CommonLogFilters = {
+        ...filters,
+        startTime: start,
+        endTime: now,
+      }
+      const filterParams = buildSearchParams(nextFilters, 'common')
+      navigate({
+        to: '/usage-logs/$section',
+        params: { section: 'common' },
+        search: {
+          ...filterParams,
+          type: [logType],
+          page: 1,
+        },
+      })
+      queryClient.invalidateQueries({ queryKey: ['logs'] })
+      queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
+    },
+    [filters, logType, navigate, queryClient]
+  )
+
+  const handleQuickType = useCallback(
+    (nextType: LogTypeValue) => {
+      const targetType: LogTypeValue =
+        logType === nextType ? LOG_TYPE_ALL_VALUE : nextType
+      const filterParams = buildSearchParams(filters, 'common')
+      navigate({
+        to: '/usage-logs/$section',
+        params: { section: 'common' },
+        search: {
+          ...filterParams,
+          type: [targetType],
+          page: 1,
+        },
+      })
+      queryClient.invalidateQueries({ queryKey: ['logs'] })
+      queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
+    },
+    [filters, logType, navigate, queryClient]
+  )
+
+  const isErrorsOnly = logType === '5'
+  const isConsumeOnly = logType === '2'
+
+  const quickTriageStrip = (
+    <>
+      <div className='flex flex-wrap items-center gap-1.5'>
+        <span className='text-muted-foreground me-0.5 inline-flex items-center gap-1 text-xs'>
+          <Clock className='size-3.5' />
+        </span>
+        {(
+          [
+            ['1h', '1h'],
+            ['today', t('Today')],
+            ['24h', '24h'],
+            ['7d', '7d'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type='button'
+            onClick={() => handleQuickRange(key)}
+            className='border-border/70 bg-background/60 text-muted-foreground hover:border-primary/40 hover:text-foreground rounded-md border px-2 py-0.5 text-xs font-medium transition-colors'
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {probeMode ? (
+        <span className='text-muted-foreground text-xs'>
+          {t(
+            'Internal channel health probes & tests are isolated from general usage logs and RPM statistics.'
+          )}
+        </span>
+      ) : (
+        <div className='flex flex-wrap items-center gap-1.5'>
+          <button
+            type='button'
+            onClick={() => handleQuickType('2')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
+              isConsumeOnly
+                ? 'border-primary/50 bg-primary/12 text-primary'
+                : 'border-border/70 bg-background/60 text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <span className='size-1.5 rounded-full bg-emerald-500' />
+            {t('Consume')}
+          </button>
+          <button
+            type='button'
+            onClick={() => handleQuickType('5')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
+              isErrorsOnly
+                ? 'border-destructive/60 bg-destructive/15 text-destructive'
+                : 'border-border/70 bg-background/60 text-muted-foreground hover:border-destructive/40 hover:text-destructive'
+            )}
+          >
+            <AlertTriangle className='size-3' />
+            {t('Errors only')}
+          </button>
+        </div>
+      )}
+    </>
+  )
+
   return (
     <LogsFilterToolbar
       table={props.table}
-      stats={statsBar}
+      topStrip={quickTriageStrip}
+      stats={probeMode ? undefined : statsBar}
       actionStart={sensitiveToggle}
       primaryFilters={
         <>
           {dateRangeFilter}
           {modelFilter}
           {groupFilter}
-          {typeFilter}
+          {probeMode ? null : typeFilter}
         </>
       }
       advancedFilters={advancedFilters}
@@ -428,7 +553,7 @@ export function CommonLogsFilterBar<TData>(
         <>
           {modelFilter}
           {groupFilter}
-          {typeFilter}
+          {probeMode ? null : typeFilter}
           {advancedFilters}
         </>
       }

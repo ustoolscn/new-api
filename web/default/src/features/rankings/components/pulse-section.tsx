@@ -22,6 +22,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -36,82 +37,83 @@ type PulseSectionProps = {
 }
 
 /**
- * Rank movement panel: gainers and losers calculated from the previous period.
+ * Compact rank movement card for the right sidebar: switches smoothly between
+ * rising and falling models without taking extra vertical space.
  */
 export function PulseSection(props: PulseSectionProps) {
   const { t } = useTranslation()
+  const [mode, setMode] = useState<'up' | 'down'>('up')
+  const rows = mode === 'up' ? props.movers : props.droppers
 
   return (
-    <section className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
-      <PulseCard
-        title={t('Trending up')}
-        description={t('Models climbing the leaderboard')}
-        icon={<TrendingUp className='size-4 text-emerald-500' />}
-      >
-        {props.movers.length === 0 ? (
-          <PulseEmpty label={t('No notable climbers right now')} />
-        ) : (
-          <ul>
-            {props.movers.map((row) => (
-              <MoverRow key={row.model_name} row={row} intent='up' />
-            ))}
-          </ul>
-        )}
-      </PulseCard>
-
-      <PulseCard
-        title={t('Trending down')}
-        description={t('Models losing positions')}
-        icon={<TrendingDown className='size-4 text-rose-500' />}
-      >
-        {props.droppers.length === 0 ? (
-          <PulseEmpty label={t('No notable drops right now')} />
-        ) : (
-          <ul>
-            {props.droppers.map((row) => (
-              <MoverRow key={row.model_name} row={row} intent='down' />
-            ))}
-          </ul>
-        )}
-      </PulseCard>
-    </section>
-  )
-}
-
-function PulseCard(props: {
-  title: string
-  description: string
-  icon: React.ReactNode
-  children: React.ReactNode
-}) {
-  return (
-    <div className='bg-card overflow-hidden rounded-lg border'>
-      <header className='border-b px-4 py-3'>
-        <h3 className='text-foreground inline-flex items-center gap-2 text-sm font-semibold'>
-          {props.icon}
-          {props.title}
+    <div
+      data-hairline-surface=''
+      data-cinematic-card='panel'
+      className='bg-card/85 overflow-hidden rounded-xl border'
+    >
+      <header className='border-border/60 flex items-center justify-between gap-2 border-b px-4 py-2'>
+        <h3 className='text-foreground inline-flex items-center gap-1.5 text-sm font-semibold tracking-tight'>
+          {mode === 'up' ? (
+            <TrendingUp className='size-3.5 text-emerald-500' />
+          ) : (
+            <TrendingDown className='size-3.5 text-rose-500' />
+          )}
+          {t('Rank Movers')}
         </h3>
-        <p className='text-muted-foreground/80 mt-0.5 text-xs'>
-          {props.description}
-        </p>
-      </header>
-      <div className='py-1'>{props.children}</div>
-    </div>
-  )
-}
 
-function PulseEmpty(props: { label: string }) {
-  return (
-    <div className='text-muted-foreground/80 px-4 py-6 text-center text-xs'>
-      {props.label}
+        <div className='bg-muted/60 inline-flex rounded-md p-0.5 text-[11px]'>
+          <button
+            type='button'
+            onClick={() => setMode('up')}
+            className={cn(
+              'inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+              mode === 'up'
+                ? 'bg-background text-emerald-600 shadow-xs dark:text-emerald-400'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {t('Trending up')}
+            <span className='font-mono opacity-75'>{props.movers.length}</span>
+          </button>
+          <button
+            type='button'
+            onClick={() => setMode('down')}
+            className={cn(
+              'inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+              mode === 'down'
+                ? 'bg-background text-rose-600 shadow-xs dark:text-rose-400'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {t('Trending down')}
+            <span className='font-mono opacity-75'>
+              {props.droppers.length}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {rows.length === 0 ? (
+        <div className='text-muted-foreground/80 px-4 py-6 text-center text-xs'>
+          {mode === 'up'
+            ? t('No notable climbers right now')
+            : t('No notable drops right now')}
+        </div>
+      ) : (
+        <ul className='divide-border/50 divide-y'>
+          {rows.map((row) => (
+            <MoverRow key={row.model_name} row={row} intent={mode} />
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
 
 function MoverRow(props: { row: RankingMover; intent: 'up' | 'down' }) {
   return (
-    <li className='flex items-center gap-3 px-4 py-2'>
-      <span className='shrink-0'>{getLobeIcon(props.row.vendor_icon, 20)}</span>
+    <li className='hover:bg-muted/30 flex items-center gap-2.5 px-4 py-2 transition-colors'>
+      <span className='shrink-0'>{getLobeIcon(props.row.vendor_icon, 18)}</span>
       <div className='min-w-0 flex-1'>
         <ModelLink
           modelName={props.row.model_name}
@@ -121,17 +123,15 @@ function MoverRow(props: { row: RankingMover; intent: 'up' | 'down' }) {
         </ModelLink>
         <p className='text-muted-foreground/80 truncate text-[11px]'>
           #{props.row.current_rank} ·{' '}
-          <VendorLink vendor={props.row.vendor}>
-            {props.row.vendor.toLowerCase()}
-          </VendorLink>
+          <VendorLink vendor={props.row.vendor}>{props.row.vendor}</VendorLink>
         </p>
       </div>
       <span
         className={cn(
-          'inline-flex shrink-0 items-center gap-0.5 font-mono text-xs font-semibold tabular-nums',
+          'inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
           props.intent === 'up'
-            ? 'text-emerald-600 dark:text-emerald-400'
-            : 'text-rose-600 dark:text-rose-400'
+            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+            : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
         )}
       >
         {props.intent === 'up' ? (

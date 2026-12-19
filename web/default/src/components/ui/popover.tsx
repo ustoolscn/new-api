@@ -25,8 +25,23 @@ function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   return <PopoverPrimitive.Root data-slot='popover' {...props} />
 }
 
-function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
-  return <PopoverPrimitive.Trigger data-slot='popover-trigger' {...props} />
+function PopoverTrigger({
+  onMouseDown,
+  ...props
+}: PopoverPrimitive.Trigger.Props) {
+  return (
+    <PopoverPrimitive.Trigger
+      data-slot='popover-trigger'
+      onMouseDown={(event) => {
+        // Prevent pointer press from stealing focus away from an already-open
+        // popup before the click handler toggles it closed (which otherwise
+        // triggers focusout-close followed immediately by click-reopen).
+        event.preventDefault()
+        onMouseDown?.(event)
+      }}
+      {...props}
+    />
+  )
 }
 
 function PopoverContent({
@@ -65,7 +80,7 @@ function PopoverContent({
         <PopoverPrimitive.Popup
           data-slot='popover-content'
           className={cn(
-            'bg-popover text-popover-foreground ring-foreground/10 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-lg p-2.5 text-sm shadow-md ring-1 outline-hidden duration-100',
+            'bg-popover text-popover-foreground ring-foreground/10 z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-lg p-2.5 text-sm shadow-md ring-1 outline-hidden [transform:translate3d(0,0,0)] will-change-[opacity,transform] transition-[opacity,transform] duration-140 ease-out data-starting-style:[transform:translate3d(0,-4px,0)] data-starting-style:opacity-0 data-ending-style:pointer-events-none data-ending-style:[transform:translate3d(0,-4px,0)] data-ending-style:opacity-0 data-ending-style:duration-90',
             className
           )}
           {...props}

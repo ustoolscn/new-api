@@ -319,7 +319,7 @@ export function ChannelUsageDrawer({
           {marginValue(row, true)}
         </span>
         {row.costed_count > 0 && row.costed_count < row.request_count && (
-          <small className='block text-muted-foreground'>
+          <small className='text-muted-foreground block'>
             {t('Costed requests')} {row.costed_count}/{row.request_count}
           </small>
         )}
@@ -880,17 +880,17 @@ export function ChannelUsageDrawer({
 
           {report && (
             <div className='space-y-2 rounded-xl border p-4 text-xs'>
-              <div className='grid grid-cols-2 gap-3 sm:grid-cols-4 tabular-nums'>
+              <div className='grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-4'>
                 <div>
                   {t('Costed requests')}
-                  <strong className='block mt-1 text-base'>
+                  <strong className='mt-1 block text-base'>
                     {numberFormat.format(report.costed_count ?? 0)} /{' '}
                     {numberFormat.format(totalRequests)}
                   </strong>
                 </div>
                 <div>
                   {t('Matched revenue')}
-                  <strong className='block mt-1 text-base'>
+                  <strong className='mt-1 block text-base'>
                     {report.costed_count
                       ? formatQuotaExact(report.costed_quota)
                       : '—'}
@@ -898,7 +898,7 @@ export function ChannelUsageDrawer({
                 </div>
                 <div>
                   {t('Estimated cost')}
-                  <strong className='block mt-1 text-base'>
+                  <strong className='mt-1 block text-base'>
                     {marginValue(report)}
                   </strong>
                 </div>
@@ -937,7 +937,7 @@ export function ChannelUsageDrawer({
                   {effectiveGranularity === 'hour' ? t('Hourly') : t('Daily')}
                 </CardDescription>
               </div>
-              <div className='bg-muted/60 inline-flex flex-wrap min-h-8 w-fit items-center rounded-lg border p-0.5'>
+              <div className='bg-muted/60 inline-flex min-h-8 w-fit flex-wrap items-center rounded-lg border p-0.5'>
                 {METRIC_OPTIONS.map((option) => (
                   <button
                     key={option.value}

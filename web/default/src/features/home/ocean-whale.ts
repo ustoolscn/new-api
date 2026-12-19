@@ -129,9 +129,19 @@ export function createWhale(
     state.set(frame.waterline, frame.opacity, frame.phase, frame.feather)
   }
 
+  function preload(
+    aspect: number,
+    now: number,
+    still: boolean,
+    progress: number
+  ) {
+    player.preload(aspect, now, still, progress)
+  }
+
   return {
     mesh,
     uniforms,
+    preload,
     update,
     dispose() {
       release()

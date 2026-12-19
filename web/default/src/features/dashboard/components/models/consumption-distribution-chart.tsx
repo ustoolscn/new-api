@@ -72,15 +72,11 @@ export function ConsumptionDistributionChart(
   const { t } = useTranslation()
   const { resolvedTheme } = useTheme()
   const { customization } = useThemeCustomization()
-  const chartRadius = useThemeRadiusPx(
-    '--radius-md',
-    `${customization.preset}:${customization.radius}`
-  )
+  const chartRadius = useThemeRadiusPx('--radius-md', customization.preset)
   const [chartType, setChartType] = useState<ConsumptionDistributionChartType>(
     props.defaultChartType ?? 'bar'
   )
-  const [metric, setMetric] =
-    useState<ConsumptionDistributionMetric>('quota')
+  const [metric, setMetric] = useState<ConsumptionDistributionMetric>('quota')
   const [themeReady, setThemeReady] = useState(false)
   const themeManagerRef = useRef<
     (typeof import('@visactor/vchart'))['ThemeManager'] | null
@@ -120,14 +116,15 @@ export function ConsumptionDistributionChart(
       ),
     [props.data, props.loading, timeGranularity, t, chartRadius]
   )
-  const spec =
-    metric === 'tokens'
-      ? chartType === 'bar'
+  let spec = chartData.spec_area
+  if (metric === 'tokens') {
+    spec =
+      chartType === 'bar'
         ? chartData.spec_token_line
         : chartData.spec_token_area
-      : chartType === 'bar'
-        ? chartData.spec_line
-        : chartData.spec_area
+  } else if (chartType === 'bar') {
+    spec = chartData.spec_line
+  }
   const totalDisplay =
     metric === 'tokens'
       ? chartData.totalTokensDisplay
@@ -144,7 +141,10 @@ export function ConsumptionDistributionChart(
   ].join('-')
 
   return (
-    <div className='overflow-hidden rounded-lg border'>
+    <div
+      data-hairline-surface=''
+      className='bg-card flex h-full flex-col overflow-hidden rounded-xl border'
+    >
       <div className='flex w-full flex-col gap-1.5 border-b px-3 py-2 sm:gap-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
         <div className='flex items-center gap-2'>
           <IconBadge tone='success' size='sm'>

@@ -18,7 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { type Table } from '@tanstack/react-table'
-import { Power, PowerOff, Trash2, Copy } from 'lucide-react'
+import {
+  Building2,
+  Copy,
+  Globe,
+  Power,
+  PowerOff,
+  Tag,
+  Trash2,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -39,6 +47,10 @@ import {
   handleBatchDeleteModels,
 } from '../lib'
 import type { Model } from '../types'
+import {
+  BatchEditModelsDialog,
+  type BatchEditMode,
+} from './dialogs/batch-edit-models-dialog'
 
 interface DataTableBulkActionsProps<TData> {
   table: Table<TData>
@@ -50,8 +62,11 @@ export function DataTableBulkActions<TData>({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [batchEditMode, setBatchEditMode] = useState<BatchEditMode>(null)
 
-  const selectedRows = table.getFilteredSelectedRowModel().rows
+  const selectedRows = table.options.manualFiltering
+    ? table.getSelectedRowModel().rows
+    : table.getFilteredSelectedRowModel().rows
   const selectedIds = selectedRows.reduce<number[]>((ids, row) => {
     const id = (row.original as Model).id
 
@@ -96,6 +111,63 @@ export function DataTableBulkActions<TData>({
   return (
     <>
       <BulkActionsToolbar table={table} entityName='model'>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setBatchEditMode('vendor')}
+                className='h-8 gap-1.5 px-2.5 text-xs'
+              />
+            }
+          >
+            <Building2 className='size-3.5' />
+            <span>{t('Edit Vendor')}</span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{t('Batch Edit Vendor')}</p>
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setBatchEditMode('endpoints')}
+                className='h-8 gap-1.5 px-2.5 text-xs'
+              />
+            }
+          >
+            <Globe className='size-3.5' />
+            <span>{t('Edit Endpoints')}</span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{t('Batch Edit Endpoints')}</p>
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setBatchEditMode('tags')}
+                className='h-8 gap-1.5 px-2.5 text-xs'
+              />
+            }
+          >
+            <Tag className='size-3.5' />
+            <span>{t('Edit Tags')}</span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{t('Batch Edit Tags')}</p>
+          </TooltipContent>
+        </Tooltip>
+
         <Tooltip>
           <TooltipTrigger
             render={
@@ -180,6 +252,15 @@ export function DataTableBulkActions<TData>({
           </TooltipContent>
         </Tooltip>
       </BulkActionsToolbar>
+
+      <BatchEditModelsDialog
+        mode={batchEditMode}
+        models={selectedModels}
+        onOpenChange={(open) => {
+          if (!open) setBatchEditMode(null)
+        }}
+        onCompleted={handleClearSelection}
+      />
 
       {/* Delete Confirmation Dialog */}
       <Dialog

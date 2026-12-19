@@ -17,50 +17,47 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import { Crown, Receipt, WalletCards } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { OrdersContent } from '@/features/orders'
 import { getReferralOverview } from '@/features/referrals/api'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
 
-import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
-import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
-import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
 import { DEFAULT_DISCOUNT_RATE } from './constants'
-import {
-  useTopupInfo,
-  usePayment,
-  useRedemption,
-  useCreemPayment,
-  useWaffoPayment,
-  useWaffoPancakePayment,
-} from './hooks'
+import { usePayment, useRedemption, useTopupInfo } from './hooks'
 import {
   getDefaultPaymentType,
   getMinTopupAmount,
   getWalletCurrencyConfig,
-  isWaffoPancakePayment,
 } from './lib'
-import type {
-  UserWalletData,
-  PaymentMethod,
-  PresetAmount,
-  CreemProduct,
-} from './types'
+import type { PaymentMethod, PresetAmount, UserWalletData } from './types'
+
+export type WalletTab = 'recharge' | 'subscriptions' | 'orders'
 
 interface WalletProps {
   initialShowHistory?: boolean
+  initialTab?: WalletTab
+  onTabChange?: (tab: WalletTab) => void
 }
 
 export function Wallet(props: WalletProps) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [activeTab, setActiveTab] = useState<WalletTab>(
+    props.initialTab ?? (props.initialShowHistory ? 'orders' : 'recharge')
+  )
   const [user, setUser] = useState<UserWalletData | null>(null)
   const [userLoading, setUserLoading] = useState(true)
   const [topupAmount, setTopupAmount] = useState(0)
@@ -69,16 +66,27 @@ export function Wallet(props: WalletProps) {
     useState<PaymentMethod>()
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
-  const [billingDialogOpen, setBillingDialogOpen] = useState(false)
   const [redemptionCode, setRedemptionCode] = useState('')
-  const [creemDialogOpen, setCreemDialogOpen] = useState(false)
-  const [selectedCreemProduct, setSelectedCreemProduct] =
-    useState<CreemProduct | null>(null)
-  const [showSubscriptionPanel, setShowSubscriptionPanel] = useState(true)
+  const [subscriptionAvailable, setSubscriptionAvailable] = useState(true)
 
   const { status } = useStatus()
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
+
+  useEffect(() => {
+    if (props.initialTab && props.initialTab !== activeTab) {
+      setActiveTab(props.initialTab)
+    }
+  }, [props.initialTab, activeTab])
+
+  const handleTabChange = useCallback(
+    (next: string) => {
+      const nextTab = next as WalletTab
+      setActiveTab(nextTab)
+      props.onTabChange?.(nextTab)
+    },
+    [props]
+  )
 
   const walletCurrency = useMemo(() => {
     return getWalletCurrencyConfig(
@@ -102,6 +110,7 @@ export function Wallet(props: WalletProps) {
     calculatePaymentAmount,
     processPayment,
   } = usePayment()
+
   const referralOverviewQuery = useQuery({
     queryKey: ['referrals', 'wallet-summary'],
     queryFn: async () => {
@@ -114,13 +123,16 @@ export function Wallet(props: WalletProps) {
       return response.data
     },
   })
-  const { redeeming, redeemCode } = useRedemption()
-  const { processing: creemProcessing, processCreemPayment } = useCreemPayment()
-  const { processWaffoPayment } = useWaffoPayment()
-  const { processing: pancakeProcessing, processWaffoPancakePayment } =
-    useWaffoPancakePayment()
 
-  // Fetch and refresh user data
+  const pendingReferralQuota = useMemo(() => {
+    const invitePending =
+      referralOverviewQuery.data?.invite_reward_pending_quota ?? 0
+    const commissionPending = referralOverviewQuery.data?.pending_quota ?? 0
+    return invitePending + commissionPending
+  }, [referralOverviewQuery.data])
+
+  const { redeeming, redeemCode } = useRedemption()
+
   const fetchUser = useCallback(async () => {
     try {
       setUserLoading(true)
@@ -141,56 +153,78 @@ export function Wallet(props: WalletProps) {
   }, [fetchUser])
 
   useEffect(() => {
-    if (props.initialShowHistory) {
-      setBillingDialogOpen(true)
-      window.history.replaceState({}, '', window.location.pathname)
+    if (props.initialShowHistory && !props.initialTab) {
+      setActiveTab('orders')
     }
-  }, [props.initialShowHistory])
+  }, [props.initialShowHistory, props.initialTab])
 
-  // Initialize topup amount when topup info is loaded
+  // Initialize default payment method and initial topup amount
   useEffect(() => {
-    if (topupInfo && topupAmount === 0) {
-      const minTopup = getMinTopupAmount(topupInfo)
-      setTopupAmount(minTopup)
+    if (!topupInfo) return
 
-      // Calculate initial payment amount with default payment type
-      const defaultPaymentType = getDefaultPaymentType(topupInfo)
-      calculatePaymentAmount(minTopup, defaultPaymentType)
+    if (!selectedPaymentMethod && topupInfo.pay_methods?.length > 0) {
+      setSelectedPaymentMethod(topupInfo.pay_methods[0])
     }
-  }, [topupInfo, topupAmount, calculatePaymentAmount])
 
-  // Get current payment type (selected or default)
+    if (topupAmount === 0) {
+      const defaultPreset = presetAmounts[0]?.value
+      const minTopup = getMinTopupAmount(topupInfo)
+      const initialAmount =
+        defaultPreset && defaultPreset >= minTopup ? defaultPreset : minTopup
+      setTopupAmount(initialAmount)
+      if (defaultPreset && defaultPreset === initialAmount) {
+        setSelectedPreset(defaultPreset)
+      }
+
+      const defaultPaymentType = getDefaultPaymentType(topupInfo)
+      calculatePaymentAmount(initialAmount, defaultPaymentType)
+    }
+  }, [
+    topupInfo,
+    presetAmounts,
+    topupAmount,
+    selectedPaymentMethod,
+    calculatePaymentAmount,
+  ])
+
   const getCurrentPaymentType = useCallback(() => {
     return selectedPaymentMethod?.type || getDefaultPaymentType(topupInfo)
   }, [selectedPaymentMethod, topupInfo])
 
-  // Handle preset selection
   const handleSelectPreset = (preset: PresetAmount) => {
     setTopupAmount(preset.value)
     setSelectedPreset(preset.value)
     calculatePaymentAmount(preset.value, getCurrentPaymentType())
   }
 
-  // Handle topup amount change
   const handleTopupAmountChange = (amount: number) => {
     setTopupAmount(amount)
     setSelectedPreset(null)
     calculatePaymentAmount(amount, getCurrentPaymentType())
   }
 
-  // Handle payment method selection
-  const handlePaymentMethodSelect = async (method: PaymentMethod) => {
+  // Selecting a payment method updates the checkout summary without prematurely opening modal
+  const handleSelectPaymentMethod = (method: PaymentMethod) => {
+    setSelectedPaymentMethod(method)
+    if (topupAmount > 0) {
+      calculatePaymentAmount(topupAmount, method.type)
+    }
+  }
+
+  // Triggered when clicking the checkout CTA in the right summary panel
+  const handlePaymentMethodCheckout = async (method: PaymentMethod) => {
     setSelectedPaymentMethod(method)
     setPaymentLoading(method.type)
 
     try {
-      // Validate minimum topup
-      const minTopup = getMinTopupAmount(topupInfo)
+      const minTopup = Math.max(
+        getMinTopupAmount(topupInfo),
+        method.min_topup || 0
+      )
       if (topupAmount < minTopup) {
         return
       }
 
-      // Calculate payment amount and show confirmation dialog
       await calculatePaymentAmount(topupAmount, method.type)
       setConfirmDialogOpen(true)
     } finally {
@@ -198,14 +232,13 @@ export function Wallet(props: WalletProps) {
     }
   }
 
-  // Handle payment confirmation
   const handlePaymentConfirm = async () => {
     if (!selectedPaymentMethod) return
 
-    const isPancake = isWaffoPancakePayment(selectedPaymentMethod.type)
-    const success = isPancake
-      ? await processWaffoPancakePayment(topupAmount)
-      : await processPayment(topupAmount, selectedPaymentMethod.type)
+    const success = await processPayment(
+      topupAmount,
+      selectedPaymentMethod.type
+    )
 
     if (success) {
       setConfirmDialogOpen(false)
@@ -213,122 +246,136 @@ export function Wallet(props: WalletProps) {
     }
   }
 
-  // Handle redemption
   const handleRedeem = async () => {
-    if (!redemptionCode) return
+    if (!redemptionCode.trim()) return
 
-    const success = await redeemCode(redemptionCode)
+    const success = await redeemCode(redemptionCode.trim())
     if (success) {
       setRedemptionCode('')
       await fetchUser()
     }
   }
 
-  // Handle Creem product selection
-  const handleCreemProductSelect = (product: CreemProduct) => {
-    setSelectedCreemProduct(product)
-    setCreemDialogOpen(true)
-  }
-
-  // Handle Creem payment confirmation
-  const handleCreemConfirm = async () => {
-    if (!selectedCreemProduct) return
-
-    const success = await processCreemPayment(selectedCreemProduct.productId)
-    if (success) {
-      setCreemDialogOpen(false)
-      setSelectedCreemProduct(null)
-      await fetchUser()
-    }
-  }
-
-  const handleWaffoMethodSelect = async (_method: unknown, index: number) => {
-    const loadingKey = `waffo-${index}`
-    setPaymentLoading(loadingKey)
-
-    try {
-      await processWaffoPayment(topupAmount, index)
-    } finally {
-      setPaymentLoading(null)
-    }
-  }
-
-  // Get discount rate for current topup amount
   const getDiscountRate = useCallback(() => {
     return topupInfo?.discount?.[topupAmount] || DEFAULT_DISCOUNT_RATE
   }, [topupInfo, topupAmount])
 
   const handleSubscriptionAvailabilityChange = useCallback(
     (available: boolean) => {
-      setShowSubscriptionPanel(available)
+      setSubscriptionAvailable(available)
     },
     []
   )
 
   return (
     <>
-      <SectionPageLayout>
+      <SectionPageLayout hideHeader>
         <SectionPageLayout.Title>{t('Wallet')}</SectionPageLayout.Title>
         <SectionPageLayout.Content>
-          <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
-            <WalletStatsCard user={user} loading={userLoading} />
-
-            <AffiliateRewardsCard
+          <div className='flex w-full flex-col gap-4'>
+            <WalletStatsCard
               user={user}
-              overview={referralOverviewQuery.data}
-              loading={userLoading || referralOverviewQuery.isLoading}
+              loading={userLoading}
+              pendingReferralQuota={pendingReferralQuota}
+              onOpenReferrals={() => void navigate({ to: '/referrals' })}
             />
 
-            <div
-              className={
-                showSubscriptionPanel
-                  ? 'grid gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] xl:items-start'
-                  : 'grid gap-4'
-              }
+            <Tabs
+              value={activeTab}
+              onValueChange={handleTabChange}
+              className='w-full gap-4'
             >
-              <div id='wallet-add-funds' className='scroll-mt-4'>
-                <RechargeFormCard
-                  topupInfo={topupInfo}
-                  presetAmounts={presetAmounts}
-                  selectedPreset={selectedPreset}
-                  onSelectPreset={handleSelectPreset}
-                  topupAmount={topupAmount}
-                  onTopupAmountChange={handleTopupAmountChange}
-                  paymentAmount={paymentAmount}
-                  calculating={calculating}
-                  onPaymentMethodSelect={handlePaymentMethodSelect}
-                  paymentLoading={paymentLoading}
-                  redemptionCode={redemptionCode}
-                  onRedemptionCodeChange={setRedemptionCode}
-                  onRedeem={handleRedeem}
-                  redeeming={redeeming}
-                  topupLink={topupInfo?.topup_link}
-                  loading={topupLoading}
-                  priceRatio={(status?.price as number) || 1}
-                  topupCurrencySymbol={walletCurrency.symbol}
-                  paymentCurrencySymbol={walletCurrency.paymentSymbol}
-                  usdExchangeRate={effectiveUsdExchangeRate}
-                  onOpenBilling={() => setBillingDialogOpen(true)}
-                  creemProducts={topupInfo?.creem_products}
-                  enableCreemTopup={topupInfo?.enable_creem_topup}
-                  onCreemProductSelect={handleCreemProductSelect}
-                  enableWaffoTopup={topupInfo?.enable_waffo_topup}
-                  waffoPayMethods={topupInfo?.waffo_pay_methods}
-                  waffoMinTopup={topupInfo?.waffo_min_topup}
-                  onWaffoMethodSelect={handleWaffoMethodSelect}
-                  enableWaffoPancakeTopup={
-                    topupInfo?.enable_waffo_pancake_topup
-                  }
-                />
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <TabsList className='h-auto flex-wrap justify-start gap-1 p-1'>
+                  <TabsTrigger
+                    value='recharge'
+                    className='gap-1.5 px-3.5 py-1.5'
+                  >
+                    <WalletCards className='size-3.5' />
+                    <span>{t('Add Funds')}</span>
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value='subscriptions'
+                    className='gap-1.5 px-3.5 py-1.5'
+                  >
+                    <Crown className='size-3.5' />
+                    <span>{t('Subscription Plans')}</span>
+                  </TabsTrigger>
+                  <TabsTrigger value='orders' className='gap-1.5 px-3.5 py-1.5'>
+                    <Receipt className='size-3.5' />
+                    <span>{t('Orders & Invoices')}</span>
+                  </TabsTrigger>
+                </TabsList>
               </div>
 
-              <SubscriptionPlansCard
-                topupInfo={topupInfo}
-                onAvailabilityChange={handleSubscriptionAvailabilityChange}
-                userQuota={user?.quota}
-                onPurchaseSuccess={fetchUser}
-              />
-            </div>
+              <TabsContent value='recharge' className='mt-0'>
+                <div id='wallet-add-funds' className='scroll-mt-4'>
+                  <RechargeFormCard
+                    topupInfo={topupInfo}
+                    presetAmounts={presetAmounts}
+                    selectedPreset={selectedPreset}
+                    onSelectPreset={handleSelectPreset}
+                    topupAmount={topupAmount}
+                    onTopupAmountChange={handleTopupAmountChange}
+                    paymentAmount={paymentAmount}
+                    calculating={calculating}
+                    selectedPaymentMethod={selectedPaymentMethod}
+                    onSelectPaymentMethod={handleSelectPaymentMethod}
+                    onPaymentMethodSelect={handlePaymentMethodCheckout}
+                    paymentLoading={paymentLoading}
+                    redemptionCode={redemptionCode}
+                    onRedemptionCodeChange={setRedemptionCode}
+                    onRedeem={handleRedeem}
+                    redeeming={redeeming}
+                    topupLink={topupInfo?.topup_link}
+                    loading={topupLoading}
+                    priceRatio={(status?.price as number) || 1}
+                    topupCurrencySymbol={walletCurrency.symbol}
+                    paymentCurrencySymbol={walletCurrency.paymentSymbol}
+                    usdExchangeRate={effectiveUsdExchangeRate}
+                    onOpenOrdersTab={() => handleTabChange('orders')}
+                  />
+                </div>
+              </TabsContent>
+
+              <TabsContent value='subscriptions' className='mt-0'>
+                <SubscriptionPlansCard
+                  topupInfo={topupInfo}
+                  onAvailabilityChange={handleSubscriptionAvailabilityChange}
+                  userQuota={user?.quota}
+                  onPurchaseSuccess={fetchUser}
+                />
+                {!subscriptionAvailable ? (
+                  <div
+                    data-cinematic-card='panel'
+                    className='bg-card flex flex-col items-center justify-center gap-3 rounded-xl border px-6 py-14 text-center'
+                  >
+                    <Crown className='text-muted-foreground/50 size-8' />
+                    <div className='space-y-1'>
+                      <p className='text-sm font-semibold'>
+                        {t('No subscription plans available')}
+                      </p>
+                      <p className='text-muted-foreground text-xs'>
+                        {t(
+                          'You can top up your balance directly for pay-as-you-go usage.'
+                        )}
+                      </p>
+                    </div>
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      onClick={() => handleTabChange('recharge')}
+                    >
+                      {t('Go to Add Funds')}
+                    </Button>
+                  </div>
+                ) : null}
+              </TabsContent>
+
+              <TabsContent value='orders' className='mt-0'>
+                <OrdersContent />
+              </TabsContent>
+            </Tabs>
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
@@ -341,24 +388,11 @@ export function Wallet(props: WalletProps) {
         paymentAmount={paymentAmount}
         paymentMethod={selectedPaymentMethod}
         calculating={calculating}
-        processing={processing || pancakeProcessing}
+        processing={processing}
         discountRate={getDiscountRate()}
         topupCurrencySymbol={walletCurrency.symbol}
         paymentCurrencySymbol={walletCurrency.paymentSymbol}
         usdExchangeRate={effectiveUsdExchangeRate}
-      />
-
-      <BillingHistoryDialog
-        open={billingDialogOpen}
-        onOpenChange={setBillingDialogOpen}
-      />
-
-      <CreemConfirmDialog
-        open={creemDialogOpen}
-        onOpenChange={setCreemDialogOpen}
-        onConfirm={handleCreemConfirm}
-        product={selectedCreemProduct}
-        processing={creemProcessing}
       />
     </>
   )

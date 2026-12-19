@@ -20,26 +20,35 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import {
+  AlertTriangle,
   ArrowLeft,
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Pencil,
+  Plus,
   Radio,
   RefreshCw,
   Settings2,
-  Wallet,
-  TrendingUp,
+  Sparkles,
   Timer,
-  AlertTriangle,
+  TrendingUp,
+  Wallet,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { hasPermission } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
 import { ROLE } from '@/lib/roles'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { CacheRate } from './cache-rate'
@@ -49,6 +58,13 @@ import {
   GroupSettings,
   type Health,
 } from './group-settings'
+import {
+  AutoGroupConfigDialog,
+  MembershipGroupsPanel,
+  ModelGroupEditDialog,
+  useGroupConfigOptions,
+  type ModelGroupConfig,
+} from './model-group-dialogs'
 import { alarm, ProbeHistory } from './probe-history'
 import { rankings, resolveRankOrder, type RankKey } from './rankings'
 import { RouteUsageButton, RouteUsageProvider } from './route-usage'
@@ -68,6 +84,9 @@ type Row = {
   auto: boolean
   ranking?: RankKey
   rank_order?: RankKey[]
+  strategy_id?: number
+  strategy_name?: string
+  strategy_is_default?: boolean
   active_preset?: string
   group: string
   group_ratio: number
@@ -95,24 +114,47 @@ const hasResult = (row: Row) =>
 
 export function SmartRouting() {
   const { t } = useTranslation()
-  const { group, tab = 'overview' } = route.useSearch()
+  const { group, tab: rawTab, strategy } = route.useSearch()
+  const tab: 'overview' | 'membership' | 'strategies' | 'history' =
+    rawTab === 'groups' || rawTab === 'membership'
+      ? 'membership'
+      : rawTab === 'strategies'
+        ? 'strategies'
+        : rawTab === 'history'
+          ? 'history'
+          : 'overview'
+
   const isLibrary = !group && tab === 'strategies'
-  const showGroups = !group && !isLibrary
+  const showOverview = !group && tab === 'overview'
+  const showHistory = !group && tab === 'history'
+
   const needsAlertEmail = useAuthStore(
     (s) => s.auth.user?.role === ROLE.SUPER_ADMIN && s.auth.user.email === ''
   )
   const canEdit = useAuthStore((s) =>
     hasPermission(s.auth.user, 'routing', 'write')
   )
+  const isRoot = useAuthStore((s) => s.auth.user?.role === ROLE.SUPER_ADMIN)
   const navigate = route.useNavigate()
   const client = useQueryClient()
-  const [editing, setEditing] = useState<Row>()
+
+  const [editingChannel, setEditingChannel] = useState<Row>()
   const [filter, setFilter] = useState('')
   const [search, setSearch] = useState('')
   const [warnings, setWarnings] = useState(false)
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
+    {}
+  )
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false)
+  const [editingModelGroup, setEditingModelGroup] =
+    useState<ModelGroupConfig | null>(null)
+  const [autoDialogOpen, setAutoDialogOpen] = useState(false)
+
+  const groupConfig = useGroupConfigOptions()
+
   const query = useQuery({
     queryKey: ['route-overview'],
-    enabled: showGroups,
+    enabled: showOverview || showHistory,
     queryFn: async () => {
       const { data } = await api.get<{
         success: boolean
@@ -120,117 +162,195 @@ export function SmartRouting() {
         data: Row[]
       }>('/api/channel/group-routing', { params: { overview: true } })
       if (!data.success) throw new Error(data.message)
-      return data.data
+      return data.data ?? []
     },
     refetchInterval: 15000,
   })
-  const rows = showGroups ? (query.data ?? []) : []
-  const activeGroups = new Set(rows.filter(hasResult).map((r) => r.group))
-  const traffic = new Map<string, Row[]>()
-  const usage = new Map<string, number>()
-  let totalRequests = 0
-  for (const row of rows) {
-    if (row.traffic_at) {
-      const active = traffic.get(row.group) ?? []
-      active.push(row)
-      traffic.set(row.group, active)
+
+  const rows = showOverview || showHistory ? (query.data ?? []) : []
+
+  const {
+    groups,
+    usage,
+    totalRequests,
+    traffic,
+    fallbacks,
+    blockedGroups,
+    rowsByGroup,
+  } = useMemo(() => {
+    const activeGroups = new Set(rows.filter(hasResult).map((r) => r.group))
+    const trafficMap = new Map<string, Row[]>()
+    const usageMap = new Map<string, number>()
+    const byGroup = new Map<string, Row[]>()
+    let reqSum = 0
+
+    for (const row of rows) {
+      if (row.traffic_at) {
+        const active = trafficMap.get(row.group) ?? []
+        active.push(row)
+        trafficMap.set(row.group, active)
+      }
+      reqSum += row.health.users
+      usageMap.set(row.group, (usageMap.get(row.group) ?? 0) + row.health.users)
+      const list = byGroup.get(row.group) ?? []
+      list.push(row)
+      byGroup.set(row.group, list)
     }
-    totalRequests += row.health.users
-    usage.set(row.group, (usage.get(row.group) ?? 0) + row.health.users)
-  }
-  const compareGroups = (a: string, b: string) =>
-    (usage.get(b) ?? 0) - (usage.get(a) ?? 0) ||
-    Number(activeGroups.has(b)) - Number(activeGroups.has(a)) ||
-    a.localeCompare(b)
-  const groups = [...usage.keys()].sort(compareGroups)
-  const fallbacks = new Map<string, Set<string>>()
-  for (const row of rows) {
-    if (!row.fallback_models?.length) continue
-    const models = fallbacks.get(row.group) ?? new Set<string>()
-    for (const model of row.fallback_models) models.add(model)
-    fallbacks.set(row.group, models)
-  }
-  const readyGroups = new Set(
-    rows
-      .filter((r) => r.enabled && r.health.ready && !r.health.bad)
-      .map((r) => r.group)
-  )
-  const blockedGroups = new Set(
-    rows
-      .filter(
-        (r) => r.auto && r.enabled && r.health.bad && !readyGroups.has(r.group)
-      )
-      .map((r) => r.group)
-  )
-  const visible = new Map<string, Row[]>()
-  const term = search.trim().toLowerCase()
-  for (const r of rows) {
-    if (
-      (filter && filter !== r.group) ||
-      (warnings && !r.health.bad && !r.health.pending_models) ||
-      !`@${r.group} #${r.id} ${r.name}`.toLowerCase().includes(term)
-    ) {
-      continue
+
+    // Merge pure configured model groups (even if they don't have bound channels yet)
+    for (const cfg of groupConfig.modelGroups) {
+      if (!usageMap.has(cfg.name)) {
+        usageMap.set(cfg.name, 0)
+      }
+      if (!byGroup.has(cfg.name)) {
+        byGroup.set(cfg.name, [])
+      }
     }
-    const list = visible.get(r.group) ?? []
-    list.push(r)
-    visible.set(r.group, list)
+
+    const compareGroups = (a: string, b: string) =>
+      (usageMap.get(b) ?? 0) - (usageMap.get(a) ?? 0) ||
+      Number(activeGroups.has(b)) - Number(activeGroups.has(a)) ||
+      (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b))
+
+    const sortedGroups = [...usageMap.keys()].sort(compareGroups)
+
+    const fallbackMap = new Map<string, Set<string>>()
+    for (const row of rows) {
+      if (!row.fallback_models?.length) continue
+      const models = fallbackMap.get(row.group) ?? new Set<string>()
+      for (const model of row.fallback_models) models.add(model)
+      fallbackMap.set(row.group, models)
+    }
+
+    const readySet = new Set(
+      rows
+        .filter((r) => r.enabled && r.health.ready && !r.health.bad)
+        .map((r) => r.group)
+    )
+    const blockedSet = new Set(
+      rows
+        .filter(
+          (r) => r.auto && r.enabled && r.health.bad && !readySet.has(r.group)
+        )
+        .map((r) => r.group)
+    )
+
+    return {
+      groups: sortedGroups,
+      usage: usageMap,
+      totalRequests: reqSum,
+      traffic: trafficMap,
+      fallbacks: fallbackMap,
+      blockedGroups: blockedSet,
+      rowsByGroup: byGroup,
+    }
+  }, [groupConfig.modelGroups, rows])
+
+  const visibleGroups = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    const result: Array<{ name: string; list: Row[] }> = []
+    for (const name of groups) {
+      if (filter && filter !== name) continue
+      const list = rowsByGroup.get(name) ?? []
+      const cfg = groupConfig.modelGroupMap.get(name)
+      const groupHeaderMatches =
+        !term ||
+        `@${name} ${cfg?.description ?? ''}`.toLowerCase().includes(term)
+
+      const filteredRows = list.filter((r) => {
+        if (warnings && !r.health.bad && !r.health.pending_models) return false
+        if (
+          term &&
+          !groupHeaderMatches &&
+          !`@${r.group} #${r.id} ${r.name}`.toLowerCase().includes(term)
+        ) {
+          return false
+        }
+        return true
+      })
+
+      if (warnings && filteredRows.length === 0) continue
+      if (term && !groupHeaderMatches && filteredRows.length === 0) continue
+
+      result.push({ name, list: filteredRows })
+    }
+    return result
+  }, [filter, groupConfig.modelGroupMap, groups, rowsByGroup, search, warnings])
+
+  const allCollapsed =
+    visibleGroups.length > 0 &&
+    visibleGroups.every((g) => !!collapsedGroups[g.name])
+
+  const toggleGroupCollapse = (name: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [name]: !prev[name] }))
   }
-  function close() {
+
+  const toggleAllCollapse = () => {
+    if (allCollapsed) {
+      setCollapsedGroups({})
+    } else {
+      const next: Record<string, boolean> = {}
+      for (const g of visibleGroups) next[g.name] = true
+      setCollapsedGroups(next)
+    }
+  }
+
+  function closeGroupSettings() {
     void client.invalidateQueries({ queryKey: ['route-overview'] })
+    void client.invalidateQueries({ queryKey: ['route-strategies'] })
     void navigate({ search: { group: undefined } })
   }
-  let description = t(
-    'Availability combines user traffic and probes by time. IQ shows individual checks. Newest on the right.'
-  )
-  if (group) description = t('Settings')
-  else if (tab === 'history')
-    description = t(
-      'Expand a switch to compare channel metrics at the time of the change.'
+
+  const openEditModelGroup = (name: string, fallbackRatio?: number) => {
+    const existing = groupConfig.modelGroupMap.get(name)
+    setEditingModelGroup(
+      existing ?? {
+        name,
+        ratio: fallbackRatio ?? 1,
+        selectable: false,
+        description: '',
+      }
     )
-  else if (isLibrary) {
-    description = t(
-      'Create reusable strategies here. Choose one in group settings and save the group to apply it.'
-    )
+    setGroupDialogOpen(true)
   }
+
+  const openCreateModelGroup = () => {
+    setEditingModelGroup(null)
+    setGroupDialogOpen(true)
+  }
+
   return (
     <RouteUsageProvider>
       <SectionPageLayout>
         <SectionPageLayout.Title>
-          {t('Smart routing')}
-          {group && ` / ${group}`}
+          <span className='inline-flex items-center gap-1.5'>
+            <span>
+              {group
+                ? `${t('Groups & Routing')} / ${group}`
+                : t('Groups & Routing')}
+            </span>
+            <FieldHelpTooltip>
+              {t(
+                'Manage model groups, membership tiers, and per-group intelligent routing.'
+              )}
+            </FieldHelpTooltip>
+          </span>
         </SectionPageLayout.Title>
-        <SectionPageLayout.Description>
-          {description}
-        </SectionPageLayout.Description>
-        {!isLibrary && (
+        {group ? (
           <SectionPageLayout.Actions>
-            {group ? (
-              <Button variant='outline' onClick={close}>
-                <ArrowLeft />
-                {t('Overview')}
-              </Button>
-            ) : (
-              <Button
-                variant='outline'
-                disabled={query.isFetching}
-                onClick={() =>
-                  tab === 'history'
-                    ? void client.invalidateQueries({
-                        queryKey: ['switch-history'],
-                      })
-                    : void query.refetch()
-                }
-              >
-                <RefreshCw className={query.isFetching ? 'animate-spin' : ''} />
-                {t('Refresh')}
-              </Button>
-            )}
+            <Button variant='outline' size='sm' onClick={closeGroupSettings}>
+              <ArrowLeft />
+              {t('Overview')}
+            </Button>
           </SectionPageLayout.Actions>
-        )}
+        ) : null}
         <SectionPageLayout.Content>
           {group ? (
-            <GroupSettings key={group} group={group} close={close} />
+            <GroupSettings
+              key={group}
+              group={group}
+              close={closeGroupSettings}
+            />
           ) : (
             <Tabs
               value={tab}
@@ -238,7 +358,9 @@ export function SmartRouting() {
                 void navigate({
                   search: {
                     tab:
-                      value === 'history' || value === 'strategies'
+                      value === 'membership' ||
+                      value === 'history' ||
+                      value === 'strategies'
                         ? value
                         : undefined,
                   },
@@ -249,41 +371,248 @@ export function SmartRouting() {
             >
               <div className='flex flex-wrap items-center gap-x-5 border-b pb-1'>
                 <TabsList
-                  aria-label={t('Smart routing')}
+                  aria-label={t('Groups & Routing')}
                   variant='line'
                   className='max-w-full flex-wrap justify-start gap-x-5 gap-y-2 p-0 group-data-horizontal/tabs:h-auto'
                 >
                   <TabsTrigger className='h-8 flex-none px-0' value='overview'>
-                    {t('Overview')}
+                    {t('Model Groups & Routing')}
                   </TabsTrigger>
-                  <TabsTrigger className='h-8 flex-none px-0' value='history'>
-                    {t('Switch history')}
-                  </TabsTrigger>
+                  {isRoot ? (
+                    <TabsTrigger
+                      className='h-8 flex-none px-0'
+                      value='membership'
+                    >
+                      {t('Membership Groups')}
+                    </TabsTrigger>
+                  ) : null}
                   <TabsTrigger
                     className='h-8 flex-none px-0'
                     value='strategies'
                   >
                     {t('Routing strategy library')}
                   </TabsTrigger>
+                  <TabsTrigger className='h-8 flex-none px-0' value='history'>
+                    {t('Switch history')}
+                  </TabsTrigger>
                 </TabsList>
-                {tab === 'overview' && (
-                  <div className='text-muted-foreground ml-auto hidden gap-4 text-xs sm:flex'>
-                    <span>
-                      <i className='mr-1 inline-block size-2 rounded-full bg-emerald-500' />
-                      {t('Passed')}
-                    </span>
-                    <span>
-                      <i className='mr-1 inline-block size-2 rounded-full bg-rose-500' />
-                      {t('Failed')}
-                    </span>
+                <div
+                  className={cn(
+                    'text-muted-foreground ml-auto hidden gap-4 text-xs sm:flex',
+                    tab !== 'overview' && 'invisible'
+                  )}
+                >
+                  <span>
+                    <i className='mr-1 inline-block size-2 rounded-full bg-emerald-500' />
+                    {t('Passed')}
+                  </span>
+                  <span>
+                    <i className='mr-1 inline-block size-2 rounded-full bg-rose-500' />
+                    {t('Failed')}
+                  </span>
+                </div>
+              </div>
+
+              {isRoot ? (
+                <TabsContent value='membership'>
+                  <MembershipGroupsPanel
+                    modelGroups={groupConfig.modelGroups}
+                    rawTopupGroupRatio={groupConfig.rawTopupGroupRatio}
+                    rawGroupGroupRatio={groupConfig.rawGroupGroupRatio}
+                    rawGroupSpecialUsableGroup={
+                      groupConfig.rawGroupSpecialUsableGroup
+                    }
+                    isSaving={groupConfig.isSaving}
+                    onSave={groupConfig.saveMembershipConfig}
+                  />
+                </TabsContent>
+              ) : null}
+
+              <TabsContent value='history' className='space-y-3 text-base'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <div
+                    role='group'
+                    aria-label={t('Filter by group')}
+                    className='flex flex-wrap gap-1.5'
+                  >
+                    {['', ...groups].map((name) => (
+                      <button
+                        key={name}
+                        type='button'
+                        aria-pressed={filter === name}
+                        onClick={() => setFilter(name)}
+                        className='hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground cursor-pointer rounded-full border px-3 py-1 text-xs font-medium'
+                      >
+                        {name || t('All Groups')}
+                      </button>
+                    ))}
+                  </div>
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    className='h-8 gap-1.5 text-xs'
+                    onClick={() =>
+                      void client.invalidateQueries({
+                        queryKey: ['switch-history'],
+                      })
+                    }
+                  >
+                    <RefreshCw className='size-3.5' />
+                    {t('Refresh')}
+                  </Button>
+                </div>
+                <SwitchHistory group={filter} />
+              </TabsContent>
+
+              <TabsContent value='strategies' keepMounted>
+                <StrategyLibrary
+                  active={isLibrary}
+                  canEdit={canEdit}
+                  initialStrategyId={strategy}
+                />
+              </TabsContent>
+
+              <TabsContent value='overview' className='space-y-3 text-base'>
+                {/* Unified single-row toolbar */}
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Input
+                    className='h-8 w-full text-xs sm:w-64'
+                    aria-label={t('Search')}
+                    placeholder={`${t('Search')} · ${t('Group')} / ${t('Channel')} / ID`}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                  <Button
+                    size='sm'
+                    className='h-8 gap-1.5 text-xs'
+                    variant={warnings ? 'default' : 'outline'}
+                    aria-pressed={warnings}
+                    onClick={() => setWarnings(!warnings)}
+                  >
+                    <AlertTriangle className='size-3.5' />
+                    {t('Warning')} ·{' '}
+                    {
+                      rows.filter(
+                        (r) =>
+                          (!filter || r.group === filter) &&
+                          (r.health.bad || r.health.pending_models)
+                      ).length
+                    }
+                  </Button>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    className='h-8 gap-1.5 text-xs'
+                    onClick={toggleAllCollapse}
+                  >
+                    {allCollapsed ? (
+                      <>
+                        <ChevronsUpDown className='size-3.5' />
+                        {t('Expand all')}
+                      </>
+                    ) : (
+                      <>
+                        <ChevronsDownUp className='size-3.5' />
+                        {t('Collapse all')}
+                      </>
+                    )}
+                  </Button>
+
+                  <div className='ml-auto flex flex-wrap items-center gap-2'>
+                    {isRoot && (
+                      <>
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='outline'
+                          className='h-8 gap-1.5 text-xs'
+                          onClick={() => setAutoDialogOpen(true)}
+                        >
+                          <span
+                            className={cn(
+                              'size-1.5 rounded-full',
+                              groupConfig.defaultUseAutoGroup
+                                ? 'bg-emerald-500'
+                                : 'bg-muted-foreground/40'
+                            )}
+                          />
+                          <Sparkles className='size-3.5' />
+                          {t('Auto group')}
+                        </Button>
+                        <Button
+                          type='button'
+                          size='sm'
+                          className='h-8 gap-1.5 text-xs'
+                          onClick={openCreateModelGroup}
+                        >
+                          <Plus className='size-3.5' />
+                          {t('Add model group')}
+                        </Button>
+                      </>
+                    )}
+                    <Button
+                      type='button'
+                      size='icon'
+                      variant='outline'
+                      className='size-8'
+                      title={t('Refresh')}
+                      aria-label={t('Refresh')}
+                      disabled={query.isFetching}
+                      onClick={() => void query.refetch()}
+                    >
+                      <RefreshCw
+                        className={cn(
+                          'size-3.5',
+                          query.isFetching && 'animate-spin'
+                        )}
+                      />
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Built-in auto group inline strip when enabled */}
+                {isRoot && groupConfig.defaultUseAutoGroup && (
+                  <div className='bg-primary/5 border-primary/20 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs'>
+                    <div className='flex flex-wrap items-center gap-2'>
+                      <Badge
+                        variant='secondary'
+                        className='bg-primary/15 text-primary gap-1 border-0 font-mono text-[11px]'
+                      >
+                        <Sparkles className='size-3' />
+                        auto
+                      </Badge>
+                      <span className='font-medium'>
+                        {t('Built-in auto group enabled')}
+                      </span>
+                      <span className='text-muted-foreground'>·</span>
+                      <span className='text-muted-foreground'>
+                        {t('Fallback order')}:{' '}
+                        <span className='text-foreground font-mono'>
+                          {(groupConfig.autoGroups.length > 0
+                            ? groupConfig.autoGroups
+                            : ['default']
+                          ).join(' → ')}
+                        </span>
+                      </span>
+                    </div>
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='ghost'
+                      className='h-6 px-2 text-xs'
+                      onClick={() => setAutoDialogOpen(true)}
+                    >
+                      {t('Configure')}
+                    </Button>
                   </div>
                 )}
-              </div>
-              {showGroups && (
+
+                {/* Quick group filter pills */}
                 <div
                   role='group'
                   aria-label={t('Filter by group')}
-                  className='flex flex-wrap gap-2'
+                  className='flex flex-wrap gap-1.5'
                 >
                   {['', ...groups].map((name) => (
                     <button
@@ -291,11 +620,10 @@ export function SmartRouting() {
                       type='button'
                       aria-pressed={filter === name}
                       onClick={() => setFilter(name)}
-                      className='hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-w-full cursor-pointer rounded-full border px-4 py-1.5 text-sm font-medium break-all'
+                      className='hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground max-w-full cursor-pointer rounded-full border px-3 py-1 text-xs font-medium break-all transition-colors'
                     >
                       {name || t('All Groups')}
-                      <span className='ml-2 text-xs opacity-75'>
-                        {t('Requests')}{' '}
+                      <span className='ml-1.5 text-[11px] opacity-75'>
                         {(name
                           ? usage.get(name)
                           : totalRequests
@@ -304,181 +632,318 @@ export function SmartRouting() {
                     </button>
                   ))}
                 </div>
-              )}
-              <TabsContent value='history' className='text-base'>
-                <SwitchHistory group={filter} />
-              </TabsContent>
-              <TabsContent value='strategies' keepMounted>
-                <StrategyLibrary active={isLibrary} canEdit={canEdit} />
-              </TabsContent>
-              {tab === 'overview' && (
-                <TabsContent value='overview' className='space-y-4 text-base'>
-                  <div className='flex flex-wrap items-center gap-3'>
-                    <Input
-                      className='w-full sm:w-72'
-                      aria-label={t('Search')}
-                      placeholder={`${t('Search')} · ${t('Channel')} / ID / ${t('Group')}`}
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                    <Button
-                      variant={warnings ? 'default' : 'outline'}
-                      aria-pressed={warnings}
-                      onClick={() => setWarnings(!warnings)}
+
+                {query.isError && (
+                  <p className='text-destructive text-sm'>
+                    {t('Failed to load')}
+                  </p>
+                )}
+                {query.isPending && (
+                  <p className='text-muted-foreground text-sm'>
+                    {t('Loading')}
+                  </p>
+                )}
+                {query.isSuccess && visibleGroups.length === 0 && (
+                  <p className='text-muted-foreground text-sm'>
+                    {t('No data')}
+                  </p>
+                )}
+
+                {visibleGroups.map(({ name, list }) => {
+                  const cfg = groupConfig.modelGroupMap.get(name)
+                  const ratioValue = cfg?.ratio ?? list[0]?.group_ratio ?? 1
+                  const selectable = cfg?.selectable ?? false
+                  const desc = cfg?.description ?? ''
+                  const isCollapsed = !!collapsedGroups[name]
+                  const first = list[0]
+                  const groupReqCount = usage.get(name) ?? 0
+                  const warnCount = list.filter(
+                    (r) => r.health.bad || r.health.pending_models
+                  ).length
+                  const strategyLabel = first
+                    ? first.strategy_is_default
+                      ? t('Default strategy')
+                      : first.strategy_name || first.active_preset
+                    : ''
+
+                  return (
+                    <section
+                      key={name}
+                      className='bg-card overflow-hidden rounded-xl border'
                     >
-                      <AlertTriangle />
-                      {t('Warning')} ·{' '}
-                      {
-                        rows.filter(
-                          (r) =>
-                            (!filter || r.group === filter) &&
-                            (r.health.bad || r.health.pending_models)
-                        ).length
-                      }
-                    </Button>
-                  </div>
-                  {query.isError && (
-                    <p className='text-destructive'>{t('Failed to load')}</p>
-                  )}
-                  {query.isPending && t('Loading')}
-                  {query.isSuccess && !visible.size && t('No data')}
-                  {[...visible]
-                    .sort(([a], [b]) => compareGroups(a, b))
-                    .map(([name, list]) => (
-                      <section
-                        key={name}
-                        className='bg-card divide-y rounded-xl border'
+                      {/* Collapsible group header bar */}
+                      <div
+                        role='button'
+                        tabIndex={0}
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleGroupCollapse(name)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            toggleGroupCollapse(name)
+                          }
+                        }}
+                        className={cn(
+                          'bg-muted/35 hover:bg-muted/55 flex cursor-pointer flex-wrap items-center gap-x-2.5 gap-y-2 px-4 py-2.5 transition-colors select-none',
+                          !isCollapsed && 'border-b'
+                        )}
                       >
-                        <div className='bg-muted/40 flex flex-wrap items-center gap-3 rounded-t-xl px-5 py-3'>
-                          <h3 className='font-semibold break-all'>{name}</h3>
-                          {list[0].auto && (
-                            <span className='text-primary text-xs font-medium'>
-                              {list[0].active_preset &&
-                                `${list[0].active_preset} · `}
-                              {resolveRankOrder(list[0])
-                                .map((key) => t(rankings[key]))
-                                .join(' → ')}
-                            </span>
+                        <ChevronDown
+                          className={cn(
+                            'text-muted-foreground size-4 shrink-0 transition-transform duration-150',
+                            isCollapsed && '-rotate-90'
                           )}
-                          <span className='text-muted-foreground text-sm'>
-                            {t('Group Ratio')} ×{list[0].group_ratio}
-                            {list[0].window_end > 0 && (
-                              <span className='ml-4 tabular-nums'>
-                                {new Date(
-                                  (list[0].window_end - list[0].window * 60) *
-                                    1000
-                                ).toLocaleTimeString()}{' '}
-                                –{' '}
-                                {new Date(
-                                  list[0].window_end * 1000
-                                ).toLocaleTimeString()}
-                              </span>
+                        />
+                        <h3 className='text-sm font-semibold break-all'>
+                          {name}
+                        </h3>
+                        <Badge
+                          variant='secondary'
+                          className='h-5 px-1.5 font-mono text-[11px] font-medium'
+                        >
+                          ×{ratioValue}
+                        </Badge>
+                        {isRoot && (
+                          <Badge
+                            variant='outline'
+                            className={cn(
+                              'h-5 px-1.5 text-[11px] font-normal',
+                              selectable
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                : 'text-muted-foreground'
                             )}
+                          >
+                            {selectable
+                              ? t('User selectable')
+                              : t('Admin only')}
+                          </Badge>
+                        )}
+                        {desc && (
+                          <span className='text-muted-foreground max-w-[260px] truncate text-xs'>
+                            {desc}
                           </span>
-                          {canEdit && (
+                        )}
+                        {first && (
+                          <span className='text-muted-foreground hidden text-xs md:inline'>
+                            {first.auto ? (
+                              <span className='text-primary font-medium'>
+                                {strategyLabel && `${strategyLabel} · `}
+                                {resolveRankOrder(first)
+                                  .map((key) => t(rankings[key]))
+                                  .join(' → ')}
+                              </span>
+                            ) : strategyLabel ? (
+                              <span>{strategyLabel}</span>
+                            ) : null}
+                          </span>
+                        )}
+
+                        <span className='text-muted-foreground text-xs tabular-nums'>
+                          · {list.length} {t('Channels')} ·{' '}
+                          {groupReqCount.toLocaleString()} {t('Requests')}
+                        </span>
+                        {warnCount > 0 && (
+                          <Badge
+                            variant='destructive'
+                            className='h-5 px-1.5 text-[11px]'
+                          >
+                            {warnCount} {t('Warning')}
+                          </Badge>
+                        )}
+
+                        <div
+                          className='ml-auto flex items-center gap-1.5'
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          {isRoot && (
                             <Button
+                              type='button'
                               size='sm'
                               variant='outline'
-                              className='ml-auto'
+                              className='h-7 gap-1 px-2.5 text-xs'
+                              onClick={() =>
+                                openEditModelGroup(name, ratioValue)
+                              }
+                            >
+                              <Pencil className='size-3' />
+                              {t('Edit group')}
+                            </Button>
+                          )}
+                          {canEdit && list.length > 0 && (
+                            <Button
+                              type='button'
+                              size='sm'
+                              variant='outline'
+                              className='h-7 gap-1 px-2.5 text-xs'
                               onClick={() =>
                                 void navigate({ search: { group: name } })
                               }
                             >
-                              <Settings2 />
-                              {t('Settings')}
+                              <Settings2 className='size-3.5' />
+                              {t('Routing settings')}
                             </Button>
                           )}
                         </div>
-                        <div className='flex flex-wrap items-center gap-2 px-5 py-2 text-xs'>
-                          <span className='inline-flex items-center gap-2 font-semibold'>
-                            <Radio className='size-4 text-blue-500' />
-                            {t('User traffic · last 60s')}
-                          </span>
-                          {traffic.get(name)?.map((r) => (
-                            <span
-                              key={r.id}
-                              className='rounded-md bg-blue-500/10 px-2 py-1 font-semibold break-all text-blue-700 dark:text-blue-300'
-                            >
-                              #{r.id} {r.name}
-                            </span>
-                          )) ?? (
-                            <span className='text-muted-foreground'>
-                              {t('No user traffic')}
-                            </span>
+                      </div>
+
+                      {/* Collapsible group body */}
+                      {!isCollapsed && (
+                        <div className='divide-y'>
+                          {list.length === 0 ? (
+                            <div className='text-muted-foreground flex items-center justify-between px-5 py-4 text-xs'>
+                              <span>
+                                {t(
+                                  'No channels bound to this group yet. Bind channels from the Channels page to activate routing.'
+                                )}
+                              </span>
+                              <Link
+                                to='/channels'
+                                className='text-primary font-medium hover:underline'
+                              >
+                                {t('Channels')}
+                              </Link>
+                            </div>
+                          ) : (
+                            <>
+                              <div className='flex flex-wrap items-center gap-2 px-5 py-2 text-xs'>
+                                <span className='inline-flex items-center gap-1.5 font-semibold'>
+                                  <Radio className='size-3.5 text-blue-500' />
+                                  {t('User traffic · last 60s')}
+                                </span>
+                                {traffic.get(name)?.map((r) => (
+                                  <span
+                                    key={r.id}
+                                    className='rounded-md bg-blue-500/10 px-2 py-0.5 font-semibold break-all text-blue-700 dark:text-blue-300'
+                                  >
+                                    #{r.id} {r.name}
+                                  </span>
+                                )) ?? (
+                                  <span className='text-muted-foreground'>
+                                    {t('No user traffic')}
+                                  </span>
+                                )}
+                                {first && first.window_end > 0 && (
+                                  <span className='text-muted-foreground ml-auto tabular-nums'>
+                                    {new Date(
+                                      (first.window_end - first.window * 60) *
+                                        1000
+                                    ).toLocaleTimeString()}{' '}
+                                    –{' '}
+                                    {new Date(
+                                      first.window_end * 1000
+                                    ).toLocaleTimeString()}
+                                  </span>
+                                )}
+                              </div>
+                              {fallbacks.has(name) ? (
+                                <div
+                                  role='alert'
+                                  className='flex items-start gap-2 bg-red-500/10 px-4 py-2 text-sm font-bold text-red-700 dark:text-red-400'
+                                >
+                                  <AlertTriangle className='mt-0.5 size-4 shrink-0' />
+                                  <span className='break-all'>
+                                    {t(
+                                      'All channels failed the health checks. Using manual priorities and weights.'
+                                    )}{' '}
+                                    ·{' '}
+                                    {[...(fallbacks.get(name) ?? [])]
+                                      .sort()
+                                      .join(', ')}
+                                    {needsAlertEmail && (
+                                      <Link
+                                        to='/profile'
+                                        className='mt-1 block underline underline-offset-2'
+                                      >
+                                        {t(
+                                          'Bind an email address to your account to receive routing alerts.'
+                                        )}
+                                      </Link>
+                                    )}
+                                  </span>
+                                </div>
+                              ) : (
+                                blockedGroups.has(name) && (
+                                  <div
+                                    role='status'
+                                    className='flex items-center gap-2 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300'
+                                  >
+                                    <AlertTriangle className='size-4 shrink-0' />
+                                    {t(
+                                      'No eligible channel. Using configured priorities.'
+                                    )}
+                                  </div>
+                                )
+                              )}
+                              {[...list]
+                                .sort(
+                                  (a, b) =>
+                                    Number(hasResult(b)) -
+                                      Number(hasResult(a)) ||
+                                    Number(b.health.bad) -
+                                      Number(a.health.bad) ||
+                                    b.priority - a.priority ||
+                                    a.id - b.id
+                                )
+                                .map((r) => (
+                                  <ChannelLine
+                                    key={r.id}
+                                    row={r}
+                                    edit={() => setEditingChannel(r)}
+                                  />
+                                ))}
+                            </>
                           )}
                         </div>
-                        {fallbacks.has(name) ? (
-                          <div
-                            role='alert'
-                            className='flex items-start gap-2 bg-red-500/10 px-4 py-2 text-sm font-bold text-red-700 dark:text-red-400'
-                          >
-                            <AlertTriangle className='mt-0.5 size-4 shrink-0' />
-                            <span className='break-all'>
-                              {t(
-                                'All channels failed the health checks. Using manual priorities and weights.'
-                              )}{' '}
-                              ·{' '}
-                              {[...(fallbacks.get(name) ?? [])]
-                                .sort()
-                                .join(', ')}
-                              {needsAlertEmail && (
-                                <Link
-                                  to='/profile'
-                                  className='mt-1 block underline underline-offset-2'
-                                >
-                                  {t(
-                                    'Bind an email address to your account to receive routing alerts.'
-                                  )}
-                                </Link>
-                              )}
-                            </span>
-                          </div>
-                        ) : (
-                          blockedGroups.has(name) && (
-                            <div
-                              role='status'
-                              className='flex items-center gap-2 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-300'
-                            >
-                              <AlertTriangle className='size-4 shrink-0' />
-                              {t(
-                                'No eligible channel. Using configured priorities.'
-                              )}
-                            </div>
-                          )
-                        )}
-                        {list
-                          .sort(
-                            (a, b) =>
-                              Number(hasResult(b)) - Number(hasResult(a)) ||
-                              Number(b.health.bad) - Number(a.health.bad) ||
-                              b.priority - a.priority ||
-                              a.id - b.id
-                          )
-                          .map((r) => (
-                            <ChannelLine
-                              key={r.id}
-                              row={r}
-                              edit={() => setEditing(r)}
-                            />
-                          ))}
-                      </section>
-                    ))}
-                </TabsContent>
-              )}
+                      )}
+                    </section>
+                  )
+                })}
+              </TabsContent>
             </Tabs>
           )}
         </SectionPageLayout.Content>
       </SectionPageLayout>
-      {editing && (
+
+      {editingChannel && (
         <ChannelEditor
-          channel={editing}
+          channel={editingChannel}
           close={(saved) => {
-            setEditing(undefined)
+            setEditingChannel(undefined)
             if (saved) {
               void client.invalidateQueries({ queryKey: ['route-overview'] })
             }
           }}
         />
+      )}
+
+      {isRoot && (
+        <>
+          <ModelGroupEditDialog
+            open={groupDialogOpen}
+            onOpenChange={setGroupDialogOpen}
+            group={editingModelGroup}
+            existingNames={groups}
+            channelCount={
+              editingModelGroup
+                ? (rowsByGroup.get(editingModelGroup.name)?.length ?? 0)
+                : 0
+            }
+            isSaving={groupConfig.isSaving}
+            onSave={groupConfig.saveModelGroup}
+            onDelete={groupConfig.deleteModelGroup}
+          />
+
+          <AutoGroupConfigDialog
+            open={autoDialogOpen}
+            onOpenChange={setAutoDialogOpen}
+            defaultUseAutoGroup={groupConfig.defaultUseAutoGroup}
+            autoGroups={groupConfig.autoGroups}
+            availableGroups={groups}
+            isSaving={groupConfig.isSaving}
+            onSave={groupConfig.saveAutoGroupConfig}
+          />
+        </>
       )}
     </RouteUsageProvider>
   )

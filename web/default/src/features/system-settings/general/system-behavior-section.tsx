@@ -31,6 +31,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 
 import {
+  SettingsCategoryCard,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -83,68 +84,77 @@ export function SystemBehaviorSection({
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
           />
-          <FormField
-            control={form.control}
-            name='DefaultCollapseSidebar'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Default Collapse Sidebar')}</FormLabel>
-                  <FormDescription>
-                    {t('Sidebar collapsed by default for new users')}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
+          <SettingsCategoryCard
+            title={t('Runtime Modes')}
+            description={t(
+              'Configure global deployment behavior such as demo restrictions or single-user self-hosted optimizations.'
             )}
-          />
+          >
+            <div className='divide-border/50 divide-y'>
+              <FormField
+                control={form.control}
+                name='DemoSiteEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='pt-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Demo Site Mode')}</FormLabel>
+                      <FormDescription>
+                        {t('Enable demo mode with limited functionality')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
 
-          <FormField
-            control={form.control}
-            name='DemoSiteEnabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Demo Site Mode')}</FormLabel>
-                  <FormDescription>
-                    {t('Enable demo mode with limited functionality')}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
-            )}
-          />
+              <FormField
+                control={form.control}
+                name='SelfUseModeEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Self-Use Mode')}</FormLabel>
+                      <FormDescription>
+                        {t('Optimize system for self-hosted single-user usage')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
 
-          <FormField
-            control={form.control}
-            name='SelfUseModeEnabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Self-Use Mode')}</FormLabel>
-                  <FormDescription>
-                    {t('Optimize system for self-hosted single-user usage')}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
-            )}
-          />
+              <FormField
+                control={form.control}
+                name='DefaultCollapseSidebar'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='pb-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Default Collapse Sidebar')}</FormLabel>
+                      <FormDescription>
+                        {t('Sidebar collapsed by default for new users')}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+            </div>
+          </SettingsCategoryCard>
         </SettingsForm>
       </Form>
     </SettingsSection>

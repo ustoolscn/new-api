@@ -16,25 +16,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
+import { z } from 'zod'
 
 import { Main } from '@/components/layout'
 import { Playground } from '@/features/playground'
-import { isSidebarModuleEnabled } from '@/lib/nav-modules'
+
+const playgroundSearchSchema = z.object({
+  model: z.string().optional(),
+})
 
 export const Route = createFileRoute('/_authenticated/playground/')({
-  beforeLoad: () => {
-    if (!isSidebarModuleEnabled('chat', 'playground')) {
-      throw redirect({ to: '/dashboard' })
-    }
-  },
+  validateSearch: playgroundSearchSchema,
   component: PlaygroundPage,
 })
 
 function PlaygroundPage() {
+  const { model } = Route.useSearch()
   return (
-    <Main className='p-0'>
-      <Playground />
+    <Main className='h-[calc(100svh-53px)] max-h-[calc(100svh-53px)] min-h-0 flex-none overflow-hidden p-0 lg:h-[calc(100svh-94px)] lg:max-h-[calc(100svh-94px)]'>
+      <Playground initialModel={model} />
     </Main>
   )
 }

@@ -23,9 +23,12 @@ type RouteOverviewRow struct {
 	TodayCost       *float64    `json:"today_cost"`
 	TodayBilled     *int64      `json:"today_billed"`
 	TodayProfit     *float64    `json:"today_profit"`
-	Minimum         int         `json:"minimum,omitempty"`
-	ProbeMinimum    int         `json:"probe_minimum,omitempty"`
-	ActivePreset    string      `json:"active_preset,omitempty"`
+	Minimum           int         `json:"minimum,omitempty"`
+	ProbeMinimum      int         `json:"probe_minimum,omitempty"`
+	StrategyID        int         `json:"strategy_id,omitempty"`
+	StrategyName      string      `json:"strategy_name,omitempty"`
+	StrategyIsDefault bool        `json:"strategy_is_default,omitempty"`
+	ActivePreset      string      `json:"active_preset,omitempty"`
 	Ranking         string      `json:"ranking,omitempty"`
 	RankOrder       []string    `json:"rank_order,omitempty"`
 	Auto            bool        `json:"auto"`
@@ -131,7 +134,20 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 			}
 		}
 	}
-	const window = 5
+	window := 5
+	var strategies []RouteStrategy
+	var defaultStrategy RouteStrategy
+	useLibrary := hasRouteStrategyTable(DB)
+	if useLibrary {
+		var err error
+		strategies, defaultStrategy, err = loadAllRouteStrategies(DB)
+		if err != nil {
+			return nil, err
+		}
+		if defaultStrategy.Settings.Window > 0 {
+			window = defaultStrategy.Settings.Window
+		}
+	}
 	now := time.Now().Unix()
 	var recent []RouteActivity
 	if err := DB.Where("stamp > ? AND stamp <= ?", now-60, now).Find(&recent).Error; err != nil {
@@ -157,12 +173,26 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 	windows := map[string]int{}
 	revisions := map[string]string{}
 	saved := map[string]map[int]RouteRule{}
+	groupStrategies := map[string]RouteStrategy{}
 	for _, cfg := range configs {
+		if cfg.Config == "" {
+			if useLibrary {
+				groupStrategies[cfg.Name] = defaultStrategy
+				windows[cfg.Name] = window
+			}
+			continue
+		}
 		var p RoutePolicy
 		if err := common.UnmarshalJsonStr(cfg.Config, &p); err != nil {
 			return nil, err
 		}
-		windows[cfg.Name] = p.Window
+		if useLibrary {
+			matched := resolveGroupStrategy(p, strategies, defaultStrategy)
+			groupStrategies[cfg.Name] = matched
+			windows[cfg.Name] = matched.Settings.Window
+		} else {
+			windows[cfg.Name] = p.Window
+		}
 		revisions[cfg.Name] = cfg.SampleRevision
 		if cfg.SampleRevision == "" {
 			revisions[cfg.Name] = cfg.Revision
@@ -197,7 +227,22 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		sort.Strings(row.PreferredModels)
 		row.FallbackModels = fallback[b]
 		sort.Strings(row.FallbackModels)
+		if useLibrary {
+			matched, ok := groupStrategies[b.RouteGroup]
+			if !ok {
+				matched = defaultStrategy
+			}
+			row.StrategyID = matched.ID
+			row.StrategyName = matched.Name
+			row.StrategyIsDefault = matched.IsDefault
+			row.ActivePreset = matched.Name
+		}
 		if s := states[b.RouteGroup]; s != nil {
+			if s.Policy.StrategyID > 0 {
+				row.StrategyID = s.Policy.StrategyID
+				row.StrategyName = s.Policy.StrategyName
+				row.StrategyIsDefault = s.Policy.StrategyDefault
+			}
 			row.ActivePreset, row.Ranking, row.Auto = s.Policy.ActivePreset, s.Policy.Ranking, s.Policy.Auto
 			row.RankOrder = s.Policy.rankOrder()
 			if rule, ok := s.Rules[c.Id]; ok {

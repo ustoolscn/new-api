@@ -35,6 +35,7 @@ import {
   isErrorMessage,
 } from '../../lib'
 import type {
+  ChatMediaItem,
   Message as MessageType,
   PlaygroundMessageLayoutMode,
 } from '../../types'
@@ -59,6 +60,8 @@ interface PlaygroundChatProps {
   onSaveEdit?: (newContent: string) => void
   onCancelEdit?: (open: boolean) => void
   onSaveEditAndSubmit?: (newContent: string) => void
+  onUseReferenceImage?: (url: string) => void
+  onUpdateMediaItem?: (messageKey: string, nextItem: ChatMediaItem) => void
   messageLayoutMode?: PlaygroundMessageLayoutMode
 }
 
@@ -75,6 +78,8 @@ export function PlaygroundChat({
   onSaveEdit,
   onCancelEdit,
   onSaveEditAndSubmit,
+  onUseReferenceImage,
+  onUpdateMediaItem,
   messageLayoutMode = 'alternating',
 }: PlaygroundChatProps) {
   const { t } = useTranslation()
@@ -163,6 +168,12 @@ export function PlaygroundChat({
               }
               isSourceVisible={isSourceVisible}
               message={message}
+              onUseReferenceImage={onUseReferenceImage}
+              onUpdateMediaItem={
+                onUpdateMediaItem
+                  ? (nextItem) => onUpdateMediaItem(message.key, nextItem)
+                  : undefined
+              }
               errorActions={
                 isError ? (
                   <MessageErrorActions

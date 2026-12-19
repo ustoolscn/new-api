@@ -426,10 +426,14 @@ For commercial licensing, please contact support@quantumnous.com
  *   - `anthropic`: warm cream surfaces are a brand choice, NOT a primary-mix
  *     derivation (the Anthropic system deliberately uses warm neutrals for
  *     cards/borders rather than tinting them with the clay accent).
- *   - `simple-large`: keeps intentionally neutral, high-contrast surfaces. */
+ *   - `simple-large`: keeps intentionally neutral, high-contrast surfaces.
+ *   - `whale-abyss` / `bulls-ember`: curated site-wide companion palettes
+ *     with bespoke light/dark surface ladders. */
 [data-theme-preset]:not([data-theme-preset='default']):not(
-    [data-theme-preset='anthropic']
-  ):not([data-theme-preset='simple-large']) {
+  [data-theme-preset='anthropic']
+):not([data-theme-preset='simple-large']):not(
+  [data-theme-preset='whale-abyss']
+):not([data-theme-preset='bulls-ember']) {
   --card: color-mix(in oklch, var(--primary) 3%, var(--background));
   --popover: color-mix(in oklch, var(--primary) 5%, var(--background));
   --muted: color-mix(in oklch, var(--primary) 7%, var(--background));
@@ -454,7 +458,9 @@ For commercial licensing, please contact support@quantumnous.com
 .dark
   [data-theme-preset]:not([data-theme-preset='default']):not(
     [data-theme-preset='anthropic']
-  ):not([data-theme-preset='simple-large']) {
+  ):not([data-theme-preset='simple-large']):not(
+    [data-theme-preset='whale-abyss']
+  ):not([data-theme-preset='bulls-ember']) {
   --card: color-mix(in oklch, var(--primary) 8%, var(--background));
   --popover: color-mix(in oklch, var(--primary) 12%, var(--background));
   --muted: color-mix(in oklch, var(--primary) 12%, var(--background));
@@ -610,6 +616,238 @@ For commercial licensing, please contact support@quantumnous.com
 
   --skeleton-base: oklch(0.305 0.004 60);
   --skeleton-highlight: oklch(0.41 0.004 60);
+}
+
+/* ── Whale Abyss ──────────────────────────────────────────────────────── */
+/*
+ * Site-wide companion palette for the Whale Leap (`whale`) homepage.
+ * Light mode pairs a whisper-cool sea-salt canvas with pure lifted cards and
+ * deep pelagic cobalt accents; dark mode descends into a rich abyssal navy
+ * with luminous cyan-blue highlights matching the underwater dive scene.
+ */
+[data-theme-preset='whale-abyss'] {
+  --background: oklch(0.985 0.005 225);
+  --foreground: oklch(0.195 0.024 238);
+
+  --card: oklch(0.996 0.002 225);
+  --card-foreground: oklch(0.195 0.024 238);
+  --popover: oklch(0.998 0.002 225);
+  --popover-foreground: oklch(0.195 0.024 238);
+
+  --primary: oklch(0.505 0.142 238);
+  --primary-foreground: oklch(0.99 0.003 225);
+
+  --secondary: oklch(0.946 0.014 224);
+  --secondary-foreground: oklch(0.25 0.032 238);
+
+  --muted: oklch(0.954 0.01 224);
+  --muted-foreground: oklch(0.47 0.028 234);
+  --accent: oklch(0.935 0.02 220);
+  --accent-foreground: oklch(0.195 0.024 238);
+
+  --destructive: oklch(0.56 0.19 24);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.57 0.125 172);
+  --success-foreground: oklch(0.99 0.003 225);
+  --warning: oklch(0.76 0.145 74);
+  --warning-foreground: oklch(0.2 0.02 238);
+  --info: oklch(0.6 0.12 222);
+  --info-foreground: oklch(0.99 0.003 225);
+  --neutral: oklch(0.47 0.028 234);
+  --neutral-foreground: oklch(0.195 0.024 238);
+
+  --border: oklch(0.895 0.016 226);
+  --input: oklch(0.885 0.018 226);
+  --ring: oklch(0.54 0.14 236);
+
+  --chart-1: oklch(0.52 0.145 238);
+  --chart-2: oklch(0.64 0.125 196);
+  --chart-3: oklch(0.58 0.12 262);
+  --chart-4: oklch(0.75 0.13 78);
+  --chart-5: oklch(0.63 0.12 168);
+
+  --sidebar: oklch(0.968 0.009 224);
+  --sidebar-foreground: oklch(0.23 0.026 238);
+  --sidebar-primary: oklch(0.505 0.142 238);
+  --sidebar-primary-foreground: oklch(0.99 0.003 225);
+  --sidebar-accent: oklch(0.928 0.022 220);
+  --sidebar-accent-foreground: oklch(0.195 0.024 238);
+  --sidebar-border: oklch(0.895 0.016 226);
+  --sidebar-ring: oklch(0.54 0.14 236);
+
+  --skeleton-base: oklch(0.935 0.012 224);
+  --skeleton-highlight: oklch(0.97 0.007 224);
+
+  --radius: 0.75rem;
+}
+.dark [data-theme-preset='whale-abyss'] {
+  --background: oklch(0.175 0.022 238);
+  --foreground: oklch(0.955 0.008 220);
+
+  --card: oklch(0.215 0.025 236);
+  --card-foreground: oklch(0.955 0.008 220);
+  --popover: oklch(0.238 0.026 236);
+  --popover-foreground: oklch(0.955 0.008 220);
+
+  --primary: oklch(0.74 0.125 214);
+  --primary-foreground: oklch(0.16 0.025 238);
+
+  --secondary: oklch(0.265 0.028 234);
+  --secondary-foreground: oklch(0.935 0.01 220);
+
+  --muted: oklch(0.25 0.024 236);
+  --muted-foreground: oklch(0.72 0.025 224);
+  --accent: oklch(0.29 0.036 230);
+  --accent-foreground: oklch(0.97 0.008 220);
+
+  --destructive: oklch(0.7 0.19 22);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.72 0.13 172);
+  --success-foreground: oklch(0.16 0.025 238);
+  --warning: oklch(0.8 0.14 74);
+  --warning-foreground: oklch(0.16 0.025 238);
+  --info: oklch(0.74 0.125 214);
+  --info-foreground: oklch(0.16 0.025 238);
+  --neutral: oklch(0.72 0.025 224);
+  --neutral-foreground: oklch(0.16 0.025 238);
+
+  --border: oklch(0.82 0.05 218 / 13%);
+  --input: oklch(0.82 0.05 218 / 19%);
+  --ring: oklch(0.74 0.125 214);
+
+  --chart-1: oklch(0.74 0.125 214);
+  --chart-2: oklch(0.72 0.13 176);
+  --chart-3: oklch(0.71 0.12 258);
+  --chart-4: oklch(0.8 0.135 76);
+  --chart-5: oklch(0.74 0.115 152);
+
+  --sidebar: oklch(0.155 0.022 240);
+  --sidebar-foreground: oklch(0.945 0.008 220);
+  --sidebar-primary: oklch(0.74 0.125 214);
+  --sidebar-primary-foreground: oklch(0.16 0.025 238);
+  --sidebar-accent: oklch(0.265 0.034 232);
+  --sidebar-accent-foreground: oklch(0.97 0.008 220);
+  --sidebar-border: oklch(0.82 0.05 218 / 13%);
+  --sidebar-ring: oklch(0.74 0.125 214);
+
+  --skeleton-base: oklch(0.255 0.024 236);
+  --skeleton-highlight: oklch(0.33 0.03 230);
+}
+
+/* ── Bulls Ember ──────────────────────────────────────────────────────── */
+/*
+ * Site-wide companion palette for the Three Bulls (`bulls`) homepage.
+ * Light mode uses sunlit warm sandstone surfaces and burnished amber-copper
+ * accents; dark mode shifts to warm basalt charcoal with gilded amber
+ * highlights drawn directly from the cliffside and caldera palette.
+ */
+[data-theme-preset='bulls-ember'] {
+  --background: oklch(0.982 0.007 82);
+  --foreground: oklch(0.205 0.014 48);
+
+  --card: oklch(0.995 0.003 82);
+  --card-foreground: oklch(0.205 0.014 48);
+  --popover: oklch(0.997 0.003 82);
+  --popover-foreground: oklch(0.205 0.014 48);
+
+  --primary: oklch(0.585 0.142 54);
+  --primary-foreground: oklch(0.99 0.005 85);
+
+  --secondary: oklch(0.94 0.013 78);
+  --secondary-foreground: oklch(0.26 0.016 48);
+
+  --muted: oklch(0.948 0.01 78);
+  --muted-foreground: oklch(0.48 0.018 58);
+  --accent: oklch(0.928 0.02 74);
+  --accent-foreground: oklch(0.205 0.014 48);
+
+  --destructive: oklch(0.55 0.185 26);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.56 0.105 138);
+  --success-foreground: oklch(0.99 0.005 85);
+  --warning: oklch(0.75 0.145 72);
+  --warning-foreground: oklch(0.205 0.014 48);
+  --info: oklch(0.58 0.09 232);
+  --info-foreground: oklch(0.99 0.005 85);
+  --neutral: oklch(0.48 0.018 58);
+  --neutral-foreground: oklch(0.205 0.014 48);
+
+  --border: oklch(0.892 0.014 76);
+  --input: oklch(0.882 0.016 74);
+  --ring: oklch(0.6 0.142 54);
+
+  --chart-1: oklch(0.6 0.145 54);
+  --chart-2: oklch(0.58 0.105 138);
+  --chart-3: oklch(0.62 0.135 34);
+  --chart-4: oklch(0.58 0.09 232);
+  --chart-5: oklch(0.73 0.125 82);
+
+  --sidebar: oklch(0.962 0.01 80);
+  --sidebar-foreground: oklch(0.24 0.016 48);
+  --sidebar-primary: oklch(0.585 0.142 54);
+  --sidebar-primary-foreground: oklch(0.99 0.005 85);
+  --sidebar-accent: oklch(0.924 0.022 72);
+  --sidebar-accent-foreground: oklch(0.205 0.014 48);
+  --sidebar-border: oklch(0.892 0.014 76);
+  --sidebar-ring: oklch(0.6 0.142 54);
+
+  --skeleton-base: oklch(0.932 0.011 78);
+  --skeleton-highlight: oklch(0.968 0.007 80);
+
+  --radius: 0.625rem;
+}
+.dark [data-theme-preset='bulls-ember'] {
+  --background: oklch(0.18 0.012 48);
+  --foreground: oklch(0.955 0.012 82);
+
+  --card: oklch(0.222 0.014 48);
+  --card-foreground: oklch(0.955 0.012 82);
+  --popover: oklch(0.246 0.015 48);
+  --popover-foreground: oklch(0.955 0.012 82);
+
+  --primary: oklch(0.78 0.13 70);
+  --primary-foreground: oklch(0.17 0.014 45);
+
+  --secondary: oklch(0.275 0.016 50);
+  --secondary-foreground: oklch(0.94 0.012 82);
+
+  --muted: oklch(0.26 0.014 48);
+  --muted-foreground: oklch(0.74 0.018 70);
+  --accent: oklch(0.305 0.022 52);
+  --accent-foreground: oklch(0.97 0.012 82);
+
+  --destructive: oklch(0.7 0.19 22);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.71 0.115 138);
+  --success-foreground: oklch(0.17 0.014 45);
+  --warning: oklch(0.81 0.135 76);
+  --warning-foreground: oklch(0.17 0.014 45);
+  --info: oklch(0.72 0.095 232);
+  --info-foreground: oklch(0.17 0.014 45);
+  --neutral: oklch(0.74 0.018 70);
+  --neutral-foreground: oklch(0.17 0.014 45);
+
+  --border: oklch(0.88 0.05 78 / 13%);
+  --input: oklch(0.88 0.05 78 / 19%);
+  --ring: oklch(0.78 0.13 70);
+
+  --chart-1: oklch(0.78 0.13 70);
+  --chart-2: oklch(0.71 0.115 138);
+  --chart-3: oklch(0.72 0.14 36);
+  --chart-4: oklch(0.72 0.095 232);
+  --chart-5: oklch(0.82 0.115 86);
+
+  --sidebar: oklch(0.16 0.012 46);
+  --sidebar-foreground: oklch(0.945 0.012 82);
+  --sidebar-primary: oklch(0.78 0.13 70);
+  --sidebar-primary-foreground: oklch(0.17 0.014 45);
+  --sidebar-accent: oklch(0.285 0.024 52);
+  --sidebar-accent-foreground: oklch(0.97 0.012 82);
+  --sidebar-border: oklch(0.88 0.05 78 / 13%);
+  --sidebar-ring: oklch(0.78 0.13 70);
+
+  --skeleton-base: oklch(0.265 0.014 48);
+  --skeleton-highlight: oklch(0.345 0.018 52);
 }
 
 /* ── Font axis ────────────────────────────────────────────────────────────

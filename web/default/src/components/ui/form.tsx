@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useRender } from '@base-ui/react/use-render'
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import {
   Controller,
   FormProvider,
@@ -29,8 +30,32 @@ import {
 } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
+
+export type FormDescriptionMode = 'inline' | 'tooltip'
+
+const FormDescriptionModeContext =
+  React.createContext<FormDescriptionMode>('inline')
+
+function FormDescriptionModeProvider({
+  mode,
+  children,
+}: {
+  mode: FormDescriptionMode
+  children: React.ReactNode
+}) {
+  return (
+    <FormDescriptionModeContext.Provider value={mode}>
+      {children}
+    </FormDescriptionModeContext.Provider>
+  )
+}
+
+function useFormDescriptionMode(): FormDescriptionMode {
+  return React.useContext(FormDescriptionModeContext)
+}
 
 type FormRootContextValue = {
   id: string
@@ -175,6 +200,8 @@ const useFormField = () => {
 
 type FormItemContextValue = {
   id: string
+  descriptionHost: HTMLSpanElement | null
+  setDescriptionHost: (node: HTMLSpanElement | null) => void
 }
 
 const FormItemContext = React.createContext<FormItemContextValue>(
@@ -184,9 +211,16 @@ const FormItemContext = React.createContext<FormItemContextValue>(
 function FormItem({ className, ...props }: React.ComponentProps<'div'>) {
   const id = React.useId()
   const formContext = React.useContext(FormRootContext)
+  const [descriptionHost, setDescriptionHost] =
+    React.useState<HTMLSpanElement | null>(null)
+
+  const itemContextValue = React.useMemo(
+    () => ({ id, descriptionHost, setDescriptionHost }),
+    [id, descriptionHost]
+  )
 
   return (
-    <FormItemContext.Provider value={{ id }}>
+    <FormItemContext.Provider value={itemContextValue}>
       <div
         data-slot='form-item'
         data-form-root={formContext?.id}
@@ -199,18 +233,33 @@ function FormItem({ className, ...props }: React.ComponentProps<'div'>) {
 
 function FormLabel({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof Label>) {
   const { error, formItemId } = useFormField()
+  const descriptionMode = useFormDescriptionMode()
+  const itemContext = React.useContext(FormItemContext)
 
   return (
     <Label
       data-slot='form-label'
       data-error={!!error}
-      className={cn('data-[error=true]:text-destructive', className)}
+      className={cn(
+        'data-[error=true]:text-destructive',
+        descriptionMode === 'tooltip' && 'inline-flex items-center gap-1.5',
+        className
+      )}
       htmlFor={formItemId}
       {...props}
-    />
+    >
+      <span>{children}</span>
+      {descriptionMode === 'tooltip' ? (
+        <span
+          ref={itemContext.setDescriptionHost}
+          className='inline-flex shrink-0 items-center empty:hidden'
+        />
+      ) : null}
+    </Label>
   )
 }
 
@@ -236,8 +285,29 @@ function FormControl({
   })
 }
 
-function FormDescription({ className, ...props }: React.ComponentProps<'p'>) {
+function FormDescription({
+  className,
+  children,
+  inline = false,
+  ...props
+}: React.ComponentProps<'p'> & { inline?: boolean }) {
   const { formDescriptionId } = useFormField()
+  const descriptionMode = useFormDescriptionMode()
+  const itemContext = React.useContext(FormItemContext)
+
+  if (!inline && descriptionMode === 'tooltip' && itemContext.descriptionHost) {
+    return (
+      <>
+        <span id={formDescriptionId} className='sr-only'>
+          {children}
+        </span>
+        {createPortal(
+          <FieldHelpTooltip>{children}</FieldHelpTooltip>,
+          itemContext.descriptionHost
+        )}
+      </>
+    )
+  }
 
   return (
     <p
@@ -245,7 +315,9 @@ function FormDescription({ className, ...props }: React.ComponentProps<'p'>) {
       id={formDescriptionId}
       className={cn('text-muted-foreground text-sm', className)}
       {...props}
-    />
+    >
+      {children}
+    </p>
   )
 }
 
@@ -276,6 +348,8 @@ function FormMessage({ className, ...props }: React.ComponentProps<'p'>) {
 
 export {
   useFormField,
+  useFormDescriptionMode,
+  FormDescriptionModeProvider,
   Form,
   FormItem,
   FormLabel,

@@ -16,135 +16,466 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ConfigDrawer } from '@/components/config-drawer'
+import { useQuery } from '@tanstack/react-query'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { ChevronLeft, Layers, Menu, Plus, ShieldCheck, Wallet } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
 import { LanguageSwitcher } from '@/components/language-switcher'
-import { NotificationPopover } from '@/components/notification-popover'
+import { HeaderNotificationBell } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
-import { Search } from '@/components/search'
-import { useNotifications } from '@/hooks/use-notifications'
+import { ThemeSwitch } from '@/components/theme-switch'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import { getReferralOverview } from '@/features/referrals/api'
+import { SYSTEM_SETTINGS_DOMAINS } from '@/features/system-settings/config/settings-domains'
+import { useSidebarView } from '@/hooks/use-sidebar-view'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
+import { formatQuota } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { defaultTopNavLinks } from '../config/top-nav.config'
-import { type TopNavLink } from '../types'
-import { Header } from './header'
+import type { NavItem, TopNavLink } from '../types'
 import { SystemBrand } from './system-brand'
-import { TopNav } from './top-nav'
 
-/**
- * General application Header component
- * Integrates navigation bar, search, configuration and profile functions
- *
- * @example
- * // Basic usage
- * <AppHeader />
- *
- * @example
- * // Custom navigation links
- * <AppHeader navLinks={customLinks} />
- *
- * @example
- * // Hide navigation bar and search box
- * <AppHeader showTopNav={false} showSearch={false} />
- *
- * @example
- * // Fully customize left and right content
- * <AppHeader
- *   leftContent={<CustomLeft />}
- *   rightContent={<CustomRight />}
- * />
- */
 type AppHeaderProps = {
-  /**
-   * Custom navigation links, uses default global navigation or dynamically generated from backend if not provided
-   */
   navLinks?: TopNavLink[]
-  /**
-   * Whether to show top navigation bar
-   * @default true
-   */
   showTopNav?: boolean
-  /**
-   * Left content, overrides TopNav if provided
-   */
   leftContent?: React.ReactNode
-  /**
-   * Whether to show search box
-   * @default true
-   */
   showSearch?: boolean
-  /**
-   * Custom right content, overrides default right content if provided
-   */
   rightContent?: React.ReactNode
-  /**
-   * Whether to show notification button
-   * @default true
-   */
   showNotifications?: boolean
-  /**
-   * Whether to show config drawer
-   * @default true
-   */
-  showConfigDrawer?: boolean
-  /**
-   * Whether to show profile dropdown
-   * @default true
-   */
   showProfileDropdown?: boolean
 }
 
+type FlatNavTab = {
+  title: string
+  url: string
+  icon?: React.ElementType
+  isExternal?: boolean
+}
+
+function isTabActive(pathname: string, url: string): boolean {
+  if (url === '/dashboard/overview') {
+    return pathname === '/dashboard' || pathname === '/dashboard/overview'
+  }
+  if (url === '/dashboard/models') {
+    return (
+      pathname === '/dashboard/models' ||
+      pathname === '/dashboard/flow' ||
+      pathname === '/dashboard/users'
+    )
+  }
+  if (url === '/usage-logs') {
+    return pathname === '/usage-logs' || pathname.startsWith('/usage-logs/')
+  }
+  if (url === '/channels') {
+    return pathname === '/channels' || pathname.startsWith('/channels/')
+  }
+  if (url === '/smart-routing') {
+    return pathname === '/smart-routing' || pathname.startsWith('/smart-routing/')
+  }
+  const matchedDomain = SYSTEM_SETTINGS_DOMAINS.find((d) => d.defaultUrl === url)
+  if (matchedDomain) {
+    return matchedDomain.prefixes.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+    )
+  }
+  return pathname === url || pathname.startsWith(`${url}/`)
+}
+
 export function AppHeader({
-  navLinks = defaultTopNavLinks,
-  showTopNav = true,
-  leftContent,
-  showSearch = true,
   rightContent,
   showNotifications = true,
-  showConfigDrawer = true,
   showProfileDropdown = true,
 }: AppHeaderProps) {
-  // Prioritize dynamically generated links from backend
-  const dynamicLinks = useTopNavLinks()
-  const links = dynamicLinks.length > 0 ? dynamicLinks : navLinks
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const pathname = useLocation({ select: (l) => l.pathname })
+  const user = useAuthStore((s) => s.auth.user)
+  const { workspace, hasAdminWorkspace, adminDefaultUrl, navGroups, view } =
+    useSidebarView()
+  const topNavLinks = useTopNavLinks()
+  const publicPortalLinks = useMemo(
+    () => topNavLinks.filter((link) => link.href !== '/dashboard'),
+    [topNavLinks]
+  )
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
-  // Notifications hook
-  const notifications = useNotifications()
+  const flatTabs = useMemo<FlatNavTab[]>(() => {
+    const tabs: FlatNavTab[] = []
+    if (view?.id === 'system-settings') {
+      return SYSTEM_SETTINGS_DOMAINS.map((domain) => ({
+        title: t(domain.titleKey),
+        url: domain.defaultUrl,
+      }))
+    }
+    for (const group of navGroups) {
+      for (const item of group.items as NavItem[]) {
+        if ('url' in item && typeof item.url === 'string') {
+          tabs.push({
+            title: item.title,
+            url: item.url,
+            icon: item.icon,
+            isExternal:
+              item.url.startsWith('http://') || item.url.startsWith('https://'),
+          })
+        }
+      }
+    }
+    return tabs
+  }, [navGroups, t, view?.id])
+
+  const hasReferralsTab = useMemo(
+    () => flatTabs.some((tab) => tab.url === '/referrals'),
+    [flatTabs]
+  )
+
+  const referralBadgeQuery = useQuery({
+    queryKey: ['referrals', 'header-badge'],
+    enabled: Boolean(user && hasReferralsTab),
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => {
+      const response = await getReferralOverview(1, 1)
+      if (!response.success || !response.data) return null
+      return response.data
+    },
+  })
+
+  const hasClaimableReferrals =
+    (referralBadgeQuery.data?.invite_reward_pending_quota ?? 0) +
+      (referralBadgeQuery.data?.pending_quota ?? 0) >
+    0
+
+  const handleWorkspaceSwitch = (target: 'developer' | 'admin') => {
+    if (target === workspace && view?.id !== 'system-settings') return
+    if (target === 'developer') {
+      void navigate({
+        to: '/dashboard/$section',
+        params: { section: 'overview' },
+      })
+    } else {
+      void navigate({ to: (adminDefaultUrl || '/channels') as never })
+    }
+  }
 
   return (
-    <>
-      <Header>
-        <SystemBrand variant='inline' />
+    <header
+      data-cinematic-header='console'
+      className='border-border/70 bg-background/80 sticky top-0 z-40 w-full shrink-0 border-b backdrop-blur-xl'
+    >
+      {/* Row 1: Brand + Workspace Switch + Global Utility Bar */}
+      <div className='mx-auto flex h-13 w-full max-w-[1440px] items-center gap-3 px-4 sm:px-6 lg:px-8'>
+        <Button
+          type='button'
+          variant='ghost'
+          size='icon-sm'
+          className='lg:hidden'
+          onClick={() => setMobileMenuOpen(true)}
+          aria-label={t('Navigation')}
+        >
+          <Menu className='size-4' />
+        </Button>
 
-        {leftContent ? (
-          <div className='ms-2 flex items-center'>{leftContent}</div>
-        ) : null}
+        <div className='flex shrink-0 items-center gap-2'>
+          <SystemBrand variant='inline' />
+        </div>
+
+        {hasAdminWorkspace && (
+          <>
+            <span
+              className='text-border hidden select-none sm:inline'
+              aria-hidden='true'
+            >
+              /
+            </span>
+            <div
+              role='tablist'
+              aria-label={t('Workspace')}
+              className='bg-muted/60 hidden items-center rounded-lg border p-0.5 sm:inline-flex'
+            >
+              <button
+                type='button'
+                role='tab'
+                aria-selected={
+                  workspace === 'developer' && view?.id !== 'system-settings'
+                }
+                onClick={() => handleWorkspaceSwitch('developer')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all',
+                  workspace === 'developer' && view?.id !== 'system-settings'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Layers className='size-3.5' />
+                <span>{t('Workspace')}</span>
+              </button>
+              <button
+                type='button'
+                role='tab'
+                aria-selected={
+                  workspace === 'admin' || view?.id === 'system-settings'
+                }
+                onClick={() => handleWorkspaceSwitch('admin')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all',
+                  workspace === 'admin' || view?.id === 'system-settings'
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <ShieldCheck className='size-3.5' />
+                <span>{t('Admin')}</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        {publicPortalLinks.length > 0 && (
+          <nav
+            aria-label={t('Top Navigation')}
+            className='ml-1 hidden items-center gap-0.5 lg:flex'
+          >
+            {publicPortalLinks.map((link) => {
+              const linkKey = `${link.href}:${link.title}`
+              const linkClass =
+                'text-muted-foreground hover:text-foreground hover:bg-muted/50 inline-flex h-8 shrink-0 items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors'
+              if (link.external) {
+                return (
+                  <a
+                    key={linkKey}
+                    href={link.href}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                    className={linkClass}
+                  >
+                    {link.title}
+                  </a>
+                )
+              }
+              return (
+                <Link key={linkKey} to={link.href as never} className={linkClass}>
+                  {link.title}
+                </Link>
+              )
+            })}
+          </nav>
+        )}
 
         {rightContent ?? (
-          <div className='ms-auto flex items-center gap-1 sm:gap-2'>
-            {showTopNav && (
-              <div className='me-1 hidden lg:block'>
-                <TopNav links={links} />
-              </div>
-            )}
-            {showSearch && <Search />}
-            {showNotifications && (
-              <NotificationPopover
-                open={notifications.popoverOpen}
-                onOpenChange={notifications.setPopoverOpen}
-                unreadCount={notifications.unreadCount}
-                activeTab={notifications.activeTab}
-                onTabChange={notifications.setActiveTab}
-                notice={notifications.notice}
-                announcements={notifications.announcements}
-                loading={notifications.loading}
-              />
-            )}
+          <div className='ms-auto flex items-center gap-1.5 sm:gap-2'>
+            {user ? (
+              <Link
+                to='/wallet'
+                className='border-border/80 bg-card/80 hover:border-primary/40 hover:bg-muted/50 hidden items-center gap-2 rounded-full border py-1 pr-1.5 pl-3 text-xs transition-colors sm:inline-flex'
+                title={t('Current Balance')}
+              >
+                <Wallet className='text-muted-foreground size-3.5' />
+                <span className='font-mono font-semibold tabular-nums'>
+                  {formatQuota(user.quota ?? 0)}
+                </span>
+                <span className='bg-primary/12 text-primary flex size-5 items-center justify-center rounded-full'>
+                  <Plus className='size-3' />
+                </span>
+              </Link>
+            ) : null}
+
+            {showNotifications && <HeaderNotificationBell />}
+            <ThemeSwitch />
             <LanguageSwitcher />
-            {showConfigDrawer && <ConfigDrawer />}
             {showProfileDropdown && <ProfileDropdown />}
           </div>
         )}
-      </Header>
-    </>
+      </div>
+
+      {/* Row 2: Integrated Horizontal Workspace Navigation Tabs */}
+      <div className='border-border/50 hidden border-t lg:block'>
+        <nav
+          aria-label={t('Primary navigation')}
+          className='mx-auto flex h-10 w-full max-w-[1440px] items-center gap-1 px-4 sm:px-6 lg:px-8'
+        >
+          {view?.id === 'system-settings' && (
+            <Link
+              to={(adminDefaultUrl || '/channels') as never}
+              className='border-border/70 bg-background/70 text-foreground/80 hover:border-primary/35 hover:bg-primary/8 hover:text-primary mr-2 inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors'
+            >
+              <ChevronLeft className='size-3.5' />
+              <span>{t('Admin')}</span>
+            </Link>
+          )}
+          {flatTabs.map((tab) => {
+            const active = !tab.isExternal && isTabActive(pathname, tab.url)
+            const Icon = tab.icon
+            if (tab.isExternal) {
+              return (
+                <a
+                  key={tab.url}
+                  href={tab.url}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='text-muted-foreground hover:text-foreground relative inline-flex h-10 shrink-0 items-center gap-1.5 px-3 text-[13px] font-medium transition-colors'
+                >
+                  {Icon ? <Icon className='size-3.5 opacity-75' /> : null}
+                  <span>{tab.title}</span>
+                </a>
+              )
+            }
+            return (
+              <Link
+                key={tab.url}
+                to={tab.url as never}
+                className={cn(
+                  'relative inline-flex h-10 shrink-0 items-center gap-1.5 px-3 text-[13px] font-medium transition-colors',
+                  active
+                    ? 'text-foreground font-semibold'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {Icon ? (
+                  <Icon
+                    className={cn(
+                      'size-3.5',
+                      active ? 'text-primary' : 'opacity-70'
+                    )}
+                  />
+                ) : null}
+                <span>{tab.title}</span>
+                {tab.url === '/referrals' && hasClaimableReferrals ? (
+                  <Badge
+                    variant='secondary'
+                    className='border-emerald-500/25 bg-emerald-500/12 ml-0.5 px-1.5 py-0 text-[10px] leading-4 font-semibold text-emerald-600 dark:text-emerald-400'
+                  >
+                    {t('Claimable')}
+                  </Badge>
+                ) : null}
+                {active && (
+                  <span
+                    aria-hidden='true'
+                    className='bg-primary absolute inset-x-2 bottom-0 h-[2px] rounded-full'
+                  />
+                )}
+              </Link>
+            )
+          })}
+        </nav>
+      </div>
+
+      {/* Mobile Navigation Sheet */}
+      <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <SheetContent side='left' className='w-72 p-4'>
+          <SheetHeader className='pb-3 text-left'>
+            <SheetTitle>
+              <SystemBrand variant='inline' />
+            </SheetTitle>
+          </SheetHeader>
+          {hasAdminWorkspace && (
+            <div className='bg-muted/60 mb-4 grid grid-cols-2 rounded-lg border p-0.5'>
+              <button
+                type='button'
+                onClick={() => {
+                  handleWorkspaceSwitch('developer')
+                  setMobileMenuOpen(false)
+                }}
+                className={cn(
+                  'rounded-md py-1.5 text-xs font-medium',
+                  workspace === 'developer'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground'
+                )}
+              >
+                {t('Workspace')}
+              </button>
+              <button
+                type='button'
+                onClick={() => {
+                  handleWorkspaceSwitch('admin')
+                  setMobileMenuOpen(false)
+                }}
+                className={cn(
+                  'rounded-md py-1.5 text-xs font-medium',
+                  workspace === 'admin'
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'text-muted-foreground'
+                )}
+              >
+                {t('Admin')}
+              </button>
+            </div>
+          )}
+          <nav className='flex flex-col gap-1'>
+            {flatTabs.map((tab) => {
+              const active = !tab.isExternal && isTabActive(pathname, tab.url)
+              const Icon = tab.icon
+              return (
+                <Link
+                  key={tab.url}
+                  to={tab.url as never}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={cn(
+                    'flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                    active
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                  )}
+                >
+                  {Icon ? <Icon className='size-4' /> : null}
+                  <span>{tab.title}</span>
+                  {tab.url === '/referrals' && hasClaimableReferrals ? (
+                    <Badge
+                      variant='secondary'
+                      className='border-emerald-500/25 bg-emerald-500/12 ml-auto px-1.5 py-0 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400'
+                    >
+                      {t('Claimable')}
+                    </Badge>
+                  ) : null}
+                </Link>
+              )
+            })}
+            {publicPortalLinks.length > 0 && (
+              <div className='border-border/60 mt-3 border-t pt-3'>
+                {publicPortalLinks.map((link) => {
+                  const linkKey = `${link.href}:${link.title}`
+                  const itemClass =
+                    'text-muted-foreground hover:bg-muted hover:text-foreground flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors'
+                  if (link.external) {
+                    return (
+                      <a
+                        key={linkKey}
+                        href={link.href}
+                        target='_blank'
+                        rel='noopener noreferrer'
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={itemClass}
+                      >
+                        <span>{link.title}</span>
+                      </a>
+                    )
+                  }
+                  return (
+                    <Link
+                      key={linkKey}
+                      to={link.href as never}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={itemClass}
+                    >
+                      <span>{link.title}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
+          </nav>
+        </SheetContent>
+      </Sheet>
+    </header>
   )
 }

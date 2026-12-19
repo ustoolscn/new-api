@@ -25,6 +25,8 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	billingMode := billing_setting.GetBillingMode(info.OriginModelName)
 	if billingMode == billing_setting.BillingModeVideoSeconds {
 		logContent = fmt.Sprintf("%s，视频按秒计费", logContent)
+	} else if billingMode == billing_setting.BillingModeTieredExpr {
+		logContent = fmt.Sprintf("%s，统一公式计费", logContent)
 	} else if common.StringsContains(constant.TaskPricePatches, info.OriginModelName) {
 		logContent = fmt.Sprintf("%s，按次计费", logContent)
 	} else {
@@ -44,6 +46,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	other["is_task"] = true
 	other["request_path"] = c.Request.URL.Path
 	other["model_price"] = info.PriceData.ModelPrice
+	if billingMode == billing_setting.BillingModeTieredExpr {
+		InjectTieredBillingInfo(other, info, nil)
+	}
 	if billingMode == billing_setting.BillingModeVideoSeconds {
 		other["billing_mode"] = billingMode
 		other["video_total_price"] = info.PriceData.ModelPrice

@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -34,6 +35,16 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { getGroups, getUserRoleGroups } from '@/features/users/api'
 
 const parseOptionalInt = (value: string, fallback: number) =>
   value === '' ? undefined : parseInt(value) || fallback
@@ -103,6 +114,7 @@ type RateLimitDialogProps = {
   onOpenChange: (open: boolean) => void
   onSave: (data: RateLimitEntryData) => void
   editData?: RateLimitEntryData | null
+  existingGroupNames?: string[]
 }
 
 export function RateLimitDialog({
@@ -110,9 +122,55 @@ export function RateLimitDialog({
   onOpenChange,
   onSave,
   editData,
+  existingGroupNames = [],
 }: RateLimitDialogProps) {
   const { t } = useTranslation()
   const isEditMode = !!editData
+
+  const { data: groupBuckets, isLoading: isLoadingGroups } = useQuery({
+    queryKey: ['rate-limit-selectable-groups'],
+    enabled: open,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const [userRes, modelRes] = await Promise.all([
+        getUserRoleGroups().catch(() => ({ success: false, data: [] as string[] })),
+        getGroups().catch(() => ({ success: false, data: [] as string[] })),
+      ])
+      const userGroups = Array.isArray(userRes.data)
+        ? userRes.data.filter(Boolean)
+        : []
+      const modelGroups = Array.isArray(modelRes.data)
+        ? modelRes.data.filter(Boolean)
+        : []
+      return { userGroups, modelGroups }
+    },
+  })
+
+  const { membershipOptions, modelOnlyOptions, allSelectItems } = useMemo(() => {
+    const taken = new Set(isEditMode ? [] : existingGroupNames)
+    const userSet = new Set(groupBuckets?.userGroups ?? [])
+    if (editData?.groupName && !userSet.has(editData.groupName)) {
+      userSet.add(editData.groupName)
+    }
+    const membership = [...userSet]
+      .filter((name) => !taken.has(name))
+      .sort((a, b) => a.localeCompare(b))
+    const modelOnly = (groupBuckets?.modelGroups ?? [])
+      .filter((name) => !userSet.has(name) && !taken.has(name))
+      .sort((a, b) => a.localeCompare(b))
+    const items = [...membership, ...modelOnly].map((name) => ({
+      value: name,
+      label: name,
+    }))
+    return {
+      membershipOptions: membership,
+      modelOnlyOptions: modelOnly,
+      allSelectItems: items,
+    }
+  }, [editData?.groupName, existingGroupNames, groupBuckets, isEditMode])
+
+  const noAvailableGroups =
+    !isEditMode && !isLoadingGroups && allSelectItems.length === 0
 
   const form = useForm<RateLimitDialogFormValues>({
     resolver: zodResolver(rateLimitDialogSchema),
@@ -167,7 +225,11 @@ export function RateLimitDialog({
           >
             {t('Cancel')}
           </Button>
-          <Button type='submit' form={RATE_LIMIT_FORM_ID}>
+          <Button
+            type='submit'
+            form={RATE_LIMIT_FORM_ID}
+            disabled={noAvailableGroups}
+          >
             {isEditMode ? t('Update') : t('Add')}
           </Button>
         </>
@@ -185,17 +247,52 @@ export function RateLimitDialog({
             render={({ field }) => (
               <FormItem>
                 <FormLabel>{t('Group Name')}</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder={t('e.g., default, vip, premium')}
-                    {...field}
-                    disabled={isEditMode}
-                  />
-                </FormControl>
+                <Select
+                  items={allSelectItems}
+                  value={field.value || null}
+                  onValueChange={(next) => field.onChange(next ?? '')}
+                  disabled={isEditMode || noAvailableGroups}
+                >
+                  <FormControl>
+                    <SelectTrigger className='w-full'>
+                      <SelectValue
+                        placeholder={
+                          isLoadingGroups
+                            ? t('Loading')
+                            : noAvailableGroups
+                              ? t('All existing groups already have custom limits.')
+                              : t('Select a group')
+                        }
+                      />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent alignItemWithTrigger={false}>
+                    {membershipOptions.length > 0 && (
+                      <SelectGroup>
+                        <SelectLabel>{t('Membership Groups')}</SelectLabel>
+                        {membershipOptions.map((name) => (
+                          <SelectItem key={name} value={name}>
+                            {name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    )}
+                    {modelOnlyOptions.length > 0 && (
+                      <SelectGroup>
+                        <SelectLabel>{t('Model Groups')}</SelectLabel>
+                        {modelOnlyOptions.map((name) => (
+                          <SelectItem key={name} value={name}>
+                            {name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    )}
+                  </SelectContent>
+                </Select>
                 <FormDescription>
                   {isEditMode
                     ? t('Group name cannot be changed when editing.')
-                    : t('Unique identifier for this group.')}
+                    : t('Select an existing group to apply custom rate and concurrency limits.')}
                 </FormDescription>
                 <FormMessage />
               </FormItem>
@@ -220,7 +317,7 @@ export function RateLimitDialog({
                         field.onChange(parseOptionalInt(e.target.value, 0))
                       }
                     />
-                    <span className='text-muted-foreground text-sm'>
+                    <span className='text-muted-foreground shrink-0 whitespace-nowrap text-sm'>
                       {t('times')}
                     </span>
                   </div>
@@ -253,7 +350,7 @@ export function RateLimitDialog({
                         field.onChange(parseOptionalInt(e.target.value, 1))
                       }
                     />
-                    <span className='text-muted-foreground text-sm'>
+                    <span className='text-muted-foreground shrink-0 whitespace-nowrap text-sm'>
                       {t('times')}
                     </span>
                   </div>
@@ -284,7 +381,7 @@ export function RateLimitDialog({
                         field.onChange(parseOptionalInt(e.target.value, 0))
                       }
                     />
-                    <span className='text-muted-foreground text-sm'>
+                    <span className='text-muted-foreground shrink-0 whitespace-nowrap text-sm'>
                       {t('requests')}
                     </span>
                   </div>
