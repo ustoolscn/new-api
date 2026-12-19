@@ -30,7 +30,7 @@ import {
 
 test('selecting a library strategy preserves channel data and group switches', () => {
   const existing = {
-    ...strategyDefaults({}, 'q'),
+    ...strategyDefaults({}),
     enabled: true,
     auto: false,
     email: true,
@@ -48,13 +48,10 @@ test('selecting a library strategy preserves channel data and group switches', (
       },
     ],
   }
-  const settings = strategyDefaults(
-    {
-      rank_order: ['cost', 'latency'],
-      iq: true,
-    },
-    'q'
-  )
+  const settings = strategyDefaults({
+    rank_order: ['cost', 'latency'],
+    iq: true,
+  })
   const applied = schema.parse({ ...existing, ...settings })
   assert.deepEqual(applied.rules, existing.rules)
   assert.equal(applied.auto, false)
@@ -70,7 +67,7 @@ test('selecting a library strategy preserves channel data and group switches', (
 })
 
 test('changing one criterion preserves the others and never mutates a stored strategy', () => {
-  const old = strategyDefaults({}, 'q')
+  const old = strategyDefaults({})
   const moved = moveRank(old.rank_order, 3, 1)
   assert.deepEqual(moved, ['cost', 'latency', 'priority', 'success'])
   assert.deepEqual(old.rank_order, ['cost', 'priority', 'success', 'latency'])
@@ -100,7 +97,7 @@ test('changing one criterion preserves the others and never mutates a stored str
 })
 
 test('balanced defaults keep explicit zero and reject invalid bands', () => {
-  const existing = strategyDefaults({ cost_band_percent: 0 }, 'q')
+  const existing = strategyDefaults({ cost_band_percent: 0 })
   assert.equal(existing.cost_band_percent, 0)
   const balanced = strategy.parse({ ...existing, ...balancedStrategy() })
   assert.deepEqual(balanced.rank_order, ['cost', 'latency', 'success'])

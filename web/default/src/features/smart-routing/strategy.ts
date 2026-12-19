@@ -41,10 +41,6 @@ export const strategy = z.object({
   iq: z.boolean(),
   iq_minimum: z.number().int().min(1).max(30),
   iq_success: z.number().min(0.01).max(100),
-  iq_interval: z.number().int().min(1).max(1440),
-  question: z.string(),
-  keywords: z.string(),
-  interval: z.number().int().min(1).max(1440),
   window: z.number().int().min(1).max(1440),
   minimum: z.number().int().min(1).max(100000),
   success: z.number().positive().max(100),
@@ -54,33 +50,31 @@ export const strategy = z.object({
 
 export type StrategySettings = z.infer<typeof strategy>
 
-export const schema = strategy
-  .extend({
-    enabled: z.boolean(),
-    auto: z.boolean(),
-    email: z.boolean(),
-    rules: z.array(
-      z.object({
-        id: z.number(),
-        image: z.boolean(),
-        balance_source: z.enum([
-          '',
-          'newapi',
-          'billing',
-          'sub2api',
-          'apikeyfan',
-          'change2pro',
-        ]),
-        balance_floor: z.number().min(0).max(1e12),
-        balance_currency: z.enum(['USD', 'CNY']),
-        cost: z.number().min(0).max(1000000).nullable(),
-        weight: z.number().int().min(0).max(1000000),
-        priority: z.number().int().min(-1000000).max(1000000),
-        model: z.string(),
-      })
-    ),
-  })
-  .refine((p) => p.window >= p.interval)
+export const schema = strategy.extend({
+  enabled: z.boolean(),
+  auto: z.boolean(),
+  email: z.boolean(),
+  rules: z.array(
+    z.object({
+      id: z.number(),
+      image: z.boolean(),
+      balance_source: z.enum([
+        '',
+        'newapi',
+        'billing',
+        'sub2api',
+        'apikeyfan',
+        'change2pro',
+      ]),
+      balance_floor: z.number().min(0).max(1e12),
+      balance_currency: z.enum(['USD', 'CNY']),
+      cost: z.number().min(0).max(1000000).nullable(),
+      weight: z.number().int().min(0).max(1000000),
+      priority: z.number().int().min(-1000000).max(1000000),
+      model: z.string(),
+    })
+  ),
+})
 
 export type Policy = z.infer<typeof schema>
 
@@ -94,12 +88,10 @@ export type SharedStrategy = {
 }
 
 export function strategyDefaults(
-  policy: Partial<StrategySettings> & { ranking?: RankKey },
-  defaultQuestion: string
+  policy: Partial<StrategySettings> & { ranking?: RankKey }
 ): StrategySettings {
   return {
     cost_band_percent: policy.cost_band_percent ?? 0,
-    interval: policy.interval || 1,
     window: policy.window || 5,
     minimum: policy.minimum || 3,
     latency: policy.latency || 3000,
@@ -120,9 +112,6 @@ export function strategyDefaults(
     slow_minimum: policy.slow_minimum || 3,
     slow_percent: policy.slow_percent || 20,
     slow_window: policy.slow_window || Math.min(3, policy.window || 5),
-    iq_interval: policy.iq_interval || 5,
-    question: policy.question || defaultQuestion,
-    keywords: policy.keywords || '9#',
   }
 }
 
@@ -137,7 +126,7 @@ export function sameStrategy(a: StrategySettings, b: StrategySettings) {
   )
 }
 
-// Preserve opt-in probes, billing settings and group-specific IQ prompts.
+// Balanced routing decision thresholds; channel probe and IQ collection schedules live on each channel.
 export function balancedStrategy(): Partial<StrategySettings> {
   return {
     rank_order: ['cost', 'latency', 'success'],
@@ -157,7 +146,5 @@ export function balancedStrategy(): Partial<StrategySettings> {
     iq_minimum: 3,
     iq_success: 90,
     require_latest_iq: true,
-    interval: 1,
-    iq_interval: 1,
   }
 }

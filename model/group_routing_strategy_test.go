@@ -161,7 +161,8 @@ func TestRouteStrategyRejectsInvalidOrGroupSpecificSettings(t *testing.T) {
 		func(p *RoutePolicy) { p.ActivePreset = "nested" },
 		func(p *RoutePolicy) { p.StrategyID = 1 },
 		func(p *RoutePolicy) { p.Window = 0 },
-		func(p *RoutePolicy) { p.IQ = true },
+		func(p *RoutePolicy) { p.IQMinimum = 31 },
+		func(p *RoutePolicy) { p.IQSuccess = 101 },
 		func(p *RoutePolicy) { p.RankOrder = []string{} },
 		func(p *RoutePolicy) { p.RankOrder = []string{"cost", "cost"} },
 		func(p *RoutePolicy) { p.RankOrder = []string{"bogus"} },
@@ -225,23 +226,18 @@ func TestStrategySyncAcrossManyGroupsAndRollback(t *testing.T) {
 		Enabled: true, Auto: true, Rules: []RouteRule{{ID: 1, Weight: 9, Model: "chat"}},
 	}))
 
-	// Enabling IQ fails and rolls back because "no-probe" is enabled with text channel and no probe model.
+	// Invalid threshold update fails and rolls back without changing linked groups.
 	bad := promo
-	bad.Settings.IQ, bad.Settings.IQInterval, bad.Settings.Question, bad.Settings.Keywords = true, 1, "Q", "K"
+	bad.Settings.Window = 0
 	_, err = SaveRouteStrategy(bad)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "no-probe")
 
-	// Give "no-probe" a text probe model; now updating GPT特惠 updates ALL linked groups (including image-only & disabled & legacy).
-	pNoProbe, err := LoadGroupPolicy("no-probe")
-	require.NoError(t, err)
-	pNoProbe.Rules[0].Model = "chat"
-	require.NoError(t, SaveGroupPolicy("no-probe", pNoProbe))
-
+	// Strategy IQ gating can be enabled without blocking groups that have channels without probe models;
+	// channels own their own probe & IQ prompts independently.
 	promo.Name = "GPT特惠-新版"
 	promo.Settings.Latency = 9000
 	promo.Settings.Window = 12
-	promo.Settings.IQ, promo.Settings.IQInterval, promo.Settings.Question, promo.Settings.Keywords = true, 2, "Q", "K"
+	promo.Settings.IQ, promo.Settings.IQMinimum, promo.Settings.IQSuccess = true, 2, 90
 	updated, err := SaveRouteStrategy(promo)
 	require.NoError(t, err)
 

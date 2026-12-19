@@ -3,6 +3,7 @@ package model
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -54,8 +55,9 @@ func (s *RouteState) ObserveIQ(id int, ok bool, ms int64, timed bool, verdict st
 }
 
 func (s *RouteState) HasRecentIQ(id int, now int64) (bool, error) {
+	interval := s.channelProbeInterval(id)
 	var count int64
-	err := DB.Model(&RouteDelta{}).Where("channel_id = ? AND (probe_model = ? OR ((probe_model IS NULL OR probe_model = '') AND revision = ?)) AND stamp > ? AND iq_at > 0", id, viewRevision(s.Rules[id].Model), s.SampleRevision, now-int64(s.Policy.Interval*60)).Count(&count).Error
+	err := DB.Model(&RouteDelta{}).Where("channel_id = ? AND (probe_model = ? OR ((probe_model IS NULL OR probe_model = '') AND revision = ?)) AND stamp > ? AND iq_at > 0", id, viewRevision(s.Rules[id].Model), s.SampleRevision, now-int64(interval*60)).Count(&count).Error
 	return count > 0, err
 }
 
@@ -78,6 +80,38 @@ func (row *RouteDelta) iqCheck() RouteCheck {
 	return check
 }
 
+func (s *RouteState) channelIQMeta(id int) (configured bool, interval int, key string) {
+	rule, ok := s.Rules[id]
+	if !ok || rule.Image || strings.TrimSpace(rule.Model) == "" {
+		return false, 0, ""
+	}
+	if rule.IQEnabled {
+		k := ChannelIQKey(rule.IQQuestion, rule.IQKeywords, rule.Model)
+		if k != "" {
+			iv := rule.IQInterval
+			if iv <= 0 {
+				iv = max(1, s.Policy.IQInterval)
+			}
+			return true, iv, k
+		}
+		return false, 0, ""
+	}
+	// Legacy fallback when rules have not been hydrated from RouteChannelSettings.
+	if s.Policy.IQ && (strings.TrimSpace(s.Policy.Question) != "" || strings.TrimSpace(s.Policy.Keywords) != "") {
+		iv := s.Policy.IQInterval
+		if iv <= 0 {
+			iv = 5
+		}
+		return true, iv, viewRevision(s.Policy.Question + "\x00" + s.Policy.Keywords + "\x00" + rule.Model)
+	}
+	return false, 0, ""
+}
+
+func (s *RouteState) channelIQConfigured(id int) bool {
+	configured, _, _ := s.channelIQMeta(id)
+	return configured
+}
+
 func (s *RouteState) applyProbeHistory(now int64) error {
 	p := s.Policy
 	minimum, threshold := p.IQMinimum, p.IQSuccess
@@ -87,20 +121,40 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 	if threshold == 0 {
 		threshold = 95
 	}
-	if !p.IQ {
+	type iqMeta struct {
+		interval int
+		window   int
+		key      string
+	}
+	metas := make(map[int]iqMeta, len(s.Rules))
+	maxWindow := 0
+	for id := range s.Rules {
+		configured, iv, key := s.channelIQMeta(id)
+		if !configured {
+			continue
+		}
+		w := max(p.Window, max(5, minimum+1)*iv)
+		metas[id] = iqMeta{interval: iv, window: w, key: key}
+		if w > maxWindow {
+			maxWindow = w
+		}
+	}
+	if len(metas) == 0 {
 		return nil
 	}
-	window := max(p.Window, max(5, minimum+1)*p.IQInterval)
 	var rows []RouteDelta
-	if err := DB.Select("channel_id", "iq_key", "iq_at", "iq_verdict", "sample_data").
-		Where("channel_id IN ? AND stamp > ? AND stamp <= ?", slices.Collect(maps.Keys(s.Rules)), now-int64(60*window), now).
+	if err := DB.Select("channel_id", "iq_key", "iq_at", "iq_verdict", "sample_data", "stamp").
+		Where("channel_id IN ? AND stamp > ? AND stamp <= ?", slices.Collect(maps.Keys(metas)), now-int64(60*maxWindow), now).
 		Where(gradedIQFilter).
 		Order("stamp DESC, id DESC").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
-		rule, ok := s.Rules[row.ChannelID]
-		if !ok || rule.Image || row.IQKey != s.iqKey(row.ChannelID) {
+		meta, ok := metas[row.ChannelID]
+		if !ok || row.IQKey != meta.key {
+			continue
+		}
+		if row.Stamp > 0 && row.Stamp <= now-int64(60*meta.window) {
 			continue
 		}
 		h := s.Health[row.ChannelID]
@@ -116,23 +170,25 @@ func (s *RouteState) applyProbeHistory(now int64) error {
 		}
 		s.Health[row.ChannelID] = h
 	}
-	for id, h := range s.Health {
-		if s.Rules[id].Image {
-			continue
-		}
-		h.IQWindow, h.IQMinimum, h.IQSuccess = window, minimum, threshold
+	for id, meta := range metas {
+		h := s.Health[id]
+		h.IQWindow, h.IQMinimum, h.IQSuccess = meta.window, minimum, threshold
 		if rate := availability.Percentage(int64(h.IQCount), int64(h.IQPassed)); rate != nil {
 			h.IQRate = *rate
 		}
-		h.IQLatestBad = (p.RequireLatestIQ == nil || *p.RequireLatestIQ) && h.IQCount > 0 && h.IQVerdict != "pass"
-		h.IQBad = h.IQLatestBad || h.IQCount >= minimum && float64(h.IQPassed)*100 < float64(h.IQCount)*threshold
-		h.Bad = h.Bad || h.IQBad
-		h.Ready = h.Ready && !h.IQBad && h.IQCount >= minimum && h.IQAt >= now-int64(120*p.IQInterval)
+		// Only enforce IQ thresholds on routing eligibility when the group policy enables IQ gating.
+		if p.IQ {
+			h.IQLatestBad = (p.RequireLatestIQ == nil || *p.RequireLatestIQ) && h.IQCount > 0 && h.IQVerdict != "pass"
+			h.IQBad = h.IQLatestBad || h.IQCount >= minimum && float64(h.IQPassed)*100 < float64(h.IQCount)*threshold
+			h.Bad = h.Bad || h.IQBad
+			h.Ready = h.Ready && !h.IQBad && h.IQCount >= minimum && h.IQAt >= now-int64(120*meta.interval)
+		}
 		s.Health[id] = h
 	}
 	return nil
 }
 
 func (s *RouteState) iqKey(id int) string {
-	return viewRevision(s.Policy.Question + "\x00" + s.Policy.Keywords + "\x00" + s.Rules[id].Model)
+	_, _, key := s.channelIQMeta(id)
+	return key
 }

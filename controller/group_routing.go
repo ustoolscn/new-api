@@ -101,6 +101,8 @@ func GetGroupRouting(c *gin.Context) {
 }
 
 func SaveGroupRouting(c *gin.Context) {
+	preserveChannel := c.Query("preserve_channel") == "true" || c.Query("preserve_channel") == "1"
+	operate := authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate)
 	if raw, ok := c.GetQuery("channel_id"); ok {
 		id, err := strconv.Atoi(raw)
 		var req struct {
@@ -111,8 +113,14 @@ func SaveGroupRouting(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid channel rule"})
 			return
 		}
-		if err := model.SaveGroupRule(c.Query("group"), req.Rule, req.Revision, authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate)); err != nil {
-			common.ApiError(c, err)
+		var saveErr error
+		if preserveChannel {
+			saveErr = model.SaveGroupRulePreservingChannel(c.Query("group"), req.Rule, req.Revision, operate)
+		} else {
+			saveErr = model.SaveGroupRule(c.Query("group"), req.Rule, req.Revision, operate)
+		}
+		if saveErr != nil {
+			common.ApiError(c, saveErr)
 			return
 		}
 	} else {
@@ -121,8 +129,7 @@ func SaveGroupRouting(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
-		operate := authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelOperate)
-		if p.Enabled && slices.ContainsFunc(p.Rules, func(r model.RouteRule) bool { return (p.Auto && r.Model != "") || r.BalanceSource != "" }) && !operate {
+		if !preserveChannel && p.Enabled && slices.ContainsFunc(p.Rules, func(r model.RouteRule) bool { return (p.Auto && r.Model != "") || r.BalanceSource != "" }) && !operate {
 			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Channel operation permission required for automatic recovery"})
 			return
 		}
@@ -130,8 +137,14 @@ func SaveGroupRouting(c *gin.Context) {
 		if revision, ok := c.GetQuery("revision"); ok {
 			expected = &revision
 		}
-		if err := model.SaveGroupPolicyAs(c.Query("group"), p, expected, operate); err != nil {
-			common.ApiError(c, err)
+		var saveErr error
+		if preserveChannel {
+			saveErr = model.SaveGroupPolicyPreservingChannels(c.Query("group"), p, expected, operate)
+		} else {
+			saveErr = model.SaveGroupPolicyAs(c.Query("group"), p, expected, operate)
+		}
+		if saveErr != nil {
+			common.ApiError(c, saveErr)
 			return
 		}
 	}
@@ -187,6 +200,11 @@ func DeleteRouteStrategy(c *gin.Context) {
 }
 
 func StartGroupRouting() {
+	if common.IsMasterNode {
+		if err := model.MigrateLegacyChannelProbeSettings(); err != nil {
+			common.SysError("migrate legacy channel probe settings: " + err.Error())
+		}
+	}
 	refreshGroupRouting()
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
@@ -219,13 +237,6 @@ func refreshGroupRouting() {
 		}
 	}
 	scheduleRouteBalances(states, now)
-	// A due keyword check also measures availability for the same text model.
-	type batch struct {
-		s            *model.RouteState
-		iq, ordinary bool
-	}
-	var batches []batch
-	answering := map[probeTargetKey]bool{}
 	for _, s := range states {
 		var fallback []string
 		var switches []model.RouteSwitch
@@ -239,18 +250,6 @@ func refreshGroupRouting() {
 		for _, sw := range switches {
 			if sw.HealthRelated || sw.Reason == "restore" {
 				notableSwitches = append(notableSwitches, sw)
-			}
-		}
-		iq := s.Policy.IQ && s.NextIQ <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return !r.Image && r.Model != "" }) && claimRouteAction(s, "next_iq", now, int64(s.Policy.IQInterval*60))
-		ordinary := s.NextProbe <= now && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Model != "" }) && claimRouteAction(s, "next_probe", now, int64(s.Policy.Interval*60))
-		if iq || ordinary {
-			batches = append(batches, batch{s, iq, ordinary})
-			if iq {
-				for _, r := range s.Policy.Rules {
-					if !r.Image && r.Model != "" {
-						answering[probeTargetKey{r.ID, r.Model}] = true
-					}
-				}
 			}
 		}
 		if len(fallback) > 0 {
@@ -280,9 +279,7 @@ func refreshGroupRouting() {
 			}
 		}
 	}
-	for _, b := range batches {
-		go probeGroup(b.s, b.iq, b.ordinary, answering)
-	}
+	scheduleChannelProbes(states, now)
 }
 
 func sendFallbackAlert(s *model.RouteState, models []string, now int64) {
@@ -427,24 +424,18 @@ func probeOutcome(result testResult, ctxErr error) (success, count bool) {
 
 var probeSlots = make(chan struct{}, 16)
 
-var runningImageGroups sync.Map
+var runningImageChannels sync.Map
 
-type probeTargetKey struct {
-	id    int
-	model string
-}
-
-func probeGroup(s *model.RouteState, iqRound, ordinary bool, answering map[probeTargetKey]bool) {
-	if ordinary && slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Image && r.Model != "" }) {
-		if _, busy := runningImageGroups.LoadOrStore(s.Name, true); !busy {
-			go func() { defer runningImageGroups.Delete(s.Name); probeBatch(s, false, true, nil) }()
-		}
+// scheduleChannelProbes runs active health probes and IQ checks strictly from
+// channel-owned settings (route_channel_costs), sharing collected samples across
+// every group bound to the channel.
+func scheduleChannelProbes(states []*model.RouteState, now int64) {
+	configs, err := model.LoadChannelProbeSchedules(states)
+	if err != nil {
+		common.SysError("load channel probe schedules: " + err.Error())
+		return
 	}
-	probeBatch(s, iqRound, false, answering)
-}
-
-func probeBatch(s *model.RouteState, iq, image bool, answering map[probeTargetKey]bool) {
-	if !slices.ContainsFunc(s.Policy.Rules, func(r model.RouteRule) bool { return r.Image == image && r.Model != "" }) {
+	if len(configs) == 0 {
 		return
 	}
 	uid, err := resolveChannelTestUserID(nil)
@@ -452,144 +443,208 @@ func probeBatch(s *model.RouteState, iq, image bool, answering map[probeTargetKe
 		common.SysError(err.Error())
 		return
 	}
-	budget := time.Duration(s.Policy.Interval) * time.Minute
-	timeout := 45 * time.Second
-	if image {
-		timeout = time.Duration(s.Policy.ImageLimit())*time.Millisecond + 30*time.Second
-		budget = max(budget, timeout+10*time.Second)
+
+	needsRecovery := map[int]bool{}
+	allowDisabled := map[int]bool{}
+	imageLimitMS := map[int]int{}
+	for _, s := range states {
+		for _, r := range s.Policy.Rules {
+			if s.NeedsRecoveryProbe(r.ID) {
+				needsRecovery[r.ID] = true
+			}
+			if s.Policy.Auto {
+				allowDisabled[r.ID] = true
+			}
+			if r.Image {
+				if lim := s.Policy.ImageLimit(); lim > imageLimitMS[r.ID] {
+					imageLimitMS[r.ID] = lim
+				}
+			}
+		}
 	}
-	deadline, stop := context.WithTimeout(context.Background(), budget)
-	defer stop()
-	var done sync.WaitGroup
-	recovery := make(chan *model.RouteProbe, len(s.Policy.Rules))
+
+	for _, cfg := range configs {
+		cfg := cfg
+		canProbeDisabled := cfg.AutoRecover || allowDisabled[cfg.ChannelID]
+		// 1) Channel IQ check (also records availability + TTFT for the same text model)
+		ranIQ := false
+		if cfg.HasActiveIQ() {
+			timeout := 45 * time.Second
+			release, claimErr := model.ClaimChannelProbe(cfg.ChannelID, cfg.ProbeModel, false, true, cfg.IQKey(), cfg.IQInterval, now, timeout)
+			if claimErr != nil {
+				common.SysError("claim channel IQ probe: " + claimErr.Error())
+			} else if release != nil {
+				ranIQ = true
+				select {
+				case probeSlots <- struct{}{}:
+					go runScheduledChannelProbe(cfg, uid, true, timeout, canProbeDisabled, release)
+				default:
+					release()
+				}
+			}
+		}
+		// 2) Channel ordinary active probe (text or image)
+		if ranIQ || !cfg.HasActiveProbe() {
+			continue
+		}
+		if cfg.ProbeImage {
+			if _, busy := runningImageChannels.LoadOrStore(cfg.ChannelID, true); busy {
+				continue
+			}
+			lim := imageLimitMS[cfg.ChannelID]
+			if lim <= 0 {
+				lim = 120000
+			}
+			timeout := time.Duration(lim)*time.Millisecond + 30*time.Second
+			release, claimErr := model.ClaimChannelProbe(cfg.ChannelID, cfg.ProbeModel, true, false, "", cfg.ProbeInterval, now, timeout)
+			if claimErr != nil {
+				runningImageChannels.Delete(cfg.ChannelID)
+				common.SysError("claim channel image probe: " + claimErr.Error())
+				continue
+			}
+			if release == nil {
+				runningImageChannels.Delete(cfg.ChannelID)
+				continue
+			}
+			select {
+			case probeSlots <- struct{}{}:
+				go func() {
+					defer runningImageChannels.Delete(cfg.ChannelID)
+					runScheduledChannelProbe(cfg, uid, false, timeout, canProbeDisabled, release)
+				}()
+			default:
+				release()
+				runningImageChannels.Delete(cfg.ChannelID)
+			}
+			continue
+		}
+
+		// Text active probe: skip when the channel already has live traffic or a fresh IQ probe,
+		// unless a group is actively waiting for recovery probes.
+		if !needsRecovery[cfg.ChannelID] {
+			busy, actErr := model.HasChannelActivity(cfg.ChannelID, cfg.ProbeInterval, now)
+			if actErr != nil {
+				common.SysError(actErr.Error())
+				continue
+			}
+			if busy {
+				continue
+			}
+		}
+		recentIQ, iqErr := model.HasRecentChannelIQ(cfg.ChannelID, cfg.ProbeModel, cfg.ProbeInterval, now)
+		if iqErr != nil {
+			common.SysError(iqErr.Error())
+			continue
+		}
+		if recentIQ {
+			continue
+		}
+		timeout := 45 * time.Second
+		release, claimErr := model.ClaimChannelProbe(cfg.ChannelID, cfg.ProbeModel, false, false, "", cfg.ProbeInterval, now, timeout)
+		if claimErr != nil {
+			common.SysError("claim channel probe: " + claimErr.Error())
+			continue
+		}
+		if release == nil {
+			continue
+		}
+		select {
+		case probeSlots <- struct{}{}:
+			go runScheduledChannelProbe(cfg, uid, false, timeout, canProbeDisabled, release)
+		default:
+			release()
+		}
+	}
+}
+
+func runScheduledChannelProbe(cfg model.RouteChannelSettings, uid int, iq bool, timeout time.Duration, allowDisabled bool, release func()) {
 	defer func() {
-		done.Wait()
-		close(recovery)
-		if len(recovery) == 0 || deadline.Err() != nil {
+		release()
+		<-probeSlots
+		if recover() != nil {
+			common.SysError(fmt.Sprintf("channel probe panic on channel #%d", cfg.ChannelID))
+			model.ObserveChannelProbe(cfg.ChannelID, cfg.ProbeModel, cfg.ProbeImage, false, 0, false)
+		}
+	}()
+
+	interval := cfg.ProbeInterval
+	if iq {
+		interval = cfg.IQInterval
+	}
+	target, usedGroup, err := model.ChannelProbeTarget(cfg.ChannelID, cfg.ProbeModel, interval, allowDisabled)
+	if err != nil {
+		common.SysError("channel probe target: " + err.Error())
+		return
+	}
+	if target == nil {
+		return
+	}
+	ch := target.Channel
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	endpoint := constant.EndpointTypeOpenAI
+	if ch.Type == constant.ChannelTypeCodex || strings.Contains(strings.ToLower(cfg.ProbeModel), "codex") {
+		endpoint = constant.EndpointTypeOpenAIResponse
+	}
+	var request dto.Request
+	if iq {
+		request, err = routeIQRequest(ch, cfg.ProbeModel, string(endpoint), cfg.IQQuestion)
+		if err != nil {
+			common.SysError(err.Error())
 			return
 		}
-		candidates := map[int]*model.RouteProbe{}
-		for target := range recovery {
-			candidates[target.Channel.Id] = target
+	}
+	if cfg.ProbeImage {
+		endpoint = constant.EndpointTypeImageGeneration
+	}
+
+	start := time.Now()
+	result := runChannelTest(ctx, ch, uid, cfg.ProbeModel, string(endpoint), !cfg.ProbeImage, usedGroup, request)
+	elapsed := time.Since(start).Milliseconds()
+
+	var recoveredTarget *model.RouteProbe
+	if cfg.ProbeImage {
+		ok, count := imageProbeOutcome(result, ctx.Err())
+		if count {
+			model.ObserveChannelProbe(cfg.ChannelID, cfg.ProbeModel, true, ok, elapsed, ok)
 		}
-		changed, err := s.RecoverSharedProbes(candidates)
-		if err != nil {
-			common.SysError("group routing recovery: " + err.Error())
+		if ch.Status != common.ChannelStatusEnabled && ok {
+			target.MeasuredMS = elapsed
+			recoveredTarget = target
+		}
+	} else if ok, count := probeOutcome(result, ctx.Err()); count {
+		if iq {
+			var verdict string
+			detail := model.RouteSample{Duration: &elapsed}
+			if ok {
+				verdict, detail.IQReply = iqVerdict(result.responseBody, cfg.IQKeywords)
+			}
+			if err := model.ObserveChannelIQ(cfg.ChannelID, cfg.ProbeModel, cfg.IQQuestion, cfg.IQKeywords, ok, result.ttft, result.hasTTFT, verdict, detail); err != nil {
+				common.SysError(err.Error())
+				return
+			}
+		} else {
+			model.ObserveChannelProbe(cfg.ChannelID, cfg.ProbeModel, false, ok, result.ttft, result.hasTTFT, model.RouteSample{Duration: &elapsed, Stream: true})
+		}
+		if ch.Status != common.ChannelStatusEnabled && ok {
+			target.MeasuredMS = result.ttft
+			recoveredTarget = target
+		}
+	}
+
+	if recoveredTarget != nil {
+		changed, rErr := model.RecoverChannelProbes(
+			map[int]*model.RouteProbe{cfg.ChannelID: recoveredTarget},
+			map[int]model.RouteChannelSettings{cfg.ChannelID: cfg},
+		)
+		if rErr != nil {
+			common.SysError("channel probe recovery: " + rErr.Error())
 		}
 		if changed {
 			model.InitChannelCache()
 			service.ResetProxyClientCache()
 		}
-	}()
-	for _, r := range s.Policy.Rules {
-		if r.Model == "" || image != r.Image || (!iq && !image && answering[probeTargetKey{r.ID, r.Model}]) {
-			continue
-		}
-		select {
-		case probeSlots <- struct{}{}:
-		case <-deadline.Done():
-			return
-		}
-		done.Add(1)
-		go func() {
-			defer done.Done()
-			defer func() {
-				<-probeSlots
-				if recover() != nil {
-					common.SysError(fmt.Sprintf("group probe panic on channel #%d", r.ID))
-					s.Observe(r.ID, true, false, 0, false)
-				}
-			}()
-			if cur := model.CurrentRoute(s.Name); cur == nil || cur.Revision != s.Revision {
-				return
-			}
-			target, err := s.ProbeTarget(r.ID)
-			if err != nil {
-				common.SysError("group routing probe: " + err.Error())
-				return
-			}
-			if target == nil {
-				return
-			}
-			ch := target.Channel
-			if !iq {
-				busy, err := s.HasRouteActivity(r.ID, time.Now().Unix())
-				if err != nil {
-					common.SysError(err.Error())
-					return
-				}
-				if busy && !s.NeedsRecoveryProbe(r.ID) {
-					return
-				}
-				recent, err := s.HasRecentIQ(r.ID, time.Now().Unix())
-				if err != nil {
-					common.SysError(err.Error())
-					return
-				}
-				if recent && !image {
-					return
-				}
-			}
-			ctx, cancel := context.WithTimeout(deadline, timeout)
-			defer cancel()
-			endpoint := constant.EndpointTypeOpenAI
-			if ch.Type == constant.ChannelTypeCodex || strings.Contains(strings.ToLower(r.Model), "codex") {
-				endpoint = constant.EndpointTypeOpenAIResponse
-			}
-			var request dto.Request
-			if iq {
-				request, err = routeIQRequest(ch, r.Model, string(endpoint), s.Policy.Question)
-				if err != nil {
-					common.SysError(err.Error())
-					return
-				}
-			}
-			if image {
-				endpoint = constant.EndpointTypeImageGeneration
-			}
-			release, err := s.ClaimProbe(r.ID, iq, time.Now().Unix(), timeout)
-			if err != nil {
-				common.SysError(err.Error())
-				return
-			}
-			if release == nil {
-				return
-			}
-			defer release()
-			start := time.Now()
-			result := runChannelTest(ctx, ch, uid, r.Model, string(endpoint), !image, s.Name, request)
-			elapsed := time.Since(start).Milliseconds()
-			if image {
-				ok, count := imageProbeOutcome(result, ctx.Err())
-				if count {
-					s.Observe(r.ID, true, ok, elapsed, ok)
-				}
-				if ch.Status != common.ChannelStatusEnabled && ok {
-					target.MeasuredMS = elapsed
-					recovery <- target
-				}
-				return
-			}
-			if ok, count := probeOutcome(result, ctx.Err()); count {
-				if iq {
-					var verdict string
-					detail := model.RouteSample{Duration: &elapsed}
-					if ok {
-						verdict, detail.IQReply = iqVerdict(result.responseBody, s.Policy.Keywords)
-					}
-					if err := s.ObserveIQ(r.ID, ok, result.ttft, result.hasTTFT, verdict, detail); err != nil {
-						common.SysError(err.Error())
-						return
-					}
-				} else {
-					s.Observe(r.ID, true, ok, result.ttft, result.hasTTFT, model.RouteSample{Duration: &elapsed, Stream: true})
-				}
-				if ch.Status != common.ChannelStatusEnabled && ok {
-					target.MeasuredMS = result.ttft
-					recovery <- target
-				}
-			}
-		}()
 	}
 }
 

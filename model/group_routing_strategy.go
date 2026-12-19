@@ -480,9 +480,6 @@ func syncStrategyGroup(tx *gorm.DB, g GroupRoute, old RouteStrategy, target Rout
 	if err := validateRouteThresholds(p); err != nil {
 		return err
 	}
-	if p.Enabled && p.IQ && groupHasTextRulesWithoutProbe(p.Rules) {
-		return errors.New("IQ checks require a text probe model")
-	}
 	cols := []string{"config", "revision", "sample_revision"}
 	if before.Interval != p.Interval {
 		g.NextProbe = 0

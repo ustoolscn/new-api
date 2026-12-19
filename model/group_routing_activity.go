@@ -59,7 +59,7 @@ func saveRouteActivity(group string, id int, now int64) error {
 }
 
 func (s *RouteState) HasRouteActivity(id int, now int64) (bool, error) {
-	cutoff := now - int64(s.Policy.Interval*60)
+	cutoff := now - int64(s.channelProbeInterval(id)*60)
 	if at, ok := recentDispatch.Load(id); ok && at.(*atomic.Int64).Load() > cutoff {
 		return true, nil
 	}
@@ -79,10 +79,14 @@ type RouteProbeLease struct {
 func (s *RouteState) ClaimProbe(id int, iq bool, now int64, timeout time.Duration) (func(), error) {
 	r := s.Rules[id]
 	key := strconv.Itoa(id) + "|" + strconv.FormatBool(r.Image) + "|"
-	interval := s.Policy.Interval
+	interval := s.channelProbeInterval(id)
 	if iq {
-		key += "iq|" + s.iqKey(id)
-		interval = s.Policy.IQInterval
+		configured, iqInterval, iqKey := s.channelIQMeta(id)
+		if !configured {
+			return nil, nil
+		}
+		key += "iq|" + iqKey
+		interval = iqInterval
 	} else {
 		key += "model|" + r.Model
 	}

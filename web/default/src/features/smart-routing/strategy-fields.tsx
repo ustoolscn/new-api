@@ -43,7 +43,7 @@ export function StrategyTabs({
   const tabs = [
     { key: 'strategy', label: t('Routing Strategy'), icon: SlidersHorizontal },
     { key: 'health', label: t('Health thresholds'), icon: Activity },
-    { key: 'iq', label: t('IQ checks'), icon: Brain },
+    { key: 'iq', label: t('IQ thresholds'), icon: Brain },
     ...(channelCount === undefined
       ? []
       : [
@@ -96,22 +96,13 @@ export function StrategyFields({
   const { register } = form
   const order = form.watch('rank_order')
   const [parallel, iq] = form.watch(['parallel', 'iq'])
-  const [iqInterval, iqMinimum, windowMinutes] = form.watch([
-    'iq_interval',
-    'iq_minimum',
-    'window',
+  const windowMinutes = form.watch('window')
+  const [slowOff, slowWindow, auto] = form.watch([
+    'disable_slow',
+    'slow_window',
+    'auto',
   ])
-  const [slowOff, slowWindow, interval, probeMinimum, minimum, auto] =
-    form.watch([
-      'disable_slow',
-      'slow_window',
-      'interval',
-      'probe_minimum',
-      'minimum',
-      'auto',
-    ])
   const fields = [
-    ['interval', t('Probe interval (min)'), 1, 1440],
     ['window', t('Window (min)'), 1, 1440],
     ['hold_minutes', t('Minimum hold (min)'), 1, 1440],
     ['recovery_probes', t('Consecutive recovery probes'), 1, 30],
@@ -226,13 +217,6 @@ export function StrategyFields({
                   {...register('probe_minimum', { valueAsNumber: true })}
                 />
               </label>
-              {Math.min(minimum, probeMinimum) * interval > windowMinutes && (
-                <span className='text-xs text-amber-600'>
-                  {t(
-                    'Idle channels may never collect enough probes in this window.'
-                  )}
-                </span>
-              )}
             </div>
           </section>
           <section className='space-y-4 rounded-xl border p-5'>
@@ -323,23 +307,17 @@ export function StrategyFields({
             <div className='flex flex-wrap items-center gap-4'>
               <label className='flex items-center gap-2 font-medium'>
                 <input type='checkbox' {...register('iq')} />
-                {t('IQ checks')}
+                {t('Use IQ checks for routing decisions')}
               </label>
-              {iq && (
-                <label className='flex items-center gap-3'>
-                  {t('IQ interval (min)')}
-                  <Input
-                    className='w-24'
-                    type='number'
-                    min={1}
-                    max={1440}
-                    required
-                    {...register('iq_interval', { valueAsNumber: true })}
-                  />
-                </label>
-              )}
-              {iq && (
-                <>
+              <FieldHelpTooltip>
+                {t(
+                  'Probe intervals, IQ test prompts, and keywords are configured once per channel. This policy only sets the pass-rate thresholds for channels with IQ enabled.'
+                )}
+              </FieldHelpTooltip>
+            </div>
+            {iq && (
+              <div className='space-y-4 border-t pt-4'>
+                <div className='flex flex-wrap items-center gap-4'>
                   <label className='flex items-center gap-2'>
                     {t('Minimum IQ pass rate (%)')}
                     <Input
@@ -363,42 +341,12 @@ export function StrategyFields({
                       {...register('iq_minimum', { valueAsNumber: true })}
                     />
                   </label>
-                </>
-              )}
-            </div>
-            {iq && (
-              <>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Window (min)')} ·{' '}
-                  {Math.max(
-                    windowMinutes || 0,
-                    (iqInterval || 0) * Math.max(5, (iqMinimum || 0) + 1)
-                  )}{' '}
-                  ·{' '}
-                  {t(
-                    'IQ checks run independently. Promotion requires a recent result and a passing rate.'
-                  )}
-                </p>
+                </div>
                 <label className='flex items-center gap-2'>
                   <input type='checkbox' {...register('require_latest_iq')} />
                   {t('Require the latest IQ check to pass')}
                 </label>
-                <div className='grid gap-4 sm:grid-cols-2'>
-                  <label className='block space-y-2'>
-                    {t('Question')}
-                    <textarea
-                      required
-                      maxLength={1024}
-                      className='block w-full rounded-lg border p-3'
-                      {...register('question')}
-                    />
-                  </label>
-                  <label className='block space-y-2'>
-                    {t('Accept any keyword (comma-separated)')}
-                    <Input required maxLength={256} {...register('keywords')} />
-                  </label>
-                </div>
-              </>
+              </div>
             )}
           </section>
         </fieldset>

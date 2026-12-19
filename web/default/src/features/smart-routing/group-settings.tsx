@@ -23,12 +23,19 @@ import {
   keepPreviousData,
 } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ExternalLink } from 'lucide-react'
+import {
+  Brain,
+  ExternalLink,
+  Radio,
+  SlidersHorizontal,
+  Wallet,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useForm, type UseFormRegister } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -37,19 +44,20 @@ import {
   DialogDescription,
   DialogContent,
 } from '@/components/ui/dialog'
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import { Input } from '@/components/ui/input'
+import { ChannelProbeConfigDialog } from '@/features/channels/components/dialogs/channel-probe-config-dialog'
 import { api } from '@/lib/api'
 
+import { BalanceReading, type Health } from './balance-reading'
 import { CacheRate } from './cache-rate'
-import { alarm, ProbeHistory, type Check } from './probe-history'
+import { alarm, ProbeHistory } from './probe-history'
 import { RouteUsageButton } from './route-usage'
 import { schema, strategyDefaults, type Policy } from './strategy'
 import { StrategyFields, StrategyTabs, selectClass } from './strategy-fields'
-import {
-  strategiesKey,
-  useDefaultQuestion,
-  useRouteStrategies,
-} from './use-route-strategies'
+import { strategiesKey, useRouteStrategies } from './use-route-strategies'
+
+export { BalanceReading, type Health }
 
 type Member = {
   balance_source: Policy['rules'][number]['balance_source']
@@ -62,60 +70,17 @@ type Member = {
   enabled: boolean
   priority: number
   weight: number
+  probe_configured?: boolean
+  probe_model?: string
+  probe_image?: boolean
+  probe_interval?: number
+  auto_recover?: boolean
+  iq_enabled?: boolean
+  iq_interval?: number
+  iq_question?: string
+  iq_keywords?: string
 }
-export type Health = {
-  cache_hit_rate?: number | null
-  cache_p10?: { input: number; read: number }
-  ttft_samples?: number
-  cache_samples?: number
-  cache_ignored?: number
-  latency_bad: boolean
-  latency_limit: number
-  success_limit: number
-  slow_limit: number
-  slow_count: number
-  slow_timed: number
-  slow_rate: number
-  slow_ms: number
-  slow_window: number
-  slow_bad: boolean
-  iq_latest_bad: boolean
-  recovered?: boolean
-  recovery_pending?: boolean
-  recovery_required?: number
-  pending_models?: Record<string, number>
-  recovery_count?: number
-  enough: boolean
-  iq_window: number
-  iq_count: number
-  iq_passed: number
-  iq_minimum: number
-  iq_success: number
-  iq_bad: boolean
-  iq_history?: Check[]
-  history?: Check[]
-  history_minutes?: number
-  passed: number
-  iq_at: number
-  iq_verdict: string
-  channel_users: number
-  users: number
-  probes: number
-  total_ms: number | null
-  ttft: number | null
-  rate: number
-  balance: number | null
-  balance_raw?: number
-  balance_seconds?: number | null
-  balance_low: boolean
-  balance_at: number
-  balance_unit: string
-  rate_bad: boolean
-  bad: boolean
-  ready: boolean
-  last_probe: number
-  probe_ok: boolean
-}
+
 type Snapshot = {
   revision: string
   group_ratio: number
@@ -131,7 +96,16 @@ type Snapshot = {
   model_health?: Record<number, Health>
   levels?: Record<number, number>
 }
+
 const url = '/api/channel/group-routing'
+
+const BALANCE_SOURCE_LABELS: Record<string, string> = {
+  newapi: 'New API · Token',
+  billing: 'New API · Billing',
+  sub2api: 'Sub2API',
+  change2pro: 'Change2Pro',
+  apikeyfan: 'APIKEY.FAN',
+}
 
 export function GroupSettings({
   group,
@@ -247,13 +221,16 @@ function RouteEditor({
   const { overall, levels } = snapshot
   const [tab, setTab] = useState('strategy')
   const [channelIndex, setChannelIndex] = useState(0)
+  const [probeDialogChannel, setProbeDialogChannel] = useState<{
+    id: number
+    name: string
+  } | null>(null)
   const library = useRouteStrategies()
-  const defaultQuestion = useDefaultQuestion()
   const form = useForm<Policy>({
     resolver: zodResolver(schema),
     defaultValues: {
       ...policy,
-      ...strategyDefaults(policy, defaultQuestion),
+      ...strategyDefaults(policy),
       rules: channels.map((c) => channelDefaults(c, policy)),
     },
   })
@@ -283,7 +260,6 @@ function RouteEditor({
     setStrategyRevision(item.revision)
     form.reset({ ...form.getValues(), ...item.settings })
   }
-  const rules = form.watch('rules')
   const toggles = [
     ['enabled', t('Enabled')],
     ['auto', t('Automatic failover')],
@@ -294,20 +270,6 @@ function RouteEditor({
   const save = form.handleSubmit(
     async (p) => {
       try {
-        if (
-          p.enabled &&
-          p.iq &&
-          p.rules.some((r) => !r.image) &&
-          !p.rules.some((r) => r.model && !r.image)
-        ) {
-          setTab('channels')
-          toast.error(
-            t(
-              'Choose a probe model for at least one text channel to enable IQ checks.'
-            )
-          )
-          return
-        }
         const { data } = await api.put(
           url,
           {
@@ -315,7 +277,7 @@ function RouteEditor({
             strategy_id: effectiveStrategyId,
             strategy_revision: effectiveStrategyRevision,
           },
-          { params: { group, revision } }
+          { params: { group, revision, preserve_channel: true } }
         )
         if (!data.success) {
           toast.error(data.message || t('Failed'))
@@ -333,11 +295,7 @@ function RouteEditor({
       if (idx >= 0) {
         setTab('channels')
         setChannelIndex(idx)
-      } else if (
-        Object.keys(errors).some(
-          (k) => k.startsWith('iq') || k === 'question' || k === 'keywords'
-        )
-      ) {
+      } else if (Object.keys(errors).some((k) => k.startsWith('iq'))) {
         setTab('iq')
       } else if (
         errors.cost_band_percent ||
@@ -348,252 +306,188 @@ function RouteEditor({
       } else {
         setTab('health')
       }
-      toast.error(
-        t('Check values. The window must cover at least one probe interval.')
-      )
+      toast.error(t('Check values and try again.'))
     }
   )
   return (
-    <form
-      noValidate
-      className='mx-auto max-w-6xl space-y-4 text-sm'
-      onSubmit={(e) => {
-        e.stopPropagation()
-        void save(e)
-      }}
-    >
-      <StrategyTabs tab={tab} setTab={setTab} channelCount={channels.length} />
-      <StrategyFields
-        form={form}
-        tab={tab}
-        readOnly
-        selector={
-          <div className='space-y-2 border-b pb-4'>
-            <div className='flex flex-wrap items-end gap-3'>
-              <label className='min-w-56 flex-1 space-y-1.5 text-sm font-medium sm:max-w-sm'>
-                {t('Routing Strategy')}
-                <select
-                  aria-label={t('Routing Strategy')}
-                  className={selectClass}
-                  value={effectiveStrategyId || ''}
-                  onChange={(e) => choose(Number(e.target.value))}
-                >
-                  {items.length > 0 ? (
-                    items.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {displayStrategyName(item)}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={effectiveStrategyId || ''}>
-                      {displayStrategyName({
-                        is_default: policy.strategy_is_default ?? true,
-                        name: policy.strategy_name,
-                      })}
-                    </option>
-                  )}
-                </select>
-              </label>
-              <Link
-                to='/smart-routing'
-                search={{
-                  tab: 'strategies',
-                  strategy: effectiveStrategyId || undefined,
-                }}
-                className='text-primary inline-flex h-9 items-center gap-1.5 text-sm font-medium hover:underline'
-              >
-                {t('Edit in strategy library')}
-                <ExternalLink className='size-3.5' />
-              </Link>
-            </div>
-            {library.isError && (
-              <span className={alarm}>
-                {t('Routing strategy library')} · {t('Failed to load')}
-              </span>
-            )}
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Strategies are managed in the routing strategy library. Editing a strategy updates every group using it.'
-              )}
-            </p>
-          </div>
-        }
+    <>
+      <form
+        noValidate
+        className='mx-auto max-w-6xl space-y-4 text-sm'
+        onSubmit={(e) => {
+          e.stopPropagation()
+          void save(e)
+        }}
       >
-        <div className='flex flex-wrap gap-4'>
-          {toggles.map(([key, label]) => (
-            <label key={key} className='flex items-center gap-2'>
-              <input type='checkbox' {...register(key)} />
-              {label}
-            </label>
-          ))}
-        </div>
-      </StrategyFields>
-      <div hidden={tab !== 'preview'} className='space-y-4'>
-        <h3 className='font-semibold'>
-          {t('Channels')} · {channels.length}{' '}
-          <span className='text-muted-foreground ml-3 font-normal'>
-            {t('Group Ratio')} ×{snapshot.group_ratio}
-          </span>
-        </h3>
-        <div className='bg-muted space-y-3 rounded-lg p-3'>
-          <Metrics health={overall} minutes={snapshot.policy.window} />
-          <label className='flex flex-wrap items-center gap-2'>
-            {t('Live priority by model')}
-            <select
-              className={`${selectClass} sm:w-56`}
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-            >
-              <option value=''>—</option>
-              {models.map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-          </label>
-          {model && (
-            <div className='flex flex-wrap gap-2'>
-              {preview.length
-                ? preview.map(([id, level]) => (
-                    <div
-                      key={id}
-                      className='bg-background w-full rounded border p-2'
-                    >
-                      <strong>
-                        #{id} · {level}
-                      </strong>
-                      <Metrics
-                        health={snapshot.model_health?.[Number(id)]}
-                        minutes={snapshot.policy.window}
-                      />
-                    </div>
-                  ))
-                : t('No data')}
+        <StrategyTabs tab={tab} setTab={setTab} channelCount={channels.length} />
+        <StrategyFields
+          form={form}
+          tab={tab}
+          readOnly
+          selector={
+            <div className='space-y-2 border-b pb-4'>
+              <div className='flex flex-wrap items-end gap-3'>
+                <label className='min-w-56 flex-1 space-y-1.5 text-sm font-medium sm:max-w-sm'>
+                  <span className='inline-flex items-center gap-1.5'>
+                    {t('Routing Strategy')}
+                    <FieldHelpTooltip>
+                      {t(
+                        'Strategies are managed in the routing strategy library. Editing a strategy updates every group using it.'
+                      )}
+                    </FieldHelpTooltip>
+                  </span>
+                  <select
+                    aria-label={t('Routing Strategy')}
+                    className={selectClass}
+                    value={effectiveStrategyId || ''}
+                    onChange={(e) => choose(Number(e.target.value))}
+                  >
+                    {items.length > 0 ? (
+                      items.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {displayStrategyName(item)}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={effectiveStrategyId || ''}>
+                        {displayStrategyName({
+                          is_default: policy.strategy_is_default ?? true,
+                          name: policy.strategy_name,
+                        })}
+                      </option>
+                    )}
+                  </select>
+                </label>
+                <Link
+                  to='/smart-routing'
+                  search={{
+                    tab: 'strategies',
+                    strategy: effectiveStrategyId || undefined,
+                  }}
+                  className='text-primary inline-flex h-9 items-center gap-1.5 text-sm font-medium hover:underline'
+                >
+                  {t('Edit in strategy library')}
+                  <ExternalLink className='size-3.5' />
+                </Link>
+              </div>
+              {library.isError && (
+                <span className={alarm}>
+                  {t('Routing strategy library')} · {t('Failed to load')}
+                </span>
+              )}
             </div>
-          )}
-        </div>
-      </div>
-      <div hidden={tab !== 'channels'} className='space-y-4'>
-        <div className='flex flex-wrap gap-2'>
-          {channels.map((c, i) => (
-            <button
-              type='button'
-              key={c.id}
-              aria-pressed={i === channelIndex}
-              onClick={() => setChannelIndex(i)}
-              className='hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground cursor-pointer rounded-full border px-3 py-1.5 text-sm'
-            >
-              #{c.id} {c.name}
-            </button>
-          ))}
-        </div>
-        {channels.map(
-          (c, i) =>
-            i === channelIndex && (
-              <ChannelFields
-                group={group}
-                key={c.id}
-                c={c}
-                i={i}
-                register={register}
-                snapshot={snapshot}
-                rule={rules[i]}
-              />
-            )
-        )}
-        <div className='space-y-2 text-sm'>
-          <p>
-            {t(
-              'Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.'
-            )}
-          </p>
-          <details className='text-muted-foreground space-y-3 text-xs'>
-            <summary className='cursor-pointer'>
-              {t('Priority')} · {t('Cost multiplier')} · {t('Balance')}
-            </summary>
-            <p className='text-muted-foreground text-sm'>
-              {t(
-                'Higher priority wins. Equal priorities share traffic by weight. Streaming probes incur upstream costs.'
-              )}
-            </p>
-            <p className='bg-muted rounded-lg p-4 text-sm'>
-              {t(
-                'Skip a probe if any group used this channel during the last interval.'
-              )}
-            </p>
-            <p>
-              {t(
-                'Unknown costs rank last. Parallel routing shares only the lowest cost tier.'
-              )}
-            </p>
-            <p className='text-muted-foreground'>
-              {t(
-                'Balances are checked every 5 minutes. Low balances trigger an administrator email. Low or unknown balances block promotion and recovery.'
-              )}
-            </p>
-          </details>
-        </div>
-        {channels.length === 0 && <p>{t('No data')}</p>}
-      </div>
-      <div className='bg-background bottom-0 flex items-center justify-end gap-2 border-t py-3 sm:sticky'>
-        <span className='text-muted-foreground mr-auto text-xs'>
-          {t('Saving keeps the rolling history for each channel ID.')}
-        </span>
-        <Button type='button' variant='outline' onClick={close}>
-          {t('Cancel')}
-        </Button>
-        <Button
-          type='submit'
-          disabled={isSubmitting || (!channels.length && !policy.enabled)}
-        >
-          {t('Save changes')}
-        </Button>
-      </div>
-    </form>
-  )
-}
-
-export function BalanceReading({ health: h }: { health?: Health }) {
-  const { t } = useTranslation()
-  let display = t('Unknown')
-  if (h?.balance != null) {
-    const unit =
-      h.balance_unit === 'upstream' ? t('Upstream units') : h.balance_unit
-    display =
-      h.balance_unit === 'unlimited'
-        ? t('Unlimited')
-        : `${h.balance.toLocaleString(undefined, { maximumFractionDigits: 6 })} ${unit}`
-  }
-  return (
-    <span
-      className={
-        h?.balance_low
-          ? 'font-bold text-red-700 dark:text-red-400'
-          : 'tabular-nums'
-      }
-    >
-      {display}
-      {h?.balance_seconds != null && (
-        <small
-          className={
-            h.balance_seconds < 1800
-              ? 'block !font-bold text-red-700 dark:text-red-400'
-              : 'block'
           }
         >
-          {t('Estimated time left')}{' '}
-          {h.balance_seconds < 60 && h.balance_seconds > 0
-            ? '<1'
-            : Math.floor(h.balance_seconds / 60).toLocaleString()}{' '}
-          {t('Minutes')}
-        </small>
-      )}
-      {h?.balance_low && <small className='block'>{t('Low balance')}</small>}
-      {h?.balance_at ? (
-        <small className='text-muted-foreground block'>
-          {new Date(h.balance_at * 1000).toLocaleTimeString()}
-        </small>
-      ) : null}
-    </span>
+          <div className='flex flex-wrap gap-4'>
+            {toggles.map(([key, label]) => (
+              <label key={key} className='flex items-center gap-2'>
+                <input type='checkbox' {...register(key)} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </StrategyFields>
+        <div hidden={tab !== 'preview'} className='space-y-4'>
+          <h3 className='font-semibold'>
+            {t('Channels')} · {channels.length}{' '}
+            <span className='text-muted-foreground ml-3 font-normal'>
+              {t('Group Ratio')} ×{snapshot.group_ratio}
+            </span>
+          </h3>
+          <div className='bg-muted space-y-3 rounded-lg p-3'>
+            <Metrics health={overall} minutes={snapshot.policy.window} />
+            <label className='flex flex-wrap items-center gap-2'>
+              {t('Live priority by model')}
+              <select
+                className={`${selectClass} sm:w-56`}
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+              >
+                <option value=''>—</option>
+                {models.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            {model && (
+              <div className='flex flex-wrap gap-2'>
+                {preview.length
+                  ? preview.map(([id, level]) => (
+                      <div
+                        key={id}
+                        className='bg-background w-full rounded border p-2'
+                      >
+                        <strong>
+                          #{id} · {level}
+                        </strong>
+                        <Metrics
+                          health={snapshot.model_health?.[Number(id)]}
+                          minutes={snapshot.policy.window}
+                        />
+                      </div>
+                    ))
+                  : t('No data')}
+              </div>
+            )}
+          </div>
+        </div>
+        <div hidden={tab !== 'channels'} className='space-y-4'>
+          <div className='flex flex-wrap gap-2'>
+            {channels.map((c, i) => (
+              <button
+                type='button'
+                key={c.id}
+                aria-pressed={i === channelIndex}
+                onClick={() => setChannelIndex(i)}
+                className='hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground cursor-pointer rounded-full border px-3 py-1.5 text-sm'
+              >
+                #{c.id} {c.name}
+              </button>
+            ))}
+          </div>
+          {channels.map(
+            (c, i) =>
+              i === channelIndex && (
+                <ChannelFields
+                  group={group}
+                  key={c.id}
+                  c={snapshot.channels.find((item) => item.id === c.id) ?? c}
+                  i={i}
+                  register={register}
+                  snapshot={snapshot}
+                  onOpenProbeConfig={(ch) =>
+                    setProbeDialogChannel({ id: ch.id, name: ch.name })
+                  }
+                />
+              )
+          )}
+          {channels.length === 0 && <p>{t('No data')}</p>}
+        </div>
+        <div className='bg-background bottom-0 flex items-center justify-end gap-2 border-t py-3 sm:sticky'>
+          <span className='text-muted-foreground mr-auto text-xs'>
+            {t('Saving keeps the rolling history for each channel ID.')}
+          </span>
+          <Button type='button' variant='outline' onClick={close}>
+            {t('Cancel')}
+          </Button>
+          <Button
+            type='submit'
+            disabled={isSubmitting || (!channels.length && !policy.enabled)}
+          >
+            {t('Save changes')}
+          </Button>
+        </div>
+      </form>
+
+      <ChannelProbeConfigDialog
+        channelId={probeDialogChannel?.id ?? null}
+        channelName={probeDialogChannel?.name}
+        open={probeDialogChannel !== null}
+        onOpenChange={(open) => {
+          if (!open) setProbeDialogChannel(null)
+        }}
+      />
+    </>
   )
 }
 
@@ -602,13 +496,18 @@ function channelDefaults(c: Member, policy: Policy) {
   return {
     id: c.id,
     cost: rule?.cost ?? c.cost ?? null,
-    image: !!rule?.image,
+    image: !!(c.probe_configured ? c.probe_image : rule?.image),
     balance_source: rule?.balance_source ?? c.balance_source ?? '',
     balance_currency: rule?.balance_currency || c.balance_currency || 'USD',
     balance_floor: rule?.balance_floor ?? c.balance_floor ?? 0,
     priority: rule?.priority ?? c.priority,
     weight: rule?.weight ?? c.weight,
-    model: rule && c.models.includes(rule.model) ? rule.model : '',
+    model:
+      c.probe_configured && c.probe_model
+        ? c.probe_model
+        : rule && c.models.includes(rule.model)
+          ? rule.model
+          : '',
   }
 }
 
@@ -618,7 +517,7 @@ function ChannelFields({
   i,
   register,
   snapshot,
-  rule,
+  onOpenProbeConfig,
   compact = false,
 }: {
   group: string
@@ -626,49 +525,48 @@ function ChannelFields({
   i: number
   register: UseFormRegister<Policy>
   snapshot: Snapshot
-  rule: Policy['rules'][number]
+  onOpenProbeConfig: (channel: Member) => void
   compact?: boolean
 }) {
   const { t } = useTranslation()
   const h = snapshot.health?.[c.id]
-  const cost = rule?.cost
-  const savedRule = channelDefaults(
-    snapshot.channels.find((item) => item.id === c.id) ?? c,
-    snapshot.policy
-  )
-  const preview =
-    rule?.balance_currency !== savedRule.balance_currency ||
-    rule?.balance_floor !== savedRule.balance_floor
-  let balance =
-    savedRule.balance_source === rule?.balance_source ? h : undefined
-  if (
-    preview &&
-    balance?.balance_raw != null &&
-    balance.balance_unit !== 'unlimited'
-  ) {
-    const amount =
-      rule.balance_currency === 'CNY'
-        ? balance.balance_raw / 7
-        : balance.balance_raw
-    balance = {
-      ...balance,
-      balance: amount,
-      balance_low: amount <= 0 || amount < rule.balance_floor,
-    }
-  }
+  const cost = c.cost ?? null
+  const probeModel = c.probe_model || ''
+  const probeImage = Boolean(c.probe_image)
+  const probeInterval = c.probe_interval ?? 0
+  const iqEnabled = Boolean(c.iq_enabled) && !probeImage && Boolean(probeModel)
+  const iqInterval = c.iq_interval ?? 0
+  const iqQuestion = (c.iq_question ?? '').trim()
+  const balanceSourceLabel =
+    BALANCE_SOURCE_LABELS[c.balance_source] || c.balance_source || ''
+
   return (
     <section key={c.id} className='bg-card space-y-4 rounded-xl border p-4'>
-      <div className='grid grid-cols-2 items-end gap-3 sm:grid-cols-3'>
-        <div className='col-span-full flex min-w-0 flex-wrap items-center justify-between gap-2 self-center font-semibold break-words'>
-          #{c.id} {c.name} {!c.enabled && t('Disabled')}
-          {!compact && (
-            <div>
-              <RouteUsageButton channel={c} />
-            </div>
+      <div className='flex min-w-0 flex-wrap items-center justify-between gap-2 font-semibold break-words'>
+        <span>
+          #{c.id} {c.name}{' '}
+          {!c.enabled && (
+            <Badge variant='secondary' className='ml-1 text-[11px] font-normal'>
+              {t('Disabled')}
+            </Badge>
           )}
-        </div>
-        <label className='text-xs'>
-          {t('Priority')}
+        </span>
+        {!compact && (
+          <div>
+            <RouteUsageButton channel={c} />
+          </div>
+        )}
+      </div>
+
+      {/* Group-scoped routing weights */}
+      <div className='grid grid-cols-2 gap-3 sm:max-w-md'>
+        <label className='space-y-1 text-xs'>
+          <span className='flex h-4 items-center gap-1'>
+            {t('Priority')}
+            <FieldHelpTooltip>
+              {t('Higher priority wins. Equal priorities share traffic by weight.')}
+            </FieldHelpTooltip>
+          </span>
           <Input
             type='number'
             required
@@ -677,8 +575,8 @@ function ChannelFields({
             {...register(`rules.${i}.priority`, { valueAsNumber: true })}
           />
         </label>
-        <label className='text-xs'>
-          {t('Weight')}
+        <label className='space-y-1 text-xs'>
+          <span className='flex h-4 items-center'>{t('Weight')}</span>
           <Input
             type='number'
             required
@@ -687,104 +585,116 @@ function ChannelFields({
             {...register(`rules.${i}.weight`, { valueAsNumber: true })}
           />
         </label>
-        <label className='text-xs'>
-          {t('Cost multiplier (all groups)')}
-          <Input
-            type='number'
-            min={0}
-            max={1000000}
-            step='any'
-            placeholder='—'
-            {...register(`rules.${i}.cost`, {
-              setValueAs: (v) => (v === '' || v == null ? null : Number(v)),
-            })}
-          />
-        </label>
-        <label className='col-span-full text-xs'>
-          {t('Probe model')}
-          <select className={selectClass} {...register(`rules.${i}.model`)}>
-            <option value=''>{t('Disabled')}</option>
-            {c.models.map((m) => (
-              <option key={m}>{m}</option>
-            ))}
-          </select>
-        </label>
       </div>
-      <div className='flex flex-wrap items-center gap-3'>
-        <label className='inline-flex items-center gap-2 text-sm font-medium'>
-          <input type='checkbox' {...register(`rules.${i}.image`)} />
-          {t('Image generation')}
-        </label>
-        {rule?.image && (
-          <small className='text-muted-foreground'>
-            {t(
-              'One paid image per idle interval. Uses total time and skips IQ checks.'
-            )}
-          </small>
-        )}
-      </div>
-      {!compact && (
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Cost and balance settings apply to every group using this channel.'
-          )}
-        </p>
-      )}
-      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-        <label className='space-y-1 text-xs'>
-          {t('Balance source')}
-          <select
-            className={selectClass}
-            {...register(`rules.${i}.balance_source`)}
-          >
-            <option value=''>{t('Disabled')}</option>
-            <option value='newapi'>New API · Token</option>
-            <option value='billing'>New API · Billing</option>
-            <option value='sub2api'>Sub2API</option>
-            <option value='change2pro'>Change2Pro</option>
-            <option value='apikeyfan'>APIKEY.FAN</option>
-          </select>
-        </label>
-        {rule?.balance_source && (
-          <>
-            <label className='space-y-1 text-xs'>
-              {t('Upstream currency')}
-              <select
-                aria-label={t('Upstream currency')}
-                className={selectClass}
-                {...register(`rules.${i}.balance_currency`)}
-              >
-                <option value='USD'>{t('US dollar')} (USD)</option>
-                <option value='CNY'>{t('Chinese yuan')} (CNY)</option>
-              </select>
-              {rule.balance_currency === 'CNY' && (
-                <small className='text-muted-foreground block'>
-                  7 CNY = 1 USD
-                </small>
+
+      {/* Read-only summary of channel-owned collection settings */}
+      <div className='bg-muted/30 space-y-2.5 rounded-lg border p-3'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <div className='flex items-center gap-1.5 text-xs font-semibold'>
+            <Radio className='text-primary size-3.5' />
+            <span>{t('Channel collection settings')}</span>
+            <FieldHelpTooltip>
+              {t(
+                'Cost, balance monitoring, active probe schedule, and IQ test prompt are configured once on the channel and shared across all groups.'
               )}
-            </label>
-            <label className='space-y-1 text-xs'>
-              {t('Low balance threshold')} (USD)
-              <Input
-                type='number'
-                required
-                step='any'
-                min={0}
-                max={1e12}
-                {...register(`rules.${i}.balance_floor`, {
-                  valueAsNumber: true,
-                })}
-              />
-            </label>
-            <div className='self-center text-sm'>
-              <span className='text-muted-foreground'>
-                {t('Balance')} {preview && t('Preview')}
-              </span>{' '}
-              <BalanceReading health={balance} />
+            </FieldHelpTooltip>
+          </div>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            className='h-7 gap-1.5 px-2.5 text-xs'
+            onClick={() => onOpenProbeConfig(c)}
+          >
+            <SlidersHorizontal className='size-3.5' />
+            {t('Configure channel probe')}
+          </Button>
+        </div>
+
+        <div className='grid grid-cols-2 gap-2.5 text-xs lg:grid-cols-4'>
+          <div className='bg-background/80 space-y-0.5 rounded-md border px-2.5 py-2'>
+            <div className='text-muted-foreground'>{t('Cost multiplier')}</div>
+            <div className='font-mono font-semibold tabular-nums'>
+              {cost != null ? `×${cost}` : '—'}
             </div>
-          </>
-        )}
+          </div>
+
+          <div className='bg-background/80 space-y-0.5 rounded-md border px-2.5 py-2'>
+            <div className='text-muted-foreground flex items-center gap-1'>
+              <span>{t('Active probe')}</span>
+              {probeImage && (
+                <Badge
+                  variant='secondary'
+                  className='h-4 px-1 text-[10px] font-normal'
+                >
+                  {t('Image')}
+                </Badge>
+              )}
+            </div>
+            {probeModel ? (
+              <>
+                <div
+                  className='truncate font-mono font-medium'
+                  title={probeModel}
+                >
+                  {probeModel}
+                </div>
+                <div className='text-muted-foreground tabular-nums'>
+                  {probeInterval > 0
+                    ? `${probeInterval} ${t('minutes')}`
+                    : t('Passive only')}
+                </div>
+              </>
+            ) : (
+              <div className='text-muted-foreground'>{t('Passive only')}</div>
+            )}
+          </div>
+
+          <div className='bg-background/80 space-y-0.5 rounded-md border px-2.5 py-2'>
+            <div className='text-muted-foreground flex items-center gap-1'>
+              <Brain className='size-3' />
+              <span>{t('IQ checks')}</span>
+            </div>
+            {iqEnabled ? (
+              <>
+                <div className='font-medium tabular-nums text-emerald-600 dark:text-emerald-400'>
+                  {t('Enabled')} · {iqInterval} {t('minutes')}
+                </div>
+                {iqQuestion && (
+                  <div
+                    className='text-muted-foreground truncate'
+                    title={iqQuestion}
+                  >
+                    {iqQuestion}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className='text-muted-foreground'>{t('Disabled')}</div>
+            )}
+          </div>
+
+          <div className='bg-background/80 space-y-0.5 rounded-md border px-2.5 py-2'>
+            <div className='text-muted-foreground flex items-center gap-1'>
+              <Wallet className='size-3' />
+              <span>{t('Balance')}</span>
+            </div>
+            {balanceSourceLabel ? (
+              <>
+                <div className='font-medium'>
+                  <BalanceReading health={h} />
+                </div>
+                <div className='text-muted-foreground truncate tabular-nums'>
+                  {balanceSourceLabel} · ≥ {c.balance_floor ?? 0} USD
+                </div>
+              </>
+            ) : (
+              <div className='text-muted-foreground'>{t('Disabled')}</div>
+            )}
+          </div>
+        </div>
       </div>
+
       <div className='flex flex-wrap justify-between gap-2'>
         <Metrics health={h} minutes={snapshot.policy.window} />
         {cost != null && (
@@ -826,6 +736,7 @@ export function ChannelEditor({
 }) {
   const { t } = useTranslation()
   const { group, id } = channel
+  const [probeDialogOpen, setProbeDialogOpen] = useState(false)
   const query = useQuery({
     queryKey: ['route-channel-editor', group, id],
     gcTime: 0,
@@ -843,35 +754,50 @@ export function ChannelEditor({
   const fallback = query.isPending ? t('Loading') : t('Failed to load')
   const c = query.data?.channels.find((row) => row.id === id)
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close(false)
-      }}
-    >
-      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-2xl'>
-        <DialogHeader>
-          <DialogTitle>
-            {t('Edit channel routing')} · {group}
-          </DialogTitle>
-          <DialogDescription>
-            {t(
-              'Cost and balance settings apply to every group using this channel.'
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        {query.data && c ? (
-          <ChannelForm
-            group={group}
-            c={c}
-            snapshot={query.data}
-            close={close}
-          />
-        ) : (
-          fallback
-        )}
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) close(false)
+        }}
+      >
+        <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-2xl'>
+          <DialogHeader>
+            <DialogTitle>
+              {t('Edit channel routing')} · {group}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                'Adjust priority and weight for this group. Probe schedules, IQ prompts, cost, and balance are managed per channel.'
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          {query.data && c ? (
+            <ChannelForm
+              group={group}
+              c={c}
+              snapshot={query.data}
+              onOpenProbeConfig={() => setProbeDialogOpen(true)}
+              close={close}
+            />
+          ) : (
+            fallback
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ChannelProbeConfigDialog
+        channelId={id}
+        channelName={c?.name || channel.name}
+        open={probeDialogOpen}
+        onOpenChange={(open) => {
+          setProbeDialogOpen(open)
+          if (!open) {
+            void query.refetch()
+          }
+        }}
+      />
+    </>
   )
 }
 
@@ -879,11 +805,13 @@ function ChannelForm({
   c,
   group,
   snapshot,
+  onOpenProbeConfig,
   close,
 }: {
   c: Member
   group: string
   snapshot: Snapshot
+  onOpenProbeConfig: () => void
   close: (saved: boolean) => void
 }) {
   const { t } = useTranslation()
@@ -896,7 +824,7 @@ function ChannelForm({
       const { data } = await api.put(
         url,
         { rule: rules[0], revision: initial.revision },
-        { params: { group, channel_id: c.id } }
+        { params: { group, channel_id: c.id, preserve_channel: true } }
       )
       if (!data.success) {
         toast.error(data.message || t('Failed'))
@@ -914,18 +842,11 @@ function ChannelForm({
         group={group}
         c={c}
         i={0}
-        rule={form.watch('rules.0')}
         register={form.register}
-        snapshot={initial}
+        snapshot={snapshot}
+        onOpenProbeConfig={onOpenProbeConfig}
         compact
       />
-      {initial.policy.enabled && initial.policy.auto && !c.enabled && (
-        <p className='text-xs text-amber-700'>
-          {t(
-            'Disabled channels with a probe model are tested. Automatic failover re-enables selected channels site-wide, including manually disabled ones.'
-          )}
-        </p>
-      )}
       <div className='flex justify-end gap-2'>
         <Button type='button' variant='outline' onClick={() => close(false)}>
           {t('Cancel')}

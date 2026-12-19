@@ -82,14 +82,15 @@ func (s *RouteState) DisplayHealth() (map[int]RouteHealth, error) {
 		// in-window slice happens to have spare capacity.
 		h.IQHistory = slices.Clip(h.IQHistory)
 		health[id] = h
-		if s.Rules[id].Model == "" || h.IQWindow == 0 || h.IQWindow*60 >= RouteIQRetentionSeconds || len(h.IQHistory) >= routeHistorySize {
+		iqKey := s.iqKey(id)
+		if iqKey == "" || h.IQWindow == 0 || h.IQWindow*60 >= RouteIQRetentionSeconds || len(h.IQHistory) >= routeHistorySize {
 			continue
 		}
 		// Limit each channel independently, including irregular schedules and
 		// gaps. A busy channel must not displace the last checks of an idle one.
 		query := DB.Model(&RouteDelta{}).
 			Select("id, channel_id, stamp, iq_at, iq_verdict, sample_data").
-			Where("channel_id = ? AND iq_key = ?", id, s.iqKey(id)).
+			Where("channel_id = ? AND iq_key = ?", id, iqKey).
 			Where(gradedIQFilter).
 			Where("stamp > ? AND stamp <= ?", s.refreshed-RouteIQRetentionSeconds, s.refreshed-int64(h.IQWindow)*60).
 			Order("stamp DESC, id DESC").Limit(routeHistorySize - len(h.IQHistory))

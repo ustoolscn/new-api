@@ -50,7 +50,7 @@ import { Textarea } from '@/components/ui/textarea'
 import {
   BalanceReading,
   type Health,
-} from '@/features/smart-routing/group-settings'
+} from '@/features/smart-routing/balance-reading'
 import { getGroups } from '@/features/users/api'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -402,6 +402,11 @@ export function ChannelProbeConfigDialog({
       ) {
         throw new Error(t('IQ interval must be between 1 and 1440 minutes'))
       }
+      if (iqEnabled && !probeImage) {
+        if (!iqQuestion.trim() || !iqKeywords.split(/[,，\n]/).some((w) => w.trim())) {
+          throw new Error(t('Enter a question and at least one keyword.'))
+        }
+      }
       const { data } = await api.put<{ success: boolean; message?: string }>(
         `/api/channel/${channelId}/probe-settings`,
         {
@@ -434,6 +439,7 @@ export function ChannelProbeConfigDialog({
           queryKey: ['channel-probe-settings', channelId],
         }),
         queryClient.invalidateQueries({ queryKey: ['group-routing'] }),
+        queryClient.invalidateQueries({ queryKey: ['route-channel-editor'] }),
       ])
       onOpenChange(false)
     },
@@ -646,7 +652,7 @@ export function ChannelProbeConfigDialog({
                         <span>{t('Probe interval')}</span>
                         <FieldHelpTooltip>
                           {t(
-                            'Enter minutes manually (0 = passive only / inherit group policy, 1–1440 = periodic active probe).'
+                            'Enter minutes manually (0 = passive only, 1–1440 = periodic active probe shared across all groups).'
                           )}
                         </FieldHelpTooltip>
                       </Label>

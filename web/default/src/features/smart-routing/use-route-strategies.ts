@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
 
 import { api } from '@/lib/api'
 
@@ -26,15 +25,7 @@ import { strategyDefaults, type SharedStrategy } from './strategy'
 export const strategiesUrl = '/api/channel/group-routing/strategies'
 export const strategiesKey = ['route-strategies'] as const
 
-export function useDefaultQuestion() {
-  const { t } = useTranslation()
-  return t(
-    'There are 12 candies. Give away 5 and receive 2. Reply only with the remaining number followed by #.'
-  )
-}
-
 export function useRouteStrategies(options: { enabled?: boolean } = {}) {
-  const defaultQuestion = useDefaultQuestion()
   return useQuery({
     queryKey: strategiesKey,
     enabled: options.enabled,
@@ -50,7 +41,7 @@ export function useRouteStrategies(options: { enabled?: boolean } = {}) {
           ...item,
           is_default: !!item.is_default,
           groups: item.groups ?? [],
-          settings: strategyDefaults(item.settings, defaultQuestion),
+          settings: strategyDefaults(item.settings),
         })),
       }
     },

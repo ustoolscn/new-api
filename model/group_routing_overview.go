@@ -262,6 +262,10 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 			}
 			r := saved[b.RouteGroup][c.Id]
 			r.ID = c.Id
+			if v := settings[c.Id]; v.ProbeConfigured {
+				r.Model = v.ProbeModel
+				r.Image = v.ProbeImage
+			}
 			passive[row.Window].add(b.RouteGroup, revisions[b.RouteGroup], r)
 		}
 		rows = append(rows, row)
@@ -299,10 +303,18 @@ func PassiveRouteHealth(group string, window int, members []RouteMember) (map[in
 	if err != nil {
 		return nil, err
 	}
+	settings, err := readRouteSettings(DB, nil)
+	if err != nil {
+		return nil, err
+	}
 	revisions := routeScopes{}
 	for _, m := range members {
 		r := rules[m.ID]
 		r.ID = m.ID
+		if v := settings[m.ID]; v.ProbeConfigured {
+			r.Model = v.ProbeModel
+			r.Image = v.ProbeImage
+		}
 		revisions.add(group, cfg.SampleRevision, r)
 	}
 	now := time.Now().Unix()

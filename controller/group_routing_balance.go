@@ -30,9 +30,70 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 			allIDs = append(allIDs, ids...)
 		}
 	}
+	standaloneChannels, err := model.LoadChannelBalanceSchedules()
+	if err != nil {
+		common.SysError("load channel balance schedules: " + err.Error())
+	}
+	for _, sc := range standaloneChannels {
+		allIDs = append(allIDs, sc.ChannelID)
+	}
 	metas := loadRouteChannelMetaMap(allIDs)
 
 	var lowItems []routeBalanceAlertItem
+	pollChannel := func(ruleCopy model.RouteRule, balanceAt int64) {
+		if now-balanceAt < model.RouteBalanceInterval {
+			return
+		}
+		select {
+		case balanceSlots <- struct{}{}:
+		default:
+			return
+		}
+		claimed, err := model.ClaimRouteBalance(ruleCopy.ID, ruleCopy.BalanceSource, now)
+		if err != nil {
+			common.SysError(err.Error())
+		}
+		if !claimed {
+			<-balanceSlots
+			return
+		}
+		channelName := metas[ruleCopy.ID].Name
+		groupsSnapshot, takeoverSnapshot := buildChannelTakeoverSummary(ruleCopy.ID, states, metas)
+		go func() {
+			defer func() {
+				<-balanceSlots
+				if recover() != nil {
+					common.SysError("route balance probe failed")
+				}
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			amount, unit, err := channelRouteBalance(ctx, ruleCopy.ID, ruleCopy.BalanceSource)
+			if seconds, saveErr := model.StoreBalanceEstimate(ruleCopy.ID, ruleCopy.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
+				common.SysError(saveErr.Error())
+			} else if seconds != nil {
+				minutes := *seconds / 60
+				displayUnit := unit
+				if strings.EqualFold(ruleCopy.BalanceCurrency, "CNY") {
+					displayUnit = "CNY"
+				}
+				sendBalanceAlertItems([]routeBalanceAlertItem{{
+					ChannelID:        ruleCopy.ID,
+					ChannelName:      channelName,
+					BalanceUSD:       ruleCopy.BalanceUSD(amount),
+					RawAmount:        amount,
+					RawUnit:          displayUnit,
+					FloorUSD:         ruleCopy.BalanceFloor,
+					EstimatedMinutes: &minutes,
+					Source:           ruleCopy.BalanceSource,
+					Groups:           groupsSnapshot,
+					RouteTakeover:    takeoverSnapshot,
+					Kind:             "lifetime",
+				}})
+			}
+		}()
+	}
+
 	for _, s := range states {
 		for _, r := range s.Policy.Rules {
 			if r.BalanceSource == "" {
@@ -75,59 +136,20 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 					})
 				}
 			}
-			if now-s.Health[r.ID].BalanceAt < model.RouteBalanceInterval {
-				continue
-			}
-			select {
-			case balanceSlots <- struct{}{}:
-			default:
-				continue
-			}
-			claimed, err := model.ClaimRouteBalance(r.ID, r.BalanceSource, now)
-			if err != nil {
-				common.SysError(err.Error())
-			}
-			if !claimed {
-				<-balanceSlots
-				continue
-			}
-			ruleCopy := r
-			channelName := metas[r.ID].Name
-			groupsSnapshot, takeoverSnapshot := buildChannelTakeoverSummary(r.ID, states, metas)
-			go func() {
-				defer func() {
-					<-balanceSlots
-					if recover() != nil {
-						common.SysError("route balance probe failed")
-					}
-				}()
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				amount, unit, err := channelRouteBalance(ctx, ruleCopy.ID, ruleCopy.BalanceSource)
-				if seconds, saveErr := model.StoreBalanceEstimate(ruleCopy.ID, ruleCopy.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
-					common.SysError(saveErr.Error())
-				} else if seconds != nil {
-					minutes := *seconds / 60
-					displayUnit := unit
-					if strings.EqualFold(ruleCopy.BalanceCurrency, "CNY") {
-						displayUnit = "CNY"
-					}
-					sendBalanceAlertItems([]routeBalanceAlertItem{{
-						ChannelID:        ruleCopy.ID,
-						ChannelName:      channelName,
-						BalanceUSD:       ruleCopy.BalanceUSD(amount),
-						RawAmount:        amount,
-						RawUnit:          displayUnit,
-						FloorUSD:         ruleCopy.BalanceFloor,
-						EstimatedMinutes: &minutes,
-						Source:           ruleCopy.BalanceSource,
-						Groups:           groupsSnapshot,
-						RouteTakeover:    takeoverSnapshot,
-						Kind:             "lifetime",
-					}})
-				}
-			}()
+			pollChannel(r, h.BalanceAt)
 		}
+	}
+	for _, sc := range standaloneChannels {
+		if sc.BalanceSource == "" || seen[sc.ChannelID] {
+			continue
+		}
+		seen[sc.ChannelID] = true
+		pollChannel(model.RouteRule{
+			ID:              sc.ChannelID,
+			BalanceSource:   sc.BalanceSource,
+			BalanceCurrency: sc.BalanceCurrency,
+			BalanceFloor:    sc.BalanceFloor,
+		}, 0)
 	}
 	if len(lowItems) > 0 {
 		go sendBalanceAlertItems(lowItems)

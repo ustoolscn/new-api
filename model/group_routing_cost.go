@@ -40,15 +40,45 @@ type RouteChannelSettings struct {
 	ProbeConfigured    bool   `gorm:"default:false"`
 	ProbeModel         string `gorm:"size:128"`
 	ProbeImage         bool   `gorm:"default:false"`
-	ProbeInterval      int    `gorm:"default:0"` // minutes: 0 = passive / inherit, >0 = periodic probe interval
+	ProbeInterval      int    `gorm:"default:0"` // minutes: 0 = passive only, >0 = periodic probe interval
 	AutoRecover        bool   `gorm:"default:false"`
 	IQEnabled          bool   `gorm:"default:false"`
 	IQInterval         int    `gorm:"default:0"` // minutes
-	IQQuestion         string `gorm:"size:512"`
-	IQKeywords         string `gorm:"size:512"`
+	IQQuestion         string `gorm:"type:text"`
+	IQKeywords         string `gorm:"size:1024"`
 }
 
 func (RouteChannelSettings) TableName() string { return "route_channel_costs" }
+
+func ChannelIQKey(question, keywords, modelName string) string {
+	q := strings.TrimSpace(question)
+	kw := strings.TrimSpace(keywords)
+	m := strings.TrimSpace(modelName)
+	if q == "" || strings.Trim(kw, " ,，\r\n\t") == "" || m == "" {
+		return ""
+	}
+	return viewRevision(q + "\x00" + kw + "\x00" + m)
+}
+
+func (c RouteChannelSettings) HasActiveProbe() bool {
+	return strings.TrimSpace(c.ProbeModel) != "" && c.ProbeInterval > 0
+}
+
+func (c RouteChannelSettings) HasActiveIQ() bool {
+	return c.IQEnabled &&
+		!c.ProbeImage &&
+		strings.TrimSpace(c.ProbeModel) != "" &&
+		c.IQInterval > 0 &&
+		strings.TrimSpace(c.IQQuestion) != "" &&
+		strings.Trim(c.IQKeywords, " ,，\r\n\t") != ""
+}
+
+func (c RouteChannelSettings) IQKey() string {
+	if !c.HasActiveIQ() {
+		return ""
+	}
+	return ChannelIQKey(c.IQQuestion, c.IQKeywords, c.ProbeModel)
+}
 
 type routeSettings map[int]RouteChannelSettings
 
@@ -116,6 +146,12 @@ func (settings routeSettings) apply(p RoutePolicy) {
 		if v.ProbeConfigured {
 			p.Rules[i].Model = v.ProbeModel
 			p.Rules[i].Image = v.ProbeImage
+			p.Rules[i].ProbeInterval = v.ProbeInterval
+			p.Rules[i].AutoRecover = v.AutoRecover
+			p.Rules[i].IQEnabled = v.IQEnabled
+			p.Rules[i].IQInterval = v.IQInterval
+			p.Rules[i].IQQuestion = v.IQQuestion
+			p.Rules[i].IQKeywords = v.IQKeywords
 		}
 	}
 }
@@ -197,9 +233,34 @@ func RouteEditor(group string) (RoutePolicy, string, []RouteMember, error) {
 		return p, "", nil, err
 	}
 	settings.apply(p)
+	ruleByID := make(map[int]RouteRule, len(p.Rules))
+	for _, r := range p.Rules {
+		ruleByID[r.ID] = r
+	}
 	for i, m := range members {
-		members[i].Cost = settings[m.ID].Cost
-		members[i].RouteBalanceConfig = settings[m.ID].RouteBalanceConfig
+		v := settings[m.ID]
+		members[i].Cost = v.Cost
+		members[i].RouteBalanceConfig = v.RouteBalanceConfig
+		members[i].ProbeConfigured = v.ProbeConfigured
+		if v.ProbeConfigured {
+			members[i].ProbeModel = v.ProbeModel
+			members[i].ProbeImage = v.ProbeImage
+			members[i].ProbeInterval = v.ProbeInterval
+			members[i].AutoRecover = v.AutoRecover
+			members[i].IQEnabled = v.IQEnabled
+			members[i].IQInterval = v.IQInterval
+			members[i].IQQuestion = v.IQQuestion
+			members[i].IQKeywords = v.IQKeywords
+		} else if r, ok := ruleByID[m.ID]; ok {
+			members[i].ProbeModel = r.Model
+			members[i].ProbeImage = r.Image
+			members[i].ProbeInterval = r.ProbeInterval
+			members[i].AutoRecover = r.AutoRecover
+			members[i].IQEnabled = r.IQEnabled
+			members[i].IQInterval = r.IQInterval
+			members[i].IQQuestion = r.IQQuestion
+			members[i].IQKeywords = r.IQKeywords
+		}
 	}
 	return p, settings.revision(row.Revision, members), members, nil
 }
@@ -282,7 +343,23 @@ func GetChannelProbeSettings(channelID int) (*ChannelProbeSnapshot, error) {
 	shared := settings[channelID]
 	probeModel := shared.ProbeModel
 	probeImage := shared.ProbeImage
+	probeInterval := shared.ProbeInterval
+	autoRecover := shared.AutoRecover
+	iqEnabled := shared.IQEnabled
+	iqInterval := shared.IQInterval
+	iqQuestion := shared.IQQuestion
+	iqKeywords := shared.IQKeywords
 	if !shared.ProbeConfigured {
+		var strategies []RouteStrategy
+		var defaultStrategy RouteStrategy
+		useLibrary := hasRouteStrategyTable(DB)
+		if useLibrary {
+			if items, def, lErr := loadAllRouteStrategies(DB); lErr == nil {
+				strategies, defaultStrategy = items, def
+			} else {
+				useLibrary = false
+			}
+		}
 		for _, row := range rows {
 			if row.Config == "" {
 				continue
@@ -291,12 +368,29 @@ func GetChannelProbeSettings(channelID int) (*ChannelProbeSnapshot, error) {
 			if err := common.UnmarshalJsonStr(row.Config, &p); err != nil {
 				continue
 			}
+			if useLibrary {
+				applyRouteStrategy(&p, resolveGroupStrategy(p, strategies, defaultStrategy))
+			}
 			for _, r := range p.Rules {
-				if r.ID == channelID && (r.Model != "" || r.Image) {
+				if r.ID != channelID {
+					continue
+				}
+				if r.Model != "" || r.Image {
 					if probeModel == "" {
 						probeModel = r.Model
 					}
 					probeImage = probeImage || r.Image
+					if probeInterval == 0 && p.Enabled && p.Interval > 0 {
+						probeInterval = p.Interval
+					}
+					autoRecover = autoRecover || p.Auto
+					if !iqEnabled && p.Enabled && p.IQ && !r.Image && r.Model != "" &&
+						strings.TrimSpace(p.Question) != "" && strings.Trim(p.Keywords, " ,，\r\n\t") != "" {
+						iqEnabled = true
+						iqInterval = max(1, p.IQInterval)
+						iqQuestion = strings.TrimSpace(p.Question)
+						iqKeywords = strings.TrimSpace(p.Keywords)
+					}
 				}
 			}
 		}
@@ -337,12 +431,12 @@ func GetChannelProbeSettings(channelID int) (*ChannelProbeSnapshot, error) {
 		Cost:            shared.Cost,
 		ProbeModel:      probeModel,
 		ProbeImage:      probeImage,
-		ProbeInterval:   shared.ProbeInterval,
-		AutoRecover:     shared.AutoRecover,
-		IQEnabled:       shared.IQEnabled,
-		IQInterval:      shared.IQInterval,
-		IQQuestion:      shared.IQQuestion,
-		IQKeywords:      shared.IQKeywords,
+		ProbeInterval:   probeInterval,
+		AutoRecover:     autoRecover,
+		IQEnabled:       iqEnabled,
+		IQInterval:      iqInterval,
+		IQQuestion:      iqQuestion,
+		IQKeywords:      iqKeywords,
 		BalanceSource:   shared.BalanceSource,
 		BalanceCurrency: currency,
 		BalanceFloor:    shared.BalanceFloor,
@@ -388,6 +482,18 @@ func SaveChannelProbeSettings(channelID int, req ChannelProbeUpdateRequest, oper
 	}
 	iqQuestion := strings.TrimSpace(req.IQQuestion)
 	iqKeywords := strings.TrimSpace(req.IQKeywords)
+	iqEnabled := req.IQEnabled && !req.ProbeImage
+	if iqEnabled {
+		if probeModel == "" {
+			return errors.New("IQ checks require an active probe model")
+		}
+		if req.IQInterval < 1 || req.IQInterval > 1440 {
+			return errors.New("iq interval must be between 1 and 1440 minutes")
+		}
+		if iqQuestion == "" || strings.Trim(iqKeywords, " ,，\r\n\t") == "" {
+			return errors.New("IQ checks require a question and at least one keyword")
+		}
+	}
 
 	balCfg := RouteRule{
 		BalanceSource:   strings.TrimSpace(req.BalanceSource),
@@ -411,8 +517,11 @@ func SaveChannelProbeSettings(channelID int, req ChannelProbeUpdateRequest, oper
 			req.ProbeImage != prev.ProbeImage ||
 			req.ProbeInterval != prev.ProbeInterval ||
 			req.AutoRecover != prev.AutoRecover ||
-			req.IQEnabled != prev.IQEnabled
-		if (balanceChanged || (probeChanged && (probeModel != "" || req.AutoRecover || req.IQEnabled))) && !operate {
+			iqEnabled != prev.IQEnabled ||
+			req.IQInterval != prev.IQInterval ||
+			iqQuestion != prev.IQQuestion ||
+			iqKeywords != prev.IQKeywords
+		if (balanceChanged || (probeChanged && (probeModel != "" || req.AutoRecover || iqEnabled))) && !operate {
 			return ErrRouteOperate
 		}
 
@@ -426,7 +535,7 @@ func SaveChannelProbeSettings(channelID int, req ChannelProbeUpdateRequest, oper
 			ProbeImage:         req.ProbeImage,
 			ProbeInterval:      req.ProbeInterval,
 			AutoRecover:        req.AutoRecover,
-			IQEnabled:          req.IQEnabled,
+			IQEnabled:          iqEnabled,
 			IQInterval:         req.IQInterval,
 			IQQuestion:         iqQuestion,
 			IQKeywords:         iqKeywords,
@@ -453,7 +562,8 @@ func SaveChannelProbeSettings(channelID int, req ChannelProbeUpdateRequest, oper
 			return err
 		}
 
-		// Propagate channel-wide probe, interval, recovery & IQ settings to every group route that references this channel
+		// Mirror channel-owned cost, balance, and probe target onto existing group rules
+		// without touching group-level threshold or strategy fields.
 		for _, row := range rows {
 			if row.Config == "" {
 				continue
@@ -477,24 +587,6 @@ func SaveChannelProbeSettings(channelID int, req ChannelProbeUpdateRequest, oper
 			}
 			if !touched {
 				continue
-			}
-			if req.ProbeInterval > 0 {
-				p.Interval = req.ProbeInterval
-				if p.Window < req.ProbeInterval {
-					p.Window = req.ProbeInterval
-				}
-			}
-			if req.IQEnabled && !req.ProbeImage && probeModel != "" {
-				p.IQ = true
-				if req.IQInterval > 0 {
-					p.IQInterval = req.IQInterval
-				}
-				if iqQuestion != "" {
-					p.Question = iqQuestion
-				}
-				if iqKeywords != "" {
-					p.Keywords = iqKeywords
-				}
 			}
 			raw, err := json.Marshal(p)
 			if err != nil {

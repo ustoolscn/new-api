@@ -86,7 +86,7 @@ func (s *RouteState) applyRecovery(totals map[routeKey]routeTotals, now int64) {
 		t := totals[routeKey{revision: s.Name, id: id, image: r.Image}]
 		slices.Sort(t.probeTimes)
 		h := s.Health[id]
-		state.Pooled = s.advanceRecovery(&h, state.Pooled, t.lastFailure, t.probeTimes, now)
+		state.Pooled = s.advanceRecoveryForChannel(id, &h, state.Pooled, t.lastFailure, t.probeTimes, now)
 		fallback := state.Models[""]
 		for name, mh := range s.modelHealth[id] {
 			a := t.models[name]
@@ -94,7 +94,7 @@ func (s *RouteState) applyRecovery(totals map[routeKey]routeTotals, now int64) {
 			if prior.Since == 0 && fallback.Since > 0 {
 				prior = fallback
 			}
-			streak := s.advanceRecovery(&mh, prior, a.lastFailure, t.probeTimes, now)
+			streak := s.advanceRecoveryForChannel(id, &mh, prior, a.lastFailure, t.probeTimes, now)
 			s.modelHealth[id][name] = mh
 			if streak.Since == 0 {
 				delete(state.Models, name)
@@ -122,6 +122,10 @@ func (s *RouteState) applyRecovery(totals map[routeKey]routeTotals, now int64) {
 }
 
 func (s *RouteState) advanceRecovery(h *RouteHealth, streak probeStreak, failure int64, checks []int64, now int64) probeStreak {
+	return s.advanceRecoveryForChannel(0, h, streak, failure, checks, now)
+}
+
+func (s *RouteState) advanceRecoveryForChannel(id int, h *RouteHealth, streak probeStreak, failure int64, checks []int64, now int64) probeStreak {
 	p := s.Policy
 	if streak.Since == 0 {
 		if !h.LatencyBad && !h.SlowBad && !h.IQBad && (!h.RateBad || h.Recovered) {
@@ -130,7 +134,7 @@ func (s *RouteState) advanceRecovery(h *RouteHealth, streak probeStreak, failure
 		// Earlier passes cannot prove recovery from a newly detected incident.
 		streak.Since = now
 	}
-	interval := int64(max(1, p.Interval)) * 60
+	interval := int64(s.channelProbeInterval(id)) * 60
 	if failure > streak.Since {
 		streak = probeStreak{Since: failure}
 	}

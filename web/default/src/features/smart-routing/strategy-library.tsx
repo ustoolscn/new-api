@@ -41,7 +41,6 @@ import {
 } from './strategy'
 import { StrategyFields, StrategyTabs } from './strategy-fields'
 import {
-  useDefaultQuestion,
   useRouteStrategies,
   strategiesKey,
   strategiesUrl,
@@ -90,7 +89,6 @@ function LibraryEditor({
 }) {
   const { t } = useTranslation()
   const client = useQueryClient()
-  const question = useDefaultQuestion()
   const defaultLabel = t('Default strategy')
   const displayName = (item: Pick<SharedStrategy, 'is_default' | 'name'>) =>
     item.is_default ? defaultLabel : item.name
@@ -100,7 +98,7 @@ function LibraryEditor({
     revision: '',
     is_default: false,
     groups: [],
-    settings: strategyDefaults(balancedStrategy(), question),
+    settings: strategyDefaults(balancedStrategy()),
   })
   // Hold the loaded revision until the user explicitly selects a different
   // strategy. A background refresh must never rebase an unsaved edit.
@@ -210,15 +208,6 @@ function LibraryEditor({
         toast.error(t('Choose a unique strategy name'))
         return
       }
-      if (
-        values.iq &&
-        (!values.question.trim() ||
-          !values.keywords.split(/[,，\n]/).some((word) => word.trim()))
-      ) {
-        setTab('iq')
-        toast.error(t('Enter a question and at least one keyword.'))
-        return
-      }
       try {
         const { data } = await api.put<{
           success: boolean
@@ -240,7 +229,7 @@ function LibraryEditor({
           ...data.data,
           is_default: !!data.data.is_default,
           groups: data.data.groups ?? linkedGroups,
-          settings: strategyDefaults(data.data.settings, question),
+          settings: strategyDefaults(data.data.settings),
         })
         toast.success(t('Saved successfully'))
       } catch {
@@ -248,12 +237,7 @@ function LibraryEditor({
       }
     },
     (errors) => {
-      if (
-        Object.keys(errors).some(
-          (key) =>
-            key.startsWith('iq') || key === 'keywords' || key === 'question'
-        )
-      ) {
+      if (Object.keys(errors).some((key) => key.startsWith('iq'))) {
         setTab('iq')
       } else if (
         errors.parallel_limit ||
@@ -264,9 +248,7 @@ function LibraryEditor({
       } else {
         setTab('health')
       }
-      toast.error(
-        t('Check values. The window must cover at least one probe interval.')
-      )
+      toast.error(t('Check values and try again.'))
     }
   )
   async function remove() {
@@ -411,11 +393,7 @@ function LibraryEditor({
                     if (settings.success) {
                       open({ ...blank(), settings: settings.data })
                     } else {
-                      toast.error(
-                        t(
-                          'Check values. The window must cover at least one probe interval.'
-                        )
-                      )
+                      toast.error(t('Check values and try again.'))
                     }
                   }}
                 >

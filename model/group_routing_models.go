@@ -109,13 +109,16 @@ func (s *RouteState) buildModelHealth(totals map[routeKey]routeTotals, now int64
 			a.histogram = probes.histogram
 			a.probeTimes = t.probeTimes
 			a.lastFailure = max(a.lastFailure, probes.lastFailure)
-			h := a.health(s.Policy, now)
+			cfg := s.Policy
+			cfg.Interval = s.channelProbeInterval(id)
+			h := a.health(cfg, now)
 			h.IQBad, h.IQLatestBad, h.BalanceLow = base.IQBad, base.IQLatestBad, base.BalanceLow
 			h.IQAt, h.IQMinimum = base.IQAt, base.IQMinimum
 			h.IQCount, h.IQPassed, h.IQRate, h.IQSuccess, h.IQVerdict = base.IQCount, base.IQPassed, base.IQRate, base.IQSuccess, base.IQVerdict
 			h.Balance, h.BalanceUnit = base.Balance, base.BalanceUnit
 			h.Bad = h.Bad || base.IQBad || base.BalanceLow
-			h.Ready = h.Ready && !h.Bad && (!s.Policy.IQ || (base.IQCount >= base.IQMinimum && base.IQAt >= now-int64(120*s.Policy.IQInterval)))
+			iqConfigured, iqInterval, _ := s.channelIQMeta(id)
+			h.Ready = h.Ready && !h.Bad && (!(s.Policy.IQ && iqConfigured) || (base.IQCount >= base.IQMinimum && base.IQAt >= now-int64(120*iqInterval)))
 			result[name] = h
 		}
 		s.modelHealth[id] = result

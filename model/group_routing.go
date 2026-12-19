@@ -41,6 +41,12 @@ type RouteRule struct {
 	Priority        int      `json:"priority"`
 	Weight          int      `json:"weight"`
 	Model           string   `json:"model"`
+	ProbeInterval   int      `json:"probe_interval,omitempty"`
+	AutoRecover     bool     `json:"auto_recover,omitempty"`
+	IQEnabled       bool     `json:"iq_enabled,omitempty"`
+	IQInterval      int      `json:"iq_interval,omitempty"`
+	IQQuestion      string   `json:"iq_question,omitempty"`
+	IQKeywords      string   `json:"iq_keywords,omitempty"`
 }
 
 // Presets contain only decision settings. Group switches and channel bindings stay live.
@@ -93,13 +99,22 @@ type RoutePolicy struct {
 
 type RouteMember struct {
 	RouteBalanceConfig
-	Cost     *float64 `json:"cost"`
-	ID       int      `json:"id"`
-	Name     string   `json:"name"`
-	Models   []string `json:"models"`
-	Enabled  bool     `json:"enabled"`
-	Priority int      `json:"priority"`
-	Weight   int      `json:"weight"`
+	Cost            *float64 `json:"cost"`
+	ID              int      `json:"id"`
+	Name            string   `json:"name"`
+	Models          []string `json:"models"`
+	Enabled         bool     `json:"enabled"`
+	Priority        int      `json:"priority"`
+	Weight          int      `json:"weight"`
+	ProbeConfigured bool     `json:"probe_configured,omitempty"`
+	ProbeModel      string   `json:"probe_model,omitempty"`
+	ProbeImage      bool     `json:"probe_image,omitempty"`
+	ProbeInterval   int      `json:"probe_interval,omitempty"`
+	AutoRecover     bool     `json:"auto_recover,omitempty"`
+	IQEnabled       bool     `json:"iq_enabled,omitempty"`
+	IQInterval      int      `json:"iq_interval,omitempty"`
+	IQQuestion      string   `json:"iq_question,omitempty"`
+	IQKeywords      string   `json:"iq_keywords,omitempty"`
 }
 
 func RouteMembers(group string) ([]RouteMember, error) {
@@ -169,14 +184,14 @@ func validateRouteThresholds(p RoutePolicy) error {
 	if p.IQMinimum < 0 || p.IQMinimum > 30 || p.IQSuccess < 0 || p.IQSuccess > 100 {
 		return errors.New("invalid IQ thresholds")
 	}
-	if p.ImageLatency < 0 || p.ImageLatency > 600000 || p.Interval < 1 || p.Interval > 1440 || p.Window < p.Interval || p.Window > 1440 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
+	if p.ImageLatency < 0 || p.ImageLatency > 600000 || p.Interval < 0 || p.Interval > 1440 || p.Window < 1 || p.Window > 1440 || p.Minimum < 1 || p.Minimum > 100000 || p.Success <= 0 || p.Success > 100 || p.Latency < 1 || p.Latency > 120000 {
 		return errors.New("invalid group routing thresholds")
 	}
 	if p.Parallel && (p.ParallelLimit < 2 || p.ParallelLimit > 100) {
 		return errors.New("parallel channel limit must be 2–100")
 	}
-	if len(p.Question) > 4096 || len(p.Keywords) > 1024 || (p.IQ && (p.IQInterval < 1 || p.IQInterval > 1440 || strings.TrimSpace(p.Question) == "" || strings.Trim(p.Keywords, " ,，\r\n\t") == "")) {
-		return errors.New("IQ checks require a probe model, question, keywords and an interval of 1–1440 minutes")
+	if len(p.Question) > 4096 || len(p.Keywords) > 1024 || p.IQInterval < 0 || p.IQInterval > 1440 {
+		return errors.New("invalid IQ settings")
 	}
 	return nil
 }
@@ -225,23 +240,46 @@ var ErrRouteChanged = errors.New("routing settings changed, reload before saving
 
 // A channel edit never accepts group settings or other channels from the client.
 func SaveGroupRule(group string, rule RouteRule, revision string, operate bool) error {
+	return saveGroupRuleInternal(group, rule, revision, operate, false)
+}
+
+// SaveGroupRulePreservingChannel updates only the group-scoped priority and
+// weight for a single channel, preserving channel-owned cost, balance, and
+// probe/IQ settings from route_channel_costs.
+func SaveGroupRulePreservingChannel(group string, rule RouteRule, revision string, operate bool) error {
+	return saveGroupRuleInternal(group, rule, revision, operate, true)
+}
+
+func saveGroupRuleInternal(group string, rule RouteRule, revision string, operate, preserveChannel bool) error {
 	p, current, err := LoadGroupPolicyVersion(group)
 	if err != nil {
 		return err
 	}
 	if current != revision {
-		return ErrRouteChanged
+		if !preserveChannel {
+			return ErrRouteChanged
+		}
+		var rawRow GroupRoute
+		if qErr := DB.Select("revision").Where("name = ?", group).Find(&rawRow).Error; qErr != nil || rawRow.Revision != revision {
+			return ErrRouteChanged
+		}
 	}
-	if p.Enabled && (rule.BalanceSource != "" || (p.Auto && rule.Model != "")) && !operate {
+	if !preserveChannel && p.Enabled && (rule.BalanceSource != "" || (p.Auto && rule.Model != "")) && !operate {
 		return ErrRouteOperate
 	}
 	idx := slices.IndexFunc(p.Rules, func(r RouteRule) bool { return r.ID == rule.ID })
 	if idx < 0 {
+		if preserveChannel {
+			rule = RouteRule{ID: rule.ID, Priority: rule.Priority, Weight: rule.Weight}
+		}
 		p.Rules = append(p.Rules, rule)
+	} else if preserveChannel {
+		p.Rules[idx].Priority = rule.Priority
+		p.Rules[idx].Weight = rule.Weight
 	} else {
 		p.Rules[idx] = rule
 	}
-	return SaveGroupPolicyAs(group, p, &revision, operate)
+	return saveGroupPolicyInternal(group, p, &current, operate, preserveChannel)
 }
 
 func SaveGroupPolicyVersion(group string, p RoutePolicy, expected *string) error {
@@ -249,6 +287,17 @@ func SaveGroupPolicyVersion(group string, p RoutePolicy, expected *string) error
 }
 
 func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bool) error {
+	return saveGroupPolicyInternal(group, p, expected, operate, false)
+}
+
+// SaveGroupPolicyPreservingChannels updates group-level switches, strategy
+// binding, and per-group channel priority/weight while keeping channel-owned
+// cost, balance, and probe/IQ configuration authoritative in route_channel_costs.
+func SaveGroupPolicyPreservingChannels(group string, p RoutePolicy, expected *string, operate bool) error {
+	return saveGroupPolicyInternal(group, p, expected, operate, true)
+}
+
+func saveGroupPolicyInternal(group string, p RoutePolicy, expected *string, operate, preserveChannel bool) error {
 	if group == "" {
 		return errors.New("group required")
 	}
@@ -263,9 +312,6 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 	} else if err := p.resolvePreset(); err != nil {
 		return err
 	}
-	if p.Enabled && p.IQ && groupHasTextRulesWithoutProbe(p.Rules) {
-		return errors.New("IQ checks require a text probe model")
-	}
 	members, err := RouteMembers(group)
 	if err != nil {
 		return err
@@ -275,6 +321,48 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 		models[m.ID] = map[string]bool{}
 		for _, name := range m.Models {
 			models[m.ID][name] = true
+		}
+	}
+	var prior GroupRoute
+	if err := DB.Select("revision", "sample_revision", "config").Where("name = ?", group).Find(&prior).Error; err != nil {
+		return err
+	}
+	var old RoutePolicy
+	if prior.Config != "" {
+		if err := common.UnmarshalJsonStr(prior.Config, &old); err != nil {
+			return err
+		}
+	}
+	if preserveChannel {
+		curSettings, err := readRouteSettings(DB, nil)
+		if err != nil {
+			return err
+		}
+		oldRuleByID := make(map[int]RouteRule, len(old.Rules))
+		for _, r := range old.Rules {
+			oldRuleByID[r.ID] = r
+		}
+		for i, r := range p.Rules {
+			v := curSettings[r.ID]
+			prevRule := oldRuleByID[r.ID]
+			p.Rules[i].Cost = v.Cost
+			p.Rules[i].BalanceSource = v.BalanceSource
+			p.Rules[i].BalanceCurrency = v.BalanceCurrency
+			p.Rules[i].BalanceFloor = v.BalanceFloor
+			if v.ProbeConfigured {
+				p.Rules[i].Model = v.ProbeModel
+				p.Rules[i].Image = v.ProbeImage
+			} else {
+				p.Rules[i].Model = prevRule.Model
+				p.Rules[i].Image = prevRule.Image
+			}
+			// Clear runtime-hydrated fields so group_routes.config stays clean.
+			p.Rules[i].ProbeInterval = 0
+			p.Rules[i].AutoRecover = false
+			p.Rules[i].IQEnabled = false
+			p.Rules[i].IQInterval = 0
+			p.Rules[i].IQQuestion = ""
+			p.Rules[i].IQKeywords = ""
 		}
 	}
 	for _, r := range p.Rules {
@@ -287,7 +375,7 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 		if r.Cost != nil && (*r.Cost < 0 || *r.Cost > 1000000) {
 			return errors.New("invalid channel cost multiplier")
 		}
-		if models[r.ID] == nil || r.Priority < -1000000 || r.Priority > 1000000 || r.Weight < 0 || r.Weight > 1000000 || (r.Model != "" && !models[r.ID][r.Model]) {
+		if models[r.ID] == nil || r.Priority < -1000000 || r.Priority > 1000000 || r.Weight < 0 || r.Weight > 1000000 || (!preserveChannel && r.Model != "" && !models[r.ID][r.Model]) {
 			return errors.New("invalid channel, probe model, priority or weight")
 		}
 		delete(models, r.ID)
@@ -303,10 +391,6 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 		return errors.New("group policy exceeds 65535 bytes")
 	}
 	row := GroupRoute{Name: group, Config: string(raw), Revision: common.GetUUID()}
-	var prior GroupRoute
-	if err := DB.Select("revision", "sample_revision", "config").Where("name = ?", group).Find(&prior).Error; err != nil {
-		return err
-	}
 	row.SampleRevision = prior.SampleRevision
 	if row.SampleRevision == "" {
 		row.SampleRevision = prior.Revision
@@ -315,16 +399,10 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 		row.SampleRevision = row.Revision
 	}
 	// Give user traffic the first interval before scheduling a paid probe.
-	if p.Enabled {
+	if p.Enabled && p.Interval > 0 {
 		row.NextProbe = time.Now().Unix() + int64(p.Interval*60)
 	}
 	// Preserve running schedules, the previous selection and alert cooldown across edits.
-	var old RoutePolicy
-	if prior.Config != "" {
-		if err := common.UnmarshalJsonStr(prior.Config, &old); err != nil {
-			return err
-		}
-	}
 	columns := []string{"config", "revision", "sample_revision"}
 	if !old.Enabled || !p.Enabled || old.Interval != p.Interval {
 		columns = append(columns, "next_probe")
@@ -355,8 +433,44 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 		if err != nil {
 			return err
 		}
-		if expected != nil && settings.revision(prior.Revision, members) != *expected {
-			return ErrRouteChanged
+		if expected != nil {
+			curRev := settings.revision(prior.Revision, members)
+			if curRev != *expected && !(preserveChannel && prior.Revision == *expected) {
+				return ErrRouteChanged
+			}
+		}
+		if preserveChannel {
+			// Re-hydrate channel-owned fields from the locked transaction snapshot before writing.
+			oldRuleByID := make(map[int]RouteRule, len(old.Rules))
+			for _, r := range old.Rules {
+				oldRuleByID[r.ID] = r
+			}
+			for i, r := range p.Rules {
+				v := settings[r.ID]
+				prevRule := oldRuleByID[r.ID]
+				p.Rules[i].Cost = v.Cost
+				p.Rules[i].BalanceSource = v.BalanceSource
+				p.Rules[i].BalanceCurrency = v.BalanceCurrency
+				p.Rules[i].BalanceFloor = v.BalanceFloor
+				if v.ProbeConfigured {
+					p.Rules[i].Model = v.ProbeModel
+					p.Rules[i].Image = v.ProbeImage
+				} else {
+					p.Rules[i].Model = prevRule.Model
+					p.Rules[i].Image = prevRule.Image
+				}
+				p.Rules[i].ProbeInterval = 0
+				p.Rules[i].AutoRecover = false
+				p.Rules[i].IQEnabled = false
+				p.Rules[i].IQInterval = 0
+				p.Rules[i].IQQuestion = ""
+				p.Rules[i].IQKeywords = ""
+			}
+			marshaled, mErr := common.Marshal(p)
+			if mErr != nil {
+				return mErr
+			}
+			row.Config = string(marshaled)
 		}
 		if prior.Revision == "" {
 			if err := tx.Create(&row).Error; err != nil {
@@ -370,6 +484,9 @@ func SaveGroupPolicyAs(group string, p RoutePolicy, expected *string, operate bo
 			if result.RowsAffected != 1 {
 				return ErrRouteChanged
 			}
+		}
+		if preserveChannel {
+			return nil
 		}
 		return settings.save(tx, p.Rules, operate)
 	})
@@ -828,6 +945,11 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 			}
 		}
 	}
+	for id, v := range settings {
+		if v.HasActiveProbe() || v.HasActiveIQ() {
+			monitored[id] = true
+		}
+	}
 	monitoredChannels.Store(&monitored)
 	routes.Store(&table)
 	costs := channelCostTable{}
@@ -836,6 +958,16 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 	}
 	channelCosts.Store(&costs)
 	return list, nil
+}
+
+func (s *RouteState) channelProbeInterval(id int) int {
+	if r, ok := s.Rules[id]; ok && r.ProbeInterval > 0 {
+		return r.ProbeInterval
+	}
+	if s.Policy.Interval > 0 {
+		return s.Policy.Interval
+	}
+	return 1
 }
 
 func (p RoutePolicy) ImageLimit() int {
@@ -896,7 +1028,7 @@ func (s *RouteState) rankCandidates(items []Ability, serving bool) (map[int]int,
 	for id, level := range levels {
 		h := s.Health[id]
 		allBad = allBad && h.Bad
-		if level == top && (h.Bad || (s.Policy.IQ && !s.Rules[id].Image && !h.Ready)) {
+		if level == top && (h.Bad || (s.Policy.IQ && s.channelIQConfigured(id) && !h.Ready)) {
 			impaired = true
 		}
 		if h.Ready && !h.Bad {
@@ -1150,6 +1282,7 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 		s.Rules[r.ID] = r
 		total := totals[routeKey{image: r.Image, revision: row.Name, id: r.ID}]
 		cfg, agg := p, &all
+		cfg.Interval = s.channelProbeInterval(r.ID)
 		if r.Image {
 			cfg.DisableSlow = true
 			cfg.Latency = p.ImageLimit()
