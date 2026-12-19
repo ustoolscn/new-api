@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Download, ExternalLink } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,28 +27,56 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 interface ImageDialogProps {
   imageUrl: string
+  imageUrls?: string[]
+  downloadUrl?: string
+  downloadUrls?: string[]
   taskId?: string
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
+function toDisplayUrl(url: string): string {
+  if (url.startsWith('/') && typeof window !== 'undefined') {
+    return `${window.location.origin}${url}`
+  }
+  return url
+}
+
 export function ImageDialog({
   imageUrl,
+  imageUrls,
+  downloadUrl,
+  downloadUrls,
   taskId,
   open,
   onOpenChange,
 }: ImageDialogProps) {
   const { t } = useTranslation()
+  const [activeIndex, setActiveIndex] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
   const [hasError, setHasError] = useState(false)
 
-  // Reset loading state when dialog opens or image URL changes
+  const urls = imageUrls && imageUrls.length > 0 ? imageUrls : [imageUrl]
+  const safeIndex = activeIndex < urls.length ? activeIndex : 0
+  const currentUrl = urls[safeIndex] || imageUrl
+  const currentDownloadUrl =
+    downloadUrls?.[safeIndex] || downloadUrl || currentUrl
+  const displayUrl = toDisplayUrl(currentUrl)
+
+  // Reset loading state when dialog opens
   const handleOpenChange = (newOpen: boolean) => {
     if (newOpen) {
+      setActiveIndex(0)
       setIsLoading(true)
       setHasError(false)
     }
     onOpenChange(newOpen)
+  }
+
+  const switchIndex = (nextIndex: number) => {
+    setActiveIndex(nextIndex)
+    setIsLoading(true)
+    setHasError(false)
   }
 
   const handleImageLoad = () => {
@@ -83,7 +111,8 @@ export function ImageDialog({
 
             {/* Actual Image */}
             <img
-              src={imageUrl}
+              key={currentUrl}
+              src={currentUrl}
               alt={t('Generated image')}
               className={`max-h-[550px] w-full rounded-lg object-contain ${
                 isLoading || hasError ? 'opacity-0' : 'opacity-100'
@@ -103,17 +132,49 @@ export function ImageDialog({
             )}
           </div>
 
+          {urls.length > 1 && (
+            <div className='mt-3 flex items-center justify-between gap-2'>
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                disabled={safeIndex === 0}
+                onClick={() => switchIndex(safeIndex - 1)}
+              >
+                <ChevronLeft className='size-3.5' />
+                {t('Previous')}
+              </Button>
+              <span className='text-muted-foreground font-mono text-xs tabular-nums'>
+                {safeIndex + 1} / {urls.length}
+              </span>
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                disabled={safeIndex >= urls.length - 1}
+                onClick={() => switchIndex(safeIndex + 1)}
+              >
+                {t('Next')}
+                <ChevronRight className='size-3.5' />
+              </Button>
+            </div>
+          )}
+
           {/* Image URL & Actions */}
           <div className='bg-muted mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md p-3'>
             <p className='text-muted-foreground min-w-0 flex-1 font-mono text-xs break-all'>
-              {imageUrl}
+              {displayUrl}
             </p>
             <div className='flex shrink-0 items-center gap-1.5'>
               <Button
                 size='sm'
                 variant='outline'
                 render={
-                  <a href={imageUrl} target='_blank' rel='noopener noreferrer' />
+                  <a
+                    href={currentUrl}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                  />
                 }
               >
                 <ExternalLink className='size-3.5' />
@@ -123,7 +184,7 @@ export function ImageDialog({
                 size='sm'
                 render={
                   <a
-                    href={imageUrl}
+                    href={currentDownloadUrl}
                     download
                     target='_blank'
                     rel='noopener noreferrer'

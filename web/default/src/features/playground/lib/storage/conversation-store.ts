@@ -34,7 +34,7 @@ export const MAX_CONVERSATIONS = 50
 const MAX_CONVERSATIONS_STORAGE_BYTES = 3_500_000
 
 const IMAGE_MODEL_PATTERN =
-  /(dall-e|gpt-image|imagen|flux|midjourney|mj-|sdxl|stable-diffusion|seedream|grok.*image|qwen-image|cogview|kolors|ideogram|recraft|wanx)/i
+  /(dall-e|gpt-image|imagen|flux|midjourney|mj[-_]|sdxl|stable-diffusion|seedream|grok.*image|qwen-image|gemini.*image|banana|cogview|kolors|ideogram|recraft|wanx)/i
 
 const VIDEO_MODEL_PATTERN =
   /(sora|veo|kling|seedance|jimeng|vidu|hailuo|minimax-video|runway|luma|pika|wan2|wan-video|cogvideo|gen-3|gen-4|video-01|pixverse|grok.*video)/i

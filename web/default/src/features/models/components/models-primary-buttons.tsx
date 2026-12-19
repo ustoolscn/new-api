@@ -19,12 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { Building2, Plus, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
-import { OpenRouterPriceSyncDialog } from '@/features/system-settings/models/openrouter-price-sync-dialog'
 
-import { useModelPricingMap } from '../lib/use-model-pricing-map'
+import { OpenRouterBatchSyncDialog } from './dialogs/openrouter-batch-sync-dialog'
 import { useModels } from './models-provider'
 
 export function ModelsPrimaryButtons({
@@ -34,8 +32,6 @@ export function ModelsPrimaryButtons({
 }) {
   const { t } = useTranslation()
   const { setOpen, setCurrentRow } = useModels()
-  const { canManagePricing, configuredModelNames, applyOpenRouterPrices } =
-    useModelPricingMap()
   const [syncDialogOpen, setSyncDialogOpen] = useState(false)
 
   const handleCreateModel = () => {
@@ -50,18 +46,16 @@ export function ModelsPrimaryButtons({
   return (
     <>
       <div className='flex flex-wrap items-center gap-2'>
-        {canManagePricing ? (
-          <Button
-            type='button'
-            variant='outline'
-            size='sm'
-            className='gap-1.5'
-            onClick={() => setSyncDialogOpen(true)}
-          >
-            <Sparkles className='h-3.5 w-3.5' />
-            {t('Sync Prices from OpenRouter')}
-          </Button>
-        ) : null}
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          className='gap-1.5'
+          onClick={() => setSyncDialogOpen(true)}
+        >
+          <Sparkles className='h-3.5 w-3.5' />
+          {t('Batch Sync from OpenRouter')}
+        </Button>
 
         <Button
           type='button'
@@ -80,23 +74,11 @@ export function ModelsPrimaryButtons({
         </Button>
       </div>
 
-      {canManagePricing ? (
-        <OpenRouterPriceSyncDialog
-          open={syncDialogOpen}
-          onOpenChange={setSyncDialogOpen}
-          existingModelNames={[...configuredModelNames]}
-          configuredPriceModelNames={configuredModelNames}
-          defaultOnlyUnset={defaultOnlyUnset}
-          onApply={async (items) => {
-            await applyOpenRouterPrices(items)
-            toast.success(
-              t('Synced OpenRouter prices for {{count}} models', {
-                count: items.length,
-              })
-            )
-          }}
-        />
-      ) : null}
+      <OpenRouterBatchSyncDialog
+        open={syncDialogOpen}
+        onOpenChange={setSyncDialogOpen}
+        defaultOnlyUnset={defaultOnlyUnset}
+      />
     </>
   )
 }

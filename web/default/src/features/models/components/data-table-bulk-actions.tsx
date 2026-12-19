@@ -24,6 +24,7 @@ import {
   Globe,
   Power,
   PowerOff,
+  Sparkles,
   Tag,
   Trash2,
 } from 'lucide-react'
@@ -51,6 +52,7 @@ import {
   BatchEditModelsDialog,
   type BatchEditMode,
 } from './dialogs/batch-edit-models-dialog'
+import { OpenRouterBatchSyncDialog } from './dialogs/openrouter-batch-sync-dialog'
 
 interface DataTableBulkActionsProps<TData> {
   table: Table<TData>
@@ -63,6 +65,7 @@ export function DataTableBulkActions<TData>({
   const queryClient = useQueryClient()
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [batchEditMode, setBatchEditMode] = useState<BatchEditMode>(null)
+  const [openRouterSyncOpen, setOpenRouterSyncOpen] = useState(false)
 
   const selectedRows = table.options.manualFiltering
     ? table.getSelectedRowModel().rows
@@ -111,6 +114,25 @@ export function DataTableBulkActions<TData>({
   return (
     <>
       <BulkActionsToolbar table={table} entityName='model'>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setOpenRouterSyncOpen(true)}
+                className='h-8 gap-1.5 px-2.5 text-xs'
+              />
+            }
+          >
+            <Sparkles className='size-3.5' />
+            <span>{t('Sync from OpenRouter')}</span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{t('Batch Sync from OpenRouter')}</p>
+          </TooltipContent>
+        </Tooltip>
+
         <Tooltip>
           <TooltipTrigger
             render={
@@ -259,6 +281,13 @@ export function DataTableBulkActions<TData>({
         onOpenChange={(open) => {
           if (!open) setBatchEditMode(null)
         }}
+        onCompleted={handleClearSelection}
+      />
+
+      <OpenRouterBatchSyncDialog
+        open={openRouterSyncOpen}
+        onOpenChange={setOpenRouterSyncOpen}
+        scopedModels={selectedModels}
         onCompleted={handleClearSelection}
       />
 

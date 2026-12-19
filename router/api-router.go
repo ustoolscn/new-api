@@ -353,6 +353,7 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)
 			taskRoute.GET("/", middleware.AdminAuth("tasks"), controller.GetAllTask)
+			taskRoute.GET("/:task_id/media", middleware.TokenOrUserAuth(), controller.TaskMediaProxy)
 		}
 
 		vendorRoute := apiRouter.Group("/vendors")
@@ -370,6 +371,7 @@ func SetApiRouter(router *gin.Engine) {
 		modelsRoute.Use(middleware.AdminAuth("models"))
 		{
 			modelsRoute.GET("/openrouter", controller.GetOpenRouterModelsCatalog)
+			modelsRoute.POST("/openrouter/descriptions", controller.GetOpenRouterModelDescriptions)
 			modelsRoute.POST("/openrouter/translate", controller.TranslateModelMetadataToChinese)
 			modelsRoute.GET("/sync_upstream/preview", controller.SyncUpstreamPreview)
 			modelsRoute.POST("/sync_upstream", controller.SyncUpstreamModels)

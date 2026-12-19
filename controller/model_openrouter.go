@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,35 +25,60 @@ import (
 
 const (
 	defaultOpenRouterCatalogURL = "https://openrouter.ai/api/v1/models?output_modalities=all"
+	defaultOpenRouterWebBaseURL = "https://openrouter.ai"
 	openRouterCatalogTTL        = 15 * time.Minute
+	openRouterFullDescTTL       = 6 * time.Hour
+	openRouterFullDescNegTTL    = 10 * time.Minute
+	maxOpenRouterDescBatch      = 50
 )
+
+// OpenRouterPricingTier represents a context-length tiered pricing override from OpenRouter.
+type OpenRouterPricingTier struct {
+	MinPromptTokens      int      `json:"min_prompt_tokens"`
+	PromptPerMillion     *float64 `json:"prompt_per_million"`
+	CompletionPerMillion *float64 `json:"completion_per_million"`
+	CacheReadPerMillion  *float64 `json:"cache_read_per_million,omitempty"`
+	CacheWritePerMillion *float64 `json:"cache_write_per_million,omitempty"`
+}
 
 // OpenRouterCatalogModel is a normalized metadata snapshot derived from
 // OpenRouter's public catalog for auto-filling model metadata forms.
 type OpenRouterCatalogModel struct {
-	ID                   string   `json:"id"`
-	Slug                 string   `json:"slug"`
-	CanonicalSlug        string   `json:"canonical_slug,omitempty"`
-	Name                 string   `json:"name"`
-	Provider             string   `json:"provider"`
-	Icon                 string   `json:"icon"`
-	Description          string   `json:"description"`
-	ContextLength        int      `json:"context_length"`
-	MaxCompletionTokens  int      `json:"max_completion_tokens"`
-	ModelType            string   `json:"model_type"`
-	InputModalities      []string `json:"input_modalities"`
-	OutputModalities     []string `json:"output_modalities"`
-	SupportedParameters  []string `json:"supported_parameters,omitempty"`
-	Tags                 []string `json:"tags"`
-	Endpoints            string   `json:"endpoints"`
-	PromptPerMillion     *float64 `json:"prompt_per_million"`
-	CompletionPerMillion *float64 `json:"completion_per_million"`
-	CacheReadPerMillion  *float64 `json:"cache_read_per_million"`
-	CacheWritePerMillion *float64 `json:"cache_write_per_million"`
+	ID                   string                  `json:"id"`
+	Slug                 string                  `json:"slug"`
+	CanonicalSlug        string                  `json:"canonical_slug,omitempty"`
+	Name                 string                  `json:"name"`
+	Provider             string                  `json:"provider"`
+	Icon                 string                  `json:"icon"`
+	Description          string                  `json:"description"`
+	ContextLength        int                     `json:"context_length"`
+	MaxCompletionTokens  int                     `json:"max_completion_tokens"`
+	ModelType            string                  `json:"model_type"`
+	InputModalities      []string                `json:"input_modalities"`
+	OutputModalities     []string                `json:"output_modalities"`
+	SupportedParameters  []string                `json:"supported_parameters,omitempty"`
+	Tags                 []string                `json:"tags"`
+	Endpoints            string                  `json:"endpoints"`
+	PromptPerMillion     *float64                `json:"prompt_per_million"`
+	CompletionPerMillion *float64                `json:"completion_per_million"`
+	CacheReadPerMillion  *float64                `json:"cache_read_per_million"`
+	CacheWritePerMillion *float64                `json:"cache_write_per_million"`
+	PricingTiers         []OpenRouterPricingTier `json:"pricing_tiers,omitempty"`
 }
 
 type openRouterRawResponse struct {
 	Data []openRouterRawModel `json:"data"`
+}
+
+type openRouterRawPricingOverride struct {
+	MinPromptTokens int      `json:"min_prompt_tokens"`
+	Prompt          any      `json:"prompt"`
+	Completion      any      `json:"completion"`
+	InputCacheRead  any      `json:"input_cache_read"`
+	InputCacheWrite any      `json:"input_cache_write"`
+	UTCStart        *int     `json:"utc_start"`
+	UTCEnd          *int     `json:"utc_end"`
+	UTCDays         []string `json:"utc_days"`
 }
 
 type openRouterRawModel struct {
@@ -70,11 +97,17 @@ type openRouterRawModel struct {
 		MaxCompletionTokens int `json:"max_completion_tokens"`
 	} `json:"top_provider"`
 	Pricing struct {
-		Prompt          any `json:"prompt"`
-		Completion      any `json:"completion"`
-		InputCacheRead  any `json:"input_cache_read"`
-		InputCacheWrite any `json:"input_cache_write"`
+		Prompt          any                            `json:"prompt"`
+		Completion      any                            `json:"completion"`
+		InputCacheRead  any                            `json:"input_cache_read"`
+		InputCacheWrite any                            `json:"input_cache_write"`
+		Overrides       []openRouterRawPricingOverride `json:"overrides"`
 	} `json:"pricing"`
+}
+
+type cachedOpenRouterDesc struct {
+	description string
+	expiresAt   time.Time
 }
 
 var (
@@ -82,6 +115,10 @@ var (
 	openRouterCatalogFetchLock sync.Mutex
 	openRouterCatalogCache     []OpenRouterCatalogModel
 	openRouterCatalogFetchedAt int64
+
+	openRouterFullDescMu    sync.RWMutex
+	openRouterFullDescCache = make(map[string]cachedOpenRouterDesc)
+	ldJSONScriptRe          = regexp.MustCompile(`(?is)<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
 )
 
 var openRouterProviderMap = map[string]struct {
@@ -447,6 +484,7 @@ func parseOpenRouterCatalog(payload []byte) ([]OpenRouterCatalogModel, error) {
 		completion := parsePerMillionUSD(m.Pricing.Completion)
 		cacheRead := parsePerMillionUSD(m.Pricing.InputCacheRead)
 		cacheWrite := parsePerMillionUSD(m.Pricing.InputCacheWrite)
+		pricingTiers := parseOpenRouterPricingTiers(m.Pricing.Overrides)
 
 		desc := strings.TrimSpace(m.Description)
 		if len(desc) > 2000 {
@@ -473,6 +511,7 @@ func parseOpenRouterCatalog(payload []byte) ([]OpenRouterCatalogModel, error) {
 			CompletionPerMillion: completion,
 			CacheReadPerMillion:  cacheRead,
 			CacheWritePerMillion: cacheWrite,
+			PricingTiers:         pricingTiers,
 		})
 	}
 
@@ -588,9 +627,290 @@ func GetOpenRouterModelsCatalog(c *gin.Context) {
 	})
 }
 
+func parseOpenRouterPricingTiers(overrides []openRouterRawPricingOverride) []OpenRouterPricingTier {
+	if len(overrides) == 0 {
+		return nil
+	}
+	byThreshold := make(map[int]OpenRouterPricingTier, len(overrides))
+	for _, ov := range overrides {
+		if ov.MinPromptTokens <= 0 {
+			continue
+		}
+		// Skip time-of-day / day-of-week schedule overrides; keep context-length tiers only.
+		if ov.UTCStart != nil || ov.UTCEnd != nil || len(ov.UTCDays) > 0 {
+			continue
+		}
+		prompt := parsePerMillionUSD(ov.Prompt)
+		completion := parsePerMillionUSD(ov.Completion)
+		if prompt == nil && completion == nil {
+			continue
+		}
+		byThreshold[ov.MinPromptTokens] = OpenRouterPricingTier{
+			MinPromptTokens:      ov.MinPromptTokens,
+			PromptPerMillion:     prompt,
+			CompletionPerMillion: completion,
+			CacheReadPerMillion:  parsePerMillionUSD(ov.InputCacheRead),
+			CacheWritePerMillion: parsePerMillionUSD(ov.InputCacheWrite),
+		}
+	}
+	if len(byThreshold) == 0 {
+		return nil
+	}
+	tiers := make([]OpenRouterPricingTier, 0, len(byThreshold))
+	for _, tier := range byThreshold {
+		tiers = append(tiers, tier)
+	}
+	sort.Slice(tiers, func(i, j int) bool {
+		return tiers[i].MinPromptTokens < tiers[j].MinPromptTokens
+	})
+	return tiers
+}
+
+func isTruncatedOpenRouterDescription(desc string) bool {
+	trimmed := strings.TrimSpace(desc)
+	return strings.HasSuffix(trimmed, "...") || strings.HasSuffix(trimmed, "…")
+}
+
+func sanitizeOpenRouterModelPath(modelID string) (string, bool) {
+	trimmed := strings.TrimSpace(modelID)
+	if trimmed == "" || len(trimmed) > 200 || !strings.Contains(trimmed, "/") || strings.Contains(trimmed, "..") {
+		return "", false
+	}
+	trimmed = strings.TrimPrefix(trimmed, "/")
+	for _, r := range trimmed {
+		if (r >= 'a' && r <= 'z') ||
+			(r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') ||
+			r == '/' || r == '-' || r == '_' || r == '.' || r == ':' || r == '~' {
+			continue
+		}
+		return "", false
+	}
+	return trimmed, true
+}
+
+func findSoftwareApplicationDescription(node any) string {
+	switch v := node.(type) {
+	case map[string]any:
+		isSoftwareApp := false
+		switch t := v["@type"].(type) {
+		case string:
+			isSoftwareApp = strings.EqualFold(strings.TrimSpace(t), "SoftwareApplication")
+		case []any:
+			for _, item := range t {
+				if s, ok := item.(string); ok && strings.EqualFold(strings.TrimSpace(s), "SoftwareApplication") {
+					isSoftwareApp = true
+					break
+				}
+			}
+		}
+		if isSoftwareApp {
+			if desc, ok := v["description"].(string); ok {
+				cleaned := strings.TrimSpace(html.UnescapeString(desc))
+				if cleaned != "" {
+					return cleaned
+				}
+			}
+		}
+		if graph, ok := v["@graph"]; ok {
+			if desc := findSoftwareApplicationDescription(graph); desc != "" {
+				return desc
+			}
+		}
+	case []any:
+		for _, elem := range v {
+			if desc := findSoftwareApplicationDescription(elem); desc != "" {
+				return desc
+			}
+		}
+	}
+	return ""
+}
+
+// extractOpenRouterFullDescription parses the untruncated model description from
+// OpenRouter's model detail page JSON-LD metadata (SoftwareApplication.description).
+func extractOpenRouterFullDescription(htmlBody []byte) string {
+	matches := ldJSONScriptRe.FindAllSubmatch(htmlBody, -1)
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		raw := strings.TrimSpace(string(m[1]))
+		if raw == "" || !strings.Contains(raw, "SoftwareApplication") {
+			continue
+		}
+		var parsed any
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			continue
+		}
+		if desc := findSoftwareApplicationDescription(parsed); desc != "" {
+			if len(desc) > 4000 {
+				desc = desc[:4000]
+			}
+			return desc
+		}
+	}
+	return ""
+}
+
+func fetchOpenRouterPageDescription(ctx context.Context, baseURL, modelPath string) (string, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	pageURL := strings.TrimRight(baseURL, "/") + "/" + modelPath
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	req.Header.Set("User-Agent", "new-api-openrouter-catalog/1.0")
+
+	client := &http.Client{
+		Timeout: 8 * time.Second,
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return "", err
+	}
+	return extractOpenRouterFullDescription(body), nil
+}
+
+// fetchOpenRouterFullDescription fetches and caches the untruncated description for an
+// OpenRouter model ID from its public web page, falling back cleanly on error.
+func fetchOpenRouterFullDescription(ctx context.Context, modelID string) string {
+	modelPath, ok := sanitizeOpenRouterModelPath(modelID)
+	if !ok {
+		return ""
+	}
+	now := time.Now()
+	openRouterFullDescMu.RLock()
+	if cached, found := openRouterFullDescCache[modelPath]; found && now.Before(cached.expiresAt) {
+		openRouterFullDescMu.RUnlock()
+		return cached.description
+	}
+	openRouterFullDescMu.RUnlock()
+
+	baseURL := common.GetEnvOrDefaultString("OPENROUTER_WEB_BASE_URL", defaultOpenRouterWebBaseURL)
+	candidates := []string{modelPath}
+	if colonIdx := strings.Index(modelPath, ":"); colonIdx > 0 {
+		candidates = append(candidates, modelPath[:colonIdx])
+	}
+	if strings.HasPrefix(modelPath, "~") {
+		candidates = append(candidates, strings.TrimPrefix(modelPath, "~"))
+	}
+
+	var desc string
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		got, err := fetchOpenRouterPageDescription(ctx, baseURL, candidate)
+		if err == nil && got != "" {
+			desc = got
+			break
+		}
+	}
+
+	ttl := openRouterFullDescTTL
+	if desc == "" {
+		ttl = openRouterFullDescNegTTL
+	}
+	openRouterFullDescMu.Lock()
+	openRouterFullDescCache[modelPath] = cachedOpenRouterDesc{
+		description: desc,
+		expiresAt:   time.Now().Add(ttl),
+	}
+	openRouterFullDescMu.Unlock()
+	return desc
+}
+
+func fetchOpenRouterFullDescriptionsBatch(ctx context.Context, modelIDs []string) map[string]string {
+	unique := make([]string, 0, len(modelIDs))
+	seen := make(map[string]struct{}, len(modelIDs))
+	for _, id := range modelIDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
+		}
+		if _, dup := seen[trimmed]; dup {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		unique = append(unique, trimmed)
+		if len(unique) >= maxOpenRouterDescBatch {
+			break
+		}
+	}
+	out := make(map[string]string, len(unique))
+	if len(unique) == 0 {
+		return out
+	}
+
+	const maxWorkers = 5
+	workerCount := len(unique)
+	if workerCount > maxWorkers {
+		workerCount = maxWorkers
+	}
+	jobs := make(chan string, len(unique))
+	for _, id := range unique {
+		jobs <- id
+	}
+	close(jobs)
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	wg.Add(workerCount)
+	for i := 0; i < workerCount; i++ {
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				if desc := fetchOpenRouterFullDescription(ctx, id); desc != "" {
+					mu.Lock()
+					out[id] = desc
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+type openRouterDescriptionsRequest struct {
+	IDs []string `json:"ids"`
+}
+
+// GetOpenRouterModelDescriptions fetches untruncated descriptions for the requested OpenRouter
+// model IDs (OpenRouter's /api/v1/models endpoint truncates long descriptions with "...").
+func GetOpenRouterModelDescriptions(c *gin.Context) {
+	var req openRouterDescriptionsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorMsg(c, "请求参数无效")
+		return
+	}
+	descriptions := fetchOpenRouterFullDescriptionsBatch(c.Request.Context(), req.IDs)
+	common.ApiSuccess(c, gin.H{
+		"descriptions": descriptions,
+	})
+}
+
 type translateModelMetadataRequest struct {
-	Description string   `json:"description"`
-	Tags        []string `json:"tags"`
+	ModelID      string            `json:"model_id,omitempty"`
+	Description  string            `json:"description"`
+	Tags         []string          `json:"tags"`
+	Descriptions map[string]string `json:"descriptions,omitempty"`
 }
 
 // TranslateModelMetadataToChinese translates English model descriptions and tags
@@ -601,6 +921,68 @@ func TranslateModelMetadataToChinese(c *gin.Context) {
 	var req translateModelMetadataRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		common.ApiErrorMsg(c, "请求参数无效")
+		return
+	}
+
+	// Batch descriptions translation mode (used by bulk OpenRouter sync)
+	if len(req.Descriptions) > 0 {
+		keys := make([]string, 0, len(req.Descriptions))
+		for k := range req.Descriptions {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+
+		resultMap := make(map[string]string, len(keys))
+		aiBatch := make([]string, 0, len(keys))
+		batchKeys := make([]string, 0, len(keys))
+		for _, k := range keys {
+			val := strings.TrimSpace(req.Descriptions[k])
+			if val == "" || isCompactSpecOrChineseTag(val) {
+				resultMap[k] = val
+				continue
+			}
+			batchKeys = append(batchKeys, k)
+			aiBatch = append(aiBatch, val)
+		}
+
+		aiUsed := false
+		hint := ""
+		if len(aiBatch) > 0 {
+			if !service.HasAITranslationCredentials() {
+				hint = "未配置 AI 翻译模型，已保留原始英文说明；如需自动翻译，请在「系统设置 → 站点与公告 → AI 自动翻译」中配置 API Key 与模型。"
+				for i, k := range batchKeys {
+					resultMap[k] = aiBatch[i]
+				}
+			} else {
+				const chunkSize = 15
+				for start := 0; start < len(aiBatch); start += chunkSize {
+					end := start + chunkSize
+					if end > len(aiBatch) {
+						end = len(aiBatch)
+					}
+					translated, err := service.TranslateTextsToChinese(c.Request.Context(), aiBatch[start:end])
+					if err != nil {
+						common.ApiError(c, err)
+						return
+					}
+					aiUsed = true
+					for i, k := range batchKeys[start:end] {
+						if i < len(translated) && strings.TrimSpace(translated[i]) != "" {
+							resultMap[k] = strings.TrimSpace(translated[i])
+						} else {
+							resultMap[k] = aiBatch[start+i]
+						}
+					}
+				}
+			}
+		}
+
+		common.ApiSuccess(c, gin.H{
+			"descriptions":           resultMap,
+			"ai_translated":          aiUsed,
+			"ai_translate_available": service.HasAITranslationCredentials(),
+			"hint":                   hint,
+		})
 		return
 	}
 
@@ -621,6 +1003,11 @@ func TranslateModelMetadataToChinese(c *gin.Context) {
 	}
 
 	desc := strings.TrimSpace(req.Description)
+	if req.ModelID != "" && (desc == "" || isTruncatedOpenRouterDescription(desc)) {
+		if fullDesc := fetchOpenRouterFullDescription(c.Request.Context(), req.ModelID); fullDesc != "" {
+			desc = fullDesc
+		}
+	}
 	descBatchPos := -1
 	if desc != "" && !isCompactSpecOrChineseTag(desc) {
 		descBatchPos = len(aiBatch)

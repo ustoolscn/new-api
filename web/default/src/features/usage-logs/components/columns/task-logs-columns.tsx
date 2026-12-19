@@ -7,7 +7,7 @@ published by the Free Software Foundation, either version 3 of the
 License, or (at your option) any later version.
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { Download, Film, ImageIcon, Music } from 'lucide-react'
+import { Download, ExternalLink, Film, ImageIcon, Music } from 'lucide-react'
 /* eslint-disable react-refresh/only-export-components */
 import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -92,11 +92,34 @@ function isVideoAction(action?: string): boolean {
   )
 }
 
+function buildTaskMediaProxyUrl(
+  taskId: string,
+  kind: 'image' | 'video' | 'audio' | 'cover',
+  opts?: { index?: number; download?: boolean }
+): string {
+  const params = new URLSearchParams({ kind })
+  if (opts?.index && opts.index > 0) {
+    params.set('index', String(opts.index))
+  }
+  if (opts?.download) {
+    params.set('download', '1')
+  }
+  return `/api/task/${encodeURIComponent(taskId)}/media?${params.toString()}`
+}
+
+function toDisplayUrl(url: string): string {
+  if (url.startsWith('/') && typeof window !== 'undefined') {
+    return `${window.location.origin}${url}`
+  }
+  return url
+}
+
 function extractTaskMedia(log: TaskLog): {
   kind: 'image' | 'video' | 'audio' | 'none'
   previewUrl?: string
   downloadUrl?: string
   imageUrls: string[]
+  imageDownloadUrls: string[]
 } {
   const dataItems = parseTaskData(log.data)
   if (
@@ -106,13 +129,20 @@ function extractTaskMedia(log: TaskLog): {
         c && typeof c === 'object' && (c as Record<string, unknown>).audio_url
     )
   ) {
-    return { kind: 'audio', imageUrls: [] }
+    return {
+      kind: 'audio',
+      downloadUrl: log.task_id
+        ? buildTaskMediaProxyUrl(log.task_id, 'audio', { download: true })
+        : undefined,
+      imageUrls: [],
+      imageDownloadUrls: [],
+    }
   }
 
-  const imageUrls: string[] = []
+  const rawImageUrls: string[] = []
   const addImage = (u: unknown) => {
-    if (isHttpOrDataUrl(u) && !imageUrls.includes(u)) {
-      imageUrls.push(u)
+    if (isHttpOrDataUrl(u) && !rawImageUrls.includes(u)) {
+      rawImageUrls.push(u)
     }
   }
 
@@ -128,25 +158,40 @@ function extractTaskMedia(log: TaskLog): {
     }
   }
 
-  const candidateUrl = isHttpOrDataUrl(log.result_url)
-    ? log.result_url
-    : isHttpOrDataUrl(log.fail_reason)
-      ? log.fail_reason
-      : undefined
+  let candidateUrl: string | undefined
+  if (isHttpOrDataUrl(log.result_url)) {
+    candidateUrl = log.result_url
+  } else if (isHttpOrDataUrl(log.fail_reason)) {
+    candidateUrl = log.fail_reason
+  }
 
   if (
-    imageUrls.length > 0 ||
+    rawImageUrls.length > 0 ||
     (candidateUrl &&
       (IMAGE_URL_RE.test(candidateUrl) ||
         candidateUrl.startsWith('data:image/') ||
         isImageAction(log.action, log.platform)))
   ) {
     if (candidateUrl) addImage(candidateUrl)
+    const proxiedImages = rawImageUrls.map((raw, idx) =>
+      log.task_id && !raw.startsWith('data:image/')
+        ? buildTaskMediaProxyUrl(log.task_id, 'image', { index: idx })
+        : raw
+    )
+    const proxiedDownloads = rawImageUrls.map((raw, idx) =>
+      log.task_id && !raw.startsWith('data:image/')
+        ? buildTaskMediaProxyUrl(log.task_id, 'image', {
+            index: idx,
+            download: true,
+          })
+        : raw
+    )
     return {
       kind: 'image',
-      previewUrl: imageUrls[0],
-      downloadUrl: imageUrls[0],
-      imageUrls,
+      previewUrl: proxiedImages[0],
+      downloadUrl: proxiedDownloads[0],
+      imageUrls: proxiedImages,
+      imageDownloadUrls: proxiedDownloads,
     }
   }
 
@@ -154,20 +199,24 @@ function extractTaskMedia(log: TaskLog): {
     isVideoAction(log.action) ||
     (candidateUrl && VIDEO_URL_RE.test(candidateUrl))
   ) {
-    const videoPreview =
-      candidateUrl ||
-      (log.task_id ? `/v1/video/generations/${log.task_id}/content` : undefined)
+    const videoPreview = log.task_id
+      ? buildTaskMediaProxyUrl(log.task_id, 'video')
+      : candidateUrl
+    const videoDownload = log.task_id
+      ? buildTaskMediaProxyUrl(log.task_id, 'video', { download: true })
+      : candidateUrl
     if (videoPreview) {
       return {
         kind: 'video',
         previewUrl: videoPreview,
-        downloadUrl: log.result_url || videoPreview,
+        downloadUrl: videoDownload || videoPreview,
         imageUrls: [],
+        imageDownloadUrls: [],
       }
     }
   }
 
-  return { kind: 'none', imageUrls: [] }
+  return { kind: 'none', imageUrls: [], imageDownloadUrls: [] }
 }
 
 function AudioPreviewCell({ log }: { log: TaskLog }) {
@@ -175,11 +224,23 @@ function AudioPreviewCell({ log }: { log: TaskLog }) {
   const [open, setOpen] = useState(false)
   const clips = useMemo(() => {
     const data = parseTaskData(log.data)
-    return data.filter(
-      (c) =>
-        c && typeof c === 'object' && (c as Record<string, unknown>).audio_url
+    const rawClips = data.filter(
+      (c): c is AudioClip =>
+        Boolean(c) &&
+        typeof c === 'object' &&
+        Boolean((c as Record<string, unknown>).audio_url)
     )
-  }, [log.data])
+    if (!log.task_id) return rawClips
+    return rawClips.map((clip, idx) => ({
+      ...clip,
+      audio_url: buildTaskMediaProxyUrl(log.task_id, 'audio', { index: idx }),
+      image_url:
+        clip.image_url || clip.image_large_url
+          ? buildTaskMediaProxyUrl(log.task_id, 'cover', { index: idx })
+          : undefined,
+      image_large_url: undefined,
+    }))
+  }, [log.data, log.task_id])
 
   if (clips.length === 0) return null
 
@@ -195,21 +256,21 @@ function AudioPreviewCell({ log }: { log: TaskLog }) {
           {t('Click to preview audio')}
         </span>
       </button>
-      <AudioPreviewDialog
-        open={open}
-        onOpenChange={setOpen}
-        clips={clips as AudioClip[]}
-      />
+      <AudioPreviewDialog open={open} onOpenChange={setOpen} clips={clips} />
     </>
   )
 }
 
 function ImageResultCell({
   imageUrl,
+  imageUrls,
+  downloadUrls,
   count,
   taskId,
 }: {
   imageUrl: string
+  imageUrls: string[]
+  downloadUrls: string[]
   count: number
   taskId: string
 }) {
@@ -247,6 +308,8 @@ function ImageResultCell({
         open={open}
         onOpenChange={setOpen}
         imageUrl={imageUrl}
+        imageUrls={imageUrls}
+        downloadUrls={downloadUrls}
         taskId={taskId}
       />
     </>
@@ -264,6 +327,7 @@ function VideoResultCell({
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
+  const displayUrl = toDisplayUrl(videoUrl)
   return (
     <>
       <button
@@ -291,22 +355,36 @@ function VideoResultCell({
               className='max-h-[520px] w-full object-contain'
             />
           </div>
-          <div className='flex justify-end'>
-            <Button
-              size='sm'
-              variant='outline'
-              render={
-                <a
-                  href={downloadUrl || videoUrl}
-                  download
-                  target='_blank'
-                  rel='noopener noreferrer'
-                />
-              }
-            >
-              <Download className='size-3.5' />
-              {t('Download')}
-            </Button>
+          <div className='bg-muted flex flex-wrap items-center justify-between gap-2 rounded-md p-3'>
+            <p className='text-muted-foreground min-w-0 flex-1 font-mono text-xs break-all'>
+              {displayUrl}
+            </p>
+            <div className='flex shrink-0 items-center gap-1.5'>
+              <Button
+                size='sm'
+                variant='outline'
+                render={
+                  <a href={videoUrl} target='_blank' rel='noopener noreferrer' />
+                }
+              >
+                <ExternalLink className='size-3.5' />
+                {t('Open')}
+              </Button>
+              <Button
+                size='sm'
+                render={
+                  <a
+                    href={downloadUrl || videoUrl}
+                    download
+                    target='_blank'
+                    rel='noopener noreferrer'
+                  />
+                }
+              >
+                <Download className='size-3.5' />
+                {t('Download')}
+              </Button>
+            </div>
           </div>
         </div>
       </Dialog>
@@ -455,6 +533,8 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
             return (
               <ImageResultCell
                 imageUrl={media.previewUrl}
+                imageUrls={media.imageUrls}
+                downloadUrls={media.imageDownloadUrls}
                 count={media.imageUrls.length}
                 taskId={log.task_id}
               />
@@ -507,7 +587,7 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
         const media = extractTaskMedia(log)
-        const href = log.result_url || media.downloadUrl
+        const href = media.downloadUrl
         if (!href) {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }

@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -26,7 +29,22 @@ func TestParseOpenRouterCatalog(t *testing.T) {
 					"prompt": "0.000003",
 					"completion": "0.000015",
 					"input_cache_read": "0.0000003",
-					"input_cache_write": "0.00000375"
+					"input_cache_write": "0.00000375",
+					"overrides": [
+						{
+							"min_prompt_tokens": 272000,
+							"prompt": "0.000006",
+							"completion": "0.0000225",
+							"input_cache_read": "0.0000006",
+							"input_cache_write": "0.0000075"
+						},
+						{
+							"utc_start": 100,
+							"utc_end": 400,
+							"prompt": "0.000009",
+							"completion": "0.00003"
+						}
+					]
 				}
 			},
 			{
@@ -70,6 +88,16 @@ func TestParseOpenRouterCatalog(t *testing.T) {
 	if claude.CompletionPerMillion == nil || *claude.CompletionPerMillion != 15 {
 		t.Fatalf("expected completion_per_million=15, got %v", claude.CompletionPerMillion)
 	}
+	if len(claude.PricingTiers) != 1 {
+		t.Fatalf("expected 1 context pricing tier (ignoring UTC override), got %d", len(claude.PricingTiers))
+	}
+	if claude.PricingTiers[0].MinPromptTokens != 272000 ||
+		claude.PricingTiers[0].PromptPerMillion == nil || *claude.PricingTiers[0].PromptPerMillion != 6 ||
+		claude.PricingTiers[0].CompletionPerMillion == nil || *claude.PricingTiers[0].CompletionPerMillion != 22.5 ||
+		claude.PricingTiers[0].CacheReadPerMillion == nil || *claude.PricingTiers[0].CacheReadPerMillion != 0.6 ||
+		claude.PricingTiers[0].CacheWritePerMillion == nil || *claude.PricingTiers[0].CacheWritePerMillion != 7.5 {
+		t.Fatalf("unexpected pricing tier: %+v", claude.PricingTiers[0])
+	}
 
 	grok := items[1]
 	if grok.Name != "Grok 4 (Fast)" {
@@ -93,5 +121,53 @@ func TestParseOpenRouterCatalog(t *testing.T) {
 	}
 	if mapped, ok := translateTagToChinese("128K"); !ok || mapped != "128K" {
 		t.Fatalf("translateTagToChinese(128K) = (%q, %v), want (128K, true)", mapped, ok)
+	}
+}
+
+func TestOpenRouterFullDescriptionExtractionAndFetch(t *testing.T) {
+	htmlDoc := `<!doctype html><html><head>
+	<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","description":"Org summary"}</script>
+	<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"OpenAI: GPT-6.3 Astra","description":"Full untruncated description for GPT-6.3 Astra &amp; tools."}</script>
+	</head><body></body></html>`
+
+	got := extractOpenRouterFullDescription([]byte(htmlDoc))
+	want := "Full untruncated description for GPT-6.3 Astra & tools."
+	if got != want {
+		t.Fatalf("extractOpenRouterFullDescription = %q, want %q", got, want)
+	}
+
+	if _, ok := sanitizeOpenRouterModelPath("../etc/passwd"); ok {
+		t.Fatal("expected path traversal to be rejected")
+	}
+	if _, ok := sanitizeOpenRouterModelPath("openai/gpt-6.3-astra"); !ok {
+		t.Fatal("expected valid openrouter slug to pass")
+	}
+
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path == "/openai/gpt-6.3-astra" {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(htmlDoc))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	t.Setenv("OPENROUTER_WEB_BASE_URL", srv.URL)
+	openRouterFullDescMu.Lock()
+	openRouterFullDescCache = make(map[string]cachedOpenRouterDesc)
+	openRouterFullDescMu.Unlock()
+
+	desc1 := fetchOpenRouterFullDescription(context.Background(), "openai/gpt-6.3-astra:batch")
+	if desc1 != want {
+		t.Fatalf("expected variant fallback description %q, got %q", want, desc1)
+	}
+	// Cached hit should not hit server again
+	beforeHits := hits
+	desc2 := fetchOpenRouterFullDescription(context.Background(), "openai/gpt-6.3-astra:batch")
+	if desc2 != want || hits != beforeHits {
+		t.Fatalf("expected cached hit without extra HTTP requests (hits %d -> %d)", beforeHits, hits)
 	}
 }

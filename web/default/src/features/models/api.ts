@@ -37,7 +37,9 @@ import type {
   DeploymentSettingsResponse,
   ListDeploymentsResponse,
   OpenRouterCatalogResponse,
+  OpenRouterDescriptionsResponse,
   TranslateModelMetadataResponse,
+  TranslateModelDescriptionsBatchResponse,
 } from './types'
 
 // ============================================================================
@@ -61,13 +63,36 @@ export async function getOpenRouterCatalog(params?: {
 }
 
 /**
+ * Fetch untruncated model descriptions from OpenRouter model pages for specific model IDs.
+ */
+export async function getOpenRouterModelDescriptions(
+  ids: string[]
+): Promise<OpenRouterDescriptionsResponse> {
+  const res = await api.post('/api/models/openrouter/descriptions', { ids })
+  return res.data
+}
+
+/**
  * Translate English model description and tags (e.g. from OpenRouter) into Simplified Chinese.
  */
 export async function translateModelMetadataToChinese(payload: {
+  model_id?: string
   description: string
   tags: string[]
 }): Promise<TranslateModelMetadataResponse> {
   const res = await api.post('/api/models/openrouter/translate', payload)
+  return res.data
+}
+
+/**
+ * Translate a batch of English model descriptions into Simplified Chinese.
+ */
+export async function translateModelDescriptionsBatch(
+  descriptions: Record<string, string>
+): Promise<TranslateModelDescriptionsBatchResponse> {
+  const res = await api.post('/api/models/openrouter/translate', {
+    descriptions,
+  })
   return res.data
 }
 

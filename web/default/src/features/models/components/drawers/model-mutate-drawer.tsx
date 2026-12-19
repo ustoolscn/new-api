@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Languages, Loader2, Search, Sparkles } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -72,6 +72,7 @@ import {
   createModel,
   getModel,
   getOpenRouterCatalog,
+  getOpenRouterModelDescriptions,
   getVendors,
   translateModelMetadataToChinese,
   updateModel,
@@ -83,7 +84,7 @@ import {
   matchOpenRouterModel,
 } from '../../lib/openrouter-match'
 import {
-  buildTokenFormula,
+  buildOpenRouterBillingFormula,
   convertEntryToFormula,
   useModelPricingMap,
 } from '../../lib/use-model-pricing-map'
@@ -139,6 +140,7 @@ export function ModelMutateDrawer({
   const [refreshingCatalog, setRefreshingCatalog] = useState(false)
   const [translatingZh, setTranslatingZh] = useState(false)
   const [matchedSourceId, setMatchedSourceId] = useState<string | null>(null)
+  const applySeqRef = useRef(0)
 
   const { canManagePricing, pricingByModel, saveModelPricing } =
     useModelPricingMap()
@@ -306,16 +308,13 @@ export function ModelMutateDrawer({
           shouldDirty: true,
         })
       }
-      if (canManagePricing && item.prompt_per_million != null) {
-        const nextExpr = buildTokenFormula({
-          inputUsd: item.prompt_per_million,
-          outputUsd: item.completion_per_million ?? item.prompt_per_million,
-          cacheReadUsd: item.cache_read_per_million ?? undefined,
-          cacheWriteUsd: item.cache_write_per_million ?? undefined,
-        })
-        setBillingExpr(nextExpr)
-        setFormulaEditorVersion((v) => v + 1)
-        setPricingDirty(true)
+      if (canManagePricing) {
+        const nextExpr = buildOpenRouterBillingFormula(item)
+        if (nextExpr) {
+          setBillingExpr(nextExpr)
+          setFormulaEditorVersion((v) => v + 1)
+          setPricingDirty(true)
+        }
       }
       setMatchedSourceId(item.id)
       toast.success(
@@ -323,39 +322,72 @@ export function ModelMutateDrawer({
           model: item.name,
         })
       )
+
+      const seq = ++applySeqRef.current
       const isZhUI = (i18n.language || '').toLowerCase().startsWith('zh')
-      const sourceDesc = (item.description || '').trim()
-      if (
-        isZhUI &&
-        sourceDesc &&
-        !/[\u4e00-\u9fff]/.test(sourceDesc) &&
-        openRouterQuery.data?.ai_translate_available
-      ) {
-        setTranslatingZh(true)
-        void translateModelMetadataToChinese({
-          description: sourceDesc,
-          tags: item.tags,
-        })
-          .then((res) => {
-            if (!res.success || !res.data) return
-            if (
-              res.data.description &&
-              form.getValues('description').trim() === sourceDesc
-            ) {
-              form.setValue('description', res.data.description, {
-                shouldDirty: true,
+      const initialDesc = (item.description || '').trim()
+      const isTruncated =
+        initialDesc.endsWith('...') || initialDesc.endsWith('…')
+      const shouldTranslate =
+        isZhUI && Boolean(openRouterQuery.data?.ai_translate_available)
+
+      if (isTruncated || (shouldTranslate && initialDesc && !/[\u4e00-\u9fff]/.test(initialDesc))) {
+        void (async () => {
+          let activeDesc = initialDesc
+          if (isTruncated) {
+            try {
+              const descRes = await getOpenRouterModelDescriptions([item.id])
+              if (applySeqRef.current !== seq) return
+              const full = descRes.data?.descriptions?.[item.id]?.trim()
+              if (full && full !== initialDesc) {
+                if (form.getValues('description').trim() === initialDesc) {
+                  form.setValue('description', full, { shouldDirty: true })
+                }
+                activeDesc = full
+              }
+            } catch {
+              // Fall back to catalog description silently.
+            }
+          }
+
+          if (
+            applySeqRef.current === seq &&
+            shouldTranslate &&
+            activeDesc &&
+            !/[\u4e00-\u9fff]/.test(activeDesc)
+          ) {
+            setTranslatingZh(true)
+            try {
+              const res = await translateModelMetadataToChinese({
+                model_id: item.id,
+                description: activeDesc,
+                tags: item.tags,
               })
+              if (applySeqRef.current !== seq || !res.success || !res.data) {
+                return
+              }
+              const currentFieldDesc = form.getValues('description').trim()
+              if (
+                res.data.description &&
+                (currentFieldDesc === activeDesc ||
+                  currentFieldDesc === initialDesc)
+              ) {
+                form.setValue('description', res.data.description, {
+                  shouldDirty: true,
+                })
+              }
+              if (res.data.tags?.length) {
+                form.setValue('tags', res.data.tags, { shouldDirty: true })
+              }
+            } catch {
+              // Keep English description silently if background auto-translation fails.
+            } finally {
+              if (applySeqRef.current === seq) {
+                setTranslatingZh(false)
+              }
             }
-            if (res.data.tags?.length) {
-              form.setValue('tags', res.data.tags, { shouldDirty: true })
-            }
-          })
-          .catch(() => {
-            // Keep original English description silently if background auto-translation fails.
-          })
-          .finally(() => {
-            setTranslatingZh(false)
-          })
+          }
+        })()
       }
     },
     [
@@ -378,6 +410,7 @@ export function ModelMutateDrawer({
     setTranslatingZh(true)
     try {
       const res = await translateModelMetadataToChinese({
+        model_id: matchedSourceId || undefined,
         description: desc,
         tags,
       })
@@ -402,7 +435,7 @@ export function ModelMutateDrawer({
     } finally {
       setTranslatingZh(false)
     }
-  }, [form, t])
+  }, [form, matchedSourceId, t])
 
   const handleRefreshOpenRouterCatalog = useCallback(async () => {
     setRefreshingCatalog(true)

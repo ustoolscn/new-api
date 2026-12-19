@@ -370,15 +370,28 @@ func TokenOrUserAuth() func(c *gin.Context) {
 		if id := session.Get("id"); id != nil {
 			if status, ok := session.Get("status").(int); ok && status == common.UserStatusEnabled {
 				userID, idOK := id.(int)
+				role, _ := session.Get("role").(int)
 				if idOK && model.DB != nil {
 					userCache, err := model.GetUserCache(userID)
 					if err == nil && userCache.Status == common.UserStatusEnabled {
+						if role >= common.RoleAdminUser {
+							var live model.User
+							if dbErr := model.DB.Select("role", "status").Where("id = ?", userID).Take(&live).Error; dbErr == nil && live.Status == common.UserStatusEnabled {
+								role = live.Role
+							} else {
+								role = common.RoleCommonUser
+							}
+						}
 						c.Set("id", id)
+						c.Set("role", role)
+						c.Set("auth_via_session", true)
 						c.Next()
 						return
 					}
 				} else if idOK {
 					c.Set("id", id)
+					c.Set("role", role)
+					c.Set("auth_via_session", true)
 					c.Next()
 					return
 				}

@@ -167,6 +167,14 @@ export interface GetVendorResponse {
   data?: Vendor
 }
 
+export interface OpenRouterPricingTier {
+  min_prompt_tokens: number
+  prompt_per_million: number | null
+  completion_per_million: number | null
+  cache_read_per_million?: number | null
+  cache_write_per_million?: number | null
+}
+
 export interface OpenRouterCatalogModel {
   id: string
   slug: string
@@ -187,6 +195,26 @@ export interface OpenRouterCatalogModel {
   completion_per_million: number | null
   cache_read_per_million: number | null
   cache_write_per_million: number | null
+  pricing_tiers?: OpenRouterPricingTier[]
+}
+
+export interface OpenRouterDescriptionsResponse {
+  success: boolean
+  message?: string
+  data?: {
+    descriptions: Record<string, string>
+  }
+}
+
+export interface TranslateModelDescriptionsBatchResponse {
+  success: boolean
+  message?: string
+  data?: {
+    descriptions: Record<string, string>
+    ai_translated: boolean
+    ai_translate_available: boolean
+    hint?: string
+  }
 }
 
 export interface OpenRouterCatalogResponse {

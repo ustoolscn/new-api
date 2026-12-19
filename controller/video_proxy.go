@@ -3,7 +3,6 @@ package controller
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,8 +38,7 @@ func VideoProxy(c *gin.Context) {
 		return
 	}
 
-	userID := c.GetInt("id")
-	task, exists, err := model.GetByTaskId(userID, taskID)
+	task, exists, err := lookupAuthorizedTask(c, taskID)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to query task %s: %s", taskID, err.Error()))
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to query task")
@@ -51,6 +49,12 @@ func VideoProxy(c *gin.Context) {
 		return
 	}
 
+	wantDownload := isDownloadRequest(c)
+	proxyTaskVideo(c, task, wantDownload)
+}
+
+func proxyTaskVideo(c *gin.Context, task *model.Task, wantDownload bool) {
+	taskID := task.TaskID
 	if task.Status != model.TaskStatusSuccess {
 		videoProxyError(c, http.StatusBadRequest, "invalid_request_error",
 			fmt.Sprintf("Task is not completed yet, current status: %s", task.Status))
@@ -58,18 +62,35 @@ func VideoProxy(c *gin.Context) {
 	}
 
 	channel, err := model.CacheGetChannel(task.ChannelId)
-	if err != nil {
+	if err != nil && task.ChannelId != 0 {
+		// Fall back to direct ResultURL proxying if the channel was deleted but a result URL is stored.
+		fallbackURL := strings.TrimSpace(task.GetResultURL())
+		if fallbackURL != "" && !isSelfProxyMediaURL(fallbackURL, taskID) {
+			proxyExternalTaskMediaURL(c, taskID, fallbackURL, "", "video", 0, wantDownload)
+			return
+		}
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to get channel for task %s: %s", taskID, err.Error()))
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to retrieve channel information")
 		return
 	}
-	baseURL := channel.GetBaseURL()
+
+	var (
+		baseURL     string
+		proxy       string
+		channelType int
+		channelKey  string
+	)
+	if channel != nil {
+		baseURL = channel.GetBaseURL()
+		proxy = channel.GetSetting().Proxy
+		channelType = channel.Type
+		channelKey = channel.Key
+	}
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"
 	}
 
 	var videoURL string
-	proxy := channel.GetSetting().Proxy
 	client := service.GetSSRFProtectedHTTPClient()
 	if proxy != "" {
 		// 渠道代理路径的连接由代理侧建立，无法做拨号时逐 IP 校验，
@@ -82,7 +103,7 @@ func VideoProxy(c *gin.Context) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "", nil)
 	if err != nil {
@@ -90,8 +111,11 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to create proxy request")
 		return
 	}
+	if rng := strings.TrimSpace(c.GetHeader("Range")); rng != "" && !wantDownload {
+		req.Header.Set("Range", rng)
+	}
 
-	switch channel.Type {
+	switch channelType {
 	case constant.ChannelTypeSD99:
 		var needsAuth bool
 		videoURL, needsAuth, err = sd99.DownloadURL(baseURL, task.GetUpstreamTaskID(), task.Data)
@@ -151,21 +175,21 @@ func VideoProxy(c *gin.Context) {
 		}
 	case constant.ChannelTypeOpenAI, constant.ChannelTypeSora:
 		videoURL = fmt.Sprintf("%s/v1/videos/%s/content", baseURL, task.GetUpstreamTaskID())
-		req.Header.Set("Authorization", "Bearer "+channel.Key)
+		req.Header.Set("Authorization", "Bearer "+channelKey)
 	default:
 		// Video URL is stored in PrivateData.ResultURL (fallback to FailReason for old data)
 		videoURL = task.GetResultURL()
 	}
 
 	videoURL = strings.TrimSpace(videoURL)
-	if videoURL == "" {
+	if videoURL == "" || isSelfProxyMediaURL(videoURL, taskID) {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Video URL is empty for task %s", taskID))
 		videoProxyError(c, http.StatusBadGateway, "server_error", "Failed to fetch video content")
 		return
 	}
 
 	if strings.HasPrefix(videoURL, "data:") {
-		if err := writeVideoDataURL(c, videoURL); err != nil {
+		if err := writeTaskMediaDataURL(c, videoURL, taskID, "video", 0, wantDownload); err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to decode video data URL for task %s: %s", taskID, err.Error()))
 			videoProxyError(c, http.StatusBadGateway, "server_error", "Failed to fetch video content")
 		}
@@ -200,7 +224,7 @@ func VideoProxy(c *gin.Context) {
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Upstream returned status %d for %s", resp.StatusCode, videoURL))
 		videoProxyError(c, http.StatusBadGateway, "server_error",
 			fmt.Sprintf("Upstream service returned status %d", resp.StatusCode))
@@ -208,7 +232,7 @@ func VideoProxy(c *gin.Context) {
 	}
 
 	var videoBody io.Reader = resp.Body
-	if channel.Type == constant.ChannelTypeSD99 {
+	if channelType == constant.ChannelTypeSD99 && resp.StatusCode == http.StatusOK {
 		reader := bufio.NewReader(resp.Body)
 		prefix, peekErr := reader.Peek(512)
 		contentType := strings.ToLower(resp.Header.Get("Content-Type"))
@@ -224,48 +248,11 @@ func VideoProxy(c *gin.Context) {
 		}
 		videoBody = reader
 	}
-	for key, values := range resp.Header {
-		for _, value := range values {
-			c.Writer.Header().Add(key, value)
-		}
-	}
 
-	c.Writer.Header().Set("Cache-Control", "public, max-age=86400")
+	copySafeMediaResponseHeaders(c, resp.Header, videoURL, "video", taskID, 0, wantDownload)
+	c.Writer.Header().Set("Cache-Control", "private, max-age=86400")
 	c.Writer.WriteHeader(resp.StatusCode)
 	if _, err = io.Copy(c.Writer, videoBody); err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to stream video content: %s", err.Error()))
 	}
-}
-
-func writeVideoDataURL(c *gin.Context, dataURL string) error {
-	parts := strings.SplitN(dataURL, ",", 2)
-	if len(parts) != 2 {
-		return fmt.Errorf("invalid data url")
-	}
-
-	header := parts[0]
-	payload := parts[1]
-	if !strings.HasPrefix(header, "data:") || !strings.Contains(header, ";base64") {
-		return fmt.Errorf("unsupported data url")
-	}
-
-	mimeType := strings.TrimPrefix(header, "data:")
-	mimeType = strings.TrimSuffix(mimeType, ";base64")
-	if mimeType == "" {
-		mimeType = "video/mp4"
-	}
-
-	videoBytes, err := base64.StdEncoding.DecodeString(payload)
-	if err != nil {
-		videoBytes, err = base64.RawStdEncoding.DecodeString(payload)
-		if err != nil {
-			return err
-		}
-	}
-
-	c.Writer.Header().Set("Content-Type", mimeType)
-	c.Writer.Header().Set("Cache-Control", "public, max-age=86400")
-	c.Writer.WriteHeader(http.StatusOK)
-	_, err = c.Writer.Write(videoBytes)
-	return err
 }
