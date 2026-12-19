@@ -35,7 +35,7 @@ func TranslateTextsToChinese(ctx context.Context, texts []string) ([]string, err
 	}
 	cfg := getAITranslationConfig()
 	if strings.TrimSpace(cfg.APIKey) == "" || strings.TrimSpace(cfg.Model) == "" {
-		return nil, fmt.Errorf("未配置 AI 翻译 API Key 或模型，请先在「系统设置 → 站点与公告 → 顶部导航」中配置 AI 翻译")
+		return nil, fmt.Errorf("未配置 AI 翻译 API Key 或模型，请先在「系统设置 → 站点与公告 → AI 自动翻译」中配置")
 	}
 
 	out := make([]string, len(texts))

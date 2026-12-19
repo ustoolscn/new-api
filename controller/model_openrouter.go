@@ -633,7 +633,7 @@ func TranslateModelMetadataToChinese(c *gin.Context) {
 
 	if len(aiBatch) > 0 {
 		if !service.HasAITranslationCredentials() {
-			hint = "未配置 AI 翻译模型，已完成常见标签中文化；如需自动翻译英文说明，请在「系统设置 → 站点与公告 → 顶部导航」中配置 AI 翻译 API Key 与模型。"
+			hint = "未配置 AI 翻译模型，已完成常见标签中文化；如需自动翻译英文说明，请在「系统设置 → 站点与公告 → AI 自动翻译」中配置 API Key 与模型。"
 		} else {
 			translated, err := service.TranslateTextsToChinese(c.Request.Context(), aiBatch)
 			if err != nil {

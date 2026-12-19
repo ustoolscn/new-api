@@ -51,6 +51,10 @@ export const SYSTEM_SETTINGS_DOMAINS: SettingsDomain[] = [
         titleKey: 'Header navigation',
         url: '/system-settings/site/header-navigation',
       },
+      {
+        titleKey: 'AI automatic translation',
+        url: '/system-settings/site/ai-translation',
+      },
     ],
   },
   {

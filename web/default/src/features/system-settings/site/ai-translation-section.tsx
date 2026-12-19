@@ -38,6 +38,12 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 
 import { generateAITranslations, updateAITranslationSettings } from '../api'
+import {
+  SettingsCategoryCard,
+  SettingsForm,
+  SettingsFormGrid,
+} from '../components/settings-form-layout'
+import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import type { SiteSettings } from '../types'
 
@@ -154,113 +160,127 @@ export function AITranslationSection({ defaultValues }: Props) {
     },
   })
 
+  const handleSave = form.handleSubmit(onSubmit)
+  const handleReset = () => {
+    form.reset(normalizeValues(defaultValues))
+    toast.success(t('Form reset to saved values'))
+  }
+
   return (
-    <SettingsSection
-      title={t('AI automatic translation')}
-      description={t(
-        'Store selected public API response translations in the database and reuse them at request time.'
-      )}
-    >
+    <SettingsSection title={t('AI automatic translation')}>
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className='space-y-6'>
-          <FormField
-            control={form.control}
-            name='AITranslationEnabled'
-            render={({ field }) => (
-              <FormItem className='flex items-center justify-between rounded-lg border p-4'>
-                <div className='space-y-0.5'>
-                  <FormLabel>{t('Enable AI translation')}</FormLabel>
-                  <FormDescription>
-                    {t(
-                      'Only the configured public display fields are translated.'
-                    )}
-                  </FormDescription>
-                </div>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </FormItem>
-            )}
+        <SettingsForm onSubmit={handleSave}>
+          <SettingsPageFormActions
+            onSave={handleSave}
+            onReset={handleReset}
+            isSaving={settingsMutation.isPending}
+            isResetDisabled={!form.formState.isDirty}
           />
 
-          <div className='grid gap-4 sm:grid-cols-2'>
-            <FormField
-              control={form.control}
-              name='AITranslationBaseURL'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Translation API base URL')}</FormLabel>
-                  <FormControl>
-                    <Input placeholder='https://api.openai.com/v1' {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name='AITranslationModel'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Translation model')}</FormLabel>
-                  <FormControl>
-                    <Input placeholder='gpt-4o-mini' {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          <FormField
-            control={form.control}
-            name='AITranslationAPIKey'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Translation API key')}</FormLabel>
-                <FormControl>
-                  <Input autoComplete='off' {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
+          <SettingsCategoryCard
+            title={t('AI automatic translation')}
+            description={t(
+              'Store selected public API response translations in the database and reuse them at request time.'
             )}
-          />
+          >
+            <div className='space-y-4'>
+              <FormField
+                control={form.control}
+                name='AITranslationEnabled'
+                render={({ field }) => (
+                  <FormItem className='flex items-center justify-between rounded-lg border p-3.5'>
+                    <div className='space-y-0.5'>
+                      <FormLabel>{t('Enable AI translation')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Only the configured public display fields are translated.'
+                        )}
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
 
-          <div className='grid gap-4 sm:grid-cols-2'>
-            <FormField
-              control={form.control}
-              name='AITranslationTimeoutSeconds'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Translation timeout seconds')}</FormLabel>
-                  <FormControl>
-                    <Input type='number' min={1} {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
+              <SettingsFormGrid>
+                <FormField
+                  control={form.control}
+                  name='AITranslationBaseURL'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Translation API base URL')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder='https://api.openai.com/v1'
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='AITranslationModel'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Translation model')}</FormLabel>
+                      <FormControl>
+                        <Input placeholder='gpt-4o-mini' {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='AITranslationAPIKey'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Translation API key')}</FormLabel>
+                      <FormControl>
+                        <Input autoComplete='off' {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='AITranslationTimeoutSeconds'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Translation timeout seconds')}</FormLabel>
+                      <FormControl>
+                        <Input type='number' min={1} {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </SettingsFormGrid>
 
-          <div className='flex flex-wrap gap-3'>
-            <Button type='submit' disabled={settingsMutation.isPending}>
-              {settingsMutation.isPending ? t('Saving...') : t('Save settings')}
-            </Button>
-            <Button
-              type='button'
-              variant='outline'
-              disabled={generateMutation.isPending}
-              onClick={() => generateMutation.mutate()}
-            >
-              {generateMutation.isPending
-                ? t('Generating translations...')
-                : t('Generate translations now')}
-            </Button>
-          </div>
-        </form>
+              <div className='flex flex-wrap items-center justify-end gap-2 pt-1'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  disabled={generateMutation.isPending}
+                  onClick={() => generateMutation.mutate()}
+                >
+                  {generateMutation.isPending
+                    ? t('Generating translations...')
+                    : t('Generate translations now')}
+                </Button>
+              </div>
+            </div>
+          </SettingsCategoryCard>
+        </SettingsForm>
       </Form>
     </SettingsSection>
   )

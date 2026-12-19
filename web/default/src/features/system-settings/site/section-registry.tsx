@@ -24,6 +24,7 @@ import {
 import { HeaderNavigationSection } from '../maintenance/header-navigation-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { AITranslationSection } from './ai-translation-section'
 
 const SITE_SECTIONS = [
   {
@@ -66,6 +67,21 @@ const SITE_SECTIONS = [
         />
       )
     },
+  },
+  {
+    id: 'ai-translation',
+    titleKey: 'AI automatic translation',
+    build: (settings: SiteSettings) => (
+      <AITranslationSection
+        defaultValues={{
+          AITranslationEnabled: settings.AITranslationEnabled,
+          AITranslationBaseURL: settings.AITranslationBaseURL,
+          AITranslationAPIKey: settings.AITranslationAPIKey,
+          AITranslationModel: settings.AITranslationModel,
+          AITranslationTimeoutSeconds: settings.AITranslationTimeoutSeconds,
+        }}
+      />
+    ),
   },
 ] as const
 
