@@ -235,57 +235,26 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 		tkm += 3
 	}
 
-	shouldFetchFiles := true
-
-	if info.RelayFormat == types.RelayFormatGemini || info.RelayFormat == types.RelayFormatOpenAIResponses {
-		shouldFetchFiles = false
-	}
-
-	// 是否本地计算媒体token数量
-	if !constant.GetMediaToken {
-		shouldFetchFiles = false
-	}
-
-	// 是否在非流模式下本地计算媒体token数量
-	if !constant.GetMediaTokenNotStream && !info.IsStream {
-		shouldFetchFiles = false
-	}
-
-	// 使用统一的文件服务获取文件类型
+	// Skip synchronous remote URL fetching and base64 media decoding during
+	// pre-consumption estimation across all relay formats (OpenAI Chat,
+	// Responses, Claude, Gemini, etc.). Actual multimodal prompt tokens are
+	// settled accurately from upstream usage responses.
 	for _, file := range meta.Files {
-		if file.Source == nil {
+		if file == nil {
 			continue
 		}
-
-		// 如果文件类型未知且需要获取，通过 MIME 类型检测
-		if file.FileType == "" || (file.Source.IsURL() && shouldFetchFiles) {
-			// 注意：这里我们直接调用 LoadFileSource 而不是 GetMimeType
-			// 因为 GetMimeType 内部可能会调用 GetFileTypeFromUrl (HEAD 请求)
-			// 而我们这里既然要计算 token，通常需要完整数据
-			cachedData, err := LoadFileSource(c, file.Source, "token_counter")
-			if err != nil {
-				if shouldFetchFiles {
-					return 0, fmt.Errorf("error getting file type: %v", err)
-				}
-				continue
+		fileType := file.FileType
+		if fileType == "" && file.Source != nil {
+			if b64Src, ok := file.Source.(*types.Base64FileSource); ok && b64Src.MimeType != "" {
+				fileType = DetectFileType(b64Src.MimeType)
 			}
-			file.FileType = DetectFileType(cachedData.MimeType)
 		}
-	}
-
-	for i, file := range meta.Files {
-		switch file.FileType {
+		switch fileType {
 		case types.FileTypeImage:
-			if info.RelayFormat == types.RelayFormatOpenAIResponses {
-				// Avoid decoding large base64 images synchronously during pre-consumption;
-				// Responses API settles actual input tokens from upstream usage.
+			if file.Detail == "low" {
+				tkm += 85
+			} else if common.IsOpenAITextModel(model) || info.RelayFormat == types.RelayFormatOpenAIResponses {
 				tkm += 1024
-			} else if common.IsOpenAITextModel(model) {
-				token, err := getImageToken(c, file, model, info.IsStream)
-				if err != nil {
-					return 0, fmt.Errorf("error counting image token, media index[%d], identifier[%s], err: %v", i, file.GetIdentifier(), err)
-				}
-				tkm += token
 			} else {
 				tkm += 520
 			}

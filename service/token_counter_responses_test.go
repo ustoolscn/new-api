@@ -12,45 +12,74 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEstimateRequestToken_ResponsesSkipsImageDownloadAndBase64Decode(t *testing.T) {
+func TestEstimateRequestToken_AllFormatsSkipMediaDownloadAndBase64Decode(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	prevCount := constant.CountToken
 	prevMedia := constant.GetMediaToken
+	prevMediaNotStream := constant.GetMediaTokenNotStream
 	constant.CountToken = true
 	constant.GetMediaToken = true
+	constant.GetMediaTokenNotStream = true
 	defer func() {
 		constant.CountToken = prevCount
 		constant.GetMediaToken = prevMedia
+		constant.GetMediaTokenNotStream = prevMediaNotStream
 	}()
 
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
-	common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-5.4")
-
-	info := &relaycommon.RelayInfo{
-		RelayFormat: types.RelayFormatOpenAIResponses,
-		IsStream:    true,
+	cases := []struct {
+		name        string
+		path        string
+		model       string
+		relayFormat types.RelayFormat
+		isStream    bool
+	}{
+		{name: "openai-responses-stream", path: "/v1/responses", model: "gpt-5.4", relayFormat: types.RelayFormatOpenAIResponses, isStream: true},
+		{name: "openai-chat-stream", path: "/v1/chat/completions", model: "gpt-4o", relayFormat: types.RelayFormatOpenAI, isStream: true},
+		{name: "openai-chat-nonstream", path: "/v1/chat/completions", model: "gpt-4o", relayFormat: types.RelayFormatOpenAI, isStream: false},
+		{name: "claude-messages", path: "/v1/messages", model: "claude-sonnet-4-5", relayFormat: types.RelayFormatClaude, isStream: true},
+		{name: "gemini", path: "/v1beta/models/gemini-2.5-pro:generateContent", model: "gemini-2.5-pro", relayFormat: types.RelayFormatGemini, isStream: false},
 	}
 
-	// Provide both an unreachable URL and invalid base64: if EstimateRequestToken
-	// tried to download or base64-decode them, it would return an error.
-	meta := &types.TokenCountMeta{
-		TokenType:   types.TokenTypeTextNumber,
-		CombineText: "inspect these images",
-		Files: []*types.FileMeta{
-			{
-				FileType: types.FileTypeImage,
-				Source:   types.NewURLFileSource("http://127.0.0.1:1/never-fetched.png"),
-			},
-			{
-				FileType: types.FileTypeImage,
-				Source:   types.NewBase64FileSource("data:image/png;base64,!!!NOT_VALID_BASE64!!!", "image/png"),
-			},
-		},
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest("POST", tc.path, nil)
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, tc.model)
 
-	tokens, err := EstimateRequestToken(c, meta, info)
-	require.NoError(t, err)
-	require.GreaterOrEqual(t, tokens, 2048)
+			info := &relaycommon.RelayInfo{
+				RelayFormat: tc.relayFormat,
+				IsStream:    tc.isStream,
+			}
+
+			// Provide unreachable URLs, invalid base64, and an unknown-type URL:
+			// if EstimateRequestToken tried to fetch or decode any media, it would error.
+			meta := &types.TokenCountMeta{
+				TokenType:   types.TokenTypeTextNumber,
+				CombineText: "inspect these media files",
+				Files: []*types.FileMeta{
+					{
+						FileType: types.FileTypeImage,
+						Source:   types.NewURLFileSource("http://127.0.0.1:1/never-fetched.png"),
+					},
+					{
+						FileType: types.FileTypeImage,
+						Source:   types.NewBase64FileSource("data:image/png;base64,!!!NOT_VALID_BASE64!!!", "image/png"),
+					},
+					{
+						FileType: "",
+						Source:   types.NewURLFileSource("http://127.0.0.1:1/never-fetched-video.mp4"),
+					},
+					{
+						FileType: "",
+						Source:   types.NewBase64FileSource("!!!NOT_VALID_BASE64!!!", "video/mp4"),
+					},
+				},
+			}
+
+			tokens, err := EstimateRequestToken(c, meta, info)
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, tokens, 10000)
+		})
+	}
 }
