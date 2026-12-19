@@ -62,6 +62,8 @@ import { getLogRequestSnapshot } from '../../api'
 import type { UsageLog } from '../../data/schema'
 import {
   parseLogOther,
+  formatTrafficSize,
+  getAdminTrafficBytes,
   getParamOverrideActionLabel,
   parseAuditLine,
   decodeBillingExprB64,
@@ -956,6 +958,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
     promptTokensTotal > 0 && cacheReadTokens > 0
       ? Math.min(100, Math.round((cacheReadTokens / promptTokensTotal) * 100))
       : null
+  const adminTraffic = getAdminTrafficBytes(other, props.isAdmin)
 
   return (
     <Sheet open={props.open} onOpenChange={props.onOpenChange}>
@@ -1149,6 +1152,23 @@ export function DetailsDialog(props: DetailsDialogProps) {
                           adminInfo?.responses_ws_mode === 'http_bridge'
                         ? t('WebSocket HTTP Bridge')
                         : 'WebSocket'}
+                  </span>
+                </span>
+              }
+            />
+          )}
+
+          {adminTraffic && (
+            <DetailRow
+              label={t('Traffic')}
+              value={
+                <span className='font-mono tabular-nums'>
+                  <span className='font-medium'>
+                    {formatTrafficSize(adminTraffic.totalBytes)}
+                  </span>
+                  <span className='text-muted-foreground ml-1.5'>
+                    ({t('Upload')} {formatTrafficSize(adminTraffic.reqBytes)} /{' '}
+                    {t('Download')} {formatTrafficSize(adminTraffic.respBytes)})
                   </span>
                 </span>
               }

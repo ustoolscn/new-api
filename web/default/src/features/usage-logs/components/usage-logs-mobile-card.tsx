@@ -40,7 +40,11 @@ import { cn } from '@/lib/utils'
 
 import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
-import { parseLogOther } from '../lib/format'
+import {
+  formatTrafficSize,
+  getAdminTrafficBytes,
+  parseLogOther,
+} from '../lib/format'
 import { getUncachedInputTokens } from '../lib/tokens'
 import {
   getLogTypeConfig,
@@ -319,10 +323,14 @@ function CommonLogsCard<TData>({
   cells: Map<string, Cell<TData, unknown>>
 }) {
   const { t } = useTranslation()
+  const { isAdminView } = useLogsViewScope()
 
   const modelCell = cells.get('model_name')
   const quotaCell = cells.get('quota')
   const rowData = cells.get('created_at')?.row.original as UsageLog | undefined
+  const traffic = rowData
+    ? getAdminTrafficBytes(parseLogOther(rowData.other), isAdminView)
+    : null
 
   return (
     <div className='space-y-2.5'>
@@ -363,6 +371,22 @@ function CommonLogsCard<TData>({
           <MobileTokensField log={rowData} />
         ) : (
           <SummaryField cell={cells.get('prompt_tokens')} />
+        )}
+        {traffic && (
+          <div className='bg-muted/20 col-span-2 flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs'>
+            <span className='text-muted-foreground font-medium'>
+              {t('Traffic')}
+            </span>
+            <span className='font-mono tabular-nums'>
+              <span className='font-medium'>
+                {formatTrafficSize(traffic.totalBytes)}
+              </span>
+              <span className='text-muted-foreground/70 ml-1.5 text-[11px]'>
+                ↑{formatTrafficSize(traffic.reqBytes)} / ↓
+                {formatTrafficSize(traffic.respBytes)}
+              </span>
+            </span>
+          </div>
         )}
         <SummaryField
           label={t('Details')}

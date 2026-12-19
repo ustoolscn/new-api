@@ -26,6 +26,8 @@ export {
   getTimeColor,
   formatModelName,
   formatDuration,
+  formatTrafficSize,
+  getAdminTrafficBytes,
   getParamOverrideActionLabel,
   parseAuditLine,
   isViolationFeeLog,

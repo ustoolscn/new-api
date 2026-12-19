@@ -405,3 +405,50 @@ export function renderAuditContent(
   if (!template) return null
   return t(template, (op.params ?? {}) as Record<string, unknown>)
 }
+
+const TRAFFIC_KB = 1024
+const TRAFFIC_MB = 1024 * 1024
+const TRAFFIC_GB = 1024 * 1024 * 1024
+const TRAFFIC_TB = 1024 * 1024 * 1024 * 1024
+// Prefer M from ~0.01M (10 KB) upward; show KB only for tiny payloads, never raw bytes.
+const TRAFFIC_MB_THRESHOLD = 10 * TRAFFIC_KB
+
+function trimTrailingZeros(value: string): string {
+  return value.replace(/\.?0+$/, '')
+}
+
+/**
+ * Format a byte count into compact M / G / T units (falling back to KB only
+ * for tiny payloads under 10 KB, never displaying raw byte integers).
+ */
+export function formatTrafficSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB'
+  if (bytes >= TRAFFIC_TB) {
+    const val = bytes / TRAFFIC_TB
+    return `${trimTrailingZeros(val >= 100 ? val.toFixed(1) : val.toFixed(2))}T`
+  }
+  if (bytes >= TRAFFIC_GB) {
+    const val = bytes / TRAFFIC_GB
+    return `${trimTrailingZeros(val >= 100 ? val.toFixed(1) : val.toFixed(2))}G`
+  }
+  if (bytes >= TRAFFIC_MB_THRESHOLD) {
+    const val = bytes / TRAFFIC_MB
+    return `${trimTrailingZeros(val >= 100 ? val.toFixed(1) : val.toFixed(2))}M`
+  }
+  const kb = Math.max(0.1, bytes / TRAFFIC_KB)
+  return `${trimTrailingZeros(kb.toFixed(1))} KB`
+}
+
+export function getAdminTrafficBytes(
+  other: LogOtherData | null | undefined,
+  isAdmin: boolean
+): { reqBytes: number; respBytes: number; totalBytes: number } | null {
+  if (!isAdmin || !other?.admin_info) return null
+  const rawReq = Number(other.admin_info.req_bytes ?? 0)
+  const rawResp = Number(other.admin_info.resp_bytes ?? 0)
+  const reqBytes = Number.isFinite(rawReq) && rawReq > 0 ? rawReq : 0
+  const respBytes = Number.isFinite(rawResp) && rawResp > 0 ? rawResp : 0
+  const totalBytes = reqBytes + respBytes
+  if (totalBytes <= 0) return null
+  return { reqBytes, respBytes, totalBytes }
+}

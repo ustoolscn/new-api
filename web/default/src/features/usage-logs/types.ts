@@ -162,6 +162,8 @@ export interface LogOtherData {
     admin_role?: number
     auth_method?: 'session' | 'access_token' | string
     responses_ws_mode?: 'passthrough' | 'http_bridge' | string
+    req_bytes?: number
+    resp_bytes?: number
     // Quota saturation marker: set when a quota conversion clamped at the
     // int32 bound (overflow/underflow) or hit a NaN fallback while computing
     // this request's charge. Admin-only (nested under admin_info).

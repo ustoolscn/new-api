@@ -397,6 +397,20 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			adminInfo["request_snapshot"] = snapshot
 		}
 	}
+	if !params.ChannelTest {
+		if reqBytes, respBytes := common.GetTrafficBytes(c); reqBytes > 0 || respBytes > 0 {
+			if params.Other == nil {
+				params.Other = make(map[string]any)
+			}
+			adminInfo, ok := params.Other["admin_info"].(map[string]any)
+			if !ok || adminInfo == nil {
+				adminInfo = make(map[string]any)
+				params.Other["admin_info"] = adminInfo
+			}
+			adminInfo["req_bytes"] = reqBytes
+			adminInfo["resp_bytes"] = respBytes
+		}
+	}
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)

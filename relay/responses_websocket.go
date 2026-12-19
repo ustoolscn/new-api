@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -160,6 +161,7 @@ type responsesWSSession struct {
 	closeOnce      sync.Once
 
 	clientWriteMu sync.Mutex
+	turnRespBytes atomic.Int64
 	targetWriteMu sync.Mutex
 	connectionMu  sync.Mutex
 	target        *websocket.Conn
@@ -343,12 +345,14 @@ func (s *responsesWSSession) runTurn(state *responsesWSCallState, message []byte
 		s.clientWriteMu.Unlock()
 	}()
 
+	s.turnRespBytes.Store(0)
 	req := s.request.Clone(s.ctx)
 	req.Body = io.NopCloser(bytes.NewReader(message))
 	req.ContentLength = int64(len(message))
 	req.Header.Set("Content-Type", "application/json")
 
 	apiErr = s.runner(req, requestID, func(c *gin.Context) *types.NewAPIError {
+		common.SetRequestTrafficBytes(c, int64(len(message)))
 		if parseErr != nil {
 			return newResponsesWSInvalidRequestError(parseErr)
 		}
@@ -719,7 +723,7 @@ func (s *responsesWSSession) streamPassthroughTurn(c *gin.Context, state *respon
 			}
 		}
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-		s.consumeTurnQuota(c, info, usage)
+		s.consumeTurnQuota(c, state, info, usage)
 	}
 
 	for {
@@ -1182,7 +1186,7 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 	if writeFailed {
 		state.closeCode = websocket.CloseInternalServerErr
 		if usageDto, ok := usageAny.(*dto.Usage); ok && usageDto != nil {
-			s.consumeTurnQuota(c, info, usageDto)
+			s.consumeTurnQuota(c, state, info, usageDto)
 		}
 		return true, nil
 	}
@@ -1190,7 +1194,7 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 	if respErr != nil {
 		if turnCtx.Err() != nil && state.httpCancelled {
 			if usageDto, ok := usageAny.(*dto.Usage); ok && usageDto != nil {
-				s.consumeTurnQuota(c, info, usageDto)
+				s.consumeTurnQuota(c, state, info, usageDto)
 			}
 			s.emitBridgeCancelledEvent(state, info.OriginModelName)
 			return true, nil
@@ -1221,7 +1225,7 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 	}
 
 	if usageDto, ok := usageAny.(*dto.Usage); ok && usageDto != nil {
-		s.consumeTurnQuota(c, info, usageDto)
+		s.consumeTurnQuota(c, state, info, usageDto)
 	}
 	return wroteAnyEvent || sawTerminalEvent, nil
 }
@@ -1244,10 +1248,15 @@ func (s *responsesWSSession) emitBridgeCancelledEvent(state *responsesWSCallStat
 	}
 }
 
-func (s *responsesWSSession) consumeTurnQuota(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage) {
+func (s *responsesWSSession) consumeTurnQuota(c *gin.Context, state *responsesWSCallState, info *relaycommon.RelayInfo, usage *dto.Usage) {
 	if info == nil || usage == nil {
 		return
 	}
+	respBytes := s.turnRespBytes.Load()
+	if state != nil && state.terminal != nil {
+		respBytes += int64(len(state.terminal.body))
+	}
+	common.SetResponseTrafficBytes(c, respBytes)
 	if strings.HasPrefix(info.OriginModelName, "gpt-4o-audio") {
 		service.PostAudioConsumeQuota(c, info, usage, "")
 	} else {
@@ -1538,7 +1547,11 @@ func (s *responsesWSSession) writeClient(kind int, message []byte) error {
 	if err := s.client.SetWriteDeadline(time.Now().Add(responsesWSWriteTimeout)); err != nil {
 		return err
 	}
-	return s.client.WriteMessage(kind, message)
+	if err := s.client.WriteMessage(kind, message); err != nil {
+		return err
+	}
+	s.turnRespBytes.Add(int64(len(message)))
+	return nil
 }
 
 func (s *responsesWSSession) writeClientPing() error {
