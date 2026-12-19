@@ -543,6 +543,14 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			adminInfo["multi_key_index"] = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
 		}
 		service.AppendChannelAffinityAdminInfo(c, adminInfo)
+		if wsMode := c.GetString("responses_ws_mode"); wsMode != "" {
+			other["ws"] = true
+			adminInfo["responses_ws_mode"] = wsMode
+		}
+		if modVal, ok := c.Get("moderation_result"); ok && modVal != nil {
+			other["moderation"] = modVal
+			adminInfo["moderation"] = modVal
+		}
 		if snapshot := common.BuildRequestSnapshot(c); len(snapshot) > 0 {
 			adminInfo["request_snapshot"] = snapshot
 		}

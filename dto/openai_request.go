@@ -983,6 +983,7 @@ type Input struct {
 	Type    string          `json:"type,omitempty"`
 	Role    string          `json:"role,omitempty"`
 	Content json.RawMessage `json:"content,omitempty"`
+	Output  json.RawMessage `json:"output,omitempty"`
 }
 
 type MediaInput struct {
@@ -994,10 +995,9 @@ type MediaInput struct {
 }
 
 // ParseInput parses the Responses API `input` field into a normalized slice of MediaInput.
-// Reference implementation mirrors Message.ParseContent:
-//   - input can be a string, treated as an input_text item
-//   - input can be an array of objects with a `type` field
-//     supported types: input_text, input_image, input_file
+// It covers string inputs, single item objects, message content parts, top-level media parts,
+// and tool outputs (e.g. function_call_output / computer_call_output carrying text or images)
+// so both token estimation and content moderation inspect every user-supplied payload.
 func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
 	if r.Input == nil {
 		return nil
@@ -1005,82 +1005,141 @@ func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
 
 	var mediaInputs []MediaInput
 
-	// Try string first
-	// if str, ok := common.GetJsonType(r.Input); ok {
-	// 	inputs = append(inputs, MediaInput{Type: "input_text", Text: str})
-	// 	return inputs
-	// }
-	if common.GetJsonType(r.Input) == "string" {
+	switch common.GetJsonType(r.Input) {
+	case "string":
 		var str string
 		_ = common.Unmarshal(r.Input, &str)
-		mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: str})
+		if str != "" {
+			mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: str})
+		}
 		return mediaInputs
-	}
-
-	// Try array of parts
-	if common.GetJsonType(r.Input) == "array" {
-		var inputs []Input
-		_ = common.Unmarshal(r.Input, &inputs)
-		for _, input := range inputs {
-			if common.GetJsonType(input.Content) == "string" {
-				var str string
-				_ = common.Unmarshal(input.Content, &str)
-				mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: str})
-			}
-
-			if common.GetJsonType(input.Content) == "array" {
-				var array []any
-				_ = common.Unmarshal(input.Content, &array)
-				for _, itemAny := range array {
-					// Already parsed MediaContent
-					if media, ok := itemAny.(MediaInput); ok {
-						mediaInputs = append(mediaInputs, media)
-						continue
+	case "object":
+		var item map[string]any
+		if err := common.Unmarshal(r.Input, &item); err == nil && item != nil {
+			parseResponsesInputItem(item, &mediaInputs)
+		}
+		return mediaInputs
+	case "array":
+		var items []any
+		if err := common.Unmarshal(r.Input, &items); err == nil {
+			for _, elem := range items {
+				switch v := elem.(type) {
+				case string:
+					if v != "" {
+						mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: v})
 					}
-
-					// Generic map
-					item, ok := itemAny.(map[string]any)
-					if !ok {
-						continue
-					}
-
-					typeVal, ok := item["type"].(string)
-					if !ok {
-						continue
-					}
-					switch typeVal {
-					case "input_text":
-						text, _ := item["text"].(string)
-						mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: text})
-					case "input_image":
-						// image_url may be string or object with url field
-						var imageUrl string
-						switch v := item["image_url"].(type) {
-						case string:
-							imageUrl = v
-						case map[string]any:
-							if url, ok := v["url"].(string); ok {
-								imageUrl = url
-							}
-						}
-						mediaInputs = append(mediaInputs, MediaInput{Type: "input_image", ImageUrl: imageUrl})
-					case "input_file":
-						// file_url may be string or object with url field
-						var fileUrl string
-						switch v := item["file_url"].(type) {
-						case string:
-							fileUrl = v
-						case map[string]any:
-							if url, ok := v["url"].(string); ok {
-								fileUrl = url
-							}
-						}
-						mediaInputs = append(mediaInputs, MediaInput{Type: "input_file", FileUrl: fileUrl})
-					}
+				case map[string]any:
+					parseResponsesInputItem(v, &mediaInputs)
 				}
 			}
 		}
+		return mediaInputs
 	}
 
 	return mediaInputs
+}
+
+func parseResponsesInputItem(item map[string]any, out *[]MediaInput) {
+	if item == nil {
+		return
+	}
+	if parseResponsesContentPart(item, out) {
+		return
+	}
+	if content, ok := item["content"]; ok && content != nil {
+		parseResponsesNestedValue(content, out)
+	}
+	if output, ok := item["output"]; ok && output != nil {
+		parseResponsesNestedValue(output, out)
+	}
+	if summary, ok := item["summary"]; ok && summary != nil {
+		parseResponsesNestedValue(summary, out)
+	}
+	if args, ok := item["arguments"].(string); ok && args != "" {
+		*out = append(*out, MediaInput{Type: "input_text", Text: args})
+	}
+	if customIn, ok := item["input"].(string); ok && customIn != "" {
+		*out = append(*out, MediaInput{Type: "input_text", Text: customIn})
+	}
+}
+
+func parseResponsesNestedValue(val any, out *[]MediaInput) {
+	switch v := val.(type) {
+	case string:
+		if v != "" {
+			*out = append(*out, MediaInput{Type: "input_text", Text: v})
+		}
+	case []any:
+		for _, elem := range v {
+			switch e := elem.(type) {
+			case string:
+				if e != "" {
+					*out = append(*out, MediaInput{Type: "input_text", Text: e})
+				}
+			case MediaInput:
+				*out = append(*out, e)
+			case map[string]any:
+				if !parseResponsesContentPart(e, out) {
+					parseResponsesInputItem(e, out)
+				}
+			}
+		}
+	case map[string]any:
+		if !parseResponsesContentPart(v, out) {
+			parseResponsesInputItem(v, out)
+		}
+	}
+}
+
+func extractURLField(val any) string {
+	switch v := val.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case map[string]any:
+		if u, ok := v["url"].(string); ok {
+			return strings.TrimSpace(u)
+		}
+	}
+	return ""
+}
+
+// parseResponsesContentPart extracts a leaf media/text part and returns true if
+// the object was recognized as a direct content part.
+func parseResponsesContentPart(item map[string]any, out *[]MediaInput) bool {
+	typeVal, _ := item["type"].(string)
+	switch typeVal {
+	case "input_text", "output_text", "text", "summary_text":
+		if text, ok := item["text"].(string); ok && text != "" {
+			*out = append(*out, MediaInput{Type: "input_text", Text: text})
+		}
+		return true
+	case "refusal":
+		if text, ok := item["refusal"].(string); ok && text != "" {
+			*out = append(*out, MediaInput{Type: "input_text", Text: text})
+		}
+		return true
+	case "input_image", "image_url", "computer_screenshot":
+		imageUrl := extractURLField(item["image_url"])
+		if imageUrl == "" {
+			imageUrl = extractURLField(item["url"])
+		}
+		detail, _ := item["detail"].(string)
+		if imageUrl != "" {
+			*out = append(*out, MediaInput{Type: "input_image", ImageUrl: imageUrl, Detail: detail})
+		}
+		return true
+	case "input_file":
+		fileUrl := extractURLField(item["file_url"])
+		if fileUrl != "" {
+			*out = append(*out, MediaInput{Type: "input_file", FileUrl: fileUrl})
+		}
+		if fileData, ok := item["file_data"].(string); ok {
+			trimmed := strings.TrimSpace(fileData)
+			if strings.HasPrefix(strings.ToLower(trimmed), "data:image/") {
+				*out = append(*out, MediaInput{Type: "input_image", ImageUrl: trimmed})
+			}
+		}
+		return true
+	}
+	return false
 }

@@ -357,8 +357,12 @@ func (s *responsesWSSession) runTurn(state *responsesWSCallState, message []byte
 
 	s.turnRespBytes.Store(0)
 	req := s.request.Clone(s.ctx)
-	req.Body = io.NopCloser(bytes.NewReader(message))
-	req.ContentLength = int64(len(message))
+	reqBodyBytes := message
+	if parseErr == nil && len(create.Body) > 0 {
+		reqBodyBytes = create.Body
+	}
+	req.Body = io.NopCloser(bytes.NewReader(reqBodyBytes))
+	req.ContentLength = int64(len(reqBodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 
 	apiErr = s.runner(req, requestID, func(c *gin.Context) *types.NewAPIError {
@@ -366,8 +370,6 @@ func (s *responsesWSSession) runTurn(state *responsesWSCallState, message []byte
 		if parseErr != nil {
 			return newResponsesWSInvalidRequestError(parseErr)
 		}
-		c.Request.Body = io.NopCloser(bytes.NewReader(create.Body))
-		c.Request.ContentLength = int64(len(create.Body))
 		return s.runCall(c, state, create)
 	})
 	if apiErr != nil && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
@@ -393,12 +395,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	common.SetContextKey(c, appconstant.ContextKeyIsStream, true)
 	c.Set("relay_mode", relayconstant.RelayModeResponses)
 
-	// Fast local prewarm if session is already in http_bridge mode and generate=false.
-	if s.transport == responsesWSTransportHTTPBridge && isResponsesWSGenerateFalse(create.Generate) {
-		return s.handleLocalPrewarm(state, create)
-	}
-
-	// Optional prompt sensitive-word / moderation checks (same rules as HTTP relay).
+	// Mandatory prompt sensitive-word / moderation checks MUST run before any branch
+	// (including local generate=false prewarm) so disallowed text or images can never
+	// be smuggled into bridge replay history or forwarded over WebSocket.
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	needModerationCheck := setting.ModerationEnabled
 	var meta *types.TokenCountMeta
@@ -410,18 +409,43 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 
 	if needSensitiveCheck && meta != nil {
 		if contains, words := service.CheckSensitiveText(meta.CombineText); contains {
-			return types.NewErrorWithStatusCode(service.SensitiveWordsError(words), types.ErrorCodeSensitiveWordsDetected, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			logger.LogWarn(c, fmt.Sprintf("user sensitive words detected: %s", strings.Join(words, ", ")))
+			rejectErr := types.NewErrorWithStatusCode(service.SensitiveWordsError(words), types.ErrorCodeSensitiveWordsDetected, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			recordResponsesWSPrecheckErrorLog(c, modelName, rejectErr, map[string]any{
+				"reject_reason":   "sensitive_words_detected",
+				"sensitive_words": words,
+			})
+			return rejectErr
 		}
 	}
 	if needModerationCheck {
 		modResult, modErr := service.ModerateRelayRequest(c.Request.Context(), &create.Request, meta)
 		if modErr != nil {
+			diagnostics := responsesWSModerationDiagnostics(modelName, meta)
+			modResult = service.NewModerationErrorResultWithDiagnostics(modErr, diagnostics)
+			logger.LogError(c, fmt.Sprintf("moderation check failed: %s, diagnostics=%s", modErr.Error(), service.FormatModerationDiagnostics(diagnostics)))
 			if service.ModerationFailureModeClosed() {
-				return types.NewErrorWithStatusCode(errors.New("moderation check failed"), types.ErrorCodeInvalidRequest, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+				rejectErr := types.NewErrorWithStatusCode(errors.New("moderation check failed (审核服务异常，未能完成内容审核)"), types.ErrorCodeInvalidRequest, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+				recordResponsesWSModerationErrorLog(c, modelName, rejectErr, modResult, modErr)
+				return rejectErr
 			}
+			c.Set("moderation_result", modResult)
 		} else if modResult != nil && modResult.Action == "block" {
-			return types.NewErrorWithStatusCode(modResult.BlockError(), types.ErrorCodeInvalidRequest, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			logger.LogWarn(c, fmt.Sprintf("moderation blocked request: %s", strings.Join(modResult.BlockedCategories, ", ")))
+			rejectErr := types.NewErrorWithStatusCode(modResult.BlockError(), types.ErrorCodeInvalidRequest, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+			recordResponsesWSModerationErrorLog(c, modelName, rejectErr, modResult, nil)
+			return rejectErr
+		} else if modResult != nil && modResult.Action == "warn" {
+			c.Set("moderation_result", modResult)
+			logger.LogWarn(c, fmt.Sprintf("moderation flagged request: %s", strings.Join(modResult.FlaggedCategories, ", ")))
+		} else if modResult != nil {
+			c.Set("moderation_result", modResult)
 		}
+	}
+
+	// Fast local prewarm if session is already in http_bridge mode and generate=false.
+	if s.transport == responsesWSTransportHTTPBridge && isResponsesWSGenerateFalse(create.Generate) {
+		return s.handleLocalPrewarm(state, create)
 	}
 
 	// Dispatch based on current session transport binding.
@@ -2594,4 +2618,65 @@ func appendUsedChannel(c *gin.Context, channelID int) {
 	used := c.GetStringSlice("use_channel")
 	used = append(used, fmt.Sprintf("%d", channelID))
 	c.Set("use_channel", used)
+}
+
+func responsesWSModerationDiagnostics(modelName string, meta *types.TokenCountMeta) map[string]any {
+	diagnostics := service.ModerationDiagnostics(meta)
+	diagnostics["failure_mode"] = setting.NormalizeModerationFailureMode(setting.ModerationFailureMode)
+	diagnostics["origin_model_name"] = modelName
+	diagnostics["upstream_model_name"] = modelName
+	diagnostics["is_stream"] = true
+	diagnostics["ws"] = true
+	return diagnostics
+}
+
+func recordResponsesWSPrecheckErrorLog(c *gin.Context, modelName string, err *types.NewAPIError, extra map[string]any) {
+	if !appconstant.ErrorLogEnabled || !types.IsRecordErrorLog(err) {
+		return
+	}
+	userId := c.GetInt("id")
+	tokenName := c.GetString("token_name")
+	if modelName == "" {
+		modelName = c.GetString("original_model")
+	}
+	tokenId := c.GetInt("token_id")
+	userGroup := common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup)
+	if userGroup == "" {
+		userGroup = c.GetString("group")
+	}
+	other := map[string]any{
+		"ws":           true,
+		"request_path": "/v1/responses",
+		"error_type":   err.GetErrorType(),
+		"error_code":   err.GetErrorCode(),
+		"status_code":  err.StatusCode,
+	}
+	adminInfo := make(map[string]any, len(extra)+2)
+	for key, value := range extra {
+		other[key] = value
+		adminInfo[key] = value
+	}
+	if wsMode := c.GetString("responses_ws_mode"); wsMode != "" {
+		adminInfo["responses_ws_mode"] = wsMode
+	}
+	if snapshot := common.BuildRequestSnapshot(c); len(snapshot) > 0 {
+		adminInfo["request_snapshot"] = snapshot
+	}
+	other["admin_info"] = adminInfo
+	startTime := common.GetContextKeyTime(c, appconstant.ContextKeyRequestStartTime)
+	if startTime.IsZero() {
+		startTime = time.Now()
+	}
+	useTimeSeconds := int(time.Since(startTime).Seconds())
+	model.RecordErrorLog(c, userId, 0, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, true, userGroup, other)
+}
+
+func recordResponsesWSModerationErrorLog(c *gin.Context, modelName string, err *types.NewAPIError, moderationResult *service.ModerationResult, moderationErr error) {
+	extra := map[string]any{
+		"moderation": moderationResult,
+	}
+	if moderationErr != nil {
+		extra["moderation_error"] = moderationErr.Error()
+	}
+	recordResponsesWSPrecheckErrorLog(c, modelName, err, extra)
 }

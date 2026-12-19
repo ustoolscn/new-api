@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/wsmanager"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 
@@ -1247,6 +1248,163 @@ func TestResponsesWebSocket_PassthroughClient400DoesNotHotFallback(t *testing.T)
 	require.Equal(t, "resp_c400_3", gjson.Get(ev3[len(ev3)-1], "response.id").String())
 	require.Equal(t, int32(3), wsTurns.Load())
 	require.Equal(t, int32(0), httpCalls.Load())
+}
+
+func TestResponsesWebSocket_ModerationAndSensitiveChecksAuditAndBlock(t *testing.T) {
+	prevModEnabled := setting.ModerationEnabled
+	prevModKey := setting.ModerationAPIKey
+	prevModBaseURL := setting.ModerationBaseURL
+	prevModMode := setting.ModerationFailureMode
+	prevModCats := setting.ModerationBlockCategories
+	prevSensEnabled := setting.CheckSensitiveEnabled
+	prevSensPrompt := setting.CheckSensitiveOnPromptEnabled
+	prevSensWords := setting.SensitiveWords
+	prevErrLog := appconstant.ErrorLogEnabled
+	defer func() {
+		setting.ModerationEnabled = prevModEnabled
+		setting.ModerationAPIKey = prevModKey
+		setting.ModerationBaseURL = prevModBaseURL
+		setting.ModerationFailureMode = prevModMode
+		setting.ModerationBlockCategories = prevModCats
+		setting.CheckSensitiveEnabled = prevSensEnabled
+		setting.CheckSensitiveOnPromptEnabled = prevSensPrompt
+		setting.SensitiveWords = prevSensWords
+		appconstant.ErrorLogEnabled = prevErrLog
+	}()
+
+	// Mock moderation API: blocks images containing "EVIL_IMG" and flags text containing "warn_me".
+	var modCalls atomic.Int32
+	modSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modCalls.Add(1)
+		raw, _ := io.ReadAll(r.Body)
+		body := string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(body, "EVIL_IMG") {
+			_, _ = w.Write([]byte(`{"id":"modr_1","model":"omni-moderation-latest","results":[{"flagged":true,"categories":{"violence":true},"category_scores":{"violence":0.99},"category_applied_input_types":{"violence":["image"]}}]}`))
+			return
+		}
+		if strings.Contains(body, "warn_me") {
+			_, _ = w.Write([]byte(`{"id":"modr_2","model":"omni-moderation-latest","results":[{"flagged":true,"categories":{"harassment":true},"category_scores":{"harassment":0.8},"category_applied_input_types":{"harassment":["text"]}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"modr_ok","model":"omni-moderation-latest","results":[{"flagged":false,"categories":{},"category_scores":{},"category_applied_input_types":{}}]}`))
+	}))
+	defer modSrv.Close()
+
+	setting.ModerationEnabled = true
+	setting.ModerationAPIKey = "sk-mod-test"
+	setting.ModerationBaseURL = modSrv.URL
+	setting.ModerationFailureMode = "closed"
+	setting.ModerationBlockCategories = []string{"violence"}
+	setting.CheckSensitiveEnabled = true
+	setting.CheckSensitiveOnPromptEnabled = true
+	setting.SensitiveWords = []string{"forbidden_secret"}
+	appconstant.ErrorLogEnabled = true
+
+	var upstreamHTTPCount atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.Error(w, "no ws", http.StatusNotFound)
+			return
+		}
+		n := upstreamHTTPCount.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		respID := fmt.Sprintf("resp_mod_%d", n)
+		fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"%s\",\"status\":\"in_progress\"}}\n\n", respID)
+		flusher.Flush()
+		fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"%s\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":25,\"output_tokens\":5,\"total_tokens\":30}}}\n\n", respID)
+		flusher.Flush()
+	}))
+	defer upstream.Close()
+
+	prevDB, prevLogDB := model.DB, model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB, model.LOG_DB = db, db
+	defer func() { model.DB, model.LOG_DB = prevDB, prevLogDB }()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	baseURL := upstream.URL
+	bridgeSetting := `{"responses_websocket_mode":"http_bridge"}`
+	ch := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-mod-ch", Status: common.ChannelStatusEnabled,
+		Name: "ch-mod", Models: "gpt-5.4", Group: "default", BaseURL: &baseURL, Setting: &bridgeSetting,
+	}
+	require.NoError(t, model.DB.Create(ch).Error)
+	defer wsmanager.ClearChannelCapability(ch.Id)
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupPoolWSTestServer(t)
+	defer cleanup()
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+
+	// 1. Pass & Warn turns must record moderation results onto consume logs.
+	client1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client1.Close()
+
+	require.NoError(t, client1.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","input":"hello warn_me"}`)))
+	ev1 := readWSEventsUntilTerminal(t, client1)
+	require.Equal(t, "response.completed", gjson.Get(ev1[len(ev1)-1], "type").String())
+
+	// 2. Prewarm (generate:false) smuggling a sensitive word MUST be blocked before entering bridge history!
+	require.NoError(t, client1.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","generate":false,"input":"hide forbidden_secret here"}`)))
+	evPrewarm := readWSEventsUntilTerminal(t, client1)
+	require.Equal(t, "error", gjson.Get(evPrewarm[len(evPrewarm)-1], "type").String())
+	require.Equal(t, int64(http.StatusForbidden), gjson.Get(evPrewarm[len(evPrewarm)-1], "status").Int())
+	require.Equal(t, int32(1), upstreamHTTPCount.Load(), "blocked prewarm must not hit upstream")
+
+	// 3. Disallowed image smuggled inside Codex function_call_output MUST be moderated and blocked!
+	client2, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client2.Close()
+
+	require.NoError(t, client2.WriteMessage(websocket.TextMessage, []byte(`{
+		"type": "response.create",
+		"model": "gpt-5.4",
+		"input": [{
+			"type": "function_call_output",
+			"call_id": "call_img_evil",
+			"output": [{"type": "input_image", "image_url": "data:image/png;base64,EVIL_IMG"}]
+		}]
+	}`)))
+	evBlock := readWSEventsUntilTerminal(t, client2)
+	require.Equal(t, "error", gjson.Get(evBlock[len(evBlock)-1], "type").String())
+	require.Equal(t, int64(http.StatusForbidden), gjson.Get(evBlock[len(evBlock)-1], "status").Int())
+	require.Contains(t, gjson.Get(evBlock[len(evBlock)-1], "error.message").String(), "内容审核未通过")
+	require.Equal(t, int32(1), upstreamHTTPCount.Load(), "moderation-blocked turn must never reach upstream")
+	require.GreaterOrEqual(t, modCalls.Load(), int32(2))
+
+	// Verify consume log has moderation result recorded.
+	var consumeLogs []model.Log
+	require.NoError(t, model.DB.Where("type = ?", model.LogTypeConsume).Find(&consumeLogs).Error)
+	require.Len(t, consumeLogs, 1)
+	require.Equal(t, "warn", gjson.Get(consumeLogs[0].Other, "moderation.action").String())
+	require.Equal(t, "harassment", gjson.Get(consumeLogs[0].Other, "moderation.flagged_categories.0").String())
+	require.Equal(t, "warn", gjson.Get(consumeLogs[0].Other, "admin_info.moderation.action").String())
+
+	// Verify both blocked turns recorded full Error logs with ws:true, details, and request_snapshot.
+	var errLogs []model.Log
+	require.NoError(t, model.DB.Where("type = ?", model.LogTypeError).Order("id ASC").Find(&errLogs).Error)
+	require.Len(t, errLogs, 2)
+
+	// Error log 1: sensitive word on generate:false prewarm.
+	require.True(t, gjson.Get(errLogs[0].Other, "ws").Bool())
+	require.Equal(t, "sensitive_words_detected", gjson.Get(errLogs[0].Other, "reject_reason").String())
+	require.Equal(t, "forbidden_secret", gjson.Get(errLogs[0].Other, "sensitive_words.0").String())
+	require.True(t, gjson.Get(errLogs[0].Other, "admin_info.request_snapshot").Exists())
+
+	// Error log 2: moderation block on function_call_output image.
+	require.True(t, gjson.Get(errLogs[1].Other, "ws").Bool())
+	require.Equal(t, "block", gjson.Get(errLogs[1].Other, "moderation.action").String())
+	require.Equal(t, "violence", gjson.Get(errLogs[1].Other, "moderation.blocked_categories.0").String())
+	require.True(t, gjson.Get(errLogs[1].Other, "admin_info.request_snapshot").Exists())
 }
 
 var wsTestDBSeq atomic.Uint64
