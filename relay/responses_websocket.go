@@ -166,6 +166,14 @@ type responsesWSSession struct {
 	connectionMu  sync.Mutex
 	target        *websocket.Conn
 	unregister    func()
+	// Protected by connectionMu: snapshot of whether idle/channel-close disconnects
+	// can detach the upstream socket without killing the client WebSocket.
+	hotFallbackEligible          bool
+	hotFallbackAllowChannelClose bool
+	passthroughDetached          bool
+	detachedReason               string
+	detachedExcludeChannel       bool
+	detachedAllowSameHTTP        bool
 
 	stateMu sync.Mutex
 	current *responsesWSCallState
@@ -175,13 +183,15 @@ type responsesWSSession struct {
 	bridge                   *responsesWSBridgeState
 	preferredBridgeChannelID int
 
-	lastResponseID  string
-	lockedModel     string
-	lockedChannelID int
-	lockedGroup     string
-	lockedKey       string
-	lockedKeyIndex  int
-	lockedContext   map[appconstant.ContextKey]any
+	lastResponseID        string
+	lockedModel           string
+	lockedChannelID       int
+	lockedGroup           string
+	lockedKey             string
+	lockedKeyIndex        int
+	lockedWSMode          string
+	lockedSpecificChannel bool
+	lockedContext         map[appconstant.ContextKey]any
 }
 
 // ResponsesWebSocketHelper manages a persistent /v1/responses WebSocket session,
@@ -554,8 +564,10 @@ func (s *responsesWSSession) runInitialTurn(c *gin.Context, state *responsesWSCa
 				}
 				return s.handleLocalPrewarm(state, create)
 			}
-			// Delegate execution (and further HTTP retries if needed) to runHTTPBridgeTurn.
-			return s.runHTTPBridgeTurnWithPreparedBilling(c, state, create, info, ch, retryParam)
+			// Hand off prepared billing ownership to runHTTPBridgeTurnWithPreparedBilling.
+			handOffInfo := info
+			info = nil
+			return s.runHTTPBridgeTurnWithPreparedBilling(c, state, create, handOffInfo, ch, retryParam, 0)
 		}
 
 		// Try dialing upstream WebSocket (passthrough).
@@ -581,16 +593,11 @@ func (s *responsesWSSession) runInitialTurn(c *gin.Context, state *responsesWSCa
 			if wsMode == dto.ResponsesWebSocketModeAuto && isUnsupportedWebSocketHandshake(handshakeResp, dialErr) {
 				wsmanager.MarkUpstreamHTTPOnly(ch.Id, ch.GetBaseURL(), responsesWSUpstreamHTTPOnlyTTL)
 				logger.LogInfo(c, fmt.Sprintf("responses ws auto-fallback to http_bridge for channel #%d (%s): %v", ch.Id, ch.Name, dialErr))
-				s.transport = responsesWSTransportHTTPBridge
-				s.preferredBridgeChannelID = ch.Id
-				if isResponsesWSGenerateFalse(create.Generate) {
-					if info != nil && info.Billing != nil {
-						info.Billing.Refund(c)
-						info.Billing = nil
-					}
-					return s.handleLocalPrewarm(state, create)
-				}
-				return s.runHTTPBridgeTurnWithPreparedBilling(c, state, create, info, ch, retryParam)
+				info.RequestConversionChain = nil
+				info.InitRequestConversionChain()
+				handOffInfo := info
+				info = nil
+				return s.fallbackToHTTPBridge(c, state, create, handOffInfo, ch, retryParam)
 			}
 
 			// Otherwise treat as a normal upstream failure and allow channel failover.
@@ -613,13 +620,37 @@ func (s *responsesWSSession) runInitialTurn(c *gin.Context, state *responsesWSCa
 			return callErr
 		}
 
-		// Handshake succeeded — lock session to passthrough on this upstream WS connection.
+		// Handshake succeeded — tentatively bind upstream WS and stream the first turn.
 		if !s.setTarget(target) {
 			return types.NewError(context.Canceled, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 		}
 		if err := s.writeTarget(websocket.TextMessage, payload); err != nil {
-			state.closeCode = websocket.CloseInternalServerErr
-			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
+			s.detachTarget(target)
+			s.resetPassthroughBinding()
+			info.StreamStatus = nil
+			info.RequestConversionChain = nil
+			info.InitRequestConversionChain()
+			c.Set("responses_ws_mode", "")
+			if wsMode == dto.ResponsesWebSocketModeAuto {
+				wsmanager.MarkUpstreamHTTPOnly(ch.Id, ch.GetBaseURL(), responsesWSUpstreamHTTPOnlyTTL)
+				logger.LogInfo(c, fmt.Sprintf("responses ws auto-fallback to http_bridge for channel #%d (%s) after initial write failure: %v", ch.Id, ch.Name, err))
+				handOffInfo := info
+				info = nil
+				return s.fallbackToHTTPBridge(c, state, create, handOffInfo, ch, retryParam)
+			}
+			callErr := types.NewErrorWithStatusCode(err, types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
+			service.ResetStatusCode(callErr, c.GetString("status_code_mapping"))
+			lastErr = callErr
+			info.LastError = callErr
+			if service.IsUpstreamAvailabilityError(callErr) {
+				perfmetrics.RecordFailedAttempt(info, ch.Id)
+			}
+			s.notifyChannelError(c, ch, info, callErr)
+			if s.canRetry(c, callErr, common.RetryTimes-retryParam.GetRetry()) {
+				retryParam.IncreaseRetry()
+				continue
+			}
+			return callErr
 		}
 
 		s.transport = responsesWSTransportPassthrough
@@ -628,7 +659,10 @@ func (s *responsesWSSession) runInitialTurn(c *gin.Context, state *responsesWSCa
 		s.lockedGroup = info.UsingGroup
 		s.lockedKey = info.ApiKey
 		s.lockedKeyIndex = info.ChannelMultiKeyIndex
+		s.lockedWSMode = wsMode
+		_, s.lockedSpecificChannel = common.GetContextKey(c, appconstant.ContextKeyTokenSpecificChannelId)
 		s.lockedContext = captureLockedChannelContext(c)
+		s.refreshHotFallbackEligibility()
 		s.registerChannelClose(ch.Id)
 		s.startTargetReader(target)
 
@@ -636,11 +670,59 @@ func (s *responsesWSSession) runInitialTurn(c *gin.Context, state *responsesWSCa
 			model.MarkRouteActivity(info.UsingGroup, ch.Id)
 		}
 
+		var shadowTurn *responsesWSPreparedBridgeTurn
+		if wsMode == dto.ResponsesWebSocketModeAuto {
+			shadowTurn = s.preparePassthroughShadowTurn(create)
+		}
+
 		c.Set("responses_ws_mode", dto.ResponsesWebSocketModePassthrough)
-		return s.streamPassthroughTurn(c, state, info, create)
+		res := s.streamPassthroughTurn(c, state, info, create, shadowTurn)
+		if !res.earlyFailure {
+			return res.apiErr
+		}
+
+		// Upstream closed or rejected the turn before sending any response.* event.
+		// Detach the failed upstream WS without closing the client connection so we
+		// can seamlessly fall back to http_bridge (in auto mode) or fail over to
+		// another channel without recording a bogus $0 consumption log.
+		s.detachTarget(target)
+		drainStateInbox(state)
+		s.resetPassthroughBinding()
+		info.StreamStatus = nil
+		info.RequestConversionChain = nil
+		info.InitRequestConversionChain()
+		c.Set("responses_ws_mode", "")
+
+		if wsMode == dto.ResponsesWebSocketModeAuto && res.fallbackToBridge {
+			wsmanager.MarkUpstreamHTTPOnly(ch.Id, ch.GetBaseURL(), responsesWSUpstreamHTTPOnlyTTL)
+			logger.LogInfo(c, fmt.Sprintf("responses ws auto-fallback to http_bridge for channel #%d (%s) after early upstream failure: %s", ch.Id, ch.Name, res.fallbackReason))
+			handOffInfo := info
+			info = nil
+			return s.fallbackToHTTPBridge(c, state, create, handOffInfo, ch, retryParam)
+		}
+
+		callErr := res.apiErr
+		if callErr == nil {
+			callErr = types.NewErrorWithStatusCode(errors.New("upstream websocket closed before response started"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
+		}
+		service.ResetStatusCode(callErr, c.GetString("status_code_mapping"))
+		lastErr = callErr
+		info.LastError = callErr
+		if service.IsUpstreamAvailabilityError(callErr) {
+			perfmetrics.RecordFailedAttempt(info, ch.Id)
+		}
+		s.notifyChannelError(c, ch, info, callErr)
+		if s.canRetry(c, callErr, common.RetryTimes-retryParam.GetRetry()) {
+			retryParam.IncreaseRetry()
+			continue
+		}
+		return callErr
 	}
 
 	if lastErr != nil {
+		if info != nil && service.IsUpstreamAvailabilityError(lastErr) {
+			perfmetrics.RecordFinalFailure(info)
+		}
 		return lastErr
 	}
 	return types.NewErrorWithStatusCode(
@@ -651,8 +733,179 @@ func (s *responsesWSSession) runInitialTurn(c *gin.Context, state *responsesWSCa
 	)
 }
 
+func (s *responsesWSSession) fallbackToHTTPBridge(
+	c *gin.Context,
+	state *responsesWSCallState,
+	create responsesWSCreateRequest,
+	info *relaycommon.RelayInfo,
+	ch *model.Channel,
+	retryParam *service.RetryParam,
+) *types.NewAPIError {
+	s.transport = responsesWSTransportHTTPBridge
+	s.preferredBridgeChannelID = ch.Id
+	if isResponsesWSGenerateFalse(create.Generate) {
+		if info != nil && info.Billing != nil {
+			info.Billing.Refund(c)
+			info.Billing = nil
+		}
+		return s.handleLocalPrewarm(state, create)
+	}
+	return s.runHTTPBridgeTurnWithPreparedBilling(c, state, create, info, ch, retryParam, 0)
+}
+
+type passthroughDetachedError struct {
+	reason           string
+	fromChannelClose bool
+	excludeChannel   bool
+	allowSameHTTP    bool
+	cause            error
+}
+
+func (e *passthroughDetachedError) Error() string {
+	if e.reason != "" {
+		return e.reason
+	}
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return "upstream websocket detached"
+}
+
+func (e *passthroughDetachedError) Unwrap() error {
+	return e.cause
+}
+
+func (s *responsesWSSession) preparePassthroughShadowTurn(create responsesWSCreateRequest) *responsesWSPreparedBridgeTurn {
+	if s.bridge == nil {
+		return nil
+	}
+	shadowTurn, err := s.bridge.PrepareShadowTurn(create.Body, create.Generate)
+	if err != nil {
+		// Do not discard existing committed history yet; only mark history lost if
+		// this turn actually succeeds upstream without a shadow snapshot.
+		return nil
+	}
+	return shadowTurn
+}
+
+func (s *responsesWSSession) canHotFallbackToBridge(create responsesWSCreateRequest) bool {
+	if s.lockedWSMode != dto.ResponsesWebSocketModeAuto {
+		return false
+	}
+	return s.bridge != nil && s.bridge.CanPrepareTurn(create.Body)
+}
+
+func (s *responsesWSSession) refreshHotFallbackEligibility() {
+	eligible := s.transport == responsesWSTransportPassthrough &&
+		s.lockedWSMode == dto.ResponsesWebSocketModeAuto &&
+		s.bridge != nil && s.bridge.HasReplayableHistory()
+	allowChannelClose := eligible && !s.lockedSpecificChannel
+	s.connectionMu.Lock()
+	s.hotFallbackEligible = eligible
+	s.hotFallbackAllowChannelClose = allowChannelClose
+	s.connectionMu.Unlock()
+}
+
+func (s *responsesWSSession) takePassthroughDetachedState() (detached bool, reason string, excludeChannel bool, allowSameHTTP bool) {
+	s.connectionMu.Lock()
+	defer s.connectionMu.Unlock()
+	if !s.passthroughDetached {
+		return false, "", false, false
+	}
+	detached = true
+	reason = s.detachedReason
+	excludeChannel = s.detachedExcludeChannel
+	allowSameHTTP = s.detachedAllowSameHTTP
+	s.passthroughDetached = false
+	s.detachedReason = ""
+	s.detachedExcludeChannel = false
+	s.detachedAllowSameHTTP = false
+	return detached, reason, excludeChannel, allowSameHTTP
+}
+
+func (s *responsesWSSession) hotFallbackFromPassthroughToHTTPBridge(
+	c *gin.Context,
+	state *responsesWSCallState,
+	create responsesWSCreateRequest,
+	info *relaycommon.RelayInfo,
+	oldChannelID int,
+	excludeOldChannel bool,
+	allowOldChannelHTTPFallback bool,
+	reason string,
+) *types.NewAPIError {
+	s.detachTarget(nil)
+	drainStateInbox(state)
+	s.resetPassthroughBinding()
+	if info != nil {
+		info.StreamStatus = nil
+		info.RequestConversionChain = nil
+		info.InitRequestConversionChain()
+	}
+	c.Set("responses_ws_mode", "")
+
+	s.transport = responsesWSTransportHTTPBridge
+	if !excludeOldChannel && oldChannelID > 0 {
+		s.preferredBridgeChannelID = oldChannelID
+	} else {
+		s.preferredBridgeChannelID = 0
+	}
+
+	logger.LogInfo(c, fmt.Sprintf("responses ws hot-fallback from passthrough (channel #%d) to http_bridge: %s", oldChannelID, reason))
+
+	if isResponsesWSGenerateFalse(create.Generate) {
+		if info != nil && info.Billing != nil {
+			info.Billing.Refund(c)
+			info.Billing = nil
+		}
+		return s.handleLocalPrewarm(state, create)
+	}
+
+	usingGroup := common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup)
+	retryParam := &service.RetryParam{
+		Ctx:               c,
+		TokenGroup:        usingGroup,
+		ModelName:         create.Request.Model,
+		RequestPath:       "/v1/responses",
+		Retry:             common.GetPointer(0),
+		ExcludeChannelIds: map[int]bool{},
+	}
+	fallbackChannelID := 0
+	if excludeOldChannel && oldChannelID > 0 {
+		retryParam.ExcludeChannelIds[oldChannelID] = true
+		if allowOldChannelHTTPFallback {
+			fallbackChannelID = oldChannelID
+		}
+	}
+	return s.runHTTPBridgeTurnWithPreparedBilling(c, state, create, info, nil, retryParam, fallbackChannelID)
+}
+
 func (s *responsesWSSession) runLockedPassthroughTurn(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest, meta *types.TokenCountMeta) (apiErr *types.NewAPIError) {
+	oldChannelID := s.lockedChannelID
+	detached, detachedReason, detachedExclude, detachedAllowSameHTTP := s.takePassthroughDetachedState()
+	if detached || s.getTarget() == nil {
+		if detachedReason == "" {
+			detachedReason = "upstream websocket connection lost while idle"
+		}
+		if s.canHotFallbackToBridge(create) {
+			return s.hotFallbackFromPassthroughToHTTPBridge(c, state, create, nil, oldChannelID, detachedExclude, detachedAllowSameHTTP, detachedReason)
+		}
+		s.detachTarget(nil)
+		state.closeCode = websocket.CloseInternalServerErr
+		state.closeReason = detachedReason
+		return types.NewErrorWithStatusCode(errors.New(detachedReason), types.ErrorCodeDoRequestFailed, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
+
 	if err := s.restoreLockedChannelContext(c, create.Request.Model); err != nil {
+		if s.canHotFallbackToBridge(create) {
+			// If the locked channel is still enabled and bridgeable (e.g. key/URL/proxy
+			// updated or switched to http_bridge), allow re-selecting it with fresh config;
+			// otherwise exclude it so we fail over to another healthy pool channel.
+			excludeOld := true
+			if _, ok := s.getBridgeableChannelByID(c, create.Request.Model, oldChannelID); ok {
+				excludeOld = false
+			}
+			return s.hotFallbackFromPassthroughToHTTPBridge(c, state, create, nil, oldChannelID, excludeOld, false, err.Error())
+		}
 		state.closeCode = websocket.ClosePolicyViolation
 		state.closeReason = err.Error()
 		return err
@@ -681,6 +934,18 @@ func (s *responsesWSSession) runLockedPassthroughTurn(c *gin.Context, state *res
 		return buildErr
 	}
 	if err := s.writeTarget(websocket.TextMessage, payload); err != nil {
+		callErr := types.NewErrorWithStatusCode(err, types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
+		if ch, chErr := model.CacheGetChannel(oldChannelID); chErr == nil && ch != nil {
+			if service.IsUpstreamAvailabilityError(callErr) {
+				perfmetrics.RecordFailedAttempt(info, ch.Id)
+			}
+			s.notifyChannelError(c, ch, info, callErr)
+		}
+		if s.canHotFallbackToBridge(create) {
+			handOffInfo := info
+			info = nil
+			return s.hotFallbackFromPassthroughToHTTPBridge(c, state, create, handOffInfo, oldChannelID, true, true, "upstream websocket write failed: "+err.Error())
+		}
 		state.closeCode = websocket.CloseInternalServerErr
 		state.closeReason = "upstream websocket write failed"
 		return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -688,14 +953,99 @@ func (s *responsesWSSession) runLockedPassthroughTurn(c *gin.Context, state *res
 	if !info.IsChannelTest {
 		model.MarkRouteActivity(info.UsingGroup, s.lockedChannelID)
 	}
+
+	var shadowTurn *responsesWSPreparedBridgeTurn
+	if s.lockedWSMode == dto.ResponsesWebSocketModeAuto {
+		shadowTurn = s.preparePassthroughShadowTurn(create)
+	}
+
 	c.Set("responses_ws_mode", dto.ResponsesWebSocketModePassthrough)
-	return s.streamPassthroughTurn(c, state, info, create)
+	res := s.streamPassthroughTurn(c, state, info, create, shadowTurn)
+	if !res.earlyFailure {
+		return res.apiErr
+	}
+
+	if !res.fromChannelClose {
+		if ch, err := model.CacheGetChannel(oldChannelID); err == nil && ch != nil {
+			if res.fallbackToBridge && ch.GetSetting().EffectiveResponsesWebSocketMode() == dto.ResponsesWebSocketModeAuto {
+				wsmanager.MarkUpstreamHTTPOnly(ch.Id, ch.GetBaseURL(), responsesWSUpstreamHTTPOnlyTTL)
+				logger.LogInfo(c, fmt.Sprintf("responses ws marked channel #%d (%s) HTTP-only after locked turn early failure: %s", ch.Id, ch.Name, res.fallbackReason))
+			}
+			// Do not auto-ban or penalize availability when an upstream pool merely rotated
+			// accounts and returned previous_response_not_found.
+			if res.apiErr != nil && !res.previousResponseMissing {
+				if service.IsUpstreamAvailabilityError(res.apiErr) {
+					perfmetrics.RecordFailedAttempt(info, ch.Id)
+				}
+				s.notifyChannelError(c, ch, info, res.apiErr)
+			}
+		}
+	}
+
+	shouldHotFallback := (res.connectionDead || res.fallbackToBridge || res.previousResponseMissing || res.retryableUpstream) &&
+		s.canHotFallbackToBridge(create)
+	if shouldHotFallback {
+		excludeOld := true
+		allowSameHTTP := false
+		if res.fromChannelClose {
+			excludeOld = res.detachedExcludeOld
+			allowSameHTTP = res.detachedAllowSameHTTP
+		} else if res.previousResponseMissing {
+			// Upstream rotated accounts and lost stateful previous_response_id;
+			// stateless HTTP with reconstructed full history can usually succeed on the
+			// same channel immediately (and will fail over automatically if it does not).
+			excludeOld = false
+			allowSameHTTP = true
+		} else if res.fallbackToBridge || res.connectionDead {
+			// Prefer failing over to another pool channel; if none exist, fall back
+			// to this channel's HTTP endpoint.
+			excludeOld = true
+			allowSameHTTP = true
+		}
+		reason := res.fallbackReason
+		if reason == "" && res.apiErr != nil {
+			reason = res.apiErr.Error()
+		}
+		handOffInfo := info
+		info = nil
+		return s.hotFallbackFromPassthroughToHTTPBridge(c, state, create, handOffInfo, oldChannelID, excludeOld, allowSameHTTP, reason)
+	}
+
+	if res.connectionDead {
+		s.detachTarget(nil)
+		state.closeCode = websocket.CloseInternalServerErr
+		state.closeReason = "upstream connection closed"
+	}
+	return res.apiErr
 }
 
-func (s *responsesWSSession) streamPassthroughTurn(c *gin.Context, state *responsesWSCallState, info *relaycommon.RelayInfo, create responsesWSCreateRequest) *types.NewAPIError {
+type passthroughTurnResult struct {
+	apiErr                  *types.NewAPIError
+	earlyFailure            bool
+	connectionDead          bool
+	fallbackToBridge        bool
+	previousResponseMissing bool
+	retryableUpstream       bool
+	fromChannelClose        bool
+	detachedExcludeOld      bool
+	detachedAllowSameHTTP   bool
+	fallbackReason          string
+}
+
+func (s *responsesWSSession) streamPassthroughTurn(
+	c *gin.Context,
+	state *responsesWSCallState,
+	info *relaycommon.RelayInfo,
+	create responsesWSCreateRequest,
+	shadowTurn *responsesWSPreparedBridgeTurn,
+) passthroughTurnResult {
 	usage := &dto.Usage{CacheReadUnavailable: true}
 	var responseTextBuilder strings.Builder
 	info.StreamStatus = relaycommon.NewStreamStatus()
+	var shadowCollector *responsesWSOutputCollector
+	if shadowTurn != nil {
+		shadowCollector = &responsesWSOutputCollector{}
+	}
 
 	timeout := time.Duration(appconstant.StreamingTimeout) * time.Second
 	if timeout <= 0 {
@@ -731,12 +1081,37 @@ func (s *responsesWSSession) streamPassthroughTurn(c *gin.Context, state *respon
 		case incoming := <-state.inbox:
 			idle.Reset(timeout)
 			if incoming.err != nil {
+				if !accepted {
+					if s.ctx.Err() != nil {
+						return passthroughTurnResult{}
+					}
+					var detachedErr *passthroughDetachedError
+					if errors.As(incoming.err, &detachedErr) && detachedErr.fromChannelClose {
+						return passthroughTurnResult{
+							apiErr:                upstreamWSCloseToAPIError(incoming.err),
+							earlyFailure:          true,
+							connectionDead:        true,
+							retryableUpstream:     true,
+							fromChannelClose:      true,
+							detachedExcludeOld:    detachedErr.excludeChannel,
+							detachedAllowSameHTTP: detachedErr.allowSameHTTP,
+							fallbackReason:        detachedErr.reason,
+						}
+					}
+					return passthroughTurnResult{
+						apiErr:            upstreamWSCloseToAPIError(incoming.err),
+						earlyFailure:      true,
+						connectionDead:    true,
+						fallbackToBridge:  true,
+						retryableUpstream: true,
+						fallbackReason:    incoming.err.Error(),
+					}
+				}
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, incoming.err)
 				state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream connection closed"
 				settle()
-				return nil
+				return passthroughTurnResult{}
 			}
-			info.SetFirstResponseTime()
 
 			var event struct {
 				dto.ResponsesStreamResponse
@@ -760,12 +1135,13 @@ func (s *responsesWSSession) streamPassthroughTurn(c *gin.Context, state *respon
 						continue
 					}
 					if accepted {
+						info.SetFirstResponseTime()
 						failed = true
 						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 						s.lastResponseID = responseID
 						state.terminal = &incoming
 						settle()
-						return nil
+						return passthroughTurnResult{}
 					}
 					errObj := rejection.Error
 					if errObj == nil {
@@ -775,11 +1151,41 @@ func (s *responsesWSSession) streamPassthroughTurn(c *gin.Context, state *respon
 						}
 					}
 					status := rejection.Status
+					prevMissing := isPreviousResponseNotFoundError(errObj)
+					canFallback := !prevMissing && isEarlyPassthroughFallbackErrorEvent(status, errObj)
 					if status < 400 || status > 599 {
-						status = http.StatusBadRequest
+						if canFallback {
+							status = http.StatusServiceUnavailable
+						} else {
+							status = http.StatusBadRequest
+						}
 					}
-					return types.WithOpenAIError(*errObj, status, types.ErrOptionWithSkipRetry())
+					retryableUpstream := prevMissing || canFallback ||
+						status == http.StatusTooManyRequests ||
+						status == http.StatusUnauthorized ||
+						status == http.StatusForbidden ||
+						status >= http.StatusInternalServerError
+					var apiErr *types.NewAPIError
+					if canFallback || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
+						apiErr = types.WithOpenAIError(*errObj, status)
+					} else {
+						apiErr = types.WithOpenAIError(*errObj, status, types.ErrOptionWithSkipRetry())
+					}
+					reason := errObj.Message
+					if reason == "" {
+						reason = fmt.Sprintf("upstream websocket error status %d", status)
+					}
+					return passthroughTurnResult{
+						apiErr:                  apiErr,
+						earlyFailure:            true,
+						fallbackToBridge:        canFallback,
+						previousResponseMissing: prevMissing,
+						retryableUpstream:       retryableUpstream,
+						fallbackReason:          reason,
+					}
 				}
+
+				info.SetFirstResponseTime()
 
 				if strings.HasPrefix(event.Type, "response.") {
 					if !accepted {
@@ -792,6 +1198,9 @@ func (s *responsesWSSession) streamPassthroughTurn(c *gin.Context, state *respon
 					}
 				}
 
+				if shadowCollector != nil {
+					shadowCollector.ObserveEvent(incoming.body)
+				}
 				observeResponsesStreamEventForUsage(c, info, &event.ResponsesStreamResponse, incoming.body, usage, &responseTextBuilder)
 
 				switch event.Type {
@@ -802,18 +1211,37 @@ func (s *responsesWSSession) streamPassthroughTurn(c *gin.Context, state *respon
 					if event.Response != nil && event.Response.ID != "" {
 						s.lastResponseID = event.Response.ID
 					}
+					if event.Type == "response.completed" || event.Type == "response.done" || event.Type == "response.incomplete" {
+						if shadowTurn != nil && shadowCollector != nil {
+							commitID := s.lastResponseID
+							if commitID == "" {
+								commitID = shadowCollector.ResponseID()
+							}
+							if commitID != "" {
+								s.bridge.CommitTurn(commitID, shadowTurn, shadowCollector.Items())
+							} else {
+								s.bridge.MarkHistoryLost()
+							}
+						} else if s.lockedWSMode == dto.ResponsesWebSocketModeAuto {
+							// Upstream advanced conversation state without a matching shadow snapshot.
+							s.bridge.MarkHistoryLost()
+						}
+						s.refreshHotFallbackEligibility()
+					}
 					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 					state.terminal = &incoming
 					settle()
-					return nil
+					return passthroughTurnResult{}
 				}
+			} else {
+				info.SetFirstResponseTime()
 			}
 
 			if err := s.writeClient(incoming.kind, incoming.body); err != nil {
 				s.shutdown(websocket.CloseInternalServerErr, "")
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, err)
 				settle()
-				return nil
+				return passthroughTurnResult{}
 			}
 			if accepted && pendingControl != nil {
 				if err := s.writeTarget(websocket.TextMessage, pendingControl); err != nil {
@@ -837,15 +1265,27 @@ func (s *responsesWSSession) streamPassthroughTurn(c *gin.Context, state *respon
 			sentControl = ctrl.body
 
 		case <-idle.C:
+			if !accepted {
+				return passthroughTurnResult{
+					apiErr:            types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeDoRequestFailed, http.StatusGatewayTimeout),
+					earlyFailure:      true,
+					connectionDead:    true,
+					retryableUpstream: true,
+					fallbackReason:    "upstream response timed out before first event",
+				}
+			}
 			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
 			state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream response timed out"
 			settle()
-			return nil
+			return passthroughTurnResult{}
 
 		case <-s.ctx.Done():
+			if !accepted {
+				return passthroughTurnResult{}
+			}
 			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, s.ctx.Err())
 			settle()
-			return nil
+			return passthroughTurnResult{}
 		}
 	}
 }
@@ -870,7 +1310,7 @@ func (s *responsesWSSession) handleLocalPrewarm(state *responsesWSCallState, cre
 	return nil
 }
 
-func (s *responsesWSSession) runHTTPBridgeTurn(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest, meta *types.TokenCountMeta, firstChannel *model.Channel) (apiErr *types.NewAPIError) {
+func (s *responsesWSSession) runHTTPBridgeTurn(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest, meta *types.TokenCountMeta, firstChannel *model.Channel) *types.NewAPIError {
 	modelName := create.Request.Model
 	usingGroup := common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup)
 	retryParam := &service.RetryParam{
@@ -882,14 +1322,7 @@ func (s *responsesWSSession) runHTTPBridgeTurn(c *gin.Context, state *responsesW
 		ExcludeChannelIds: map[int]bool{},
 	}
 
-	var info *relaycommon.RelayInfo
-	defer func() {
-		if apiErr != nil {
-			apiErr = s.refundBillingOnError(c, info, apiErr)
-		}
-	}()
-
-	return s.runHTTPBridgeTurnWithPreparedBilling(c, state, create, info, firstChannel, retryParam)
+	return s.runHTTPBridgeTurnWithPreparedBilling(c, state, create, nil, firstChannel, retryParam, 0)
 }
 
 func (s *responsesWSSession) runHTTPBridgeTurnWithPreparedBilling(
@@ -899,7 +1332,14 @@ func (s *responsesWSSession) runHTTPBridgeTurnWithPreparedBilling(
 	info *relaycommon.RelayInfo,
 	firstChannel *model.Channel,
 	retryParam *service.RetryParam,
-) *types.NewAPIError {
+	fallbackChannelID int,
+) (apiErr *types.NewAPIError) {
+	defer func() {
+		if apiErr != nil {
+			apiErr = s.refundBillingOnError(c, info, apiErr)
+		}
+	}()
+
 	prepared, prepErr := s.bridge.PrepareTurn(create.Body, create.Generate)
 	if prepErr != nil {
 		return mapBridgePrepareError(state, prepErr)
@@ -938,6 +1378,15 @@ func (s *responsesWSSession) runHTTPBridgeTurnWithPreparedBilling(
 		} else {
 			var selErr *types.NewAPIError
 			ch, selErr = s.selectChannelForHTTPBridge(c, modelName, retryParam)
+			if selErr != nil && fallbackChannelID > 0 {
+				fbID := fallbackChannelID
+				fallbackChannelID = 0
+				delete(retryParam.ExcludeChannelIds, fbID)
+				if fbCh, ok := s.getBridgeableChannelByID(c, modelName, fbID); ok {
+					ch = fbCh
+					selErr = nil
+				}
+			}
 			if selErr != nil {
 				if lastErr != nil {
 					return lastErr
@@ -1306,17 +1755,49 @@ func (s *responsesWSSession) selectChannelForWS(c *gin.Context, modelName string
 func (s *responsesWSSession) selectChannelForHTTPBridge(c *gin.Context, modelName string, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
 	// Prefer the previous turn's channel when still healthy/enabled to preserve upstream prompt cache.
 	if s.preferredBridgeChannelID > 0 && !retryParam.ExcludeChannelIds[s.preferredBridgeChannelID] {
-		if ch, err := model.CacheGetChannel(s.preferredBridgeChannelID); err == nil && ch != nil && ch.Status == common.ChannelStatusEnabled {
-			wsMode := ch.GetSetting().EffectiveResponsesWebSocketMode()
-			if wsMode != dto.ResponsesWebSocketModeOff && wsMode != dto.ResponsesWebSocketModePassthrough {
-				usingGroup := common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup)
-				if isChannelAllowedForGroupModel(c, usingGroup, modelName, ch.Id) {
-					return ch, nil
-				}
-			}
+		if ch, ok := s.getBridgeableChannelByID(c, modelName, s.preferredBridgeChannelID); ok {
+			return ch, nil
 		}
 	}
 	return s.selectChannelForWS(c, modelName, retryParam)
+}
+
+func (s *responsesWSSession) getBridgeableChannelByID(c *gin.Context, modelName string, channelID int) (*model.Channel, bool) {
+	if channelID <= 0 {
+		return nil, false
+	}
+	var (
+		ch  *model.Channel
+		err error
+	)
+	if specificID, ok := common.GetContextKey(c, appconstant.ContextKeyTokenSpecificChannelId); ok {
+		id, convErr := strconv.Atoi(fmt.Sprint(specificID))
+		if convErr != nil || id != channelID {
+			return nil, false
+		}
+		ch, err = model.GetChannelById(channelID, true)
+		if err != nil || ch == nil || ch.Status != common.ChannelStatusEnabled {
+			return nil, false
+		}
+		wsMode := ch.GetSetting().EffectiveResponsesWebSocketMode()
+		if wsMode == dto.ResponsesWebSocketModeOff || wsMode == dto.ResponsesWebSocketModePassthrough {
+			return nil, false
+		}
+		return ch, true
+	}
+	ch, err = model.CacheGetChannel(channelID)
+	if err != nil || ch == nil || ch.Status != common.ChannelStatusEnabled {
+		return nil, false
+	}
+	wsMode := ch.GetSetting().EffectiveResponsesWebSocketMode()
+	if wsMode == dto.ResponsesWebSocketModeOff || wsMode == dto.ResponsesWebSocketModePassthrough {
+		return nil, false
+	}
+	usingGroup := common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup)
+	if !isChannelAllowedForGroupModel(c, usingGroup, modelName, ch.Id) {
+		return nil, false
+	}
+	return ch, true
 }
 
 func isChannelAllowedForGroupModel(c *gin.Context, usingGroup, modelName string, channelID int) bool {
@@ -1366,8 +1847,12 @@ func (s *responsesWSSession) restoreLockedChannelContext(c *gin.Context, modelNa
 	if err != nil || ch == nil || ch.Status != common.ChannelStatusEnabled {
 		return types.NewErrorWithStatusCode(errors.New("the pinned upstream channel is no longer enabled"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 	}
-	if ch.GetSetting().EffectiveResponsesWebSocketMode() == dto.ResponsesWebSocketModeOff {
+	wsMode := ch.GetSetting().EffectiveResponsesWebSocketMode()
+	if wsMode == dto.ResponsesWebSocketModeOff {
 		return types.NewErrorWithStatusCode(errors.New("Responses WebSocket is disabled for this channel"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+	}
+	if wsMode == dto.ResponsesWebSocketModeHTTPBridge {
+		return types.NewErrorWithStatusCode(errors.New("channel switched to HTTP bridge mode"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 	}
 	keyEnabled := ch.Key == s.lockedKey
 	if ch.ChannelInfo.IsMultiKey {
@@ -1464,6 +1949,11 @@ func (s *responsesWSSession) startTargetReader(target *websocket.Conn) {
 		defer s.workers.Done()
 		for {
 			kind, body, err := target.ReadMessage()
+			// If this upstream connection was detached during early fallback or failover,
+			// exit silently without injecting stale frames or closing the client session.
+			if s.getTarget() != target {
+				return
+			}
 			incoming := responsesWSMessage{kind: kind, body: body, err: err}
 			if state := s.getCurrent(); state != nil {
 				select {
@@ -1477,7 +1967,13 @@ func (s *responsesWSSession) startTargetReader(target *websocket.Conn) {
 					return
 				}
 			}
+			if s.getTarget() != target {
+				return
+			}
 			if err != nil {
+				if s.tryDetachTargetForHotFallback(target, fmt.Sprintf("upstream websocket closed while idle: %v", err), false, err) {
+					return
+				}
 				code := websocket.CloseInternalServerErr
 				var closeErr *websocket.CloseError
 				if errors.As(err, &closeErr) && (closeErr.Code == websocket.CloseNormalClosure || closeErr.Code == websocket.CloseGoingAway) {
@@ -1526,6 +2022,183 @@ func (s *responsesWSSession) setTarget(target *websocket.Conn) bool {
 	}
 	s.target = target
 	return true
+}
+
+func (s *responsesWSSession) detachTarget(target *websocket.Conn) {
+	s.connectionMu.Lock()
+	var unregister func()
+	toClose := target
+	if target == nil || s.target == target {
+		if toClose == nil {
+			toClose = s.target
+		}
+		s.target = nil
+		unregister = s.unregister
+		s.unregister = nil
+	}
+	s.connectionMu.Unlock()
+	if unregister != nil {
+		unregister()
+	}
+	if toClose != nil {
+		_ = toClose.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+		_ = toClose.Close()
+	}
+}
+
+func (s *responsesWSSession) tryDetachTargetForHotFallback(target *websocket.Conn, reason string, fromChannelClose bool, cause error) bool {
+	s.connectionMu.Lock()
+	if target != nil && s.target != target {
+		s.connectionMu.Unlock()
+		return true
+	}
+	eligible := s.hotFallbackEligible
+	if fromChannelClose {
+		eligible = s.hotFallbackAllowChannelClose
+	}
+	if !eligible || s.target == nil {
+		s.connectionMu.Unlock()
+		return false
+	}
+	toClose := s.target
+	unregister := s.unregister
+	s.target = nil
+	s.unregister = nil
+	s.passthroughDetached = true
+	s.detachedReason = reason
+	excludeChannel := true
+	allowSameHTTP := true
+	if fromChannelClose {
+		isUpdated := strings.EqualFold(strings.TrimSpace(reason), "channel updated")
+		excludeChannel = !isUpdated
+		allowSameHTTP = isUpdated
+	}
+	s.detachedExcludeChannel = excludeChannel
+	s.detachedAllowSameHTTP = allowSameHTTP
+	s.connectionMu.Unlock()
+
+	if unregister != nil {
+		unregister()
+	}
+	if toClose != nil {
+		_ = toClose.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+		_ = toClose.Close()
+	}
+	// If a turn started concurrently while we detached the upstream socket, wake its
+	// inbox immediately so it can hot-fallback cleanly instead of waiting for timeout.
+	if state := s.getCurrent(); state != nil {
+		notifyErr := &passthroughDetachedError{
+			reason:           reason,
+			fromChannelClose: fromChannelClose,
+			excludeChannel:   excludeChannel,
+			allowSameHTTP:    allowSameHTTP,
+			cause:            cause,
+		}
+		select {
+		case state.inbox <- responsesWSMessage{err: notifyErr}:
+		default:
+		}
+	}
+	return true
+}
+
+func (s *responsesWSSession) resetPassthroughBinding() {
+	s.transport = responsesWSTransportUnbound
+	s.lockedModel = ""
+	s.lockedChannelID = 0
+	s.lockedGroup = ""
+	s.lockedKey = ""
+	s.lockedKeyIndex = 0
+	s.lockedWSMode = ""
+	s.lockedSpecificChannel = false
+	s.lockedContext = nil
+	s.connectionMu.Lock()
+	s.hotFallbackEligible = false
+	s.hotFallbackAllowChannelClose = false
+	s.passthroughDetached = false
+	s.detachedReason = ""
+	s.detachedExcludeChannel = false
+	s.detachedAllowSameHTTP = false
+	s.connectionMu.Unlock()
+}
+
+func drainStateInbox(state *responsesWSCallState) {
+	if state == nil || state.inbox == nil {
+		return
+	}
+	for {
+		select {
+		case <-state.inbox:
+		default:
+			return
+		}
+	}
+}
+
+func upstreamWSCloseToAPIError(err error) *types.NewAPIError {
+	status := http.StatusBadGateway
+	var closeErr *websocket.CloseError
+	if errors.As(err, &closeErr) && closeErr.Code == websocket.CloseTryAgainLater {
+		status = http.StatusServiceUnavailable
+	}
+	return types.NewErrorWithStatusCode(err, types.ErrorCodeDoRequestFailed, status)
+}
+
+func isPreviousResponseNotFoundError(errObj *types.OpenAIError) bool {
+	if errObj == nil {
+		return false
+	}
+	code := strings.ToLower(strings.TrimSpace(fmt.Sprint(errObj.Code)))
+	switch code {
+	case "previous_response_not_found", "response_not_found", "invalid_previous_response_id":
+		return true
+	}
+	combined := strings.ToLower(fmt.Sprintf("%s %v %s", errObj.Type, errObj.Code, errObj.Message))
+	if strings.Contains(combined, "previous_response_not_found") || strings.Contains(combined, "response_not_found") {
+		return true
+	}
+	if strings.Contains(combined, "previous_response_id") || strings.Contains(combined, "previous response") {
+		if strings.Contains(combined, "not found") ||
+			strings.Contains(combined, "does not exist") ||
+			strings.Contains(combined, "not exist") ||
+			strings.Contains(combined, "cannot be resolved") ||
+			strings.Contains(combined, "cannot be found") ||
+			strings.Contains(combined, "expired") ||
+			strings.Contains(combined, "unknown") ||
+			strings.Contains(combined, "invalid") {
+			return true
+		}
+	}
+	return false
+}
+
+func isEarlyPassthroughFallbackErrorEvent(status int, errObj *types.OpenAIError) bool {
+	switch status {
+	case http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusUpgradeRequired,
+		http.StatusNotImplemented,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	}
+	if errObj == nil {
+		return false
+	}
+	combined := strings.ToLower(fmt.Sprintf("%s %v %s", errObj.Type, errObj.Code, errObj.Message))
+	if strings.Contains(combined, "no available account") || strings.Contains(combined, "no_available_account") {
+		return true
+	}
+	if strings.Contains(combined, "websocket") &&
+		(strings.Contains(combined, "not supported") ||
+			strings.Contains(combined, "unsupported") ||
+			strings.Contains(combined, "unavailable") ||
+			strings.Contains(combined, "disabled") ||
+			strings.Contains(combined, "not implemented")) {
+		return true
+	}
+	return false
 }
 
 func (s *responsesWSSession) writeTarget(kind int, message []byte) error {
@@ -1592,6 +2265,9 @@ func (s *responsesWSSession) shutdown(code int, reason string) {
 
 func (s *responsesWSSession) registerChannelClose(channelID int) {
 	unreg := wsmanager.Register(channelID, wsmanager.KindResponses, func(reason string) {
+		if s.tryDetachTargetForHotFallback(nil, reason, true, errors.New(reason)) {
+			return
+		}
 		s.shutdown(websocket.ClosePolicyViolation, reason)
 	})
 	s.connectionMu.Lock()

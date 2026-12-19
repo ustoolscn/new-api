@@ -166,6 +166,57 @@ type responsesWSPreparedBridgeTurn struct {
 // from a normalized response.create payload (which may carry only incremental
 // input + previous_response_id).
 func (s *responsesWSBridgeState) PrepareTurn(normalizedBody []byte, generateRaw json.RawMessage) (*responsesWSPreparedBridgeTurn, error) {
+	return s.prepareTurnInternal(normalizedBody, generateRaw, true)
+}
+
+// PrepareShadowTurn tracks incremental inputs and inheritable fields during a
+// native passthrough turn without marshaling a full HTTP body, so normal
+// passthrough adds negligible CPU overhead while preserving replay history for
+// mid-session hot-fallback to http_bridge.
+func (s *responsesWSBridgeState) PrepareShadowTurn(normalizedBody []byte, generateRaw json.RawMessage) (*responsesWSPreparedBridgeTurn, error) {
+	return s.prepareTurnInternal(normalizedBody, generateRaw, false)
+}
+
+// HasReplayableHistory reports whether the bridge state holds an intact
+// committed history chain (not overflowed/lost) that can serve incremental
+// follow-up turns if passthrough needs to hot-fallback to http_bridge.
+func (s *responsesWSBridgeState) HasReplayableHistory() bool {
+	if s == nil {
+		return false
+	}
+	return !s.historyLost && s.lastResponseID != ""
+}
+
+// CanPrepareTurn reports whether PrepareTurn can reconstruct a valid HTTP
+// request for normalizedBody without failing on missing/lost bridge history.
+func (s *responsesWSBridgeState) CanPrepareTurn(normalizedBody []byte) bool {
+	if s == nil {
+		return false
+	}
+	prevRes := gjson.GetBytes(normalizedBody, "previous_response_id")
+	if !prevRes.Exists() || prevRes.Type == gjson.Null {
+		return true
+	}
+	previousID := strings.TrimSpace(prevRes.String())
+	if previousID == "" {
+		return true
+	}
+	return !s.historyLost && s.lastResponseID != "" && previousID == s.lastResponseID
+}
+
+// MarkHistoryLost discards retained history and marks the replay chain as lost.
+func (s *responsesWSBridgeState) MarkHistoryLost() {
+	if s == nil {
+		return
+	}
+	s.historyItems = nil
+	s.inheritedFields = make(map[string]json.RawMessage)
+	s.lastResponseID = ""
+	s.historyLost = true
+	s.budget.Resize(0)
+}
+
+func (s *responsesWSBridgeState) prepareTurnInternal(normalizedBody []byte, generateRaw json.RawMessage, buildHTTPBody bool) (*responsesWSPreparedBridgeTurn, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(normalizedBody, &fields); err != nil {
 		return nil, fmt.Errorf("invalid response.create body: %w", err)
@@ -224,26 +275,29 @@ func (s *responsesWSBridgeState) PrepareTurn(normalizedBody []byte, generateRaw 
 		}
 	}
 
-	// Strip WebSocket-only and stateful fields before sending to HTTP /v1/responses.
-	for _, key := range []string{"type", "event_id", "stream_id", "generate", "previous_response_id", "background"} {
-		delete(fields, key)
-	}
-
-	if len(mergedInput) > 0 {
-		encodedInput, err := marshalRawMessageArray(mergedInput)
-		if err != nil {
-			return nil, err
+	var httpBody []byte
+	if buildHTTPBody {
+		// Strip WebSocket-only and stateful fields before sending to HTTP /v1/responses.
+		for _, key := range []string{"type", "event_id", "stream_id", "generate", "previous_response_id", "background"} {
+			delete(fields, key)
 		}
-		fields["input"] = encodedInput
-	} else if _, hadInput := fields["input"]; hadInput {
-		fields["input"] = json.RawMessage("[]")
-	}
 
-	fields["stream"] = json.RawMessage("true")
+		if len(mergedInput) > 0 {
+			encodedInput, err := marshalRawMessageArray(mergedInput)
+			if err != nil {
+				return nil, err
+			}
+			fields["input"] = encodedInput
+		} else if _, hadInput := fields["input"]; hadInput {
+			fields["input"] = json.RawMessage("[]")
+		}
 
-	httpBody, err := json.Marshal(fields)
-	if err != nil {
-		return nil, fmt.Errorf("marshal bridged http request failed: %w", err)
+		fields["stream"] = json.RawMessage("true")
+
+		httpBody, err = json.Marshal(fields)
+		if err != nil {
+			return nil, fmt.Errorf("marshal bridged http request failed: %w", err)
+		}
 	}
 
 	return &responsesWSPreparedBridgeTurn{

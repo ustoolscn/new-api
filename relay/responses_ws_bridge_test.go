@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -167,4 +168,91 @@ func TestIsUnsupportedWebSocketHandshake(t *testing.T) {
 	require.False(t, isUnsupportedWebSocketHandshake(&http.Response{StatusCode: http.StatusTooManyRequests}, websocket.ErrBadHandshake))
 	require.False(t, isUnsupportedWebSocketHandshake(&http.Response{StatusCode: http.StatusUnauthorized}, websocket.ErrBadHandshake))
 	require.False(t, isUnsupportedWebSocketHandshake(&http.Response{StatusCode: http.StatusServiceUnavailable}, websocket.ErrBadHandshake))
+}
+
+func TestResponsesWSBridgeState_ShadowTurnHotFallback(t *testing.T) {
+	beforeBytes := ResponsesWSBridgeProcessBytes()
+	state := newResponsesWSBridgeState()
+	defer func() {
+		state.Close()
+		require.Equal(t, beforeBytes, ResponsesWSBridgeProcessBytes())
+	}()
+
+	require.False(t, state.HasReplayableHistory())
+
+	imgData := "data:image/png;base64," + strings.Repeat("BBBB", 256)
+	turn1Body := []byte(`{
+		"model": "gpt-5.4",
+		"instructions": "Keep answers brief.",
+		"tools": [{"type": "function", "name": "shell"}],
+		"input": [{
+			"type": "message",
+			"role": "user",
+			"content": [
+				{"type": "input_text", "text": "Analyze this image"},
+				{"type": "input_image", "image_url": "` + imgData + `"}
+			]
+		}]
+	}`)
+
+	// Shadow preparation skips HTTPBody marshaling while capturing inputs & sticky fields.
+	shadow1, err := state.PrepareShadowTurn(turn1Body, nil)
+	require.NoError(t, err)
+	require.Empty(t, shadow1.HTTPBody)
+	require.Len(t, shadow1.TurnInput, 1)
+
+	collector := &responsesWSOutputCollector{}
+	collector.ObserveEvent([]byte(`{"type":"response.output_item.done","item":{"id":"fc_s1","type":"function_call","call_id":"call_sh_1","name":"shell","arguments":"{}"}}`))
+	collector.ObserveEvent([]byte(`{"type":"response.completed","response":{"id":"resp_pt_1","output":[{"id":"fc_s1","type":"function_call","call_id":"call_sh_1","name":"shell","arguments":"{}"}]}}`))
+	state.CommitTurn("resp_pt_1", shadow1, collector.Items())
+
+	require.True(t, state.HasReplayableHistory())
+	turn2Body := []byte(`{
+		"model": "gpt-5.4",
+		"previous_response_id": "resp_pt_1",
+		"input": [{"type": "function_call_output", "call_id": "call_sh_1", "output": "ok"}]
+	}`)
+	require.True(t, state.CanPrepareTurn(turn2Body))
+	require.False(t, state.CanPrepareTurn([]byte(`{"model":"gpt-5.4","previous_response_id":"resp_other","input":"x"}`)))
+	require.True(t, state.CanPrepareTurn([]byte(`{"model":"gpt-5.4","input":"fresh chain"}`)))
+
+	// When passthrough fails on turn 2, PrepareTurn reconstructs the full stateless HTTP payload.
+	prepared2, err := state.PrepareTurn(turn2Body, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, prepared2.HTTPBody)
+	require.False(t, gjson.GetBytes(prepared2.HTTPBody, "previous_response_id").Exists())
+	require.Equal(t, "Keep answers brief.", gjson.GetBytes(prepared2.HTTPBody, "instructions").String())
+	require.Equal(t, "shell", gjson.GetBytes(prepared2.HTTPBody, "tools.0.name").String())
+	inputs := gjson.GetBytes(prepared2.HTTPBody, "input").Array()
+	require.Len(t, inputs, 3)
+	require.Equal(t, imgData, inputs[0].Get("content.1.image_url").String())
+	require.Equal(t, "function_call", inputs[1].Get("type").String())
+	require.Equal(t, "function_call_output", inputs[2].Get("type").String())
+}
+
+func TestIsPreviousResponseNotFoundError(t *testing.T) {
+	require.True(t, isPreviousResponseNotFoundError(&types.OpenAIError{
+		Type:    "invalid_request_error",
+		Code:    "previous_response_not_found",
+		Message: "Previous response with id 'resp_1' not found.",
+	}))
+	require.True(t, isPreviousResponseNotFoundError(&types.OpenAIError{
+		Type:    "invalid_request_error",
+		Code:    "response_not_found",
+		Message: "not found",
+	}))
+	require.True(t, isPreviousResponseNotFoundError(&types.OpenAIError{
+		Type:    "invalid_request_error",
+		Message: "Invalid previous_response_id: does not exist on this account",
+	}))
+	require.False(t, isPreviousResponseNotFoundError(&types.OpenAIError{
+		Type:    "invalid_request_error",
+		Code:    "context_length_exceeded",
+		Message: "Your input exceeds the context window of this model.",
+	}))
+	require.False(t, isPreviousResponseNotFoundError(&types.OpenAIError{
+		Type:    "invalid_request_error",
+		Code:    "invalid_value",
+		Message: "invalid tools schema",
+	}))
 }

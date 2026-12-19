@@ -35,6 +35,14 @@ func initTestHTTPClientForWS() {
 }
 
 func setupDirectWSTestServer(t *testing.T, ch *model.Channel) (*httptest.Server, func()) {
+	return setupWSTestServer(t, ch)
+}
+
+func setupPoolWSTestServer(t *testing.T) (*httptest.Server, func()) {
+	return setupWSTestServer(t, nil)
+}
+
+func setupWSTestServer(t *testing.T, pinnedChannel *model.Channel) (*httptest.Server, func()) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	initTestHTTPClientForWS()
@@ -67,8 +75,9 @@ func setupDirectWSTestServer(t *testing.T, ch *model.Channel) (*httptest.Server,
 			common.SetContextKey(subCtx, appconstant.ContextKeyUsingGroup, "default")
 			common.SetContextKey(subCtx, appconstant.ContextKeyUserGroup, "default")
 			common.SetContextKey(subCtx, appconstant.ContextKeyTokenGroup, "default")
-			// Pin directly to the mock test channel via specific channel context key.
-			common.SetContextKey(subCtx, appconstant.ContextKeyTokenSpecificChannelId, fmt.Sprintf("%d", ch.Id))
+			if pinnedChannel != nil {
+				common.SetContextKey(subCtx, appconstant.ContextKeyTokenSpecificChannelId, fmt.Sprintf("%d", pinnedChannel.Id))
+			}
 			return handle(subCtx)
 		}
 
@@ -379,12 +388,878 @@ func TestResponsesWebSocket_PassthroughModeAndChannelClose(t *testing.T) {
 	require.Error(t, readErr)
 }
 
+func TestResponsesWebSocket_AutoFallbackAfterEarlyUpstreamClose1013(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	var (
+		mu             sync.Mutex
+		wsAttempts     atomic.Int32
+		httpCallNumber atomic.Int32
+		httpBodies     []string
+	)
+	// Mock upstream that accepts the 101 WebSocket upgrade, reads the first
+	// response.create frame, and immediately closes with 1013 "no available account",
+	// while its HTTP POST /v1/responses endpoint works normally.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			wsAttempts.Add(1)
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _, err = conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			_ = conn.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "no available account"),
+				time.Now().Add(time.Second),
+			)
+			return
+		}
+
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		mu.Lock()
+		httpBodies = append(httpBodies, string(raw))
+		mu.Unlock()
+
+		turn := httpCallNumber.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+
+		respID := fmt.Sprintf("resp_bridge_recover_%d", turn)
+		fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"%s\",\"status\":\"in_progress\"}}\n\n", respID)
+		flusher.Flush()
+		fmt.Fprintf(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"recovered-%d\"}\n\n", turn)
+		flusher.Flush()
+		fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"%s\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_%d\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"recovered-%d\"}]}],\"usage\":{\"input_tokens\":120,\"output_tokens\":15,\"total_tokens\":135}}}\n\n", respID, turn, turn)
+		flusher.Flush()
+	}))
+	defer upstream.Close()
+
+	prevDB := model.DB
+	prevLogDB := model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB = db
+	model.LOG_DB = db
+	defer func() {
+		model.DB = prevDB
+		model.LOG_DB = prevLogDB
+	}()
+
+	baseURL := upstream.URL
+	settingJSON := `{"responses_websocket_mode":"auto"}`
+	ch := &model.Channel{
+		Type:    appconstant.ChannelTypeOpenAI,
+		Key:     "sk-upstream-1013",
+		Status:  common.ChannelStatusEnabled,
+		Name:    "mock-1013-relay",
+		Models:  "gpt-5.4",
+		Group:   "default",
+		BaseURL: &baseURL,
+		Setting: &settingJSON,
+	}
+	require.NoError(t, model.DB.Create(ch).Error)
+	defer func() {
+		wsmanager.ClearChannelCapability(ch.Id)
+		_ = model.DB.Delete(ch).Error
+	}()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupDirectWSTestServer(t, ch)
+	defer cleanup()
+
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+	client, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client.Close()
+
+	// Turn 1: hits WS 101 -> close 1013 -> transparently falls back to http_bridge.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{
+		"type": "response.create",
+		"model": "gpt-5.4",
+		"instructions": "Be helpful",
+		"input": "hello after 1013"
+	}`)))
+	ev1 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "response.completed", gjson.Get(ev1[len(ev1)-1], "type").String(), "got events: %v", ev1)
+	require.Equal(t, "resp_bridge_recover_1", gjson.Get(ev1[len(ev1)-1], "response.id").String())
+	require.Equal(t, int32(1), wsAttempts.Load())
+	require.True(t, wsmanager.IsUpstreamHTTPOnly(ch.Id, baseURL), "channel should be cached as HTTP-only after early 1013 close")
+	require.Equal(t, 0, wsmanager.ActiveCount(ch.Id), "detached passthrough registration must be cleaned up")
+
+	// Turn 2: incremental request on the same client WS uses http_bridge directly.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{
+		"type": "response.create",
+		"model": "gpt-5.4",
+		"previous_response_id": "resp_bridge_recover_1",
+		"input": "second turn"
+	}`)))
+	ev2 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "response.completed", gjson.Get(ev2[len(ev2)-1], "type").String(), "got events: %v", ev2)
+	require.Equal(t, "resp_bridge_recover_2", gjson.Get(ev2[len(ev2)-1], "response.id").String())
+	require.Equal(t, int32(1), wsAttempts.Load(), "subsequent turn must not retry upstream WS")
+	require.Equal(t, int32(2), httpCallNumber.Load())
+
+	// Ensure no bogus $0 / 0-token consume logs were recorded.
+	var logs []model.Log
+	require.NoError(t, model.DB.Where("type = ?", model.LogTypeConsume).Order("id ASC").Find(&logs).Error)
+	require.Len(t, logs, 2)
+	for _, entry := range logs {
+		require.Equal(t, 120, entry.PromptTokens)
+		require.Equal(t, 15, entry.CompletionTokens)
+		require.True(t, gjson.Get(entry.Other, "ws").Bool())
+		require.Equal(t, dto.ResponsesWebSocketModeHTTPBridge, gjson.Get(entry.Other, "admin_info.responses_ws_mode").String())
+	}
+}
+
+func TestResponsesWebSocket_AutoFallbackAfterEarlyErrorFrame503(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	var (
+		wsAttempts     atomic.Int32
+		httpCallNumber atomic.Int32
+	)
+	// Mock upstream that accepts 101 and sends a JSON error frame with status 503
+	// while keeping the socket open until detached.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			wsAttempts.Add(1)
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _, err = conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":503,"error":{"type":"server_error","code":"no_available_account","message":"no available account"}}`))
+			// Keep reading until gateway detaches this connection.
+			for {
+				if _, _, err := conn.ReadMessage(); err != nil {
+					return
+				}
+			}
+		}
+
+		turn := httpCallNumber.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		respID := fmt.Sprintf("resp_err503_recover_%d", turn)
+		fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"%s\",\"status\":\"in_progress\"}}\n\n", respID)
+		flusher.Flush()
+		fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"%s\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":40,\"output_tokens\":8,\"total_tokens\":48}}}\n\n", respID)
+		flusher.Flush()
+	}))
+	defer upstream.Close()
+
+	prevDB := model.DB
+	prevLogDB := model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB = db
+	model.LOG_DB = db
+	defer func() {
+		model.DB = prevDB
+		model.LOG_DB = prevLogDB
+	}()
+
+	baseURL := upstream.URL
+	settingJSON := `{"responses_websocket_mode":"auto"}`
+	ch := &model.Channel{
+		Type:    appconstant.ChannelTypeOpenAI,
+		Key:     "sk-upstream-err503",
+		Status:  common.ChannelStatusEnabled,
+		Name:    "mock-err503-relay",
+		Models:  "gpt-5.4",
+		Group:   "default",
+		BaseURL: &baseURL,
+		Setting: &settingJSON,
+	}
+	require.NoError(t, model.DB.Create(ch).Error)
+	defer func() {
+		wsmanager.ClearChannelCapability(ch.Id)
+		_ = model.DB.Delete(ch).Error
+	}()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupDirectWSTestServer(t, ch)
+	defer cleanup()
+
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+	client, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client.Close()
+
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","input":"hi"}`)))
+	ev1 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "response.completed", gjson.Get(ev1[len(ev1)-1], "type").String(), "got events: %v", ev1)
+	require.Equal(t, "resp_err503_recover_1", gjson.Get(ev1[len(ev1)-1], "response.id").String())
+	require.True(t, wsmanager.IsUpstreamHTTPOnly(ch.Id, baseURL))
+	require.Equal(t, 0, wsmanager.ActiveCount(ch.Id))
+	require.Equal(t, int32(1), wsAttempts.Load())
+	require.Equal(t, int32(1), httpCallNumber.Load())
+
+	// Turn 2 confirms client connection was not killed by old reader goroutine exit.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_err503_recover_1","input":"next"}`)))
+	ev2 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "response.completed", gjson.Get(ev2[len(ev2)-1], "type").String(), "got events: %v", ev2)
+	require.Equal(t, "resp_err503_recover_2", gjson.Get(ev2[len(ev2)-1], "response.id").String())
+}
+
+func TestResponsesWebSocket_ForcedPassthroughEarlyCloseReturnsErrorWithoutZeroLog(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	var (
+		wsAttempts   atomic.Int32
+		httpAttempts atomic.Int32
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			wsAttempts.Add(1)
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _, err = conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			_ = conn.WriteControl(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "no available account"),
+				time.Now().Add(time.Second),
+			)
+			return
+		}
+		httpAttempts.Add(1)
+		http.Error(w, "should not be called", http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+
+	prevDB := model.DB
+	prevLogDB := model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB = db
+	model.LOG_DB = db
+	defer func() {
+		model.DB = prevDB
+		model.LOG_DB = prevLogDB
+	}()
+
+	baseURL := upstream.URL
+	settingJSON := `{"responses_websocket_mode":"passthrough"}`
+	ch := &model.Channel{
+		Type:    appconstant.ChannelTypeOpenAI,
+		Key:     "sk-upstream-pt-only",
+		Status:  common.ChannelStatusEnabled,
+		Name:    "mock-pt-only",
+		Models:  "gpt-5.4",
+		Group:   "default",
+		BaseURL: &baseURL,
+		Setting: &settingJSON,
+	}
+	require.NoError(t, model.DB.Create(ch).Error)
+	defer func() {
+		wsmanager.ClearChannelCapability(ch.Id)
+		_ = model.DB.Delete(ch).Error
+	}()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupDirectWSTestServer(t, ch)
+	defer cleanup()
+
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+	client, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client.Close()
+
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","input":"hello"}`)))
+	ev := readWSEventsUntilTerminal(t, client)
+	require.Len(t, ev, 1)
+	require.Equal(t, "error", gjson.Get(ev[0], "type").String())
+	require.Equal(t, int64(http.StatusServiceUnavailable), gjson.Get(ev[0], "status").Int())
+	require.Equal(t, int32(1), wsAttempts.Load())
+	require.Equal(t, int32(0), httpAttempts.Load(), "forced passthrough must not fall back to HTTP")
+	require.False(t, wsmanager.IsUpstreamHTTPOnly(ch.Id, baseURL), "forced passthrough must not cache HTTP-only")
+
+	var consumeCount int64
+	require.NoError(t, model.DB.Model(&model.Log{}).Where("type = ?", model.LogTypeConsume).Count(&consumeCount).Error)
+	require.Equal(t, int64(0), consumeCount, "early upstream close must not record a bogus $0 consumption log")
+}
+
+func TestResponsesWebSocket_PassthroughHotFallbackOnChannelDisabledInPool(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	var (
+		mu             sync.Mutex
+		chAWSFrames    []string
+		chBHTTPBodies  []string
+		chBHTTPCount   atomic.Int32
+	)
+
+	// Channel A: native WS passthrough upstream.
+	upstreamA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			_, msg, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			chAWSFrames = append(chAWSFrames, string(msg))
+			mu.Unlock()
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp_a_1","status":"in_progress"}}`))
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.output_item.done","item":{"id":"fc_a1","type":"function_call","call_id":"call_img_1","name":"inspect","arguments":"{}"}}`))
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_a_1","status":"completed","output":[{"id":"fc_a1","type":"function_call","call_id":"call_img_1","name":"inspect","arguments":"{}"}],"usage":{"input_tokens":80,"output_tokens":12,"total_tokens":92}}}`))
+		}
+	}))
+	defer upstreamA.Close()
+
+	// Channel B: healthy backup pool channel receiving stateless bridged HTTP turns.
+	upstreamB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		mu.Lock()
+		chBHTTPBodies = append(chBHTTPBodies, string(raw))
+		mu.Unlock()
+
+		n := chBHTTPCount.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		respID := fmt.Sprintf("resp_b_%d", n)
+		fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"%s\",\"status\":\"in_progress\"}}\n\n", respID)
+		flusher.Flush()
+		fmt.Fprintf(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"from-B-%d\"}\n\n", n)
+		flusher.Flush()
+		fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"%s\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_b_%d\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"from-B-%d\"}]}],\"usage\":{\"input_tokens\":140,\"output_tokens\":16,\"total_tokens\":156}}}\n\n", respID, n, n)
+		flusher.Flush()
+	}))
+	defer upstreamB.Close()
+
+	prevDB, prevLogDB := model.DB, model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB, model.LOG_DB = db, db
+	defer func() { model.DB, model.LOG_DB = prevDB, prevLogDB }()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	prioA, prioB := int64(100), int64(1)
+	urlA, urlB := upstreamA.URL, upstreamB.URL
+	autoSetting := `{"responses_websocket_mode":"auto"}`
+	chA := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-a", Status: common.ChannelStatusEnabled,
+		Name: "pool-ch-a", Models: "gpt-5.4", Group: "default", BaseURL: &urlA, Setting: &autoSetting, Priority: &prioA,
+	}
+	chB := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-b", Status: common.ChannelStatusEnabled,
+		Name: "pool-ch-b", Models: "gpt-5.4", Group: "default", BaseURL: &urlB, Setting: &autoSetting, Priority: &prioB,
+	}
+	require.NoError(t, model.DB.Create(chA).Error)
+	require.NoError(t, model.DB.Create(chB).Error)
+	defer func() {
+		wsmanager.ClearChannelCapability(chA.Id)
+		wsmanager.ClearChannelCapability(chB.Id)
+	}()
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupPoolWSTestServer(t)
+	defer cleanup()
+
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+	client, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client.Close()
+
+	// Turn 1: goes through channel A in passthrough mode, uploading an image once.
+	imgData := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{
+		"type": "response.create",
+		"model": "gpt-5.4",
+		"instructions": "Be thorough",
+		"input": [{
+			"type": "message",
+			"role": "user",
+			"content": [
+				{"type": "input_text", "text": "Inspect"},
+				{"type": "input_image", "image_url": "`+imgData+`"}
+			]
+		}]
+	}`)))
+	ev1 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_a_1", gjson.Get(ev1[len(ev1)-1], "response.id").String())
+	require.Equal(t, 1, wsmanager.ActiveCount(chA.Id))
+
+	// Disable channel A while idle and trigger wsmanager.CloseChannel:
+	// upstream socket to A must close immediately, while the client WS stays alive!
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", chA.Id).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", chA.Id).Update("enabled", false).Error)
+	model.InitChannelCache()
+	closed := wsmanager.CloseChannel(chA.Id, "channel disabled")
+	require.Equal(t, 1, closed)
+	require.Equal(t, 0, wsmanager.ActiveCount(chA.Id))
+
+	// Turn 2: client sends tiny incremental frame on the SAME WebSocket connection.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{
+		"type": "response.create",
+		"model": "gpt-5.4",
+		"previous_response_id": "resp_a_1",
+		"input": [{"type": "function_call_output", "call_id": "call_img_1", "output": "ok"}]
+	}`)))
+	ev2 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "response.completed", gjson.Get(ev2[len(ev2)-1], "type").String(), "got ev2: %v", ev2)
+	require.Equal(t, "resp_b_1", gjson.Get(ev2[len(ev2)-1], "response.id").String())
+
+	// Turn 3: subsequent incremental turn continues smoothly over http_bridge on channel B.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{
+		"type": "response.create",
+		"model": "gpt-5.4",
+		"previous_response_id": "resp_b_1",
+		"input": "summary please"
+	}`)))
+	ev3 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_b_2", gjson.Get(ev3[len(ev3)-1], "response.id").String())
+
+	// Verify channel B received full reconstructed shadow history including turn 1's image!
+	mu.Lock()
+	require.Len(t, chAWSFrames, 1)
+	require.Len(t, chBHTTPBodies, 2)
+	turn2Inputs := gjson.Get(chBHTTPBodies[0], "input").Array()
+	require.Len(t, turn2Inputs, 3)
+	require.Equal(t, imgData, turn2Inputs[0].Get("content.1.image_url").String())
+	require.Equal(t, "function_call", turn2Inputs[1].Get("type").String())
+	require.Equal(t, "function_call_output", turn2Inputs[2].Get("type").String())
+	require.Equal(t, "Be thorough", gjson.Get(chBHTTPBodies[0], "instructions").String())
+	require.False(t, gjson.Get(chBHTTPBodies[0], "previous_response_id").Exists())
+	mu.Unlock()
+
+	// Verify 3 clean consume logs: turn 1 passthrough on chA, turns 2-3 http_bridge on chB.
+	var logs []model.Log
+	require.NoError(t, model.DB.Where("type = ?", model.LogTypeConsume).Order("id ASC").Find(&logs).Error)
+	require.Len(t, logs, 3)
+	require.Equal(t, chA.Id, logs[0].ChannelId)
+	require.Equal(t, dto.ResponsesWebSocketModePassthrough, gjson.Get(logs[0].Other, "admin_info.responses_ws_mode").String())
+	require.Equal(t, chB.Id, logs[1].ChannelId)
+	require.Equal(t, dto.ResponsesWebSocketModeHTTPBridge, gjson.Get(logs[1].Other, "admin_info.responses_ws_mode").String())
+	require.Equal(t, chB.Id, logs[2].ChannelId)
+	require.Equal(t, dto.ResponsesWebSocketModeHTTPBridge, gjson.Get(logs[2].Other, "admin_info.responses_ws_mode").String())
+}
+
+func TestResponsesWebSocket_PassthroughHotFallbackOnUpstreamAccountSwitch(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	var (
+		mu          sync.Mutex
+		wsTurns     atomic.Int32
+		httpBodies  []string
+		httpTurns   atomic.Int32
+	)
+	// Mock third-party upstream whose WS pool rotates accounts on turn 2 and returns
+	// previous_response_not_found, while its stateless HTTP endpoint works cleanly.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			for {
+				_, _, err := conn.ReadMessage()
+				if err != nil {
+					return
+				}
+				n := wsTurns.Add(1)
+				if n == 1 {
+					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp_acc_1","status":"in_progress"}}`))
+					_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_acc_1","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"seen"}]}],"usage":{"input_tokens":60,"output_tokens":5,"total_tokens":65}}}`))
+					continue
+				}
+				// Turn 2: upstream rotated to another account that does not know resp_acc_1.
+				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"Previous response with id 'resp_acc_1' not found."}}`))
+			}
+		}
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		mu.Lock()
+		httpBodies = append(httpBodies, string(raw))
+		mu.Unlock()
+		n := httpTurns.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		respID := fmt.Sprintf("resp_http_rotated_%d", n)
+		fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"%s\",\"status\":\"in_progress\"}}\n\n", respID)
+		flusher.Flush()
+		fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"%s\",\"status\":\"completed\",\"output\":[{\"id\":\"msg_2\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"recovered\"}]}],\"usage\":{\"input_tokens\":100,\"output_tokens\":10,\"total_tokens\":110}}}\n\n", respID)
+		flusher.Flush()
+	}))
+	defer upstream.Close()
+
+	prevDB, prevLogDB := model.DB, model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB, model.LOG_DB = db, db
+	defer func() { model.DB, model.LOG_DB = prevDB, prevLogDB }()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	baseURL := upstream.URL
+	autoSetting := `{"responses_websocket_mode":"auto"}`
+	ch := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-rotate", Status: common.ChannelStatusEnabled,
+		Name: "mock-rotate-relay", Models: "gpt-5.4", Group: "default", BaseURL: &baseURL, Setting: &autoSetting,
+	}
+	require.NoError(t, model.DB.Create(ch).Error)
+	defer wsmanager.ClearChannelCapability(ch.Id)
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupPoolWSTestServer(t)
+	defer cleanup()
+
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+	client, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client.Close()
+
+	imgData := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{
+		"type": "response.create",
+		"model": "gpt-5.4",
+		"input": [{"type":"message","role":"user","content":[{"type":"input_image","image_url":"`+imgData+`"}]}]
+	}`)))
+	ev1 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_acc_1", gjson.Get(ev1[len(ev1)-1], "response.id").String())
+
+	// Turn 2 hits previous_response_not_found on WS -> seamlessly hot-falls back to stateless HTTP!
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{
+		"type": "response.create",
+		"model": "gpt-5.4",
+		"previous_response_id": "resp_acc_1",
+		"input": "what color is it?"
+	}`)))
+	ev2 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "response.completed", gjson.Get(ev2[len(ev2)-1], "type").String(), "got ev2: %v", ev2)
+	require.Equal(t, "resp_http_rotated_1", gjson.Get(ev2[len(ev2)-1], "response.id").String())
+
+	// Account rotation must NOT falsely cache the channel as HTTP-only.
+	require.False(t, wsmanager.IsUpstreamHTTPOnly(ch.Id, baseURL))
+	require.Equal(t, int32(2), wsTurns.Load())
+	require.Equal(t, int32(1), httpTurns.Load())
+
+	mu.Lock()
+	require.Len(t, httpBodies, 1)
+	require.False(t, gjson.Get(httpBodies[0], "previous_response_id").Exists())
+	inputs := gjson.Get(httpBodies[0], "input").Array()
+	require.Len(t, inputs, 3)
+	require.Equal(t, imgData, inputs[0].Get("content.0.image_url").String())
+	mu.Unlock()
+}
+
+func TestResponsesWebSocket_PassthroughHotFallbackOnIdleUpstreamDisconnect(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	dropUpstreamA := make(chan struct{})
+	var chBHTTPCount atomic.Int32
+
+	upstreamA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _, err = conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp_idle_1","status":"in_progress"}}`))
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_idle_1","status":"completed","output":[{"id":"m1","type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":30,"output_tokens":4,"total_tokens":34}}}`))
+		<-dropUpstreamA
+		// Abruptly close upstream socket while idle.
+	}))
+	defer upstreamA.Close()
+
+	upstreamB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chBHTTPCount.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		fmt.Fprint(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_idle_b_2\",\"status\":\"in_progress\"}}\n\n")
+		flusher.Flush()
+		fmt.Fprint(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_idle_b_2\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":50,\"output_tokens\":6,\"total_tokens\":56}}}\n\n")
+		flusher.Flush()
+	}))
+	defer upstreamB.Close()
+
+	prevDB, prevLogDB := model.DB, model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB, model.LOG_DB = db, db
+	defer func() { model.DB, model.LOG_DB = prevDB, prevLogDB }()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	prioA, prioB := int64(100), int64(1)
+	urlA, urlB := upstreamA.URL, upstreamB.URL
+	autoSetting := `{"responses_websocket_mode":"auto"}`
+	chA := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-idle-a", Status: common.ChannelStatusEnabled,
+		Name: "idle-ch-a", Models: "gpt-5.4", Group: "default", BaseURL: &urlA, Setting: &autoSetting, Priority: &prioA,
+	}
+	chB := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-idle-b", Status: common.ChannelStatusEnabled,
+		Name: "idle-ch-b", Models: "gpt-5.4", Group: "default", BaseURL: &urlB, Setting: &autoSetting, Priority: &prioB,
+	}
+	require.NoError(t, model.DB.Create(chA).Error)
+	require.NoError(t, model.DB.Create(chB).Error)
+	defer func() {
+		wsmanager.ClearChannelCapability(chA.Id)
+		wsmanager.ClearChannelCapability(chB.Id)
+	}()
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupPoolWSTestServer(t)
+	defer cleanup()
+
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+	client, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client.Close()
+
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","input":"turn 1"}`)))
+	ev1 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_idle_1", gjson.Get(ev1[len(ev1)-1], "response.id").String())
+
+	// Simulate upstream A dropping the idle WS connection.
+	close(dropUpstreamA)
+	require.Eventually(t, func() bool {
+		return wsmanager.ActiveCount(chA.Id) == 0
+	}, 3*time.Second, 10*time.Millisecond, "idle upstream disconnect should detach channel A")
+
+	// Turn 2 on the same client WS succeeds transparently via channel B http_bridge.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_idle_1","input":"turn 2"}`)))
+	ev2 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_idle_b_2", gjson.Get(ev2[len(ev2)-1], "response.id").String())
+	require.Equal(t, int32(1), chBHTTPCount.Load())
+}
+
+func TestResponsesWebSocket_PassthroughHotFallbackOnMidTurn429Failover(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	var (
+		chATurns     atomic.Int32
+		chBHTTPCount atomic.Int32
+	)
+
+	upstreamA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			_, _, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if chATurns.Add(1) == 1 {
+				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp_429_1","status":"in_progress"}}`))
+				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_429_1","status":"completed","output":[],"usage":{"input_tokens":20,"output_tokens":5,"total_tokens":25}}}`))
+				continue
+			}
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":429,"error":{"type":"rate_limit_exceeded","message":"rate limit hit"}}`))
+		}
+	}))
+	defer upstreamA.Close()
+
+	upstreamB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chBHTTPCount.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		fmt.Fprint(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_429_b_2\",\"status\":\"in_progress\"}}\n\n")
+		flusher.Flush()
+		fmt.Fprint(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_429_b_2\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":45,\"output_tokens\":9,\"total_tokens\":54}}}\n\n")
+		flusher.Flush()
+	}))
+	defer upstreamB.Close()
+
+	prevDB, prevLogDB := model.DB, model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB, model.LOG_DB = db, db
+	defer func() { model.DB, model.LOG_DB = prevDB, prevLogDB }()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	prioA, prioB := int64(100), int64(1)
+	urlA, urlB := upstreamA.URL, upstreamB.URL
+	autoSetting := `{"responses_websocket_mode":"auto"}`
+	chA := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-429-a", Status: common.ChannelStatusEnabled,
+		Name: "ch-429-a", Models: "gpt-5.4", Group: "default", BaseURL: &urlA, Setting: &autoSetting, Priority: &prioA,
+	}
+	chB := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-429-b", Status: common.ChannelStatusEnabled,
+		Name: "ch-429-b", Models: "gpt-5.4", Group: "default", BaseURL: &urlB, Setting: &autoSetting, Priority: &prioB,
+	}
+	require.NoError(t, model.DB.Create(chA).Error)
+	require.NoError(t, model.DB.Create(chB).Error)
+	defer func() {
+		wsmanager.ClearChannelCapability(chA.Id)
+		wsmanager.ClearChannelCapability(chB.Id)
+	}()
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupPoolWSTestServer(t)
+	defer cleanup()
+
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+	client, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client.Close()
+
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","input":"hello"}`)))
+	ev1 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_429_1", gjson.Get(ev1[len(ev1)-1], "response.id").String())
+
+	// Turn 2 gets 429 from channel A -> hot-falls back and fails over to channel B!
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_429_1","input":"next"}`)))
+	ev2 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_429_b_2", gjson.Get(ev2[len(ev2)-1], "response.id").String())
+	require.Equal(t, int32(1), chBHTTPCount.Load())
+}
+
+func TestResponsesWebSocket_PassthroughClient400DoesNotHotFallback(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	var (
+		wsTurns   atomic.Int32
+		httpCalls atomic.Int32
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			httpCalls.Add(1)
+			http.Error(w, "should not fallback on client 400", http.StatusInternalServerError)
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			_, _, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			n := wsTurns.Add(1)
+			if n == 2 {
+				_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"invalid_value","message":"invalid tools schema"}}`))
+				continue
+			}
+			respID := fmt.Sprintf("resp_c400_%d", n)
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"`+respID+`","status":"in_progress"}}`))
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"`+respID+`","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}}`))
+		}
+	}))
+	defer upstream.Close()
+
+	prevDB, prevLogDB := model.DB, model.LOG_DB
+	db, err := openInMemoryTestDBForWS(t)
+	require.NoError(t, err)
+	model.DB, model.LOG_DB = db, db
+	defer func() { model.DB, model.LOG_DB = prevDB, prevLogDB }()
+
+	prevCountToken := appconstant.CountToken
+	appconstant.CountToken = false
+	defer func() { appconstant.CountToken = prevCountToken }()
+
+	baseURL := upstream.URL
+	autoSetting := `{"responses_websocket_mode":"auto"}`
+	ch := &model.Channel{
+		Type: appconstant.ChannelTypeOpenAI, Key: "sk-c400", Status: common.ChannelStatusEnabled,
+		Name: "ch-c400", Models: "gpt-5.4", Group: "default", BaseURL: &baseURL, Setting: &autoSetting,
+	}
+	require.NoError(t, model.DB.Create(ch).Error)
+	defer wsmanager.ClearChannelCapability(ch.Id)
+
+	seedTestUserAndToken(t)
+	model.InitChannelCache()
+
+	gw, cleanup := setupPoolWSTestServer(t)
+	defer cleanup()
+
+	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/v1/responses"
+	client, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer client.Close()
+
+	// Turn 1 succeeds in passthrough.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","input":"hello"}`)))
+	ev1 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_c400_1", gjson.Get(ev1[len(ev1)-1], "response.id").String())
+
+	// Turn 2 returns a regular 400 validation error -> must NOT hot-fallback or close connection.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_c400_1","input":"bad"}`)))
+	ev2 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "error", gjson.Get(ev2[len(ev2)-1], "type").String())
+	require.Equal(t, int64(400), gjson.Get(ev2[len(ev2)-1], "status").Int())
+	require.Equal(t, int32(0), httpCalls.Load())
+
+	// Turn 3 continues on the SAME passthrough connection cleanly.
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","previous_response_id":"resp_c400_1","input":"retry fixed"}`)))
+	ev3 := readWSEventsUntilTerminal(t, client)
+	require.Equal(t, "resp_c400_3", gjson.Get(ev3[len(ev3)-1], "response.id").String())
+	require.Equal(t, int32(3), wsTurns.Load())
+	require.Equal(t, int32(0), httpCalls.Load())
+}
+
+var wsTestDBSeq atomic.Uint64
+
 func openInMemoryTestDBForWS(t *testing.T) (*gorm.DB, error) {
 	t.Helper()
-	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
+	dsn := fmt.Sprintf("file:%s_%d?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"), wsTestDBSeq.Add(1))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		return nil, err
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
 	err = db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.Token{}, &model.Log{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.QuotaData{})
 	if err != nil {
@@ -433,6 +1308,7 @@ func seedTestUserAndToken(t *testing.T) {
 			Model:     "gpt-5.4",
 			ChannelId: ch.Id,
 			Enabled:   true,
+			Priority:  ch.Priority,
 		}
 		_ = model.DB.Create(ab).Error
 	}
