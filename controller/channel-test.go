@@ -415,6 +415,17 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 		}
 	}
 
+	if relaycommon.ShouldMimicClaudeCode(info) {
+		jsonData, err = relaycommon.ApplyClaudeCodeMimicBody(jsonData, c, info)
+		if err != nil {
+			return testResult{
+				context:     c,
+				localErr:    err,
+				newAPIError: types.NewError(err, types.ErrorCodeConvertRequestFailed),
+			}
+		}
+	}
+
 	//jsonData, err = relaycommon.RemoveDisabledFields(jsonData, info.ChannelOtherSettings)
 	//if err != nil {
 	//	return testResult{

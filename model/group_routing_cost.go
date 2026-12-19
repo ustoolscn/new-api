@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -274,8 +275,12 @@ type ChannelProbeGroupBinding struct {
 }
 
 type ChannelProbeSnapshot struct {
-	ChannelID       int                        `json:"channel_id"`
-	Name            string                     `json:"name"`
+	ChannelID               int                        `json:"channel_id"`
+	ChannelType             int                        `json:"channel_type"`
+	ClaudeCodeMimic         bool                       `json:"claude_code_mimic"`
+	ClaudeCodeCLIVersion    string                     `json:"claude_code_cli_version,omitempty"`
+	ClaudeCodeProfileSource string                     `json:"claude_code_profile_source,omitempty"`
+	Name                    string                     `json:"name"`
 	Enabled         bool                       `json:"enabled"`
 	Models          []string                   `json:"models"`
 	Groups          []string                   `json:"groups"`
@@ -312,7 +317,7 @@ type ChannelProbeUpdateRequest struct {
 
 func GetChannelProbeSettings(channelID int) (*ChannelProbeSnapshot, error) {
 	var ch Channel
-	if err := DB.Select("id", "name", "status", "models", "group").Where("id = ?", channelID).First(&ch).Error; err != nil {
+	if err := DB.Select("id", "name", "type", "status", "models", "group", "settings").Where("id = ?", channelID).First(&ch).Error; err != nil {
 		return nil, err
 	}
 
@@ -422,9 +427,14 @@ func GetChannelProbeSettings(channelID int) (*ChannelProbeSnapshot, error) {
 		}
 	}
 
+	ccProfile := model_setting.GetClaudeCodeClientProfile()
 	return &ChannelProbeSnapshot{
-		ChannelID:       ch.Id,
-		Name:            ch.Name,
+		ChannelID:               ch.Id,
+		ChannelType:             ch.Type,
+		ClaudeCodeMimic:         ch.GetOtherSettings().ClaudeCodeMimic,
+		ClaudeCodeCLIVersion:    ccProfile.CLIVersion,
+		ClaudeCodeProfileSource: ccProfile.Source,
+		Name:                    ch.Name,
 		Enabled:         ch.Status == common.ChannelStatusEnabled,
 		Models:          models,
 		Groups:          groups,

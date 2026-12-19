@@ -294,6 +294,7 @@ const SENSITIVE_FORM_FIELDS = [
   'allow_inference_geo',
   'allow_speed',
   'claude_beta_query',
+  'claude_code_mimic',
   'disable_task_polling_sleep',
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
@@ -341,6 +342,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.pass_through_body_enabled ||
     values.system_prompt_override ||
     values.claude_beta_query ||
+    values.claude_code_mimic ||
     values.upstream_model_update_check_enabled ||
     values.upstream_model_update_auto_sync_enabled ||
     values.upstream_model_update_ignored_models?.trim()
@@ -755,6 +757,7 @@ export function ChannelMutateDrawer({
   const currentAllowInferenceGeo = form.watch('allow_inference_geo')
   const currentAllowSpeed = form.watch('allow_speed')
   const currentClaudeBetaQuery = form.watch('claude_beta_query')
+  const currentClaudeCodeMimic = form.watch('claude_code_mimic')
   const currentUpstreamModelUpdateAutoSyncEnabled = form.watch(
     'upstream_model_update_auto_sync_enabled'
   )
@@ -1014,7 +1017,8 @@ export function ChannelMutateDrawer({
       currentAllowServiceTier ||
       currentAllowInferenceGeo ||
       currentAllowSpeed ||
-      currentClaudeBetaQuery
+      currentClaudeBetaQuery ||
+      currentClaudeCodeMimic
     )
   }
   const upstreamModelDetectionConfigured = Boolean(
@@ -4420,6 +4424,31 @@ export function ChannelMutateDrawer({
                                             <FormDescription>
                                               {t(
                                                 'Pass through the anthropic-beta header for beta features'
+                                              )}
+                                            </FormDescription>
+                                          </div>
+                                          <FormControl>
+                                            <Switch
+                                              checked={field.value}
+                                              onCheckedChange={field.onChange}
+                                            />
+                                          </FormControl>
+                                        </FormItem>
+                                      )}
+                                    />
+
+                                    <FormField
+                                      control={form.control}
+                                      name='claude_code_mimic'
+                                      render={({ field }) => (
+                                        <FormItem className='flex items-center justify-between gap-3 px-4 py-3'>
+                                          <div className='space-y-0.5'>
+                                            <FormLabel className='text-sm'>
+                                              {t('Mimic Claude Code client')}
+                                            </FormLabel>
+                                            <FormDescription>
+                                              {t(
+                                                'Automatically convert non-Claude Code requests and channel probes to Claude Code client format (headers, ?beta=true, system prompt, and metadata); native Claude Code requests pass through unchanged'
                                               )}
                                             </FormDescription>
                                           </div>

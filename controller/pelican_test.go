@@ -37,6 +37,7 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Model           string `json:"model"`
+			Stream          bool   `json:"stream"`
 			ReasoningEffort string `json:"reasoning_effort"`
 			Messages        []struct {
 				Content string `json:"content"`
@@ -44,6 +45,7 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 		}
 		assert.NoError(t, common.DecodeJson(r.Body, &request))
 		assert.Equal(t, "gpt-4o", request.Model)
+		assert.True(t, request.Stream)
 		if assert.Len(t, request.Messages, 2) {
 			assert.Equal(t, service.IllustrationInstructions, request.Messages[0].Content)
 			if request.ReasoningEffort == "high" {
@@ -52,8 +54,10 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 				assert.Equal(t, service.PelicanPrompt, request.Messages[1].Content)
 			}
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"test","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"<html><svg viewBox='0 0 60 60'><circle cx='30' cy='30' r='20'/></svg></html>"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":50,"total_tokens":60}}`))
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"id\":\"test\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"<html><svg viewBox='0 0 60 60'>\"}}]}\n\n" +
+			"data: {\"id\":\"test\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<circle cx='30' cy='30' r='20'/></svg></html>\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":50,\"total_tokens\":60}}\n\n" +
+			"data: [DONE]\n\n"))
 	}))
 	defer upstream.Close()
 	require.NoError(t, db.Create(&model.Channel{Id: 18, Name: "private", Key: "test-only", BaseURL: &upstream.URL, Type: constant.ChannelTypeOpenAI, Models: "gpt-4o", Group: "drawing", Status: common.ChannelStatusEnabled}).Error)
@@ -178,4 +182,43 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	queue, err = model.FindPendingSystemTasks(handler.Type(), 10)
 	require.NoError(t, err)
 	require.Len(t, queue, 2)
+}
+
+func TestPelicanTestSurfacesSanitizedUpstreamFailureDetail(t *testing.T) {
+	oldDB, oldLog, options, cache, redis := model.DB, model.LOG_DB, common.OptionMap, common.MemoryCacheEnabled, common.RedisEnabled
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB, common.OptionMap, common.MemoryCacheEnabled, common.RedisEnabled = oldDB, oldLog, options, cache, redis
+	})
+	db := setupModelListControllerTestDB(t)
+	oldRatios := ratio_setting.ModelRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios)) })
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-4o":1}`))
+	common.OptionMap = map[string]string{}
+	common.MemoryCacheEnabled = false
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Log{}, &model.SystemTask{}, &model.SystemTaskLock{}))
+	require.NoError(t, db.Create(&model.User{Id: 1, Username: "root", Role: common.RoleRootUser, Group: "default", Status: common.UserStatusEnabled}).Error)
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(524)
+		_, _ = w.Write([]byte("error code: 524 leaked-secret-key-xyz"))
+	}))
+	defer upstream.Close()
+
+	require.NoError(t, db.Create(&model.Channel{Id: 404, Name: "whycoding", Key: "leaked-secret-key-xyz", BaseURL: &upstream.URL, Type: constant.ChannelTypeOpenAI, Models: "gpt-4o", Group: "drawing", Status: common.ChannelStatusEnabled}).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: "drawing", Model: "gpt-4o", Enabled: true, ChannelId: 404}).Error)
+
+	_, err := runPelicanTest(t.Context(), model.PelicanSchedule{
+		PelicanTarget:   model.PelicanTarget{Group: "drawing", Model: "gpt-4o"},
+		Enabled:         true,
+		Minutes:         30,
+		Prompt:          service.PelicanPrompt,
+		ReasoningEffort: "default",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "channel #404 (whycoding)")
+	assert.Contains(t, err.Error(), "HTTP 524")
+	assert.NotContains(t, err.Error(), "leaked-secret-key-xyz")
 }

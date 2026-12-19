@@ -156,6 +156,7 @@ func main() {
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
 	controller.StartGroupRouting()
+	service.StartClaudeCodeVersionSyncTask()
 
 	if os.Getenv("ENABLE_PPROF") == "true" {
 		gopool.Go(func() {

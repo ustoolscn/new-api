@@ -65,7 +65,7 @@ func shouldAppendClaudeBetaQuery(info *relaycommon.RelayInfo) bool {
 	if info.IsClaudeBetaQuery {
 		return true
 	}
-	if info.ChannelOtherSettings.ClaudeBetaQuery {
+	if info.ChannelOtherSettings.ClaudeBetaQuery || info.ChannelOtherSettings.ClaudeCodeMimic {
 		return true
 	}
 	return false

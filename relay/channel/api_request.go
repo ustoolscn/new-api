@@ -187,10 +187,11 @@ func applyHeaderOverridePlaceholders(template string, c *gin.Context, apiKey str
 //   - "re:<regex>" / "regex:<regex>": passthrough headers whose names match the regex (Go regexp)
 //
 // Passthrough rules are applied first, then normal overrides are applied, so explicit overrides win.
-func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]string, error) {
-	headerOverride := make(map[string]string)
+func processHeaderOverrideSplit(info *common.RelayInfo, c *gin.Context) (map[string]string, map[string]string, error) {
+	passthrough := make(map[string]string)
+	explicit := make(map[string]string)
 	if info == nil {
-		return headerOverride, nil
+		return passthrough, explicit, nil
 	}
 
 	headerOverrideSource := common.GetEffectiveHeaderOverride(info)
@@ -219,11 +220,11 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 			}
 
 			if pattern == "" {
-				return nil, types.NewError(fmt.Errorf("header passthrough regex pattern is empty: %q", k), types.ErrorCodeChannelHeaderOverrideInvalid)
+				return nil, nil, types.NewError(fmt.Errorf("header passthrough regex pattern is empty: %q", k), types.ErrorCodeChannelHeaderOverrideInvalid)
 			}
 			compiled, err := getHeaderPassthroughRegex(pattern)
 			if err != nil {
-				return nil, types.NewError(err, types.ErrorCodeChannelHeaderOverrideInvalid)
+				return nil, nil, types.NewError(err, types.ErrorCodeChannelHeaderOverrideInvalid)
 			}
 			passthroughRegex = append(passthroughRegex, compiled)
 		}
@@ -231,7 +232,7 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 
 	if passAll || len(passthroughRegex) > 0 {
 		if c == nil || c.Request == nil {
-			return nil, types.NewError(fmt.Errorf("missing request context for header passthrough"), types.ErrorCodeChannelHeaderOverrideInvalid)
+			return nil, nil, types.NewError(fmt.Errorf("missing request context for header passthrough"), types.ErrorCodeChannelHeaderOverrideInvalid)
 		}
 		for name := range c.Request.Header {
 			if shouldSkipPassthroughHeader(name) {
@@ -253,7 +254,7 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 			if value == "" {
 				continue
 			}
-			headerOverride[strings.ToLower(strings.TrimSpace(name))] = value
+			passthrough[strings.ToLower(strings.TrimSpace(name))] = value
 		}
 	}
 
@@ -268,7 +269,7 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 
 		str, ok := v.(string)
 		if !ok {
-			return nil, types.NewError(nil, types.ErrorCodeChannelHeaderOverrideInvalid)
+			return nil, nil, types.NewError(nil, types.ErrorCodeChannelHeaderOverrideInvalid)
 		}
 		if info.IsChannelTest && strings.HasPrefix(strings.TrimSpace(str), clientHeaderPlaceholderPrefix) {
 			continue
@@ -276,15 +277,30 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 
 		value, include, err := applyHeaderOverridePlaceholders(str, c, info.ApiKey)
 		if err != nil {
-			return nil, types.NewError(err, types.ErrorCodeChannelHeaderOverrideInvalid)
+			return nil, nil, types.NewError(err, types.ErrorCodeChannelHeaderOverrideInvalid)
 		}
 		if !include {
 			continue
 		}
 
-		headerOverride[key] = value
+		explicit[key] = value
 	}
-	return headerOverride, nil
+	return passthrough, explicit, nil
+}
+
+func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]string, error) {
+	passthrough, explicit, err := processHeaderOverrideSplit(info, c)
+	if err != nil {
+		return nil, err
+	}
+	merged := make(map[string]string, len(passthrough)+len(explicit))
+	for k, v := range passthrough {
+		merged[k] = v
+	}
+	for k, v := range explicit {
+		merged[k] = v
+	}
+	return merged, nil
 }
 
 func ResolveHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]string, error) {
@@ -320,13 +336,19 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if err != nil {
 		return nil, fmt.Errorf("setup request header failed: %w", err)
 	}
-	// 在 SetupRequestHeader 之后应用 Header Override，确保用户设置优先级最高
-	// 这样可以覆盖默认的 Authorization header 设置
-	headerOverride, err := processHeaderOverride(info, c)
+	// 在 SetupRequestHeader 之后按顺序应用：
+	// 1. 通配/正则客户端头透传
+	// 2. Claude Code 客户端伪装头（若渠道开启）
+	// 3. 显式 Header Override（确保管理员显式设置优先级最高）
+	passthroughHeaders, explicitHeaders, err := processHeaderOverrideSplit(info, c)
 	if err != nil {
 		return nil, err
 	}
-	applyHeaderOverrideToRequest(req, headerOverride)
+	applyHeaderOverrideToRequest(req, passthroughHeaders)
+	if common.ShouldMimicClaudeCode(info) {
+		common.ApplyClaudeCodeMimicHeaders(req, c, info)
+	}
+	applyHeaderOverrideToRequest(req, explicitHeaders)
 	resp, err := doRequest(c, req, info)
 	if err != nil {
 		return nil, fmt.Errorf("do request failed: %w", err)
@@ -352,13 +374,19 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 	if err != nil {
 		return nil, fmt.Errorf("setup request header failed: %w", err)
 	}
-	// 在 SetupRequestHeader 之后应用 Header Override，确保用户设置优先级最高
-	// 这样可以覆盖默认的 Authorization header 设置
-	headerOverride, err := processHeaderOverride(info, c)
+	// 在 SetupRequestHeader 之后按顺序应用：
+	// 1. 通配/正则客户端头透传
+	// 2. Claude Code 客户端伪装头（若渠道开启）
+	// 3. 显式 Header Override（确保管理员显式设置优先级最高）
+	passthroughHeaders, explicitHeaders, err := processHeaderOverrideSplit(info, c)
 	if err != nil {
 		return nil, err
 	}
-	applyHeaderOverrideToRequest(req, headerOverride)
+	applyHeaderOverrideToRequest(req, passthroughHeaders)
+	if common.ShouldMimicClaudeCode(info) {
+		common.ApplyClaudeCodeMimicHeaders(req, c, info)
+	}
+	applyHeaderOverrideToRequest(req, explicitHeaders)
 	resp, err := doRequest(c, req, info)
 	if err != nil {
 		return nil, fmt.Errorf("do request failed: %w", err)

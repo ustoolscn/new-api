@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,7 +246,9 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 	endpoint := constant.EndpointTypeOpenAI
 	route := model.CurrentRoute(config.Group)
 	reuse := route != nil && route.Rules[channel.Id].Model == config.Model
-	stream := reuse || shouldUseStreamForAutomaticChannelTest(channel)
+	// Always stream long-form HTML/SVG generations so reverse proxies (e.g.
+	// Cloudflare's 100s origin read timeout -> HTTP 524) keep receiving SSE bytes.
+	stream := true
 	limit := uint(8192)
 	prompt := config.Prompt
 	if prompt == "" {
@@ -257,7 +260,8 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 	}
 	messages := []dto.Message{{Role: "user", Content: prompt}}
 	chat := &dto.GeneralOpenAIRequest{
-		Stream: &stream, Model: config.Model, Messages: append([]dto.Message{{Role: "system", Content: service.IllustrationInstructions}}, messages...),
+		Stream: &stream, StreamOptions: &dto.StreamOptions{IncludeUsage: true},
+		Model: config.Model, Messages: append([]dto.Message{{Role: "system", Content: service.IllustrationInstructions}}, messages...),
 		ReasoningEffort: effort, MaxTokens: &limit,
 	}
 	if dto.IsOpenAIReasoningOModel(config.Model) {
@@ -292,12 +296,61 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 			}
 		}
 	}
-	if test.localErr != nil || test.newAPIError != nil {
-		return nil, errors.New("channel test failed; check model pricing and upstream availability")
+	if test.localErr != nil || test.newAPIError != nil || ctx.Err() != nil {
+		return nil, formatPelicanTestError(channel, test, ctx.Err())
 	}
 	html, err := service.PelicanHTML(test.responseBody)
 	if err != nil {
 		return nil, err
 	}
 	return &model.PelicanResult{Group: config.Group, Model: config.Model, HTML: html, ReasoningEffort: config.ReasoningEffort, DurationMS: elapsed.Milliseconds()}, nil
+}
+
+func formatPelicanTestError(channel *model.Channel, test testResult, ctxErr error) error {
+	prefix := "channel test failed"
+	if channel != nil {
+		name := strings.TrimSpace(channel.Name)
+		if name != "" {
+			prefix = fmt.Sprintf("channel #%d (%s) failed", channel.Id, name)
+		} else {
+			prefix = fmt.Sprintf("channel #%d failed", channel.Id)
+		}
+	}
+
+	var detail string
+	switch {
+	case test.probeError != nil:
+		if test.probeError.StatusCode > 0 {
+			detail = fmt.Sprintf("HTTP %d: %s", test.probeError.StatusCode, test.probeError.Error())
+		} else {
+			detail = test.probeError.Error()
+		}
+	case ctxErr != nil:
+		detail = ctxErr.Error()
+	case test.newAPIError != nil:
+		if test.newAPIError.StatusCode > 0 {
+			detail = fmt.Sprintf("HTTP %d: %s", test.newAPIError.StatusCode, test.newAPIError.Error())
+		} else {
+			detail = test.newAPIError.Error()
+		}
+	case test.localErr != nil:
+		detail = test.localErr.Error()
+	}
+
+	if channel != nil && channel.Key != "" {
+		for _, k := range channel.GetKeys() {
+			if k = strings.TrimSpace(k); k != "" {
+				detail = strings.ReplaceAll(detail, k, "***")
+			}
+		}
+	}
+	detail = strings.Join(strings.Fields(detail), " ")
+	const maxDetailLen = 400
+	if len(detail) > maxDetailLen {
+		detail = detail[:maxDetailLen] + "..."
+	}
+	if detail == "" {
+		return errors.New(prefix)
+	}
+	return fmt.Errorf("%s: %s", prefix, detail)
 }

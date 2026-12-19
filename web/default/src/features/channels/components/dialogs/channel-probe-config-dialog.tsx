@@ -71,6 +71,10 @@ type ChannelProbeGroupBinding = {
 
 export type ChannelProbeSnapshot = {
   channel_id: number
+  channel_type?: number
+  claude_code_mimic?: boolean
+  claude_code_cli_version?: string
+  claude_code_profile_source?: string
   name: string
   enabled: boolean
   models: string[]
@@ -730,6 +734,41 @@ export function ChannelProbeConfigDialog({
                     />
                   </div>
                 </div>
+
+                {snapshot.channel_type === 14 && (
+                  <div className='bg-muted/25 flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs'>
+                    <div className='flex items-center gap-2'>
+                      <span className='font-medium'>
+                        {t('Mimic Claude Code client')}
+                      </span>
+                      <Badge
+                        variant={
+                          snapshot.claude_code_mimic ? 'default' : 'secondary'
+                        }
+                        className='h-5 px-1.5 text-[10px] font-medium'
+                      >
+                        {snapshot.claude_code_mimic
+                          ? t('Enabled')
+                          : t('Disabled')}
+                      </Badge>
+                      {snapshot.claude_code_mimic &&
+                        snapshot.claude_code_cli_version && (
+                          <span className='text-muted-foreground font-mono text-[11px]'>
+                            claude-cli/{snapshot.claude_code_cli_version}
+                          </span>
+                        )}
+                    </div>
+                    <span className='text-muted-foreground text-[11px]'>
+                      {snapshot.claude_code_mimic
+                        ? t(
+                            'Applied automatically to non-Claude Code traffic and probes'
+                          )
+                        : t(
+                            'Enable in Channel Edit Settings if upstream restricts to Claude Code clients'
+                          )}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* 3. Channel IQ Verification: Custom Frequency + Question Bank + Live Test */}
