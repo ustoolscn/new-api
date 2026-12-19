@@ -82,6 +82,41 @@ func PlaygroundWebSearch(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 	defer cancel()
 
+	provider, results, lastErr := executePlaygroundWebSearch(ctx, query, maxResults)
+	if len(results) == 0 && lastErr != nil {
+		c.JSON(http.StatusBadGateway, gin.H{
+			"success": false,
+			"message": fmt.Sprintf("web search failed: %s", lastErr.Error()),
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data": gin.H{
+			"query":    query,
+			"provider": provider,
+			"results":  results,
+		},
+	})
+}
+
+func executePlaygroundWebSearch(ctx context.Context, query string, maxResults int) (string, []PlaygroundWebSearchItem, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return "", nil, fmt.Errorf("query is required")
+	}
+	if len([]rune(query)) > 400 {
+		query = string([]rune(query)[:400])
+	}
+	if maxResults <= 0 {
+		maxResults = 5
+	}
+	if maxResults > 8 {
+		maxResults = 8
+	}
+
 	provider := "duckduckgo"
 	var results []PlaygroundWebSearchItem
 	var lastErr error
@@ -111,23 +146,7 @@ func PlaygroundWebSearch(c *gin.Context) {
 		}
 	}
 
-	if len(results) == 0 && lastErr != nil {
-		c.JSON(http.StatusBadGateway, gin.H{
-			"success": false,
-			"message": fmt.Sprintf("web search failed: %s", lastErr.Error()),
-		})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data": gin.H{
-			"query":    query,
-			"provider": provider,
-			"results":  results,
-		},
-	})
+	return provider, results, lastErr
 }
 
 func searchViaSearXNG(ctx context.Context, endpoint, query string, limit int) ([]PlaygroundWebSearchItem, error) {

@@ -55,6 +55,7 @@ export function usePlaygroundOptions({
     error: modelsError,
     isError: isModelsError,
     isLoading: isLoadingModels,
+    isFetching: isFetchingModels,
   } = useQuery({
     queryKey: ['playground-models', currentGroup],
     queryFn: () => getUserModels(currentGroup),
@@ -93,7 +94,7 @@ export function usePlaygroundOptions({
   }, [isGroupsError, groupsError, t])
 
   useEffect(() => {
-    if (!modelsData) return
+    if (!modelsData || isFetchingModels) return
 
     setModels(modelsData)
     const fallback = getModelFallback(modelsData, currentModel)
@@ -106,7 +107,7 @@ export function usePlaygroundOptions({
     if (shouldClearModelForGroup(modelsData, currentModel)) {
       updateConfig('model', '')
     }
-  }, [modelsData, currentModel, setModels, updateConfig])
+  }, [modelsData, isFetchingModels, currentModel, setModels, updateConfig])
 
   useEffect(() => {
     if (!groupsData) return

@@ -29,7 +29,8 @@ import type { Message } from '../types'
 type UsePlaygroundConversationOptions = {
   messages: Message[]
   updateMessages: (
-    updater: Message[] | ((prev: Message[]) => Message[])
+    updater: Message[] | ((prev: Message[]) => Message[]),
+    options?: { persist?: boolean }
   ) => void
   sendChat: (messages: Message[]) => void
 }
@@ -46,7 +47,7 @@ export function usePlaygroundConversation({
   const handleSendMessage = useCallback(
     (text: string, imageUrls: string[] = []) => {
       const nextMessages = appendUserMessagePair(messages, text, imageUrls)
-      updateMessages(nextMessages)
+      updateMessages(nextMessages, { persist: false })
       sendChat(nextMessages)
     },
     [messages, updateMessages, sendChat]
@@ -57,7 +58,7 @@ export function usePlaygroundConversation({
       const nextMessages = createRegeneratedMessages(messages, message.key)
       if (!nextMessages) return
 
-      updateMessages(nextMessages)
+      updateMessages(nextMessages, { persist: false })
       sendChat(nextMessages)
     },
     [messages, updateMessages, sendChat]
@@ -86,7 +87,7 @@ export function usePlaygroundConversation({
       if (!editResult) return
 
       setEditingMessageKey(null)
-      updateMessages(editResult.messages)
+      updateMessages(editResult.messages, { persist: !editResult.shouldSend })
 
       if (editResult.shouldSend) {
         sendChat(editResult.messages)
@@ -97,8 +98,9 @@ export function usePlaygroundConversation({
 
   const handleDeleteMessage = useCallback(
     (message: Message) => {
-      updateMessages((previousMessages) =>
-        removeMessageByKey(previousMessages, message.key)
+      updateMessages(
+        (previousMessages) => removeMessageByKey(previousMessages, message.key),
+        { persist: true }
       )
     },
     [updateMessages]

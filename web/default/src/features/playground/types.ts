@@ -89,6 +89,10 @@ export interface ChatConversation {
   reasoningEffort?: ReasoningEffort
   skills?: ChatSkillsConfig
   pinned?: boolean
+  messageCount?: number
+  activeRunId?: string
+  runStatus?: '' | 'running' | 'completed' | 'failed' | 'cancelled'
+  messagesLoaded?: boolean
   createdAt: number
   updatedAt: number
   messages: Message[]

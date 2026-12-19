@@ -35,6 +35,8 @@ export const MESSAGE_STATUS = {
 // API endpoints
 export const API_ENDPOINTS = {
   CHAT_COMPLETIONS: '/pg/chat/completions',
+  CONVERSATIONS: '/pg/conversations',
+  CONVERSATIONS_IMPORT: '/pg/conversations/import',
   IMAGE_GENERATIONS: '/pg/images/generations',
   VIDEO_GENERATIONS: '/pg/videos',
   WEB_SEARCH: '/pg/web-search',
@@ -82,6 +84,7 @@ export const STORAGE_KEYS = {
   PARAMETER_ENABLED: 'playground_parameter_enabled',
   CONVERSATIONS: 'playground_conversations_v1',
   ACTIVE_CONVERSATION: 'playground_active_conversation_v1',
+  SERVER_MIGRATED: 'playground_server_migrated_v1',
 } as const
 
 export const SYSTEM_PROMPT_PRESETS = [

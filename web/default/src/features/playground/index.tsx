@@ -20,6 +20,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   Download,
   History,
+  Loader2,
   MessageSquarePlus,
   PanelLeft,
   Pencil,
@@ -35,7 +36,15 @@ import { GroupBadge } from '@/components/group-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-import { getPlaygroundModelCapabilities, sendChatCompletion } from './api'
+import {
+  deletePlaygroundConversation,
+  getPlaygroundConversation,
+  getPlaygroundModelCapabilities,
+  importPlaygroundConversations,
+  listPlaygroundConversations,
+  sendChatCompletion,
+  updatePlaygroundConversation,
+} from './api'
 import { ChatSidebar } from './components/chat/chat-sidebar'
 import { PlaygroundChat } from './components/chat/playground-chat'
 import {
@@ -43,7 +52,12 @@ import {
   type PendingReferenceImage,
 } from './components/input/playground-input'
 import { SystemPromptPopover } from './components/input/system-prompt-popover'
-import { MESSAGE_ROLES, MESSAGE_STATUS } from './constants'
+import {
+  ERROR_MESSAGES,
+  MESSAGE_ROLES,
+  MESSAGE_STATUS,
+  STORAGE_KEYS,
+} from './constants'
 import {
   useChatHandler,
   usePlaygroundConversation,
@@ -52,19 +66,18 @@ import {
 } from './hooks'
 import {
   applyMessageStateUpdate,
+  applyStreamingChunk,
   buildChatCompletionPayload,
   createConversationRecord,
   createMessageVersion,
   createUserMessage,
   deriveConversationTitle,
   exportConversationToMarkdown,
-  getConversationsStorageBytes,
-  getMessageContent,
   loadActiveConversationId,
   loadConversations,
   saveActiveConversationId,
-  saveConversations,
   sortConversations,
+  updateAssistantMessageWithError,
   type MessageStateUpdater,
 } from './lib'
 import type {
@@ -77,6 +90,41 @@ import type {
 
 interface PlaygroundProps {
   initialModel?: string
+}
+
+const BACKGROUND_POLL_INTERVAL_MS = 2500
+
+function replaceOrAppendMessage(messages: Message[], nextMsg: Message): Message[] {
+  const idx = messages.findIndex((m) => m.key === nextMsg.key)
+  if (idx >= 0) {
+    const next = [...messages]
+    next[idx] = nextMsg
+    return next
+  }
+  return [...messages, nextMsg]
+}
+
+function patchMessageByKey(
+  messages: Message[],
+  messageKey: string,
+  patcher: (msg: Message) => Message
+): Message[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].key === messageKey) {
+      const next = [...messages]
+      next[i] = patcher(messages[i])
+      return next
+    }
+  }
+  // Fallback to last assistant message if key was reassigned
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].from === MESSAGE_ROLES.ASSISTANT) {
+      const next = [...messages]
+      next[i] = patcher(messages[i])
+      return next
+    }
+  }
+  return messages
 }
 
 export function Playground({ initialModel }: PlaygroundProps) {
@@ -93,19 +141,17 @@ export function Playground({ initialModel }: PlaygroundProps) {
     updateConfig,
   } = usePlaygroundState()
 
-  // Multi-conversation persistent store
-  const [conversations, setConversations] = useState<ChatConversation[]>(() =>
-    loadConversations()
+  // Server-persisted multi-conversation state
+  const [conversations, setConversations] = useState<ChatConversation[]>([])
+  const [isLoadingList, setIsLoadingList] = useState(true)
+  const [activeId, setActiveId] = useState<string | null>(() =>
+    loadActiveConversationId()
   )
-  const [activeId, setActiveId] = useState<string | null>(() => {
-    const saved = loadActiveConversationId()
-    const list = loadConversations()
-    if (saved && list.some((c) => c.id === saved)) return saved
-    return null
-  })
-  const [storageBytes, setStorageBytes] = useState<number>(() =>
-    getConversationsStorageBytes()
+  const [loadingConvId, setLoadingConvId] = useState<string | null>(null)
+  const [completedUnreadIds, setCompletedUnreadIds] = useState<Set<string>>(
+    () => new Set()
   )
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
 
@@ -114,8 +160,8 @@ export function Playground({ initialModel }: PlaygroundProps) {
   const [renameText, setRenameText] = useState('')
   const [deletingConv, setDeletingConv] = useState<ChatConversation | null>(null)
 
-  // Reference attachment & compaction state
-  const [isCompacting, setIsCompacting] = useState(false)
+  // Per-conversation compaction state (only locks the compacting conversation)
+  const [compactingConvId, setCompactingConvId] = useState<string | null>(null)
   const [pendingReferences, setPendingReferences] = useState<
     PendingReferenceImage[]
   >([])
@@ -127,15 +173,13 @@ export function Playground({ initialModel }: PlaygroundProps) {
   })
   const capabilities = capabilitiesQuery.data ?? {}
 
-  // Track which conversation owns an in-flight streaming response
-  const streamingConvIdRef = useRef<string | null>(null)
   const activeIdRef = useRef<string | null>(activeId)
   activeIdRef.current = activeId
 
-  const persistConversations = useCallback((next: ChatConversation[]) => {
-    const bytes = saveConversations(next)
-    setStorageBytes(bytes)
-  }, [])
+  const conversationsRef = useRef<ChatConversation[]>(conversations)
+  conversationsRef.current = conversations
+
+  const detailAbortRef = useRef<AbortController | null>(null)
 
   const activeConversation = useMemo(
     () =>
@@ -145,9 +189,194 @@ export function Playground({ initialModel }: PlaygroundProps) {
     [activeId, conversations]
   )
 
-  const messages = activeConversation?.messages ?? []
+  const messages = useMemo(
+    () => activeConversation?.messages ?? [],
+    [activeConversation]
+  )
 
-  // Keep active conversation ID persisted
+  // Track all conversations that currently have an active server-side run
+  const runningConversationIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const c of conversations) {
+      if (c.runStatus === 'running') {
+        ids.add(c.id)
+      }
+    }
+    return ids
+  }, [conversations])
+
+  const isActiveGenerating = Boolean(
+    activeConversation && activeConversation.runStatus === 'running'
+  )
+  const isActiveCompacting = Boolean(
+    activeId && compactingConvId === activeId
+  )
+  const isActiveBusy = isActiveGenerating || isActiveCompacting
+  const isLoadingActiveMessages = Boolean(
+    activeId &&
+      loadingConvId === activeId &&
+      !activeConversation?.messagesLoaded
+  )
+
+  // Sync a conversation's settings into the composer config when selecting it
+  const syncConfigFromConversation = useCallback(
+    (conv: ChatConversation) => {
+      if (conv.group) {
+        updateConfig('group', conv.group)
+      }
+      if (conv.model) {
+        updateConfig('model', conv.model)
+      }
+      updateConfig('systemPrompt', conv.systemPrompt ?? '')
+      updateConfig('reasoningEffort', conv.reasoningEffort ?? '')
+      if (conv.skills !== undefined) {
+        updateConfig('skills', conv.skills)
+      }
+    },
+    [updateConfig]
+  )
+
+  // Fetch full messages + latest server state for a specific conversation
+  const fetchConversationDetail = useCallback(
+    async (id: string, opts?: { silent?: boolean }) => {
+      detailAbortRef.current?.abort()
+      const controller = new AbortController()
+      detailAbortRef.current = controller
+      if (!opts?.silent) {
+        setLoadingConvId(id)
+      }
+      try {
+        const detail = await getPlaygroundConversation(id, controller.signal)
+        if (controller.signal.aborted) return
+        setConversations((prev) =>
+          sortConversations(
+            prev.map((c) => {
+              if (c.id !== id) return c
+              let mergedMessages = detail.messages
+              // If SSE already streamed further for the same active run, keep the fresher assistant message.
+              if (
+                c.messagesLoaded &&
+                c.runStatus === 'running' &&
+                detail.runStatus === 'running' &&
+                c.activeRunId &&
+                c.activeRunId === detail.activeRunId &&
+                c.messages.length > 0
+              ) {
+                const localLast = c.messages.at(-1)
+                const detailLast = detail.messages.at(-1)
+                if (
+                  localLast &&
+                  detailLast &&
+                  localLast.key === detailLast.key &&
+                  (localLast.versions[0]?.content?.length ?? 0) >
+                    (detailLast.versions[0]?.content?.length ?? 0)
+                ) {
+                  mergedMessages = [
+                    ...detail.messages.slice(0, -1),
+                    localLast,
+                  ]
+                }
+              }
+              return {
+                ...c,
+                ...detail,
+                messages: mergedMessages,
+                messagesLoaded: true,
+              }
+            })
+          )
+        )
+        if (activeIdRef.current === id) {
+          syncConfigFromConversation(detail)
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return
+        if (!opts?.silent) {
+          toast.error(
+            err instanceof Error ? err.message : t('Failed to load conversation')
+          )
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingConvId((cur) => (cur === id ? null : cur))
+        }
+      }
+    },
+    [syncConfigFromConversation, t]
+  )
+
+  // Initial load from server + seamless one-time migration from legacy localStorage
+  useEffect(() => {
+    let mounted = true
+    const init = async () => {
+      setIsLoadingList(true)
+      try {
+        let serverList = await listPlaygroundConversations()
+        if (!mounted) return
+
+        // One-time migration of existing localStorage conversations if server has none
+        let migratedFlag = false
+        try {
+          migratedFlag =
+            window.localStorage.getItem(STORAGE_KEYS.SERVER_MIGRATED) === '1'
+        } catch {
+          migratedFlag = true
+        }
+        if (serverList.length === 0 && !migratedFlag) {
+          const localList = loadConversations()
+          if (localList.length > 0) {
+            try {
+              serverList = await importPlaygroundConversations(localList)
+            } catch {
+              // Keep going cleanly if import fails
+            }
+          }
+          try {
+            window.localStorage.setItem(STORAGE_KEYS.SERVER_MIGRATED, '1')
+          } catch {
+            // Ignore storage write errors
+          }
+        }
+
+        if (!mounted) return
+        const sorted = sortConversations(serverList)
+        setConversations(sorted)
+
+        const savedId = loadActiveConversationId()
+        if (savedId && sorted.some((c) => c.id === savedId)) {
+          setActiveId(savedId)
+          activeIdRef.current = savedId
+          const found = sorted.find((c) => c.id === savedId)
+          if (found) {
+            syncConfigFromConversation(found)
+          }
+          void fetchConversationDetail(savedId)
+        } else {
+          setActiveId(null)
+          activeIdRef.current = null
+        }
+      } catch (err) {
+        if (mounted) {
+          toast.error(
+            err instanceof Error
+              ? err.message
+              : t('Failed to load conversations')
+          )
+        }
+      } finally {
+        if (mounted) {
+          setIsLoadingList(false)
+        }
+      }
+    }
+    void init()
+    return () => {
+      mounted = false
+      detailAbortRef.current?.abort()
+    }
+  }, [fetchConversationDetail, syncConfigFromConversation, t])
+
+  // Keep active conversation ID persisted locally for reload restoration
   useEffect(() => {
     saveActiveConversationId(activeId)
     setPendingReferences([])
@@ -172,86 +401,339 @@ export function Playground({ initialModel }: PlaygroundProps) {
     }
   }, [initialModel, models.length, updateConfig])
 
-  // Update messages for the target conversation (supports background stream updates)
+  // Lightweight background polling while any conversation is running
+  // (keeps non-active running chats updated without opening extra SSE connections)
+  const hasAnyRunning = runningConversationIds.size > 0
+  useEffect(() => {
+    if (!hasAnyRunning) return
+
+    let active = true
+    const timer = window.setInterval(async () => {
+      try {
+        const latestList = await listPlaygroundConversations()
+        if (!active) return
+
+        const newlyFinishedForActive: string[] = []
+        const newlyFinishedBackground: string[] = []
+
+        setConversations((prev) => {
+          const prevMap = new Map(prev.map((c) => [c.id, c]))
+          const merged = latestList.map((serverConv) => {
+            const local = prevMap.get(serverConv.id)
+            const wasRunning = local?.runStatus === 'running'
+            const isNowRunning = serverConv.runStatus === 'running'
+
+            if (wasRunning && !isNowRunning) {
+              if (serverConv.id === activeIdRef.current) {
+                newlyFinishedForActive.push(serverConv.id)
+              } else {
+                newlyFinishedBackground.push(serverConv.id)
+              }
+            }
+
+            return {
+              ...serverConv,
+              messages: local?.messages ?? [],
+              // Force a fresh detail fetch when user opens a background-finished chat
+              messagesLoaded:
+                wasRunning && !isNowRunning
+                  ? false
+                  : Boolean(local?.messagesLoaded),
+            }
+          })
+          return sortConversations(merged)
+        })
+
+        if (newlyFinishedBackground.length > 0) {
+          setCompletedUnreadIds((prev) => {
+            const next = new Set(prev)
+            for (const id of newlyFinishedBackground) next.add(id)
+            return next
+          })
+        }
+        if (newlyFinishedForActive.length > 0 && activeIdRef.current) {
+          void fetchConversationDetail(activeIdRef.current, { silent: true })
+        }
+      } catch {
+        // Ignore transient background poll errors
+      }
+    }, BACKGROUND_POLL_INTERVAL_MS)
+
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [hasAnyRunning, fetchConversationDetail])
+
+  // Refresh status immediately when the user returns to this browser tab
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return
+      const curActive = activeIdRef.current
+      void listPlaygroundConversations()
+        .then((latestList) => {
+          setConversations((prev) => {
+            const prevMap = new Map(prev.map((c) => [c.id, c]))
+            return sortConversations(
+              latestList.map((serverConv) => {
+                const local = prevMap.get(serverConv.id)
+                return {
+                  ...serverConv,
+                  messages: local?.messages ?? [],
+                  messagesLoaded: Boolean(local?.messagesLoaded),
+                }
+              })
+            )
+          })
+          if (curActive) {
+            void fetchConversationDetail(curActive, { silent: true })
+          }
+        })
+        .catch(() => {
+          // Ignore transient reconnect errors
+        })
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [fetchConversationDetail])
+
+  // Update messages for a specific conversation without ever overwriting its model/group
+  // with the currently viewed conversation's composer config.
   const updateConversationMessages = useCallback(
-    (targetId: string, updater: MessageStateUpdater) => {
+    (
+      targetId: string,
+      updater: MessageStateUpdater,
+      options?: { bumpUpdatedAt?: boolean; persist?: boolean }
+    ) => {
+      let computedMessages: Message[] | null = null
       setConversations((prev) => {
         const exists = prev.some((c) => c.id === targetId)
         if (!exists) return prev
-        const next = sortConversations(
-          prev.map((c) => {
-            if (c.id !== targetId) return c
-            const nextMessages = applyMessageStateUpdate(c.messages, updater)
-            const nextTitle =
-              c.title.trim() ||
-              deriveConversationTitle(nextMessages, t('New chat'))
-            return {
-              ...c,
-              title: nextTitle,
-              model: config.model || c.model,
-              group: config.group || c.group,
-              updatedAt: Date.now(),
-              messages: nextMessages,
-            }
-          })
-        )
-        persistConversations(next)
-        return next
+        const mapped = prev.map((c) => {
+          if (c.id !== targetId) return c
+          const nextMessages = applyMessageStateUpdate(c.messages, updater)
+          computedMessages = nextMessages
+          const nextTitle =
+            c.title.trim() || deriveConversationTitle(nextMessages, t('New chat'))
+          return {
+            ...c,
+            title: nextTitle,
+            messageCount: nextMessages.length,
+            updatedAt: options?.bumpUpdatedAt ? Date.now() : c.updatedAt,
+            messages: nextMessages,
+            messagesLoaded: true,
+          }
+        })
+        return options?.bumpUpdatedAt ? sortConversations(mapped) : mapped
       })
+
+      if (options?.persist && computedMessages !== null) {
+        void updatePlaygroundConversation(targetId, {
+          messages: computedMessages,
+        }).catch(() => {
+          // Ignore transient save errors
+        })
+      }
     },
-    [config.group, config.model, persistConversations, t]
+    [t]
   )
 
-  // Bound updater used by useChatHandler (always writes to streamingConvIdRef or activeId)
-  const handleStreamMessageUpdate = useCallback(
-    (updater: MessageStateUpdater) => {
-      const targetId = streamingConvIdRef.current ?? activeIdRef.current
-      if (!targetId) return
-      updateConversationMessages(targetId, (prev) => {
-        const updated = applyMessageStateUpdate(prev, updater)
-        // Stamp active model name onto assistant messages for clear display
-        return updated.map((msg) =>
-          msg.from === MESSAGE_ROLES.ASSISTANT && !msg.model && config.model
-            ? { ...msg, model: config.model }
-            : msg
+  // Callbacks wired into the server-backed async run handler
+  const handleRunStarted = useCallback(
+    (
+      conversationId: string,
+      runId: string,
+      serverConversation?: ChatConversation
+    ) => {
+      setConversations((prev) => {
+        const exists = prev.some((c) => c.id === conversationId)
+        if (!exists && serverConversation) {
+          return sortConversations([
+            {
+              ...serverConversation,
+              activeRunId: runId,
+              runStatus: 'running',
+              messagesLoaded: true,
+            },
+            ...prev,
+          ])
+        }
+        return sortConversations(
+          prev.map((c) =>
+            c.id === conversationId
+              ? {
+                  ...c,
+                  ...(serverConversation
+                    ? {
+                        title: serverConversation.title || c.title,
+                        group: serverConversation.group || c.group,
+                        model: serverConversation.model || c.model,
+                        updatedAt: serverConversation.updatedAt || c.updatedAt,
+                        messages: serverConversation.messages,
+                        messageCount: serverConversation.messages.length,
+                      }
+                    : {}),
+                  activeRunId: runId,
+                  runStatus: 'running',
+                  messagesLoaded: true,
+                }
+              : c
+          )
         )
       })
     },
-    [config.model, updateConversationMessages]
+    []
   )
 
-  const { sendChat, stopGeneration, isGenerating } = useChatHandler({
-    config,
-    parameterEnabled,
-    onMessageUpdate: handleStreamMessageUpdate,
+  const handleRunStartError = useCallback(
+    (conversationId: string, errorMessage: string, errorCode?: string) => {
+      const errorTitle = t(ERROR_MESSAGES.API_REQUEST_ERROR)
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId
+            ? {
+                ...c,
+                activeRunId: undefined,
+                runStatus: 'failed',
+                messages: updateAssistantMessageWithError(
+                  c.messages,
+                  errorMessage,
+                  errorCode,
+                  errorTitle
+                ),
+              }
+            : c
+        )
+      )
+    },
+    [t]
+  )
+
+  const handleAuthoritativeMessage = useCallback(
+    (
+      conversationId: string,
+      nextMessage: Message,
+      runStatus?: 'running' | 'completed' | 'failed' | 'cancelled',
+      runId?: string
+    ) => {
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== conversationId) return c
+          const nextMessages = replaceOrAppendMessage(c.messages, nextMessage)
+          return {
+            ...c,
+            messages: nextMessages,
+            messageCount: nextMessages.length,
+            messagesLoaded: true,
+            ...(runStatus ? { runStatus } : {}),
+            ...(runId !== undefined
+              ? { activeRunId: runStatus === 'running' ? runId : undefined }
+              : {}),
+          }
+        })
+      )
+    },
+    []
+  )
+
+  const handleStreamDelta = useCallback(
+    (
+      conversationId: string,
+      messageKey: string,
+      chunks: { content: string; reasoning: string }
+    ) => {
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== conversationId) return c
+          return {
+            ...c,
+            messages: patchMessageByKey(c.messages, messageKey, (message) => {
+              let updated = message
+              if (chunks.reasoning) {
+                updated = applyStreamingChunk(
+                  updated,
+                  'reasoning',
+                  chunks.reasoning
+                )
+              }
+              if (chunks.content) {
+                updated = applyStreamingChunk(updated, 'content', chunks.content)
+              }
+              return updated
+            }),
+          }
+        })
+      )
+    },
+    []
+  )
+
+  const handleRunFinished = useCallback(
+    (
+      conversationId: string,
+      _runId: string,
+      status: 'completed' | 'failed' | 'cancelled',
+      finalMessage?: Message,
+      errorMessage?: string
+    ) => {
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== conversationId) return c
+          const nextMessages = finalMessage
+            ? replaceOrAppendMessage(c.messages, finalMessage)
+            : c.messages
+          return {
+            ...c,
+            activeRunId: undefined,
+            runStatus: status,
+            messages: nextMessages,
+            messageCount: nextMessages.length,
+            messagesLoaded: true,
+          }
+        })
+      )
+      if (activeIdRef.current !== conversationId) {
+        setCompletedUnreadIds((prev) => new Set(prev).add(conversationId))
+      } else if (status === 'failed' && errorMessage) {
+        toast.error(errorMessage)
+      }
+    },
+    []
+  )
+
+  const { startRun, stopRun } = useChatHandler({
+    activeConversationId: activeId,
+    activeRunId: activeConversation?.activeRunId,
+    isActiveRunRunning: isActiveGenerating,
+    onRunStarted: handleRunStarted,
+    onRunStartError: handleRunStartError,
+    onAuthoritativeMessage: handleAuthoritativeMessage,
+    onStreamDelta: handleStreamDelta,
+    onRunFinished: handleRunFinished,
   })
 
-  useEffect(() => {
-    if (!isGenerating) {
-      streamingConvIdRef.current = null
-    }
-  }, [isGenerating])
-
-  // Ensure an active conversation exists before writing messages
+  // Ensure an active conversation exists locally before writing messages
   const ensureConversation = useCallback(
     (seedMessages: Message[] = []): string => {
       if (activeIdRef.current) {
         return activeIdRef.current
       }
-      const created = createConversationRecord({
-        group: config.group,
-        model: config.model,
-        systemPrompt: config.systemPrompt ?? '',
-        reasoningEffort: config.reasoningEffort ?? '',
-        skills: config.skills,
-        title: deriveConversationTitle(seedMessages, ''),
-        messages: seedMessages,
-      })
-      setConversations((prev) => {
-        const next = sortConversations([created, ...prev])
-        persistConversations(next)
-        return next
-      })
+      const created: ChatConversation = {
+        ...createConversationRecord({
+          group: config.group,
+          model: config.model,
+          systemPrompt: config.systemPrompt ?? '',
+          reasoningEffort: config.reasoningEffort ?? '',
+          skills: config.skills,
+          title: deriveConversationTitle(seedMessages, ''),
+          messages: seedMessages,
+        }),
+        messageCount: seedMessages.length,
+        messagesLoaded: true,
+      }
+      setConversations((prev) => sortConversations([created, ...prev]))
       setActiveId(created.id)
       activeIdRef.current = created.id
       return created.id
@@ -260,15 +742,17 @@ export function Playground({ initialModel }: PlaygroundProps) {
       config.group,
       config.model,
       config.reasoningEffort,
+      config.skills,
       config.systemPrompt,
-      persistConversations,
     ]
   )
 
   const updateActiveMessages = useCallback(
-    (updater: MessageStateUpdater) => {
+    (updater: MessageStateUpdater, options?: { persist?: boolean }) => {
       const targetId = ensureConversation()
-      updateConversationMessages(targetId, updater)
+      updateConversationMessages(targetId, updater, {
+        persist: options?.persist,
+      })
     },
     [ensureConversation, updateConversationMessages]
   )
@@ -276,10 +760,66 @@ export function Playground({ initialModel }: PlaygroundProps) {
   const sendChatWithTarget = useCallback(
     (nextMessages: Message[]) => {
       const targetId = ensureConversation(nextMessages)
-      streamingConvIdRef.current = targetId
-      sendChat(nextMessages)
+      const currentConv = conversationsRef.current.find(
+        (c) => c.id === targetId
+      )
+      if (currentConv?.runStatus === 'running') {
+        toast.warning(t('Please wait for the current generation to complete'))
+        return
+      }
+
+      const stampedMessages = nextMessages.map((msg) =>
+        msg.from === MESSAGE_ROLES.ASSISTANT && !msg.model && config.model
+          ? { ...msg, model: config.model }
+          : msg
+      )
+      const lastAssistant = [...stampedMessages]
+        .reverse()
+        .find((m) => m.from === MESSAGE_ROLES.ASSISTANT)
+      const assistantMessageKey = lastAssistant?.key || nanoid()
+
+      const title =
+        currentConv?.title.trim() ||
+        deriveConversationTitle(stampedMessages, '')
+
+      // Optimistically mark THIS conversation as running (never locks other chats!)
+      setConversations((prev) =>
+        sortConversations(
+          prev.map((c) =>
+            c.id === targetId
+              ? {
+                  ...c,
+                  title: title || c.title,
+                  group: config.group || c.group,
+                  model: config.model || c.model,
+                  systemPrompt: config.systemPrompt ?? c.systemPrompt,
+                  reasoningEffort: config.reasoningEffort ?? c.reasoningEffort,
+                  skills: config.skills ?? c.skills,
+                  messages: stampedMessages,
+                  messageCount: stampedMessages.length,
+                  messagesLoaded: true,
+                  runStatus: 'running',
+                  updatedAt: Date.now(),
+                }
+              : c
+          )
+        )
+      )
+
+      void startRun(targetId, {
+        title,
+        group: config.group,
+        model: config.model,
+        systemPrompt: config.systemPrompt ?? '',
+        reasoningEffort: config.reasoningEffort ?? '',
+        skills: config.skills,
+        pinned: currentConv?.pinned ?? false,
+        stream: config.stream,
+        messages: stampedMessages,
+        assistantMessageKey,
+      })
     },
-    [ensureConversation, sendChat]
+    [config, ensureConversation, startRun, t]
   )
 
   const {
@@ -298,27 +838,38 @@ export function Playground({ initialModel }: PlaygroundProps) {
 
   const handleSendTextAndAttachments = useCallback(
     (text: string, imageUrls: string[] = []) => {
+      if (isActiveBusy) return
       setPendingReferences([])
       handleSendMessage(text, imageUrls)
     },
-    [handleSendMessage]
+    [handleSendMessage, isActiveBusy]
   )
+
+  const handleStopActiveGeneration = useCallback(() => {
+    if (!activeConversation?.activeRunId) return
+    void stopRun(activeConversation.id, activeConversation.activeRunId)
+  }, [activeConversation, stopRun])
 
   const handleUpdateMediaItem = useCallback(
     (messageKey: string, nextItem: ChatMediaItem) => {
       const targetId = activeIdRef.current
       if (!targetId) return
-      updateConversationMessages(targetId, (prev) =>
-        prev.map((m) =>
-          m.key === messageKey
-            ? {
-                ...m,
-                mediaItems: (m.mediaItems ?? []).map((item) =>
-                  item.id === nextItem.id ? nextItem : item
-                ),
-              }
-            : m
-        )
+      const targetConv = conversationsRef.current.find((c) => c.id === targetId)
+      const isRunning = targetConv?.runStatus === 'running'
+      updateConversationMessages(
+        targetId,
+        (prev) =>
+          prev.map((m) =>
+            m.key === messageKey
+              ? {
+                  ...m,
+                  mediaItems: (m.mediaItems ?? []).map((item) =>
+                    item.id === nextItem.id ? nextItem : item
+                  ),
+                }
+              : m
+          ),
+        { persist: !isRunning }
       )
     },
     [updateConversationMessages]
@@ -327,24 +878,26 @@ export function Playground({ initialModel }: PlaygroundProps) {
   const handleSkillsChange = useCallback(
     (nextSkills: ChatSkillsConfig) => {
       updateConfig('skills', nextSkills)
-      if (activeIdRef.current) {
-        const targetId = activeIdRef.current
-        setConversations((prev) => {
-          const next = prev.map((c) =>
+      const targetId = activeIdRef.current
+      if (targetId) {
+        setConversations((prev) =>
+          prev.map((c) =>
             c.id === targetId ? { ...c, skills: nextSkills } : c
           )
-          persistConversations(next)
-          return next
-        })
+        )
+        void updatePlaygroundConversation(targetId, {
+          skills: nextSkills,
+        }).catch(() => {})
       }
     },
-    [persistConversations, updateConfig]
+    [updateConfig]
   )
 
   // One-click context compaction using the current model
   const handleCompactContext = useCallback(async () => {
-    if (!activeId || messages.length < 4 || !config.model) return
-    setIsCompacting(true)
+    const targetId = activeIdRef.current
+    if (!targetId || messages.length < 4 || !config.model) return
+    setCompactingConvId(targetId)
     try {
       const compactPromptMsg = createUserMessage(
         'Please summarize our entire conversation so far into a concise, well-structured memory note (key facts, decisions, code constraints, and pending tasks) so we can continue seamlessly without losing context.'
@@ -369,50 +922,56 @@ export function Playground({ initialModel }: PlaygroundProps) {
         isContentComplete: true,
         createdAt: Date.now(),
       }
-      updateConversationMessages(activeId, [memoryMsg])
+      updateConversationMessages(targetId, [memoryMsg], {
+        bumpUpdatedAt: true,
+        persist: true,
+      })
       toast.success(t('Conversation context compacted'))
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('Request failed'))
     } finally {
-      setIsCompacting(false)
+      setCompactingConvId((cur) => (cur === targetId ? null : cur))
     }
-  }, [
-    activeId,
-    config,
-    messages,
-    parameterEnabled,
-    t,
-    updateConversationMessages,
-  ])
+  }, [config, messages, parameterEnabled, t, updateConversationMessages])
 
-  const handleSelectConversation = (id: string) => {
-    handleEditOpenChange(false)
-    setActiveId(id)
-    const conv = conversations.find((c) => c.id === id)
-    if (conv) {
-      if (conv.group && conv.group !== config.group) {
-        updateConfig('group', conv.group)
+  // Switching conversations is ALWAYS allowed — even while other chats are running!
+  const handleSelectConversation = useCallback(
+    (id: string) => {
+      handleEditOpenChange(false)
+      setActiveId(id)
+      activeIdRef.current = id
+      setCompletedUnreadIds((prev) => {
+        if (!prev.has(id)) return prev
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
+      const conv = conversationsRef.current.find((c) => c.id === id)
+      if (conv) {
+        syncConfigFromConversation(conv)
+        // If already loaded & actively running with a runId, SSE immediately pushes the latest message snapshot.
+        const sseWillSync =
+          conv.messagesLoaded &&
+          conv.runStatus === 'running' &&
+          Boolean(conv.activeRunId)
+        if (!conv.messagesLoaded || (!sseWillSync && conv.runStatus === 'running')) {
+          void fetchConversationDetail(id, { silent: conv.messagesLoaded })
+        }
+      } else {
+        void fetchConversationDetail(id)
       }
-      if (conv.model && conv.model !== config.model) {
-        updateConfig('model', conv.model)
-      }
-      if ((conv.systemPrompt ?? '') !== (config.systemPrompt ?? '')) {
-        updateConfig('systemPrompt', conv.systemPrompt ?? '')
-      }
-      if ((conv.reasoningEffort ?? '') !== (config.reasoningEffort ?? '')) {
-        updateConfig('reasoningEffort', conv.reasoningEffort ?? '')
-      }
-      if (conv.skills !== undefined) {
-        updateConfig('skills', conv.skills)
-      }
-    }
-  }
+    },
+    [fetchConversationDetail, handleEditOpenChange, syncConfigFromConversation]
+  )
 
-  const handleNewChat = () => {
+  const handleNewChat = useCallback(() => {
     handleEditOpenChange(false)
+    detailAbortRef.current?.abort()
+    setLoadingConvId(null)
     setActiveId(null)
+    activeIdRef.current = null
     setPendingReferences([])
-  }
+  }, [handleEditOpenChange])
 
   const handleSelectGroupAndModel = (nextGroup: string, nextModel: string) => {
     if (nextGroup && nextGroup !== config.group) {
@@ -422,50 +981,58 @@ export function Playground({ initialModel }: PlaygroundProps) {
       updateConfig('model', nextModel)
     }
     if (activeId) {
-      setConversations((prev) => {
-        const next = prev.map((c) =>
+      setConversations((prev) =>
+        prev.map((c) =>
           c.id === activeId ? { ...c, group: nextGroup, model: nextModel } : c
         )
-        persistConversations(next)
-        return next
-      })
+      )
+      void updatePlaygroundConversation(activeId, {
+        group: nextGroup,
+        model: nextModel,
+      }).catch(() => {})
     }
   }
 
   const handleReasoningChange = (effort: ReasoningEffort) => {
     updateConfig('reasoningEffort', effort)
     if (activeId) {
-      setConversations((prev) => {
-        const next = prev.map((c) =>
+      setConversations((prev) =>
+        prev.map((c) =>
           c.id === activeId ? { ...c, reasoningEffort: effort } : c
         )
-        persistConversations(next)
-        return next
-      })
+      )
+      void updatePlaygroundConversation(activeId, {
+        reasoningEffort: effort,
+      }).catch(() => {})
     }
   }
 
   const handleSystemPromptChange = (prompt: string) => {
     updateConfig('systemPrompt', prompt)
     if (activeId) {
-      setConversations((prev) => {
-        const next = prev.map((c) =>
+      setConversations((prev) =>
+        prev.map((c) =>
           c.id === activeId ? { ...c, systemPrompt: prompt } : c
         )
-        persistConversations(next)
-        return next
-      })
+      )
+      void updatePlaygroundConversation(activeId, {
+        systemPrompt: prompt,
+      }).catch(() => {})
     }
   }
 
   const handleTogglePin = (conv: ChatConversation) => {
-    setConversations((prev) => {
-      const next = sortConversations(
-        prev.map((c) => (c.id === conv.id ? { ...c, pinned: !c.pinned } : c))
+    const nextPinned = !conv.pinned
+    setConversations((prev) =>
+      sortConversations(
+        prev.map((c) => (c.id === conv.id ? { ...c, pinned: nextPinned } : c))
       )
-      persistConversations(next)
-      return next
-    })
+    )
+    void updatePlaygroundConversation(conv.id, { pinned: nextPinned }).catch(
+      (err) => {
+        toast.error(err instanceof Error ? err.message : t('Request failed'))
+      }
+    )
   }
 
   const handleOpenRename = (conv: ChatConversation) => {
@@ -477,27 +1044,36 @@ export function Playground({ initialModel }: PlaygroundProps) {
     if (!renamingConv) return
     const trimmed = renameText.trim()
     if (!trimmed) return
-    setConversations((prev) => {
-      const next = prev.map((c) =>
-        c.id === renamingConv.id ? { ...c, title: trimmed } : c
-      )
-      persistConversations(next)
-      return next
-    })
+    const targetId = renamingConv.id
+    setConversations((prev) =>
+      prev.map((c) => (c.id === targetId ? { ...c, title: trimmed } : c))
+    )
     setRenamingConv(null)
+    void updatePlaygroundConversation(targetId, { title: trimmed }).catch(
+      (err) => {
+        toast.error(err instanceof Error ? err.message : t('Request failed'))
+      }
+    )
   }
 
   const handleConfirmDelete = () => {
     if (!deletingConv) return
-    setConversations((prev) => {
-      const next = prev.filter((c) => c.id !== deletingConv.id)
-      persistConversations(next)
+    const targetId = deletingConv.id
+    setConversations((prev) => prev.filter((c) => c.id !== targetId))
+    setCompletedUnreadIds((prev) => {
+      if (!prev.has(targetId)) return prev
+      const next = new Set(prev)
+      next.delete(targetId)
       return next
     })
-    if (activeId === deletingConv.id) {
+    if (activeId === targetId) {
       setActiveId(null)
+      activeIdRef.current = null
     }
     setDeletingConv(null)
+    void deletePlaygroundConversation(targetId).catch((err) => {
+      toast.error(err instanceof Error ? err.message : t('Request failed'))
+    })
   }
 
   const handleExportMarkdown = () => {
@@ -507,7 +1083,7 @@ export function Playground({ initialModel }: PlaygroundProps) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     const safeTitle = (activeConversation.title || 'chat')
-      .replace(/[\\/:*?"<>|]/g, '-')
+      .replaceAll(/[\\/:*?"<>|]/g, '-')
       .slice(0, 40)
     a.href = url
     a.download = `${safeTitle}.md`
@@ -546,21 +1122,15 @@ export function Playground({ initialModel }: PlaygroundProps) {
       ? deriveConversationTitle(messages, t('New chat'))
       : t('New chat'))
 
-  const isBusy = isGenerating || isCompacting
-
-  // Suppress unused import lint if getMessageContent is kept for future helper use
-  void getMessageContent
-
   return (
     <div className='relative flex size-full min-h-0 overflow-hidden'>
-      {/* Left multi-conversation sidebar (Z-API architecture) */}
+      {/* Left multi-conversation sidebar */}
       <ChatSidebar
         conversations={conversations}
         activeId={activeId}
-        generatingConversationId={
-          isGenerating ? streamingConvIdRef.current : null
-        }
-        storageBytes={storageBytes}
+        runningConversationIds={runningConversationIds}
+        completedUnreadIds={completedUnreadIds}
+        isLoadingList={isLoadingList}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
         onMobileOpenChange={setMobileSidebarOpen}
@@ -605,6 +1175,14 @@ export function Playground({ initialModel }: PlaygroundProps) {
                 <h1 className='text-foreground truncate text-sm font-semibold tracking-tight'>
                   {headerTitle}
                 </h1>
+                {isActiveGenerating && (
+                  <span className='bg-primary/10 text-primary inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium'>
+                    <Loader2 className='size-2.5 animate-spin' />
+                    <span className='hidden sm:inline'>
+                      {t('Running in background')}
+                    </span>
+                  </span>
+                )}
                 {activeConversation && (
                   <button
                     type='button'
@@ -629,7 +1207,7 @@ export function Playground({ initialModel }: PlaygroundProps) {
           <div className='flex shrink-0 items-center gap-1'>
             <SystemPromptPopover
               value={config.systemPrompt ?? ''}
-              disabled={isBusy}
+              disabled={isActiveBusy}
               onChange={handleSystemPromptChange}
             />
 
@@ -652,7 +1230,6 @@ export function Playground({ initialModel }: PlaygroundProps) {
               variant='ghost'
               size='sm'
               onClick={handleNewChat}
-              disabled={isBusy && activeId === null}
               className='gap-1.5'
             >
               <MessageSquarePlus className='size-3.5' />
@@ -665,14 +1242,14 @@ export function Playground({ initialModel }: PlaygroundProps) {
         <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
           <PlaygroundChat
             messages={messages}
-            isLoadingMessages={false}
+            isLoadingMessages={isLoadingActiveMessages}
             onRegenerateMessage={handleRegenerateMessage}
             onEditMessage={handleEditMessage}
             onDeleteMessage={handleDeleteMessage}
             onSelectPrompt={(prompt) => handleSendTextAndAttachments(prompt)}
             onUseReferenceImage={handleUseReferenceImage}
             onUpdateMediaItem={handleUpdateMediaItem}
-            isGenerating={isBusy}
+            isGenerating={isActiveBusy}
             editingKey={editingMessageKey}
             onCancelEdit={handleEditOpenChange}
             onSaveEdit={(newContent) => applyEdit(newContent, false)}
@@ -684,12 +1261,12 @@ export function Playground({ initialModel }: PlaygroundProps) {
         <PlaygroundInput
           config={config}
           messages={messages}
-          disabled={isBusy}
+          disabled={isActiveBusy}
           groups={groups}
           groupValue={config.group}
           capabilities={capabilities}
-          isGenerating={isGenerating}
-          isCompacting={isCompacting}
+          isGenerating={isActiveGenerating}
+          isCompacting={isActiveCompacting}
           isModelLoading={isLoadingModels}
           modelValue={config.model}
           models={models}
@@ -701,7 +1278,7 @@ export function Playground({ initialModel }: PlaygroundProps) {
           onSelectGroupAndModel={handleSelectGroupAndModel}
           onReasoningChange={handleReasoningChange}
           onCompactContext={handleCompactContext}
-          onStop={stopGeneration}
+          onStop={handleStopActiveGeneration}
           onSubmit={handleSendTextAndAttachments}
         />
       </div>

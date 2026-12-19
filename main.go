@@ -156,6 +156,7 @@ func main() {
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
 	controller.StartGroupRouting()
+	controller.StartPlaygroundCleanupTask()
 	service.StartClaudeCodeVersionSyncTask()
 
 	if os.Getenv("ENABLE_PPROF") == "true" {
@@ -241,6 +242,7 @@ func main() {
 	// Kubernetes may end the grace period before long SSE requests finish.
 	// Flush while draining HTTP, then persist any final samples before exit.
 	go perfmetrics.Flush()
+	controller.ShutdownPlaygroundRuns()
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
 	}

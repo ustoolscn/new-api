@@ -17,7 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  Cloud,
   History,
+  Loader2,
   MessageSquarePlus,
   Pencil,
   Pin,
@@ -39,14 +41,14 @@ import {
 } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
 
-import { MAX_CONVERSATIONS } from '../../lib/storage/conversation-store'
 import type { ChatConversation } from '../../types'
 
 type ChatSidebarProps = {
   conversations: ChatConversation[]
   activeId: string | null
-  generatingConversationId: string | null
-  storageBytes: number
+  runningConversationIds: ReadonlySet<string>
+  completedUnreadIds: ReadonlySet<string>
+  isLoadingList?: boolean
   collapsed: boolean
   mobileOpen: boolean
   onMobileOpenChange: (open: boolean) => void
@@ -57,16 +59,12 @@ type ChatSidebarProps = {
   onDelete: (conversation: ChatConversation) => void
 }
 
-function formatStorageSize(bytes: number): string {
-  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`
-  return `${Math.max(0.1, bytes / 1024).toFixed(1)} KB`
-}
-
 function SidebarListBody({
   conversations,
   activeId,
-  generatingConversationId,
-  storageBytes,
+  runningConversationIds,
+  completedUnreadIds,
+  isLoadingList = false,
   onSelect,
   onNewChat,
   onRename,
@@ -95,44 +93,66 @@ function SidebarListBody({
     [filtered]
   )
 
+  const runningCount = runningConversationIds.size
+
   const renderRow = (conv: ChatConversation) => {
     const isActive = conv.id === activeId
-    const isLive = conv.id === generatingConversationId
+    const isLive = runningConversationIds.has(conv.id)
+    const isUnreadDone = !isLive && completedUnreadIds.has(conv.id)
     const displayTitle = conv.title.trim() || t('New chat')
+
+    const renderStatusIndicator = () => {
+      if (isLive) {
+        return (
+          <Loader2
+            aria-label={t('Responding...')}
+            className='text-primary size-3.5 shrink-0 animate-spin'
+          />
+        )
+      }
+      if (isUnreadDone) {
+        return (
+          <span
+            aria-label={t('New response ready')}
+            title={t('New response ready')}
+            className='size-2 shrink-0 rounded-full bg-emerald-500'
+          />
+        )
+      }
+      return null
+    }
 
     return (
       <div
         key={conv.id}
+        data-active={isActive ? 'true' : undefined}
         className={cn(
-          'group/conv relative flex items-center rounded-lg border pr-0.5 transition-colors',
+          'group/conv relative flex items-center rounded-lg border transition-colors',
           isActive
-            ? 'border-border bg-card shadow-xs'
-            : 'hover:bg-muted/55 border-transparent'
+            ? 'border-primary/35 bg-primary/10 shadow-xs'
+            : 'hover:bg-muted/60 border-transparent'
         )}
       >
+        {isActive && (
+          <span
+            aria-hidden='true'
+            className='bg-primary pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-full'
+          />
+        )}
+
         <button
           type='button'
+          aria-current={isActive ? 'page' : undefined}
           onClick={() => onSelect(conv.id)}
-          className='relative flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 px-2.5 text-left'
+          className='flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 pr-2 pl-3 text-left sm:group-hover/conv:pr-20 sm:focus-within:pr-20'
         >
-          {isActive && (
-            <span
-              aria-hidden='true'
-              className='bg-primary absolute inset-y-2 left-0 w-[2.5px] rounded-full'
-            />
-          )}
-          {isLive && (
-            <span
-              aria-label={t('Responding...')}
-              className='bg-primary size-1.5 shrink-0 animate-pulse rounded-full'
-            />
-          )}
+          {renderStatusIndicator()}
           <span
             title={displayTitle}
             className={cn(
-              'truncate text-xs',
+              'min-w-0 flex-1 truncate text-xs',
               isActive
-                ? 'text-foreground font-medium'
+                ? 'text-foreground font-semibold'
                 : 'text-muted-foreground group-hover/conv:text-foreground'
             )}
           >
@@ -140,13 +160,16 @@ function SidebarListBody({
           </span>
         </button>
 
-        <div className='flex shrink-0 items-center opacity-100 transition-opacity sm:opacity-0 sm:group-hover/conv:opacity-100 sm:focus-within:opacity-100'>
+        <div className='bg-transparent flex shrink-0 items-center pr-1 sm:pointer-events-none sm:absolute sm:inset-y-0 sm:right-1 sm:opacity-0 sm:transition-opacity sm:group-hover/conv:pointer-events-auto sm:group-hover/conv:opacity-100 sm:focus-within:pointer-events-auto sm:focus-within:opacity-100'>
           <button
             type='button'
-            onClick={() => onTogglePin(conv)}
+            onClick={(e) => {
+              e.stopPropagation()
+              onTogglePin(conv)
+            }}
             title={conv.pinned ? t('Unpin') : t('Pin to top')}
             aria-label={conv.pinned ? t('Unpin') : t('Pin to top')}
-            className='text-muted-foreground hover:bg-muted hover:text-foreground grid size-6 cursor-pointer place-items-center rounded-md transition-colors'
+            className='text-muted-foreground hover:bg-background/90 hover:text-foreground grid size-6 cursor-pointer place-items-center rounded-md transition-colors'
           >
             {conv.pinned ? (
               <PinOff className='size-3 text-amber-500' />
@@ -156,19 +179,25 @@ function SidebarListBody({
           </button>
           <button
             type='button'
-            onClick={() => onRename(conv)}
+            onClick={(e) => {
+              e.stopPropagation()
+              onRename(conv)
+            }}
             title={t('Rename conversation')}
             aria-label={t('Rename conversation')}
-            className='text-muted-foreground hover:bg-muted hover:text-foreground grid size-6 cursor-pointer place-items-center rounded-md transition-colors'
+            className='text-muted-foreground hover:bg-background/90 hover:text-foreground grid size-6 cursor-pointer place-items-center rounded-md transition-colors'
           >
             <Pencil className='size-3' />
           </button>
           <button
             type='button'
-            onClick={() => onDelete(conv)}
+            onClick={(e) => {
+              e.stopPropagation()
+              onDelete(conv)
+            }}
             title={t('Delete')}
             aria-label={t('Delete')}
-            className='text-muted-foreground hover:bg-destructive/10 hover:text-destructive grid size-6 cursor-pointer place-items-center rounded-md transition-colors'
+            className='text-muted-foreground hover:bg-destructive/15 hover:text-destructive grid size-6 cursor-pointer place-items-center rounded-md transition-colors'
           >
             <Trash2 className='size-3' />
           </button>
@@ -215,44 +244,64 @@ function SidebarListBody({
       </div>
 
       <div className='min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-3'>
-        {filtered.length === 0 ? (
-          <p className='text-muted-foreground px-2.5 py-3 text-xs'>
-            {conversations.length === 0
-              ? t('Your conversations will appear here.')
-              : t('No matching conversations')}
-          </p>
-        ) : (
-          <div className='space-y-2'>
-            {pinnedList.length > 0 && (
-              <div className='space-y-0.5'>
-                <div className='text-muted-foreground px-2.5 py-1 text-[10px] font-medium tracking-wider uppercase'>
-                  {t('Pinned')}
-                </div>
-                {pinnedList.map(renderRow)}
+        {(() => {
+          if (isLoadingList && conversations.length === 0) {
+            return (
+              <div className='text-muted-foreground flex items-center gap-2 px-2.5 py-3 text-xs'>
+                <Loader2 className='size-3.5 animate-spin' />
+                <span>{t('Loading...')}</span>
               </div>
-            )}
-            {regularList.length > 0 && (
-              <div className='space-y-0.5'>
-                {pinnedList.length > 0 && (
+            )
+          }
+          if (filtered.length === 0) {
+            return (
+              <p className='text-muted-foreground px-2.5 py-3 text-xs'>
+                {conversations.length === 0
+                  ? t('Your conversations will appear here.')
+                  : t('No matching conversations')}
+              </p>
+            )
+          }
+          return (
+            <div className='space-y-2'>
+              {pinnedList.length > 0 && (
+                <div className='space-y-0.5'>
                   <div className='text-muted-foreground px-2.5 py-1 text-[10px] font-medium tracking-wider uppercase'>
-                    {t('Recent')}
+                    {t('Pinned')}
                   </div>
-                )}
-                {regularList.map(renderRow)}
-              </div>
-            )}
-          </div>
-        )}
+                  {pinnedList.map(renderRow)}
+                </div>
+              )}
+              {regularList.length > 0 && (
+                <div className='space-y-0.5'>
+                  {pinnedList.length > 0 && (
+                    <div className='text-muted-foreground px-2.5 py-1 text-[10px] font-medium tracking-wider uppercase'>
+                      {t('Recent')}
+                    </div>
+                  )}
+                  {regularList.map(renderRow)}
+                </div>
+              )}
+            </div>
+          )
+        })()}
       </div>
 
       <div className='border-border/60 shrink-0 border-t px-3.5 py-2.5'>
-        <p className='text-muted-foreground text-[10.5px] leading-relaxed tabular-nums'>
-          {t('{{count}}/{{max}} chats · {{size}} local', {
-            count: conversations.length,
-            max: MAX_CONVERSATIONS,
-            size: formatStorageSize(storageBytes),
-          })}
-        </p>
+        <div className='text-muted-foreground flex items-center gap-1.5 text-[10.5px] leading-relaxed tabular-nums'>
+          <Cloud className='size-3 shrink-0 opacity-75' />
+          <span className='truncate'>
+            {t('{{count}} chats · synced', {
+              count: conversations.length,
+            })}
+          </span>
+          {runningCount > 0 && (
+            <span className='text-primary ml-auto inline-flex shrink-0 items-center gap-1 font-medium'>
+              <Loader2 className='size-2.5 animate-spin' />
+              {t('{{count}} running', { count: runningCount })}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   )
@@ -260,25 +309,38 @@ function SidebarListBody({
 
 export function ChatSidebar(props: ChatSidebarProps) {
   const { t } = useTranslation()
+  const runningCount = props.runningConversationIds.size
 
   return (
     <>
       {!props.collapsed && (
-        <aside className='border-border/70 bg-muted/20 hidden min-h-0 w-[248px] shrink-0 flex-col border-r lg:flex'>
+        <aside className='border-border/70 bg-muted/20 hidden min-h-0 w-[256px] shrink-0 flex-col border-r lg:flex'>
           <div className='border-border/60 flex h-12 shrink-0 items-center gap-2 border-b px-4'>
             <History className='text-muted-foreground size-3.5' />
             <span className='text-foreground text-xs font-semibold tracking-tight'>
               {t('Conversations')}
             </span>
-            <span className='bg-muted text-muted-foreground ml-auto rounded-full px-2 py-0.5 font-mono text-[10px] tabular-nums'>
-              {props.conversations.length}
-            </span>
+            <div className='ml-auto flex items-center gap-1.5'>
+              {runningCount > 0 && (
+                <span
+                  title={t('{{count}} running', { count: runningCount })}
+                  className='bg-primary/12 text-primary inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums'
+                >
+                  <Loader2 className='size-2.5 animate-spin' />
+                  {runningCount}
+                </span>
+              )}
+              <span className='bg-muted text-muted-foreground rounded-full px-2 py-0.5 font-mono text-[10px] tabular-nums'>
+                {props.conversations.length}
+              </span>
+            </div>
           </div>
           <SidebarListBody
             conversations={props.conversations}
             activeId={props.activeId}
-            generatingConversationId={props.generatingConversationId}
-            storageBytes={props.storageBytes}
+            runningConversationIds={props.runningConversationIds}
+            completedUnreadIds={props.completedUnreadIds}
+            isLoadingList={props.isLoadingList}
             onSelect={props.onSelect}
             onNewChat={props.onNewChat}
             onRename={props.onRename}
@@ -303,8 +365,9 @@ export function ChatSidebar(props: ChatSidebarProps) {
             <SidebarListBody
               conversations={props.conversations}
               activeId={props.activeId}
-              generatingConversationId={props.generatingConversationId}
-              storageBytes={props.storageBytes}
+              runningConversationIds={props.runningConversationIds}
+              completedUnreadIds={props.completedUnreadIds}
+              isLoadingList={props.isLoadingList}
               onSelect={(id) => {
                 props.onSelect(id)
                 props.onMobileOpenChange(false)

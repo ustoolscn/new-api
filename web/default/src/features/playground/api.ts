@@ -22,11 +22,15 @@ import { API_ENDPOINTS } from './constants'
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
+  ChatConversation,
+  ChatSkillsConfig,
   ChatWebSearchCitation,
   GeneratedImage,
   GroupOption,
+  Message,
   ModelCapabilityMeta,
   ModelOption,
+  ReasoningEffort,
 } from './types'
 
 export interface UploadedPlaygroundImage {
@@ -502,4 +506,230 @@ export async function getUserGroups(): Promise<GroupOption[]> {
     ratio: info.ratio,
     desc: info.desc,
   }))
+}
+
+interface ServerConversationDTO {
+  id: string
+  title?: string
+  group?: string
+  model?: string
+  systemPrompt?: string
+  reasoningEffort?: ReasoningEffort
+  skills?: ChatSkillsConfig
+  pinned?: boolean
+  messageCount?: number
+  activeRunId?: string
+  runStatus?: '' | 'running' | 'completed' | 'failed' | 'cancelled'
+  createdAt?: number
+  updatedAt?: number
+  messages?: Message[]
+}
+
+function normalizeServerConversation(
+  dto: ServerConversationDTO,
+  messagesLoaded: boolean
+): ChatConversation {
+  const now = Date.now()
+  return {
+    id: dto.id,
+    title: dto.title ?? '',
+    group: dto.group ?? 'default',
+    model: dto.model ?? '',
+    systemPrompt: dto.systemPrompt ?? '',
+    reasoningEffort: dto.reasoningEffort ?? '',
+    skills: dto.skills,
+    pinned: Boolean(dto.pinned),
+    messageCount: dto.messageCount ?? dto.messages?.length ?? 0,
+    activeRunId: dto.activeRunId || undefined,
+    runStatus: dto.runStatus || '',
+    messagesLoaded,
+    createdAt: dto.createdAt || now,
+    updatedAt: dto.updatedAt || now,
+    messages: Array.isArray(dto.messages) ? dto.messages : [],
+  }
+}
+
+export async function listPlaygroundConversations(): Promise<ChatConversation[]> {
+  const res = await api.get(API_ENDPOINTS.CONVERSATIONS, {
+    skipErrorHandler: true,
+    skipBusinessError: true,
+    disableDuplicate: true,
+  })
+  const body = res.data as {
+    success?: boolean
+    message?: string
+    data?: ServerConversationDTO[]
+  }
+  if (!body?.success) {
+    throw new Error(body?.message || 'Failed to load conversations')
+  }
+  const items = Array.isArray(body.data) ? body.data : []
+  return items.map((item) => normalizeServerConversation(item, false))
+}
+
+export async function getPlaygroundConversation(
+  id: string,
+  signal?: AbortSignal
+): Promise<ChatConversation> {
+  const res = await api.get(
+    `${API_ENDPOINTS.CONVERSATIONS}/${encodeURIComponent(id)}`,
+    {
+      signal,
+      skipErrorHandler: true,
+      skipBusinessError: true,
+      disableDuplicate: true,
+    }
+  )
+  const body = res.data as {
+    success?: boolean
+    message?: string
+    data?: ServerConversationDTO
+  }
+  if (!body?.success || !body.data) {
+    throw new Error(body?.message || 'Failed to load conversation')
+  }
+  return normalizeServerConversation(body.data, true)
+}
+
+export async function importPlaygroundConversations(
+  conversations: ChatConversation[]
+): Promise<ChatConversation[]> {
+  const res = await api.post(
+    API_ENDPOINTS.CONVERSATIONS_IMPORT,
+    { conversations },
+    { skipErrorHandler: true, skipBusinessError: true }
+  )
+  const body = res.data as {
+    success?: boolean
+    message?: string
+    data?: ServerConversationDTO[]
+  }
+  if (!body?.success) {
+    throw new Error(body?.message || 'Failed to import conversations')
+  }
+  const items = Array.isArray(body.data) ? body.data : []
+  return items.map((item) => normalizeServerConversation(item, false))
+}
+
+export async function updatePlaygroundConversation(
+  id: string,
+  patch: Partial<{
+    title: string
+    group: string
+    model: string
+    systemPrompt: string
+    reasoningEffort: ReasoningEffort
+    skills: ChatSkillsConfig
+    pinned: boolean
+    messages: Message[]
+  }>
+): Promise<ChatConversation> {
+  const res = await api.put(
+    `${API_ENDPOINTS.CONVERSATIONS}/${encodeURIComponent(id)}`,
+    patch,
+    { skipErrorHandler: true, skipBusinessError: true }
+  )
+  const body = res.data as {
+    success?: boolean
+    message?: string
+    data?: ServerConversationDTO
+  }
+  if (!body?.success || !body.data) {
+    throw new Error(body?.message || 'Failed to update conversation')
+  }
+  return normalizeServerConversation(body.data, patch.messages !== undefined)
+}
+
+export async function deletePlaygroundConversation(id: string): Promise<void> {
+  const res = await api.delete(
+    `${API_ENDPOINTS.CONVERSATIONS}/${encodeURIComponent(id)}`,
+    { skipErrorHandler: true, skipBusinessError: true }
+  )
+  const body = res.data as { success?: boolean; message?: string }
+  if (!body?.success) {
+    throw new Error(body?.message || 'Failed to delete conversation')
+  }
+}
+
+export interface StartPlaygroundRunPayload {
+  title?: string
+  group: string
+  model: string
+  systemPrompt?: string
+  reasoningEffort?: ReasoningEffort
+  skills?: ChatSkillsConfig
+  pinned?: boolean
+  stream?: boolean
+  messages: Message[]
+  assistantMessageKey: string
+}
+
+export interface StartPlaygroundRunResult {
+  runId: string
+  conversationId: string
+  assistantMessageKey: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  conversation?: ChatConversation
+}
+
+export async function startPlaygroundRun(
+  conversationId: string,
+  payload: StartPlaygroundRunPayload
+): Promise<StartPlaygroundRunResult> {
+  const res = await api.post(
+    `${API_ENDPOINTS.CONVERSATIONS}/${encodeURIComponent(conversationId)}/runs`,
+    payload,
+    { skipErrorHandler: true, skipBusinessError: true }
+  )
+  const body = res.data as {
+    success?: boolean
+    message?: string
+    data?: {
+      runId: string
+      conversationId: string
+      assistantMessageKey: string
+      status: 'running' | 'completed' | 'failed' | 'cancelled'
+      conversation?: ServerConversationDTO
+    }
+  }
+  if (!body?.success || !body.data) {
+    throw new Error(body?.message || 'Failed to start generation')
+  }
+  return {
+    ...body.data,
+    conversation: body.data.conversation
+      ? normalizeServerConversation(body.data.conversation, true)
+      : undefined,
+  }
+}
+
+export async function stopPlaygroundRun(
+  conversationId: string,
+  runId: string
+): Promise<ChatConversation | undefined> {
+  const res = await api.post(
+    `${API_ENDPOINTS.CONVERSATIONS}/${encodeURIComponent(conversationId)}/runs/${encodeURIComponent(runId)}/stop`,
+    {},
+    { skipErrorHandler: true, skipBusinessError: true }
+  )
+  const body = res.data as {
+    success?: boolean
+    message?: string
+    data?: {
+      conversation?: ServerConversationDTO
+    }
+  }
+  if (!body?.success) {
+    throw new Error(body?.message || 'Failed to stop generation')
+  }
+  return body.data?.conversation
+    ? normalizeServerConversation(body.data.conversation, true)
+    : undefined
+}
+
+export function getPlaygroundRunEventsUrl(
+  conversationId: string,
+  runId: string
+): string {
+  return `${API_ENDPOINTS.CONVERSATIONS}/${encodeURIComponent(conversationId)}/runs/${encodeURIComponent(runId)}/events`
 }
