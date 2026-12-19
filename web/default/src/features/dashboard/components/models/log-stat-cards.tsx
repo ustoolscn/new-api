@@ -34,7 +34,12 @@ import type {
 } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { hasPermission } from '@/lib/admin-permissions'
-import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
+import {
+  formatCompactNumber,
+  formatNumber,
+  formatQuota,
+  formatTrafficSize,
+} from '@/lib/format'
 import { computeTimeRange } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -68,6 +73,9 @@ export function LogStatCards(props: LogStatCardsProps) {
     totalQuota: number
     totalCount: number
     totalTokens: number
+    totalReqBytes: number
+    totalRespBytes: number
+    totalTrafficBytes: number
   } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
@@ -120,24 +128,39 @@ export function LogStatCards(props: LogStatCardsProps) {
     rpm: stats?.totalCount ?? 0,
     quota: stats?.totalQuota ?? 0,
     tpm: stats?.totalTokens ?? 0,
+    traffic: stats?.totalTrafficBytes ?? 0,
   }
 
   const items = statCardsConfig.map((config) => {
     const rawValue = config.getValue(adaptedStats, timeRangeMinutes)
     const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-    const formatted =
-      config.key === 'quota'
-        ? {
-            displayValue: formatQuota(rawValue),
-            fullValue: formatQuota(rawValue),
-          }
-        : formatStatNumber(rawValue, locale)
+    let formatted: { displayValue: string; fullValue: string }
+    let desc = config.description
+    if (config.key === 'quota') {
+      formatted = {
+        displayValue: formatQuota(rawValue),
+        fullValue: formatQuota(rawValue),
+      }
+    } else if (config.key === 'traffic') {
+      const display = formatTrafficSize(rawValue)
+      const reqDisplay = formatTrafficSize(stats?.totalReqBytes ?? 0)
+      const respDisplay = formatTrafficSize(stats?.totalRespBytes ?? 0)
+      formatted = {
+        displayValue: display,
+        fullValue: `${display} (↑${reqDisplay} / ↓${respDisplay})`,
+      }
+      if ((stats?.totalTrafficBytes ?? 0) > 0) {
+        desc = `↑${reqDisplay} / ↓${respDisplay}`
+      }
+    } else {
+      formatted = formatStatNumber(rawValue, locale)
+    }
 
     return {
       title: config.title,
       value: formatted.displayValue,
       fullValue: formatted.fullValue,
-      desc: config.description,
+      desc,
       icon: config.icon,
       iconTone: config.iconTone,
     }
@@ -148,7 +171,7 @@ export function LogStatCards(props: LogStatCardsProps) {
       data-cinematic-card='panel'
       className='bg-card overflow-hidden rounded-2xl border shadow-xs'
     >
-      <div className='divide-border/60 grid min-w-0 grid-cols-2 divide-x sm:grid-cols-3 lg:grid-cols-5'>
+      <div className='divide-border/60 grid min-w-0 grid-cols-2 divide-x sm:grid-cols-3 lg:grid-cols-6'>
         {items.map((it, idx) => {
           const Icon = it.icon
           let valueContent

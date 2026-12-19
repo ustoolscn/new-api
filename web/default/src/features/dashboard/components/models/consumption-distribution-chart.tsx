@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { VChart } from '@visactor/react-vchart'
-import { AreaChart, BarChart3, Coins, WalletCards } from 'lucide-react'
+import {
+  AreaChart,
+  ArrowUpDown,
+  BarChart3,
+  Coins,
+  WalletCards,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -64,6 +70,7 @@ const METRIC_OPTIONS: {
 }[] = [
   { value: 'quota', labelKey: 'Amount', icon: WalletCards },
   { value: 'tokens', labelKey: 'Tokens', icon: Coins },
+  { value: 'traffic', labelKey: 'Traffic', icon: ArrowUpDown },
 ]
 
 export function ConsumptionDistributionChart(
@@ -122,13 +129,20 @@ export function ConsumptionDistributionChart(
       chartType === 'bar'
         ? chartData.spec_token_line
         : chartData.spec_token_area
+  } else if (metric === 'traffic') {
+    spec =
+      chartType === 'bar'
+        ? chartData.spec_traffic_line
+        : chartData.spec_traffic_area
   } else if (chartType === 'bar') {
     spec = chartData.spec_line
   }
   const totalDisplay =
     metric === 'tokens'
       ? chartData.totalTokensDisplay
-      : chartData.totalQuotaDisplay
+      : metric === 'traffic'
+        ? chartData.totalTrafficDisplay
+        : chartData.totalQuotaDisplay
   const specType = typeof spec?.type === 'string' ? spec.type : chartType
   const chartKey = [
     metric,

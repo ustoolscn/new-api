@@ -53,7 +53,7 @@ import type { UsageLog } from '../../data/schema'
 import {
   formatModelName,
   formatTrafficSize,
-  getAdminTrafficBytes,
+  getLogTrafficBytes,
   getTieredBillingSummary,
   hasAnyCacheTokens,
   parseLogOther,
@@ -839,72 +839,66 @@ export function useCommonLogsColumns(
         )
       },
     },
-    ...(isAdmin
-      ? [
-          {
-            id: 'traffic',
-            header: t('Traffic'),
-            cell: ({ row }) => {
-              const log = row.original
-              if (!isTimingLogType(log.type)) return null
+    {
+      id: 'traffic',
+      header: t('Traffic'),
+      cell: ({ row }) => {
+        const log = row.original
+        if (!isTimingLogType(log.type)) return null
 
-              const other = parseLogOther(log.other)
-              const traffic = getAdminTrafficBytes(other, isAdmin)
-              if (!traffic) {
-                return (
-                  <span className='text-muted-foreground/50 text-xs'>—</span>
-                )
-              }
+        const other = parseLogOther(log.other)
+        const traffic = getLogTrafficBytes(log, other)
+        if (!traffic) {
+          return <span className='text-muted-foreground/50 text-xs'>—</span>
+        }
 
-              const totalLabel = formatTrafficSize(traffic.totalBytes)
-              const reqLabel = formatTrafficSize(traffic.reqBytes)
-              const respLabel = formatTrafficSize(traffic.respBytes)
-              const isHeavy = traffic.totalBytes >= 10 * 1024 * 1024
+        const totalLabel = formatTrafficSize(traffic.totalBytes)
+        const reqLabel = formatTrafficSize(traffic.reqBytes)
+        const respLabel = formatTrafficSize(traffic.respBytes)
+        const isHeavy = traffic.totalBytes >= 10 * 1024 * 1024
 
-              return (
-                <TooltipProvider delay={200}>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <div className='flex flex-col gap-0.5 leading-tight' />
-                      }
-                    >
-                      <span
-                        className={cn(
-                          'font-mono text-xs font-medium tabular-nums',
-                          isHeavy
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-foreground'
-                        )}
-                      >
-                        {totalLabel}
-                      </span>
-                      <span className='text-muted-foreground/70 font-mono text-[11px] tabular-nums'>
-                        ↑{reqLabel} / ↓{respLabel}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <div className='space-y-0.5 text-xs'>
-                        <p>
-                          {t('Upload')}: {reqLabel}
-                        </p>
-                        <p>
-                          {t('Download')}: {respLabel}
-                        </p>
-                        <p>
-                          {t('Total')}: {totalLabel}
-                        </p>
-                      </div>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )
-            },
-            enableSorting: false,
-            meta: { label: t('Traffic') },
-          } satisfies ColumnDef<UsageLog>,
-        ]
-      : []),
+        return (
+          <TooltipProvider delay={200}>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <div className='flex flex-col gap-0.5 leading-tight' />
+                }
+              >
+                <span
+                  className={cn(
+                    'font-mono text-xs font-medium tabular-nums',
+                    isHeavy
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-foreground'
+                  )}
+                >
+                  {totalLabel}
+                </span>
+                <span className='text-muted-foreground/70 font-mono text-[11px] tabular-nums'>
+                  ↑{reqLabel} / ↓{respLabel}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                <div className='space-y-0.5 text-xs'>
+                  <p>
+                    {t('Upload')}: {reqLabel}
+                  </p>
+                  <p>
+                    {t('Download')}: {respLabel}
+                  </p>
+                  <p>
+                    {t('Total')}: {totalLabel}
+                  </p>
+                </div>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )
+      },
+      enableSorting: false,
+      meta: { label: t('Traffic') },
+    },
 
     {
       accessorKey: 'content',

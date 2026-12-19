@@ -37,11 +37,25 @@ export function safeDivide(
  */
 export function calculateDashboardStats(data: QuotaDataItem[]) {
   return data.reduce(
-    (acc, item) => ({
-      totalQuota: acc.totalQuota + (Number(item.quota) || 0),
-      totalCount: acc.totalCount + (Number(item.count) || 0),
-      totalTokens: acc.totalTokens + (Number(item.token_used) || 0),
-    }),
-    { totalQuota: 0, totalCount: 0, totalTokens: 0 }
+    (acc, item) => {
+      const req = Number(item.req_bytes) || 0
+      const resp = Number(item.resp_bytes) || 0
+      return {
+        totalQuota: acc.totalQuota + (Number(item.quota) || 0),
+        totalCount: acc.totalCount + (Number(item.count) || 0),
+        totalTokens: acc.totalTokens + (Number(item.token_used) || 0),
+        totalReqBytes: acc.totalReqBytes + req,
+        totalRespBytes: acc.totalRespBytes + resp,
+        totalTrafficBytes: acc.totalTrafficBytes + req + resp,
+      }
+    },
+    {
+      totalQuota: 0,
+      totalCount: 0,
+      totalTokens: 0,
+      totalReqBytes: 0,
+      totalRespBytes: 0,
+      totalTrafficBytes: 0,
+    }
   )
 }

@@ -24,6 +24,8 @@ type QuotaData struct {
 	TokenUsed     int    `json:"token_used" gorm:"default:0"`
 	Count         int    `json:"count" gorm:"default:0"`
 	Quota         int    `json:"quota" gorm:"default:0"`
+	ReqBytes      int64  `json:"req_bytes" gorm:"bigint;default:0"`
+	RespBytes     int64  `json:"resp_bytes" gorm:"bigint;default:0"`
 }
 
 type QuotaDataLogParams struct {
@@ -34,6 +36,8 @@ type QuotaDataLogParams struct {
 	Quota     int
 	CreatedAt int64
 	TokenUsed int
+	ReqBytes  int64
+	RespBytes int64
 	UseGroup  string
 	TokenID   int
 	ChannelID int
@@ -67,12 +71,16 @@ func logQuotaDataCache(quotaData *QuotaData) {
 	count := quotaData.Count
 	quota := quotaData.Quota
 	tokenUsed := quotaData.TokenUsed
+	reqBytes := quotaData.ReqBytes
+	respBytes := quotaData.RespBytes
 	cachedQuotaData, ok := CacheQuotaData[key]
 	if ok {
 		cachedQuotaData.ChannelMargin.add(quotaData.ChannelMargin)
 		cachedQuotaData.Count += count
 		cachedQuotaData.Quota += quota
 		cachedQuotaData.TokenUsed += tokenUsed
+		cachedQuotaData.ReqBytes += reqBytes
+		cachedQuotaData.RespBytes += respBytes
 		quotaData = cachedQuotaData
 	}
 	CacheQuotaData[key] = quotaData
@@ -94,6 +102,8 @@ func LogQuotaData(params QuotaDataLogParams) {
 		Count:         1,
 		Quota:         params.Quota,
 		TokenUsed:     params.TokenUsed,
+		ReqBytes:      params.ReqBytes,
+		RespBytes:     params.RespBytes,
 	}
 
 	CacheQuotaDataLock.Lock()
@@ -136,6 +146,8 @@ func increaseQuotaData(quotaData *QuotaData) {
 			"count":        gorm.Expr("count + ?", quotaData.Count),
 			"quota":        gorm.Expr("quota + ?", quotaData.Quota),
 			"token_used":   gorm.Expr("token_used + ?", quotaData.TokenUsed),
+			"req_bytes":    gorm.Expr("COALESCE(req_bytes,0)+?", quotaData.ReqBytes),
+			"resp_bytes":   gorm.Expr("COALESCE(resp_bytes,0)+?", quotaData.RespBytes),
 			"costed_count": gorm.Expr("COALESCE(costed_count,0)+?", quotaData.CostedCount),
 			"costed_quota": gorm.Expr("COALESCE(costed_quota,0)+?", quotaData.CostedQuota),
 			"cost_quota":   gorm.Expr("COALESCE(cost_quota,0)+?", quotaData.CostQuota),
@@ -149,7 +161,7 @@ func GetQuotaDataByUsername(username string, startTime int64, endTime int64) (qu
 	var quotaDatas []*QuotaData
 	// 从quota_data表中查询数据
 	err = DB.Table("quota_data").
-		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, COALESCE(sum(req_bytes), 0) as req_bytes, COALESCE(sum(resp_bytes), 0) as resp_bytes").
 		Where("username = ? and created_at >= ? and created_at <= ?", username, startTime, endTime).
 		Group("user_id, username, model_name, created_at").
 		Find(&quotaDatas).Error
@@ -160,7 +172,7 @@ func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData
 	var quotaDatas []*QuotaData
 	// 从quota_data表中查询数据
 	err = DB.Table("quota_data").
-		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("user_id, username, model_name, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, COALESCE(sum(req_bytes), 0) as req_bytes, COALESCE(sum(resp_bytes), 0) as resp_bytes").
 		Where("user_id = ? and created_at >= ? and created_at <= ?", userId, startTime, endTime).
 		Group("user_id, username, model_name, created_at").
 		Find(&quotaDatas).Error
@@ -170,7 +182,7 @@ func GetQuotaDataByUserId(userId int, startTime int64, endTime int64) (quotaData
 func GetQuotaDataGroupByUser(startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
 	var quotaDatas []*QuotaData
 	err = DB.Table("quota_data").
-		Select("username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("username, created_at, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, COALESCE(sum(req_bytes), 0) as req_bytes, COALESCE(sum(resp_bytes), 0) as resp_bytes").
 		Where("created_at >= ? and created_at <= ?", startTime, endTime).
 		Group("username, created_at").
 		Find(&quotaDatas).Error
@@ -183,8 +195,6 @@ func GetAllQuotaDates(startTime int64, endTime int64, username string) (quotaDat
 	}
 	var quotaDatas []*QuotaData
 	// 从quota_data表中查询数据
-	// only select model_name, sum(count) as count, sum(quota) as quota, model_name, created_at from quota_data group by model_name, created_at;
-	//err = DB.Table("quota_data").Where("created_at >= ? and created_at <= ?", startTime, endTime).Find(&quotaDatas).Error
-	err = DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime).Group("model_name, created_at").Find(&quotaDatas).Error
+	err = DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, COALESCE(sum(req_bytes), 0) as req_bytes, COALESCE(sum(resp_bytes), 0) as resp_bytes, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime).Group("model_name, created_at").Find(&quotaDatas).Error
 	return quotaDatas, err
 }

@@ -25,6 +25,7 @@ import type {
   ProcessedUserChartData,
 } from '@/features/dashboard/types'
 import { getCurrencyDisplay } from '@/lib/currency'
+import { formatTrafficSize } from '@/lib/format'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
 
 type TFunction = (key: string) => string
@@ -232,6 +233,24 @@ export function processChartData(
         stack: true,
         legends: { visible: true, selectMode: 'single' },
       },
+      spec_traffic_line: {
+        type: 'bar',
+        data: [{ id: 'trafficBarData', values: [] }],
+        xField: 'Time',
+        yField: 'Traffic',
+        seriesField: 'Model',
+        stack: true,
+        legends: { visible: true, selectMode: 'single' },
+      },
+      spec_traffic_area: {
+        type: 'area',
+        data: [{ id: 'trafficAreaData', values: [] }],
+        xField: 'Time',
+        yField: 'Traffic',
+        seriesField: 'Model',
+        stack: true,
+        legends: { visible: true, selectMode: 'single' },
+      },
       spec_model_line: {
         type: 'area',
         data: [{ id: 'lineData', values: [] }],
@@ -258,6 +277,7 @@ export function processChartData(
       },
       totalQuotaDisplay: formatQuotaTotal(0),
       totalTokensDisplay: formatTokens(0),
+      totalTrafficDisplay: formatTrafficSize(0),
       totalCountDisplay: formatInt(0),
     }
   }
@@ -268,11 +288,11 @@ export function processChartData(
   // Aggregate all metrics by time and model
   const timeModelMap = new Map<
     string,
-    Map<string, { quota: number; count: number; tokens: number }>
+    Map<string, { quota: number; count: number; tokens: number; traffic: number }>
   >()
   const modelTotalsMap = new Map<
     string,
-    { quota: number; count: number; tokens: number }
+    { quota: number; count: number; tokens: number; traffic: number }
   >()
 
   data.forEach((item) => {
@@ -282,17 +302,24 @@ export function processChartData(
     const quota = Number(item.quota) || 0
     const count = Number(item.count) || 0
     const tokens = Number(item.token_used) || 0
+    const traffic = (Number(item.req_bytes) || 0) + (Number(item.resp_bytes) || 0)
 
     // Aggregate by time and model
     if (!timeModelMap.has(timeKey)) {
       timeModelMap.set(timeKey, new Map())
     }
     const modelMap = timeModelMap.get(timeKey)!
-    const existing = modelMap.get(model) || { quota: 0, count: 0, tokens: 0 }
+    const existing = modelMap.get(model) || {
+      quota: 0,
+      count: 0,
+      tokens: 0,
+      traffic: 0,
+    }
     modelMap.set(model, {
       quota: existing.quota + quota,
       count: existing.count + count,
       tokens: existing.tokens + tokens,
+      traffic: existing.traffic + traffic,
     })
 
     // Calculate totals
@@ -300,11 +327,13 @@ export function processChartData(
       quota: 0,
       count: 0,
       tokens: 0,
+      traffic: 0,
     }
     modelTotalsMap.set(model, {
       quota: totalExisting.quota + quota,
       count: totalExisting.count + count,
       tokens: totalExisting.tokens + tokens,
+      traffic: totalExisting.traffic + traffic,
     })
   })
 
@@ -355,6 +384,10 @@ export function processChartData(
   )
   const totalTokens = Array.from(modelTotalsMap.values()).reduce(
     (sum, x) => sum + (Number(x.tokens) || 0),
+    0
+  )
+  const totalTraffic = Array.from(modelTotalsMap.values()).reduce(
+    (sum, x) => sum + (Number(x.traffic) || 0),
     0
   )
 
@@ -551,6 +584,122 @@ export function processChartData(
       array.unshift({
         key: tt('Total:'),
         value: formatTokens(sum),
+      })
+      return array
+    }
+  }
+
+  const trafficLineValues: Array<{
+    Time: string
+    Model: string
+    Traffic: number
+    TimeSum: number
+  }> = []
+
+  chartTimes.forEach((time) => {
+    let timeData = sortedModels.map((model) => {
+      const stats = timeModelMap.get(time)?.get(model)
+      const traffic = Number(stats?.traffic) || 0
+      return {
+        Time: time,
+        Model: model,
+        Traffic: traffic,
+        TimeSum: 0,
+      }
+    })
+
+    const timeSum = timeData.reduce((sum, item) => sum + item.Traffic, 0)
+    timeData.sort((a, b) => b.Traffic - a.Traffic)
+    timeData = timeData.map((item) => ({ ...item, TimeSum: timeSum }))
+    trafficLineValues.push(...timeData)
+  })
+  trafficLineValues.sort((a, b) => a.Time.localeCompare(b.Time))
+
+  const rankedTrafficModels = Array.from(modelTotalsMap.entries())
+    .map(([model, stats]) => ({
+      Model: model,
+      Traffic: Number(stats.traffic) || 0,
+    }))
+    .sort((a, b) => b.Traffic - a.Traffic)
+  const topTrafficAreaModels = new Set(
+    rankedTrafficModels.slice(0, MAX_AREA_MODELS).map((m) => m.Model)
+  )
+
+  const trafficAreaValues: typeof trafficLineValues = []
+  chartTimes.forEach((time) => {
+    const buckets = new Map<string, { traffic: number }>()
+    const modelMap = timeModelMap.get(time)
+    let timeSum = 0
+    sortedModels.forEach((model) => {
+      const traffic = Number(modelMap?.get(model)?.traffic) || 0
+      timeSum += traffic
+      const key = topTrafficAreaModels.has(model) ? model : otherLabel
+      const prev = buckets.get(key) || { traffic: 0 }
+      buckets.set(key, { traffic: prev.traffic + traffic })
+    })
+    for (const [model, vals] of buckets) {
+      trafficAreaValues.push({
+        Time: time,
+        Model: model,
+        Traffic: vals.traffic,
+        TimeSum: timeSum,
+      })
+    }
+  })
+  trafficAreaValues.sort((a, b) => a.Time.localeCompare(b.Time))
+
+  const makeTrafficTooltipDimensionUpdateContent = (options?: {
+    collapseOverflow?: boolean
+  }) => {
+    const collapseOverflow = options?.collapseOverflow ?? true
+
+    return (array: TooltipLineItem[]) => {
+      const modelItems = array.filter((item) => !isOtherTooltipKey(item.key))
+      const otherItems = array.filter((item) => isOtherTooltipKey(item.key))
+      modelItems.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0))
+      array = [...modelItems, ...otherItems]
+
+      let sum = 0
+      for (let i = 0; i < array.length; i++) {
+        const v = Number(array[i].value) || 0
+        if (
+          array[i].datum &&
+          (array[i].datum as Record<string, unknown>)?.TimeSum
+        ) {
+          sum =
+            Number((array[i].datum as Record<string, unknown>)?.TimeSum) || sum
+        }
+        array[i].value = formatTrafficSize(v)
+      }
+
+      if (collapseOverflow && array.length > MAX_TOOLTIP_MODELS) {
+        const visible = modelItems.slice(0, MAX_TOOLTIP_MODELS)
+        const otherSum = [
+          ...modelItems.slice(MAX_TOOLTIP_MODELS),
+          ...otherItems,
+        ].reduce((sum, item) => {
+          const rawValue = item.datum
+            ? Number((item.datum as Record<string, unknown>)?.Traffic) || 0
+            : Number(item.value) || 0
+          return sum + rawValue
+        }, 0)
+        array = [
+          ...visible,
+          {
+            key: otherLabel,
+            value: formatTrafficSize(otherSum),
+            hasShape: true,
+            shapeType: 'square',
+            shapeFill: otherTooltipColor,
+            shapeStroke: otherTooltipColor,
+            shapeSize: 8,
+          },
+        ]
+      }
+
+      array.unshift({
+        key: tt('Total:'),
+        value: formatTrafficSize(sum),
       })
       return array
     }
@@ -830,6 +979,112 @@ export function processChartData(
       background: { fill: 'transparent' },
       animation: true,
     },
+    spec_traffic_line: {
+      type: 'bar',
+      data: [{ id: 'trafficBarData', values: trafficLineValues }],
+      xField: 'Time',
+      yField: 'Traffic',
+      seriesField: 'Model',
+      stack: true,
+      legends: { visible: true, selectMode: 'single' },
+      color: modelColor,
+      axes: [
+        { orient: 'bottom', type: 'band' },
+        {
+          orient: 'left',
+          type: 'linear',
+          label: {
+            formatMethod: (value: number) => formatTrafficSize(value),
+          },
+        },
+      ],
+      bar: {
+        state: {
+          hover: { stroke: '#000', lineWidth: 1 },
+        },
+      },
+      tooltip: {
+        mark: {
+          content: [
+            {
+              key: (datum: Record<string, unknown>) => datum?.Model,
+              value: (datum: Record<string, unknown>) =>
+                formatTrafficSize(Number(datum?.Traffic) || 0),
+            },
+          ],
+        },
+        dimension: {
+          content: [
+            {
+              key: (datum: Record<string, unknown>) => datum?.Model,
+              value: (datum: Record<string, unknown>) =>
+                Number(datum?.Traffic) || 0,
+            },
+          ],
+          updateContent: makeTrafficTooltipDimensionUpdateContent(),
+        },
+      },
+      background: { fill: 'transparent' },
+      animation: true,
+    },
+    spec_traffic_area: {
+      type: 'area',
+      data: [{ id: 'trafficAreaData', values: trafficAreaValues }],
+      xField: 'Time',
+      yField: 'Traffic',
+      seriesField: 'Model',
+      stack: false,
+      legends: { visible: true, selectMode: 'single' },
+      color: modelColor,
+      axes: [
+        { orient: 'bottom', type: 'band' },
+        {
+          orient: 'left',
+          type: 'linear',
+          label: {
+            formatMethod: (value: number) => formatTrafficSize(value),
+          },
+        },
+      ],
+      tooltip: {
+        mark: {
+          content: [
+            {
+              key: (datum: Record<string, unknown>) => datum?.Model,
+              value: (datum: Record<string, unknown>) =>
+                formatTrafficSize(Number(datum?.Traffic) || 0),
+            },
+          ],
+        },
+        dimension: {
+          content: [
+            {
+              key: (datum: Record<string, unknown>) => datum?.Model,
+              value: (datum: Record<string, unknown>) =>
+                Number(datum?.Traffic) || 0,
+            },
+          ],
+          updateContent: makeTrafficTooltipDimensionUpdateContent({
+            collapseOverflow: false,
+          }),
+        },
+      },
+      area: {
+        style: {
+          fillOpacity: 0.08,
+          curveType: 'monotone',
+        },
+      },
+      line: {
+        style: {
+          lineWidth: 2,
+          curveType: 'monotone',
+        },
+      },
+      point: { visible: false },
+      background: { fill: 'transparent' },
+      animation: true,
+    },
     spec_model_line: {
       type: 'area',
       data: [{ id: 'lineData', values: modelLineValues }],
@@ -941,6 +1196,7 @@ export function processChartData(
     },
     totalQuotaDisplay: formatQuotaTotal(totalQuotaRaw),
     totalTokensDisplay: formatTokens(totalTokens),
+    totalTrafficDisplay: formatTrafficSize(totalTraffic),
     totalCountDisplay: formatInt(totalTimes),
   }
 }
@@ -1041,17 +1297,60 @@ export function processUserChartData(
       point: { visible: false },
       background: { fill: 'transparent' },
     },
+    spec_user_traffic_rank: {
+      type: 'bar',
+      data: [{ id: 'userTrafficRankData', values: [] }],
+      xField: 'Traffic',
+      yField: 'User',
+      seriesField: 'User',
+      direction: 'horizontal',
+      title: {
+        visible: true,
+        text: tt('User Traffic Ranking'),
+        subtext: tt('No data available'),
+      },
+      legends: { visible: false },
+      color: { type: 'ordinal', range: userColorRange },
+      background: { fill: 'transparent' },
+    },
+    spec_user_traffic_trend: {
+      type: 'area',
+      data: [{ id: 'userTrafficTrendData', values: [] }],
+      xField: 'Time',
+      yField: 'Traffic',
+      seriesField: 'User',
+      title: {
+        visible: true,
+        text: tt('User Traffic Trend'),
+        subtext: tt('No data available'),
+      },
+      legends: { visible: true, selectMode: 'single' },
+      color: { type: 'ordinal', range: userColorRange },
+      point: { visible: false },
+      background: { fill: 'transparent' },
+    },
   }
 
   if (!data || data.length === 0) return emptyResult
 
-  const userQuotaTotal = new Map<string, { quota: number; tokens: number }>()
+  const userQuotaTotal = new Map<
+    string,
+    { quota: number; tokens: number; traffic: number }
+  >()
   data.forEach((item) => {
     const username = item.username || 'unknown'
-    const prev = userQuotaTotal.get(username) || { quota: 0, tokens: 0 }
+    const prev = userQuotaTotal.get(username) || {
+      quota: 0,
+      tokens: 0,
+      traffic: 0,
+    }
     userQuotaTotal.set(username, {
       quota: prev.quota + (Number(item.quota) || 0),
       tokens: prev.tokens + (Number(item.token_used) || 0),
+      traffic:
+        prev.traffic +
+        (Number(item.req_bytes) || 0) +
+        (Number(item.resp_bytes) || 0),
     })
   })
 
@@ -1061,15 +1360,26 @@ export function processUserChartData(
   const sortedByTokens = Array.from(userQuotaTotal.entries()).sort(
     (a, b) => b[1].tokens - a[1].tokens
   )
+  const sortedByTraffic = Array.from(userQuotaTotal.entries()).sort(
+    (a, b) => b[1].traffic - a[1].traffic
+  )
   const topUsers = sorted.slice(0, limit).map(([u]) => u)
   const topTokenUsers = sortedByTokens.slice(0, limit).map(([u]) => u)
-  const topUserSet = new Set([...topUsers, ...topTokenUsers])
+  const topTrafficUsers = sortedByTraffic.slice(0, limit).map(([u]) => u)
+  const topUserSet = new Set([
+    ...topUsers,
+    ...topTokenUsers,
+    ...topTrafficUsers,
+  ])
   const totalQuota = sorted
     .slice(0, limit)
     .reduce((s, [, stats]) => s + stats.quota, 0)
   const totalTokens = sortedByTokens
     .slice(0, limit)
     .reduce((s, [, stats]) => s + stats.tokens, 0)
+  const totalTraffic = sortedByTraffic
+    .slice(0, limit)
+    .reduce((s, [, stats]) => s + stats.traffic, 0)
 
   const rankValues = sorted.slice(0, limit).map(([username, stats]) => ({
     User: username,
@@ -1084,8 +1394,15 @@ export function processUserChartData(
       Tokens: stats.tokens,
     }))
 
+  const trafficRankValues = sortedByTraffic
+    .slice(0, limit)
+    .map(([username, stats]) => ({
+      User: username,
+      Traffic: stats.traffic,
+    }))
+
   const userColorMap = Array.from(
-    new Set([...topUsers, ...topTokenUsers])
+    new Set([...topUsers, ...topTokenUsers, ...topTrafficUsers])
   ).reduce<Record<string, string>>((acc, user, i) => {
     acc[user] = userColorRange[i % userColorRange.length]
     return acc
@@ -1093,7 +1410,7 @@ export function processUserChartData(
 
   const timeUserMap = new Map<
     string,
-    Map<string, { quota: number; tokens: number }>
+    Map<string, { quota: number; tokens: number; traffic: number }>
   >()
   const allTimePoints = new Set<string>()
 
@@ -1105,10 +1422,14 @@ export function processUserChartData(
     if (!topUserSet.has(user)) return
     if (!timeUserMap.has(timeKey)) timeUserMap.set(timeKey, new Map())
     const map = timeUserMap.get(timeKey)!
-    const prev = map.get(user) || { quota: 0, tokens: 0 }
+    const prev = map.get(user) || { quota: 0, tokens: 0, traffic: 0 }
     map.set(user, {
       quota: prev.quota + (Number(item.quota) || 0),
       tokens: prev.tokens + (Number(item.token_used) || 0),
+      traffic:
+        prev.traffic +
+        (Number(item.req_bytes) || 0) +
+        (Number(item.resp_bytes) || 0),
     })
   })
 
@@ -1144,6 +1465,22 @@ export function processUserChartData(
         Time: time,
         User: user,
         Tokens: timeUserMap.get(time)?.get(user)?.tokens || 0,
+      })
+    })
+  })
+
+  const trafficTrendValues: Array<{
+    Time: string
+    User: string
+    Traffic: number
+  }> = []
+
+  sortedTimePoints.forEach((time) => {
+    topTrafficUsers.forEach((user) => {
+      trafficTrendValues.push({
+        Time: time,
+        User: user,
+        Traffic: timeUserMap.get(time)?.get(user)?.traffic || 0,
       })
     })
   })
@@ -1386,6 +1723,128 @@ export function processUserChartData(
             array.unshift({
               key: tt('Total:'),
               value: formatTokens(sum),
+            })
+            return array
+          },
+        },
+      },
+      area: {
+        style: {
+          fillOpacity: 0.15,
+          curveType: 'monotone',
+        },
+      },
+      line: {
+        style: {
+          lineWidth: 2,
+          curveType: 'monotone',
+        },
+      },
+      point: { visible: false },
+      color: { specified: userColorMap },
+      background: { fill: 'transparent' },
+      animation: true,
+    },
+    spec_user_traffic_rank: {
+      type: 'bar',
+      data: [{ id: 'userTrafficRankData', values: trafficRankValues }],
+      xField: 'Traffic',
+      yField: 'User',
+      seriesField: 'User',
+      direction: 'horizontal',
+      title: {
+        visible: false,
+        text: tt('User Traffic Ranking'),
+        subtext: `${tt('Total:')} ${formatTrafficSize(totalTraffic)}`,
+      },
+      legends: { visible: false },
+      bar: {
+        state: { hover: { stroke: '#000', lineWidth: 1 } },
+      },
+      label: {
+        visible: true,
+        position: 'outside',
+        formatMethod: (value: number) => formatTrafficSize(value),
+        style: { fontSize: 11 },
+      },
+      axes: [
+        { orient: 'left', type: 'band' },
+        { orient: 'bottom', type: 'linear', visible: false },
+      ],
+      tooltip: {
+        mark: {
+          content: [
+            {
+              key: (datum: Record<string, unknown>) => datum?.User,
+              value: (datum: Record<string, unknown>) =>
+                formatTrafficSize(Number(datum?.Traffic) || 0),
+            },
+          ],
+        },
+      },
+      color: { specified: userColorMap },
+      background: { fill: 'transparent' },
+      animation: true,
+    },
+    spec_user_traffic_trend: {
+      type: 'area',
+      data: [{ id: 'userTrafficTrendData', values: trafficTrendValues }],
+      xField: 'Time',
+      yField: 'Traffic',
+      seriesField: 'User',
+      stack: false,
+      title: {
+        visible: false,
+        text: tt('User Traffic Trend'),
+        subtext: `${tt('Total:')} ${formatTrafficSize(totalTraffic)}`,
+      },
+      legends: { visible: true, selectMode: 'single' },
+      axes: [
+        { orient: 'bottom', type: 'band' },
+        {
+          orient: 'left',
+          type: 'linear',
+          label: {
+            formatMethod: (value: number) => formatTrafficSize(value),
+          },
+        },
+      ],
+      tooltip: {
+        mark: {
+          content: [
+            {
+              key: (datum: Record<string, unknown>) => datum?.User,
+              value: (datum: Record<string, unknown>) =>
+                formatTrafficSize(Number(datum?.Traffic) || 0),
+            },
+          ],
+        },
+        dimension: {
+          content: [
+            {
+              key: (datum: Record<string, unknown>) => datum?.User,
+              value: (datum: Record<string, unknown>) =>
+                Number(datum?.Traffic) || 0,
+            },
+          ],
+          updateContent: (
+            array: Array<{
+              key: string
+              value: string | number
+            }>
+          ) => {
+            array.sort(
+              (a, b) => (Number(b.value) || 0) - (Number(a.value) || 0)
+            )
+            let sum = 0
+            for (let i = 0; i < array.length; i++) {
+              const v = Number(array[i].value) || 0
+              sum += v
+              array[i].value = formatTrafficSize(v)
+            }
+            array.unshift({
+              key: tt('Total:'),
+              value: formatTrafficSize(sum),
             })
             return array
           },

@@ -255,6 +255,42 @@ export function parseTimestampFromInput(value: string): number {
 }
 
 // ============================================================================
+// Traffic Size Formatting (KB / M / G / T, never raw bytes)
+// ============================================================================
+
+const TRAFFIC_KB = 1024
+const TRAFFIC_MB = 1024 * 1024
+const TRAFFIC_GB = 1024 * 1024 * 1024
+const TRAFFIC_TB = 1024 * 1024 * 1024 * 1024
+const TRAFFIC_MB_THRESHOLD = 10 * TRAFFIC_KB
+
+function trimTrafficTrailingZeros(value: string): string {
+  return value.replace(/\.?0+$/, '')
+}
+
+/**
+ * Format a byte count into compact M / G / T units (falling back to KB only
+ * for tiny payloads under 10 KB, never displaying raw byte integers).
+ */
+export function formatTrafficSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB'
+  if (bytes >= TRAFFIC_TB) {
+    const val = bytes / TRAFFIC_TB
+    return `${trimTrafficTrailingZeros(val >= 100 ? val.toFixed(1) : val.toFixed(2))}T`
+  }
+  if (bytes >= TRAFFIC_GB) {
+    const val = bytes / TRAFFIC_GB
+    return `${trimTrafficTrailingZeros(val >= 100 ? val.toFixed(1) : val.toFixed(2))}G`
+  }
+  if (bytes >= TRAFFIC_MB_THRESHOLD) {
+    const val = bytes / TRAFFIC_MB
+    return `${trimTrafficTrailingZeros(val >= 100 ? val.toFixed(1) : val.toFixed(2))}M`
+  }
+  const kb = Math.max(0.1, bytes / TRAFFIC_KB)
+  return `${trimTrafficTrailingZeros(kb.toFixed(1))} KB`
+}
+
+// ============================================================================
 // Color Generation
 // ============================================================================
 

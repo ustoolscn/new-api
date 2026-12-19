@@ -33,6 +33,8 @@ import type {
   ProcessedFlowData,
 } from '@/features/dashboard/types'
 
+import { formatTrafficSize } from '@/lib/format'
+
 import { getDashboardChartColors } from './charts'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -42,12 +44,14 @@ type FlowMetrics = {
   quota: number
   tokens: number
   requests: number
+  traffic: number
 }
 
 type FlowSankeyLabels = {
   quota: string
   tokens: string
   requests: string
+  traffic?: string
   share: string
 }
 
@@ -95,6 +99,7 @@ const DEFAULT_FLOW_SANKEY_LABELS: FlowSankeyLabels = {
   quota: 'Quota',
   tokens: 'Tokens',
   requests: 'Requests',
+  traffic: 'Traffic',
   share: 'Share',
 }
 
@@ -158,12 +163,14 @@ function rowMetrics(row: FlowQuotaDataItem): FlowMetrics {
     quota: numberValue(row.quota),
     tokens: numberValue(row.token_used),
     requests: numberValue(row.count),
+    traffic: numberValue(row.req_bytes) + numberValue(row.resp_bytes),
   }
 }
 
 function metricValue(metrics: FlowMetrics, metric: FlowMetric): number {
   if (metric === 'requests') return metrics.requests
   if (metric === 'tokens') return metrics.tokens
+  if (metric === 'traffic') return metrics.traffic
   return metrics.quota
 }
 
@@ -425,6 +432,7 @@ function addNode(
     requests: 0,
     quota: 0,
     tokens: 0,
+    traffic: 0,
     color,
     colorKey,
   }
@@ -432,6 +440,7 @@ function addNode(
   previous.requests += metrics.requests
   previous.quota += metrics.quota
   previous.tokens += metrics.tokens
+  previous.traffic += metrics.traffic
   map.set(pathNode.id, previous)
 }
 
@@ -452,6 +461,7 @@ function addLink(
     requests: 0,
     quota: 0,
     tokens: 0,
+    traffic: 0,
     sourceLabel: source.label,
     targetLabel: target.label,
     color,
@@ -465,6 +475,7 @@ function addLink(
   previous.requests += metrics.requests
   previous.quota += metrics.quota
   previous.tokens += metrics.tokens
+  previous.traffic += metrics.traffic
   map.set(key, previous)
 }
 
@@ -527,12 +538,14 @@ function buildSummary(rows: FlowQuotaDataItem[]): FlowSummary {
       summary.quota += metrics.quota
       summary.tokens += metrics.tokens
       summary.requests += metrics.requests
+      summary.traffic += metrics.traffic
       return summary
     },
     {
       quota: 0,
       tokens: 0,
       requests: 0,
+      traffic: 0,
     }
   )
 }
@@ -870,7 +883,10 @@ function buildUserFilterOptions(
     .map(([value, user]) => ({
       value,
       label: user.label,
-      valueLabel: formatNumber(user.value),
+      valueLabel:
+        metric === 'traffic'
+          ? formatTrafficSize(user.value)
+          : formatNumber(user.value),
       valueRaw: user.value,
       color: user.color,
     }))
@@ -931,7 +947,10 @@ function buildNodeFilterOptions(
         kind: rank.node.kind,
         value: rank.node.id,
         label: rank.node.label,
-        valueLabel: formatNumber(rank.value),
+        valueLabel:
+          metric === 'traffic'
+            ? formatTrafficSize(rank.value)
+            : formatNumber(rank.value),
         valueRaw: rank.value,
         color: colors.get(rank.node.id) ?? colorAt(0, palette),
       })
@@ -1107,6 +1126,12 @@ function tooltipMetricLines(
         formattedNumber(datum, 'requests'),
     },
     {
+      key: labels.traffic ?? DEFAULT_FLOW_SANKEY_LABELS.traffic!,
+      value: (datum: Record<string, unknown>) =>
+        formatTrafficSize(metricValue(datum, 'traffic')),
+      visible: (datum: Record<string, unknown>) => hasMetric(datum, 'traffic'),
+    },
+    {
       key: labels.share,
       value: (datum: Record<string, unknown>) =>
         `${(metricValue(datum, 'share') * 100).toFixed(1)}%`,
@@ -1137,6 +1162,7 @@ export function buildFlowSankeySpec(
               requests: node.requests,
               quota: node.quota,
               tokens: node.tokens,
+              traffic: node.traffic,
               color: node.color,
               colorKey: node.colorKey,
               highlighted: node.highlighted,
@@ -1163,6 +1189,7 @@ export function buildFlowSankeySpec(
                   requests: link.requests,
                   quota: link.quota,
                   tokens: link.tokens,
+                  traffic: link.traffic,
                   color: link.color,
                   linkColor: link.linkColor,
                   linkAlpha: link.linkAlpha,

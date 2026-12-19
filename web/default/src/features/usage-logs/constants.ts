@@ -40,6 +40,9 @@ export const DEFAULT_LOG_STATS: LogStatistics = {
   cache_read_tokens: 0,
   cache_write_tokens: 0,
   completion_tokens: 0,
+  req_bytes: 0,
+  resp_bytes: 0,
+  traffic_bytes: 0,
   model_stats: [],
 }
 

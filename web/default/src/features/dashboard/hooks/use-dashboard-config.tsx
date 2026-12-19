@@ -25,6 +25,7 @@ import {
   Flame,
   TrendingUp,
   Activity,
+  ArrowUpDown,
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -70,6 +71,14 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
       getValue: (stat) => stat?.tpm ?? 0,
     },
     {
+      key: 'traffic',
+      title: t('Total Traffic'),
+      description: t('Statistical traffic'),
+      icon: ArrowUpDown,
+      iconTone: 'chart-3',
+      getValue: (stat) => stat?.traffic ?? 0,
+    },
+    {
       key: 'avgRpm',
       title: t('Average RPM'),
       description: t('Requests per minute'),
@@ -92,6 +101,8 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
 
 export function useSummaryCardsConfig(totals: {
   todayUsageDisplay: string
+  todayTrafficDisplay: string
+  todayTrafficDesc: string
   usedDisplay: string
   requestCountDisplay: string
   currencyLabel: string
@@ -108,6 +119,13 @@ export function useSummaryCardsConfig(totals: {
         ? `${t('Consumed in the last 24 hours')} (${totals.currencyLabel})`
         : t('Consumed in the last 24 hours'),
       icon: Flame,
+    },
+    {
+      key: 'todayTraffic',
+      title: t('Last 24h traffic'),
+      value: totals.todayTrafficDisplay,
+      description: totals.todayTrafficDesc,
+      icon: ArrowUpDown,
     },
     {
       key: 'usage',

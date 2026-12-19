@@ -63,7 +63,7 @@ import type { UsageLog } from '../../data/schema'
 import {
   parseLogOther,
   formatTrafficSize,
-  getAdminTrafficBytes,
+  getLogTrafficBytes,
   getParamOverrideActionLabel,
   parseAuditLine,
   decodeBillingExprB64,
@@ -958,7 +958,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
     promptTokensTotal > 0 && cacheReadTokens > 0
       ? Math.min(100, Math.round((cacheReadTokens / promptTokensTotal) * 100))
       : null
-  const adminTraffic = getAdminTrafficBytes(other, props.isAdmin)
+  const logTraffic = getLogTrafficBytes(props.log, other)
 
   return (
     <Sheet open={props.open} onOpenChange={props.onOpenChange}>
@@ -1158,17 +1158,17 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-          {adminTraffic && (
+          {logTraffic && (
             <DetailRow
               label={t('Traffic')}
               value={
                 <span className='font-mono tabular-nums'>
                   <span className='font-medium'>
-                    {formatTrafficSize(adminTraffic.totalBytes)}
+                    {formatTrafficSize(logTraffic.totalBytes)}
                   </span>
                   <span className='text-muted-foreground ml-1.5'>
-                    ({t('Upload')} {formatTrafficSize(adminTraffic.reqBytes)} /{' '}
-                    {t('Download')} {formatTrafficSize(adminTraffic.respBytes)})
+                    ({t('Upload')} {formatTrafficSize(logTraffic.reqBytes)} /{' '}
+                    {t('Download')} {formatTrafficSize(logTraffic.respBytes)})
                   </span>
                 </span>
               }

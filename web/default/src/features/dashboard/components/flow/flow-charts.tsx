@@ -21,6 +21,7 @@ import { VChart } from '@visactor/react-vchart'
 import type { EventParamsDefinition, IVChart } from '@visactor/vchart'
 import {
   Activity,
+  ArrowUpDown,
   ChevronRight,
   CircleAlert,
   EyeOff,
@@ -85,7 +86,7 @@ import type {
   FlowRole,
 } from '@/features/dashboard/types'
 import { hasPermission } from '@/lib/admin-permissions'
-import { formatQuota } from '@/lib/format'
+import { formatQuota, formatTrafficSize } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { computeTimeRange } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
@@ -105,12 +106,14 @@ const FLOW_METRIC_OPTIONS = [
   { value: 'quota', labelKey: 'By quota', icon: WalletCards },
   { value: 'tokens', labelKey: 'By tokens', icon: Hash },
   { value: 'requests', labelKey: 'By requests', icon: Activity },
+  { value: 'traffic', labelKey: 'By traffic', icon: ArrowUpDown },
 ] as const
 
 const FLOW_METRIC_LABEL_KEYS: Record<FlowMetric, string> = {
   quota: 'Quota',
   tokens: 'Tokens',
   requests: 'Requests',
+  traffic: 'Traffic',
 }
 
 const FLOW_TOP_LIMIT_OPTIONS = [10, 20, 50, 100] as const
@@ -394,8 +397,11 @@ export function FlowCharts(props: FlowChartsProps) {
   )
   const metricLabel = t(FLOW_METRIC_LABEL_KEYS[metric])
   const formatNodeMetricValue = useCallback(
-    (value: number) =>
-      metric === 'quota' ? formatQuota(value) : formatFlowMetricNumber(value),
+    (value: number) => {
+      if (metric === 'quota') return formatQuota(value)
+      if (metric === 'traffic') return formatTrafficSize(value)
+      return formatFlowMetricNumber(value)
+    },
     [metric]
   )
   // Explicit filters (the chips/dropdown control) narrow the rows that feed the
@@ -459,6 +465,7 @@ export function FlowCharts(props: FlowChartsProps) {
         quota: t('Quota'),
         tokens: t('Tokens'),
         requests: t('Requests'),
+        traffic: t('Traffic'),
         share: t('Share'),
       }),
     [chartTitle, flowData.flow, t]

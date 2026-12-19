@@ -27,7 +27,7 @@ export {
   formatModelName,
   formatDuration,
   formatTrafficSize,
-  getAdminTrafficBytes,
+  getLogTrafficBytes,
   getParamOverrideActionLabel,
   parseAuditLine,
   isViolationFeeLog,

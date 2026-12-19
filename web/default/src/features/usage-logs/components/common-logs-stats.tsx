@@ -18,7 +18,17 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatCompactNumber, formatLogQuota } from '@/lib/format'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import {
+  formatCompactNumber,
+  formatLogQuota,
+  formatTrafficSize,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { getLogStats, getUserLogStats } from '../api'
@@ -113,6 +123,9 @@ export function CommonLogsStats() {
   const cacheReadLabel = t('Cache Read')
   const cacheWriteLabel = t('Cache Write')
   const outputLabel = t('Output Tokens')
+  const reqBytes = stats?.req_bytes ?? 0
+  const respBytes = stats?.resp_bytes ?? 0
+  const trafficBytes = stats?.traffic_bytes ?? reqBytes + respBytes
 
   return (
     <div className='flex min-w-0 flex-wrap items-center gap-1.5'>
@@ -151,6 +164,30 @@ export function CommonLogsStats() {
         value={formatTokenStat(stats?.completion_tokens)}
         accent='bg-violet-500/70'
       />
+      <TooltipProvider delay={200}>
+        <Tooltip>
+          <TooltipTrigger render={<span className='inline-flex' />}>
+            <StatBadge
+              label={t('Traffic')}
+              value={formatTrafficSize(trafficBytes)}
+              accent='bg-cyan-500/70'
+            />
+          </TooltipTrigger>
+          <TooltipContent>
+            <div className='space-y-0.5 text-xs'>
+              <p>
+                {t('Upload')}: {formatTrafficSize(reqBytes)}
+              </p>
+              <p>
+                {t('Download')}: {formatTrafficSize(respBytes)}
+              </p>
+              <p>
+                {t('Total')}: {formatTrafficSize(trafficBytes)}
+              </p>
+            </div>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
 
       {modelStats.length > 0 ? (
         <Popover open={breakdownOpen} onOpenChange={setBreakdownOpen}>
@@ -204,8 +241,11 @@ export function CommonLogsStats() {
                     <th className='bg-muted border-border sticky top-0 z-20 border-b px-2.5 py-2 text-right font-medium'>
                       {cacheWriteLabel}
                     </th>
-                    <th className='bg-muted border-border sticky top-0 z-20 border-b px-3 py-2 text-right font-medium'>
+                    <th className='bg-muted border-border sticky top-0 z-20 border-b px-2.5 py-2 text-right font-medium'>
                       {outputLabel}
+                    </th>
+                    <th className='bg-muted border-border sticky top-0 z-20 border-b px-3 py-2 text-right font-medium'>
+                      {t('Traffic')}
                     </th>
                   </tr>
                 </thead>
@@ -213,6 +253,10 @@ export function CommonLogsStats() {
                   {modelStats.map((item) => {
                     const name = item.model_name || '-'
                     const isSelected = activeModel === name
+                    const itemReqBytes = item.req_bytes ?? 0
+                    const itemRespBytes = item.resp_bytes ?? 0
+                    const itemTrafficBytes =
+                      item.traffic_bytes ?? itemReqBytes + itemRespBytes
                     return (
                       <tr
                         key={name}
@@ -239,8 +283,16 @@ export function CommonLogsStats() {
                         <td className='border-border/50 border-b px-2.5 py-1.5 text-right font-mono'>
                           {formatTokenStat(item.cache_write_tokens)}
                         </td>
-                        <td className='border-border/50 border-b px-3 py-1.5 text-right font-mono'>
+                        <td className='border-border/50 border-b px-2.5 py-1.5 text-right font-mono'>
                           {formatTokenStat(item.completion_tokens)}
+                        </td>
+                        <td
+                          className='border-border/50 border-b px-3 py-1.5 text-right font-mono'
+                          title={`${t('Upload')}: ${formatTrafficSize(itemReqBytes)} / ${t('Download')}: ${formatTrafficSize(itemRespBytes)}`}
+                        >
+                          {itemTrafficBytes > 0
+                            ? formatTrafficSize(itemTrafficBytes)
+                            : '—'}
                         </td>
                       </tr>
                     )

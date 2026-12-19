@@ -42,7 +42,7 @@ import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
 import {
   formatTrafficSize,
-  getAdminTrafficBytes,
+  getLogTrafficBytes,
   parseLogOther,
 } from '../lib/format'
 import { getUncachedInputTokens } from '../lib/tokens'
@@ -323,13 +323,12 @@ function CommonLogsCard<TData>({
   cells: Map<string, Cell<TData, unknown>>
 }) {
   const { t } = useTranslation()
-  const { isAdminView } = useLogsViewScope()
 
   const modelCell = cells.get('model_name')
   const quotaCell = cells.get('quota')
   const rowData = cells.get('created_at')?.row.original as UsageLog | undefined
   const traffic = rowData
-    ? getAdminTrafficBytes(parseLogOther(rowData.other), isAdminView)
+    ? getLogTrafficBytes(rowData, parseLogOther(rowData.other))
     : null
 
   return (

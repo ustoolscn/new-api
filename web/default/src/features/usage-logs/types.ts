@@ -328,6 +328,9 @@ export interface LogStatistics {
   cache_read_tokens: number
   cache_write_tokens: number
   completion_tokens: number
+  req_bytes?: number
+  resp_bytes?: number
+  traffic_bytes?: number
   model_stats?: ModelTokenStatistics[]
 }
 
@@ -340,6 +343,9 @@ export interface ModelTokenStatistics {
   cache_read_tokens: number
   cache_write_tokens: number
   completion_tokens: number
+  req_bytes?: number
+  resp_bytes?: number
+  traffic_bytes?: number
 }
 
 // ============================================================================

@@ -31,6 +31,8 @@ export interface QuotaDataItem {
   token_used?: number
   count?: number
   quota?: number
+  req_bytes?: number
+  resp_bytes?: number
 }
 
 export interface FlowQuotaDataItem {
@@ -46,9 +48,11 @@ export interface FlowQuotaDataItem {
   token_used?: number
   count?: number
   quota?: number
+  req_bytes?: number
+  resp_bytes?: number
 }
 
-export type FlowMetric = 'quota' | 'tokens' | 'requests'
+export type FlowMetric = 'quota' | 'tokens' | 'requests' | 'traffic'
 
 export type FlowOverflowMode = 'aggregate' | 'hide'
 
@@ -100,6 +104,7 @@ export interface DashboardFlowNode {
   requests: number
   quota: number
   tokens: number
+  traffic: number
   color: string
   colorKey: string
   highlighted?: boolean
@@ -113,6 +118,7 @@ export interface DashboardFlowLink {
   requests: number
   quota: number
   tokens: number
+  traffic: number
   sourceLabel: string
   targetLabel: string
   color: string
@@ -156,6 +162,7 @@ export interface FlowSummary {
   quota: number
   tokens: number
   requests: number
+  traffic: number
 }
 
 export interface ProcessedFlowData {
@@ -193,7 +200,7 @@ export interface DashboardFilters {
 
 export type ConsumptionDistributionChartType = 'bar' | 'area'
 
-export type ConsumptionDistributionMetric = 'quota' | 'tokens'
+export type ConsumptionDistributionMetric = 'quota' | 'tokens' | 'traffic'
 
 export type ModelAnalyticsChartTab = 'trend' | 'proportion' | 'top'
 
@@ -244,10 +251,13 @@ export interface ProcessedChartData {
   spec_area: VChartSpec
   spec_token_line: VChartSpec
   spec_token_area: VChartSpec
+  spec_traffic_line: VChartSpec
+  spec_traffic_area: VChartSpec
   spec_model_line: VChartSpec
   spec_rank_bar: VChartSpec
   totalQuotaDisplay: string
   totalTokensDisplay: string
+  totalTrafficDisplay: string
   totalCountDisplay: string
 }
 
@@ -256,6 +266,8 @@ export interface ProcessedUserChartData {
   spec_user_trend: VChartSpec
   spec_user_token_rank: VChartSpec
   spec_user_token_trend: VChartSpec
+  spec_user_traffic_rank: VChartSpec
+  spec_user_traffic_trend: VChartSpec
 }
 
 // ============================================================================

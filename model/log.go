@@ -73,6 +73,8 @@ type Log struct {
 	Quota             int    `json:"quota" gorm:"default:0"`
 	PromptTokens      int    `json:"prompt_tokens" gorm:"default:0"`
 	CompletionTokens  int    `json:"completion_tokens" gorm:"default:0"`
+	ReqBytes          int64  `json:"req_bytes" gorm:"bigint;default:0"`
+	RespBytes         int64  `json:"resp_bytes" gorm:"bigint;default:0"`
 	UseTime           int    `json:"use_time" gorm:"default:0"`
 	IsStream          bool   `json:"is_stream"`
 	ChannelId         int    `json:"channel" gorm:"index"`
@@ -397,19 +399,9 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			adminInfo["request_snapshot"] = snapshot
 		}
 	}
+	var reqBytes, respBytes int64
 	if !params.ChannelTest {
-		if reqBytes, respBytes := common.GetTrafficBytes(c); reqBytes > 0 || respBytes > 0 {
-			if params.Other == nil {
-				params.Other = make(map[string]any)
-			}
-			adminInfo, ok := params.Other["admin_info"].(map[string]any)
-			if !ok || adminInfo == nil {
-				adminInfo = make(map[string]any)
-				params.Other["admin_info"] = adminInfo
-			}
-			adminInfo["req_bytes"] = reqBytes
-			adminInfo["resp_bytes"] = respBytes
-		}
+		reqBytes, respBytes = common.GetTrafficBytes(c)
 	}
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
@@ -428,6 +420,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		Content:           params.Content,
 		PromptTokens:      params.PromptTokens,
 		CompletionTokens:  params.CompletionTokens,
+		ReqBytes:          reqBytes,
+		RespBytes:         respBytes,
 		TokenName:         params.TokenName,
 		ModelName:         params.ModelName,
 		Quota:             params.Quota,
@@ -460,6 +454,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			Quota:     params.Quota,
 			CreatedAt: createdAt,
 			TokenUsed: tokenUsed,
+			ReqBytes:  reqBytes,
+			RespBytes: respBytes,
 			Margin:    channelMargin(params.ChannelId, params.Quota, params.Other, params.ChannelTest),
 			UseGroup:  params.Group,
 			TokenID:   params.TokenId,
@@ -691,6 +687,9 @@ type Stat struct {
 	CacheReadTokens  int              `json:"cache_read_tokens"`
 	CacheWriteTokens int              `json:"cache_write_tokens"`
 	CompletionTokens int              `json:"completion_tokens"`
+	ReqBytes         int64            `json:"req_bytes"`
+	RespBytes        int64            `json:"resp_bytes"`
+	TrafficBytes     int64            `json:"traffic_bytes" gorm:"-"`
 	ModelStats       []ModelTokenStat `json:"model_stats" gorm:"-"`
 }
 
@@ -703,6 +702,9 @@ type ModelTokenStat struct {
 	CacheReadTokens  int    `json:"cache_read_tokens"`
 	CacheWriteTokens int    `json:"cache_write_tokens"`
 	CompletionTokens int    `json:"completion_tokens"`
+	ReqBytes         int64  `json:"req_bytes"`
+	RespBytes        int64  `json:"resp_bytes"`
+	TrafficBytes     int64  `json:"traffic_bytes" gorm:"-"`
 }
 
 type logOtherTokenUsage struct {
@@ -833,7 +835,7 @@ func applyLogCacheTokenStats(tx *gorm.DB, recentSince int64, stat *Stat, modelSt
 func collectModelTokenStatsFromLogQuery(tx *gorm.DB) (map[string]*ModelTokenStat, error) {
 	var rows []ModelTokenStat
 	if err := tx.
-		Select("model_name, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(completion_tokens), 0) AS completion_tokens").
+		Select("model_name, COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(completion_tokens), 0) AS completion_tokens, COALESCE(SUM(req_bytes), 0) AS req_bytes, COALESCE(SUM(resp_bytes), 0) AS resp_bytes").
 		Group("model_name").
 		Scan(&rows).Error; err != nil {
 		return nil, err
@@ -842,6 +844,7 @@ func collectModelTokenStatsFromLogQuery(tx *gorm.DB) (map[string]*ModelTokenStat
 	modelStats := make(map[string]*ModelTokenStat, len(rows))
 	for i := range rows {
 		rows[i].InputTokens = rows[i].PromptTokens
+		rows[i].TrafficBytes = rows[i].ReqBytes + rows[i].RespBytes
 		modelStats[rows[i].ModelName] = &rows[i]
 	}
 	return modelStats, nil
@@ -867,7 +870,7 @@ func modelTokenStatsMapToSortedSlice(modelStats map[string]*ModelTokenStat) []Mo
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, requestId string, upstreamRequestId string) (stat Stat, err error) {
 	tx, err := applyLogStatFilters(
-		LOG_DB.Table("logs").Select("COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(completion_tokens), 0) AS completion_tokens"),
+		LOG_DB.Table("logs").Select("COALESCE(SUM(quota), 0) AS quota, COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, COALESCE(SUM(completion_tokens), 0) AS completion_tokens, COALESCE(SUM(req_bytes), 0) AS req_bytes, COALESCE(SUM(resp_bytes), 0) AS resp_bytes"),
 		startTimestamp,
 		endTimestamp,
 		modelName,
@@ -956,6 +959,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	}
 	stat.InputTokens = max(stat.InputTokens, 0)
 	stat.CacheTokens = stat.CacheReadTokens + stat.CacheWriteTokens
+	stat.TrafficBytes = stat.ReqBytes + stat.RespBytes
 	stat.ModelStats = modelTokenStatsMapToSortedSlice(modelStats)
 
 	return stat, nil

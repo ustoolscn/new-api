@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { VChart } from '@visactor/react-vchart'
-import { Users, Loader2, Coins, WalletCards } from 'lucide-react'
+import { ArrowUpDown, Users, Loader2, Coins, WalletCards } from 'lucide-react'
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -60,6 +60,7 @@ const USER_CHARTS: {
     specKeys: {
       quota: 'spec_user_rank',
       tokens: 'spec_user_token_rank',
+      traffic: 'spec_user_traffic_rank',
     },
   },
   {
@@ -68,6 +69,7 @@ const USER_CHARTS: {
     specKeys: {
       quota: 'spec_user_trend',
       tokens: 'spec_user_token_trend',
+      traffic: 'spec_user_traffic_trend',
     },
   },
 ]
@@ -79,6 +81,7 @@ const METRIC_OPTIONS: {
 }[] = [
   { value: 'quota', labelKey: 'Amount', icon: WalletCards },
   { value: 'tokens', labelKey: 'Tokens', icon: Coins },
+  { value: 'traffic', labelKey: 'Traffic', icon: ArrowUpDown },
 ]
 
 const TOP_USER_LIMIT_OPTIONS = [5, 10, 20, 50]

@@ -29,7 +29,7 @@ import { useSummaryCardsConfig } from '@/features/dashboard/hooks/use-dashboard-
 import type { QuotaDataItem } from '@/features/dashboard/types'
 import { useStatus } from '@/hooks/use-status'
 import { getCurrencyLabel, isCurrencyDisplayEnabled } from '@/lib/currency'
-import { formatNumber, formatQuota } from '@/lib/format'
+import { formatNumber, formatQuota, formatTrafficSize } from '@/lib/format'
 import { computeTimeRange } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -38,7 +38,7 @@ import { StatCard } from '../ui/stat-card'
 
 const SUMMARY_SPARKLINE_BUCKETS = 12
 
-type SummarySparklineKey = 'balance' | 'usage' | 'requests'
+type SummarySparklineKey = 'balance' | 'usage' | 'requests' | 'traffic'
 
 function getBucketIndex(
   timestamp: number,
@@ -59,6 +59,7 @@ function buildSummarySparklines(
 ): Record<SummarySparklineKey, number[]> {
   const usage = Array.from({ length: SUMMARY_SPARKLINE_BUCKETS }, () => 0)
   const requests = Array.from({ length: SUMMARY_SPARKLINE_BUCKETS }, () => 0)
+  const traffic = Array.from({ length: SUMMARY_SPARKLINE_BUCKETS }, () => 0)
 
   for (const item of data) {
     const timestamp = Number(item.created_at) || start
@@ -70,6 +71,7 @@ function buildSummarySparklines(
     )
     usage[index] += Number(item.quota) || 0
     requests[index] += Number(item.count) || 0
+    traffic[index] += (Number(item.req_bytes) || 0) + (Number(item.resp_bytes) || 0)
   }
 
   let balance = currentBalance
@@ -87,6 +89,7 @@ function buildSummarySparklines(
     balance: balanceTrend,
     usage,
     requests,
+    traffic,
   }
 }
 
@@ -96,6 +99,7 @@ function getSummarySparkline(
 ): number[] | undefined {
   if (key === 'usage') return sparklineData.usage
   if (key === 'requests') return sparklineData.requests
+  if (key === 'todayTraffic') return sparklineData.traffic
   return undefined
 }
 
@@ -206,11 +210,26 @@ export function SummaryCards() {
     [usageTrendQuery.data?.data]
   )
 
+  const recentTraffic = useMemo(() => {
+    let reqBytes = 0
+    let respBytes = 0
+    for (const item of usageTrendQuery.data?.data ?? []) {
+      reqBytes += Number(item.req_bytes) || 0
+      respBytes += Number(item.resp_bytes) || 0
+    }
+    return { reqBytes, respBytes, totalBytes: reqBytes + respBytes }
+  }, [usageTrendQuery.data?.data])
+
   const healthLevel = getHealthLevel(remainQuota, recentUsage)
   const healthCfg = HEALTH_CONFIG[healthLevel]
   const runwayDays = getRunwayDays(remainQuota, recentUsage)
 
   const todayUsageDisplay = formatQuota(recentUsage)
+  const todayTrafficDisplay = formatTrafficSize(recentTraffic.totalBytes)
+  const todayTrafficDesc =
+    recentTraffic.totalBytes > 0
+      ? `↑${formatTrafficSize(recentTraffic.reqBytes)} / ↓${formatTrafficSize(recentTraffic.respBytes)}`
+      : t('Traffic in the last 24 hours')
   let runwayDisplay: string
   if (runwayDays !== null) {
     if (runwayDays < 1) {
@@ -229,10 +248,12 @@ export function SummaryCards() {
   const items = useSummaryCardsConfig({
     ...summaryValues,
     todayUsageDisplay,
+    todayTrafficDisplay,
+    todayTrafficDesc,
     currencyEnabled,
     currencyLabel,
   }).map((config, index) => {
-    const tones = ['accent-1', 'accent-2', 'accent-3'] as const
+    const tones = ['accent-1', 'accent-2', 'accent-3', 'accent-1'] as const
 
     return {
       key: config.key,
@@ -266,7 +287,7 @@ export function SummaryCards() {
               </p>
             </div>
           </div>
-          <StaggerContainer className='grid grid-cols-3 gap-1.5 sm:gap-3'>
+          <StaggerContainer className='grid grid-cols-2 gap-1.5 sm:gap-3 lg:grid-cols-4'>
             {items.map((it) => (
               <StaggerItem
                 key={it.key}
