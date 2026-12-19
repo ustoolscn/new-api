@@ -151,6 +151,8 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
 
 interface StreamTpsCellProps {
   isStream: boolean
+  isWebSocket?: boolean
+  wsMode?: string
   tokensPerSecond?: number | null
   streamStatus?: LogOtherData['stream_status']
   className?: string
@@ -165,6 +167,12 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
       ? `${Math.round(props.tokensPerSecond)} t/s`
       : '—'
   const streamLabel = props.isStream ? t('Stream') : t('Non-stream')
+  const wsTooltip =
+    props.wsMode === 'passthrough'
+      ? t('WebSocket Passthrough')
+      : props.wsMode === 'http_bridge'
+        ? t('WebSocket HTTP Bridge')
+        : 'WebSocket'
 
   return (
     <div
@@ -180,6 +188,20 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
         )}
       >
         {streamLabel}
+        {props.isWebSocket && (
+          <TooltipProvider delay={200}>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className='inline-flex items-center rounded border border-violet-500/25 bg-violet-500/12 px-1 py-px font-mono text-[10px] leading-tight font-semibold text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300' />
+                }
+              >
+                WS
+              </TooltipTrigger>
+              <TooltipContent>{wsTooltip}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
         {showStreamError && (
           <TooltipProvider>
             <Tooltip>

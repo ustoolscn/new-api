@@ -708,6 +708,8 @@ export function useCommonLogsColumns(
         return (
           <StreamTpsCell
             isStream={log.is_stream}
+            isWebSocket={Boolean(other?.ws)}
+            wsMode={isAdmin ? other?.admin_info?.responses_ws_mode : undefined}
             tokensPerSecond={tokensPerSecond}
             streamStatus={other?.stream_status}
           />

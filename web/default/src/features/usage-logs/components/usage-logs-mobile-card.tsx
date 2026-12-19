@@ -49,7 +49,7 @@ import {
 } from '../lib/utils'
 import type { LogCategory } from '../types'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
-import { useUsageLogsContext } from './usage-logs-provider'
+import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
 
 const logTypeRowTint: Record<number, string> = {
   [LOG_TYPE_ENUM.ERROR]:
@@ -281,6 +281,7 @@ function MobileUserField({ log }: { log: UsageLog }) {
 
 /** Merge stream badge + TPS with first-token / duration on one row. */
 function MobileStreamTimingField({ log }: { log: UsageLog }) {
+  const { isAdminView } = useLogsViewScope()
   if (!isTimingLogType(log.type)) return null
 
   const other = parseLogOther(log.other)
@@ -302,6 +303,8 @@ function MobileStreamTimingField({ log }: { log: UsageLog }) {
       />
       <StreamTpsCell
         isStream={log.is_stream}
+        isWebSocket={Boolean(other?.ws)}
+        wsMode={isAdminView ? other?.admin_info?.responses_ws_mode : undefined}
         tokensPerSecond={tokensPerSecond}
         streamStatus={other?.stream_status}
         className='shrink-0'

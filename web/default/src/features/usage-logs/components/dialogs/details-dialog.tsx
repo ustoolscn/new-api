@@ -1133,6 +1133,28 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
+          {other?.ws && (
+            <DetailRow
+              label={t('Transport')}
+              value={
+                <span className='inline-flex flex-wrap items-center gap-1.5'>
+                  <span className='inline-flex items-center rounded border border-violet-500/25 bg-violet-500/12 px-1.5 py-px font-mono text-[11px] leading-tight font-semibold text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300'>
+                    WS
+                  </span>
+                  <span>
+                    {props.isAdmin &&
+                    adminInfo?.responses_ws_mode === 'passthrough'
+                      ? t('WebSocket Passthrough')
+                      : props.isAdmin &&
+                          adminInfo?.responses_ws_mode === 'http_bridge'
+                        ? t('WebSocket HTTP Bridge')
+                        : 'WebSocket'}
+                  </span>
+                </span>
+              }
+            />
+          )}
+
           {showTiming && props.log.use_time > 0 && (
             <DetailRow
               label={t('Response Time')}
