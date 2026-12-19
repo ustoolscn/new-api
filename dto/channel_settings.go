@@ -11,6 +11,13 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 )
 
+const (
+	ResponsesWebSocketModeAuto        = "auto"
+	ResponsesWebSocketModePassthrough = "passthrough"
+	ResponsesWebSocketModeHTTPBridge  = "http_bridge"
+	ResponsesWebSocketModeOff         = "off"
+)
+
 type ChannelSettings struct {
 	UsageAdjustment        *UsageAdjustment `json:"usage_adjustment,omitempty"`
 	ForceFormat            bool             `json:"force_format,omitempty"`
@@ -19,6 +26,24 @@ type ChannelSettings struct {
 	PassThroughBodyEnabled bool             `json:"pass_through_body_enabled,omitempty"`
 	SystemPrompt           string           `json:"system_prompt,omitempty"`
 	SystemPromptOverride   bool             `json:"system_prompt_override,omitempty"`
+	ResponsesWebSocketMode string           `json:"responses_websocket_mode,omitempty"`
+}
+
+func NormalizeResponsesWebSocketMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case ResponsesWebSocketModePassthrough:
+		return ResponsesWebSocketModePassthrough
+	case ResponsesWebSocketModeHTTPBridge:
+		return ResponsesWebSocketModeHTTPBridge
+	case ResponsesWebSocketModeOff:
+		return ResponsesWebSocketModeOff
+	default:
+		return ResponsesWebSocketModeAuto
+	}
+}
+
+func (s ChannelSettings) EffectiveResponsesWebSocketMode() string {
+	return NormalizeResponsesWebSocketMode(s.ResponsesWebSocketMode)
 }
 
 type VertexKeyType string

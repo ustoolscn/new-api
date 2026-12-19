@@ -285,6 +285,7 @@ const SENSITIVE_FORM_FIELDS = [
   'thinking_to_content',
   'proxy',
   'pass_through_body_enabled',
+  'responses_websocket_mode',
   'system_prompt',
   'system_prompt_override',
   'allow_service_tier',
@@ -340,6 +341,8 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.force_format ||
     values.thinking_to_content ||
     values.pass_through_body_enabled ||
+    (values.responses_websocket_mode &&
+      values.responses_websocket_mode !== 'auto') ||
     values.system_prompt_override ||
     values.claude_beta_query ||
     values.claude_code_mimic ||
@@ -744,6 +747,7 @@ export function ChannelMutateDrawer({
   const currentForceFormat = form.watch('force_format')
   const currentThinkingToContent = form.watch('thinking_to_content')
   const currentPassThroughBodyEnabled = form.watch('pass_through_body_enabled')
+  const currentResponsesWebSocketMode = form.watch('responses_websocket_mode')
   const currentDisableTaskPollingSleep = form.watch(
     'disable_task_polling_sleep'
   )
@@ -998,6 +1002,8 @@ export function ChannelMutateDrawer({
     currentForceFormat ||
     currentThinkingToContent ||
     currentPassThroughBodyEnabled ||
+    (currentResponsesWebSocketMode &&
+      currentResponsesWebSocketMode !== 'auto') ||
     currentDisableTaskPollingSleep ||
     currentProxy?.trim() ||
     currentSystemPrompt?.trim() ||
@@ -4122,6 +4128,84 @@ export function ChannelMutateDrawer({
                                 )}
                               />
                             </div>
+
+                            <FormField
+                              control={form.control}
+                              name='responses_websocket_mode'
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel>
+                                    {t('Responses WebSocket Mode')}
+                                  </FormLabel>
+                                  <Select
+                                    items={[
+                                      {
+                                        value: 'auto',
+                                        label: t(
+                                          'Auto (Passthrough, fallback to HTTP Bridge)'
+                                        ),
+                                      },
+                                      {
+                                        value: 'passthrough',
+                                        label: t(
+                                          'Passthrough (Upstream WebSocket Only)'
+                                        ),
+                                      },
+                                      {
+                                        value: 'http_bridge',
+                                        label: t(
+                                          'HTTP Bridge (Client WS Incremental -> Upstream HTTP)'
+                                        ),
+                                      },
+                                      {
+                                        value: 'off',
+                                        label: t('Disabled'),
+                                      },
+                                    ]}
+                                    onValueChange={field.onChange}
+                                    value={field.value || 'auto'}
+                                  >
+                                    <FormControl>
+                                      <SelectTrigger>
+                                        <SelectValue
+                                          placeholder={t(
+                                            'Select Responses WebSocket mode'
+                                          )}
+                                        />
+                                      </SelectTrigger>
+                                    </FormControl>
+                                    <SelectContent alignItemWithTrigger={false}>
+                                      <SelectGroup>
+                                        <SelectItem value='auto'>
+                                          {t(
+                                            'Auto (Passthrough, fallback to HTTP Bridge)'
+                                          )}
+                                        </SelectItem>
+                                        <SelectItem value='passthrough'>
+                                          {t(
+                                            'Passthrough (Upstream WebSocket Only)'
+                                          )}
+                                        </SelectItem>
+                                        <SelectItem value='http_bridge'>
+                                          {t(
+                                            'HTTP Bridge (Client WS Incremental -> Upstream HTTP)'
+                                          )}
+                                        </SelectItem>
+                                        <SelectItem value='off'>
+                                          {t('Disabled')}
+                                        </SelectItem>
+                                      </SelectGroup>
+                                    </SelectContent>
+                                  </Select>
+                                  <FormDescription>
+                                    {t(
+                                      'Controls how /v1/responses WebSocket sessions (e.g. Codex) connect upstream. Auto prefers native WS passthrough and automatically falls back to HTTP Bridge when the upstream only supports HTTP.'
+                                    )}
+                                  </FormDescription>
+                                  <FormMessage />
+                                </FormItem>
+                              )}
+                            />
 
                             <FormField
                               control={form.control}

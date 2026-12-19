@@ -76,6 +76,16 @@ func SetRelayRouter(router *gin.Engine) {
 			playgroundRelayRouter.GET("/videos/:task_id", controller.PlaygroundVideoFetch)
 		}
 	}
+	// Responses WebSocket 路由（支持 Codex / OpenAI Responses 增量模式 + HTTP 桥接）
+	// 握手阶段只做系统健康检查与令牌鉴权，每轮 response.create 再独立执行限流、并发槽位与计费。
+	responsesWSRouter := router.Group("/v1")
+	responsesWSRouter.Use(middleware.RouteTag("relay"))
+	responsesWSRouter.Use(middleware.SystemPerformanceCheck())
+	responsesWSRouter.Use(middleware.TokenAuth())
+	{
+		responsesWSRouter.GET("/responses", controller.ResponsesWebSocket)
+	}
+
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))
 	relayV1Router.Use(middleware.SystemPerformanceCheck())

@@ -143,6 +143,10 @@ func initConstantEnv() {
 	constant.StreamScannerMaxBufferMB = GetEnvOrDefault("STREAM_SCANNER_MAX_BUFFER_MB", 128)
 	// MaxRequestBodyMB 请求体最大大小（解压后），用于防止超大请求/zip bomb导致内存暴涨
 	constant.MaxRequestBodyMB = GetEnvOrDefault("MAX_REQUEST_BODY_MB", 128)
+	// Responses WebSocket 桥接阈值与内存历史预算（默认单帧 >15MB 自动切 HTTP 桥接，单连接 64MB / 全局 512MB）
+	constant.ResponsesWSHTTPBridgeThresholdMB = GetEnvOrDefault("RESPONSES_WS_HTTP_BRIDGE_THRESHOLD_MB", 15)
+	constant.ResponsesWSBridgeHistoryLimitMB = GetEnvOrDefault("RESPONSES_WS_BRIDGE_HISTORY_LIMIT_MB", 64)
+	constant.ResponsesWSBridgeProcessLimitMB = GetEnvOrDefault("RESPONSES_WS_BRIDGE_PROCESS_LIMIT_MB", 512)
 	constant.AnonymousRequestBodyLimitKB = GetEnvOrDefault("ANONYMOUS_REQUEST_BODY_LIMIT_KB", 512)
 	// ForceStreamOption 覆盖请求参数，强制返回usage信息
 	constant.ForceStreamOption = GetEnvOrDefaultBool("FORCE_STREAM_OPTION", true)

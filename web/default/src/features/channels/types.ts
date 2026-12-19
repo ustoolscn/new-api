@@ -79,6 +79,12 @@ export type Channel = z.infer<typeof channelSchema>
 // Channel Settings Types
 // ============================================================================
 
+export type ResponsesWebSocketMode =
+  | 'auto'
+  | 'passthrough'
+  | 'http_bridge'
+  | 'off'
+
 export interface ChannelSettings {
   usage_adjustment?: {
     enabled: boolean
@@ -93,6 +99,7 @@ export interface ChannelSettings {
   pass_through_body_enabled?: boolean
   system_prompt?: string
   system_prompt_override?: boolean
+  responses_websocket_mode?: ResponsesWebSocketMode
 }
 
 export interface ChannelOtherSettings {

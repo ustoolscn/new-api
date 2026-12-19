@@ -237,7 +237,7 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 
 	shouldFetchFiles := true
 
-	if info.RelayFormat == types.RelayFormatGemini {
+	if info.RelayFormat == types.RelayFormatGemini || info.RelayFormat == types.RelayFormatOpenAIResponses {
 		shouldFetchFiles = false
 	}
 
@@ -276,7 +276,11 @@ func EstimateRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *rela
 	for i, file := range meta.Files {
 		switch file.FileType {
 		case types.FileTypeImage:
-			if common.IsOpenAITextModel(model) {
+			if info.RelayFormat == types.RelayFormatOpenAIResponses {
+				// Avoid decoding large base64 images synchronously during pre-consumption;
+				// Responses API settles actual input tokens from upstream usage.
+				tkm += 1024
+			} else if common.IsOpenAITextModel(model) {
 				token, err := getImageToken(c, file, model, info.IsStream)
 				if err != nil {
 					return 0, fmt.Errorf("error counting image token, media index[%d], identifier[%s], err: %v", i, file.GetIdentifier(), err)

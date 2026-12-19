@@ -110,6 +110,12 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 
 	AppendChannelAffinityAdminInfo(ctx, adminInfo)
 	appendModerationInfo(ctx, other, adminInfo)
+	if ctx != nil {
+		if wsMode := ctx.GetString("responses_ws_mode"); wsMode != "" {
+			other["ws"] = true
+			adminInfo["responses_ws_mode"] = wsMode
+		}
+	}
 
 	other["admin_info"] = adminInfo
 	appendRequestPath(ctx, relayInfo, other)

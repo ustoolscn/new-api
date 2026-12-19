@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/wsmanager"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -722,6 +723,8 @@ func DeleteChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	wsmanager.CloseChannel(id, "channel deleted")
+	wsmanager.ClearChannelCapability(id)
 	model.InitChannelCache()
 	recordManageAudit(c, "channel.delete", map[string]interface{}{
 		"id":   id,
@@ -896,6 +899,10 @@ func DeleteChannelBatch(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	for _, id := range channelBatch.Ids {
+		wsmanager.CloseChannel(id, "channel deleted")
+		wsmanager.ClearChannelCapability(id)
+	}
 	model.InitChannelCache()
 	recordManageAudit(c, "channel.delete_batch", map[string]interface{}{
 		"count": len(channelBatch.Ids),
@@ -1064,6 +1071,11 @@ func UpdateChannel(c *gin.Context) {
 	}
 	model.InitChannelCache()
 	service.ResetProxyClientCache()
+	wsmanager.ClearChannelCapability(channel.Id)
+	if channel.Status != common.ChannelStatusEnabled ||
+		channel.GetSetting().EffectiveResponsesWebSocketMode() == dto.ResponsesWebSocketModeOff {
+		wsmanager.CloseChannel(channel.Id, "channel updated")
+	}
 	// 记录变更的字段名（语言无关的字段标识），密钥仅记录"已更换"绝不记录内容。
 	changedFields := make([]string, 0)
 	if channel.Models != originChannel.Models {
@@ -1109,6 +1121,10 @@ func UpdateChannelStatus(c *gin.Context) {
 	}
 	changed := model.UpdateChannelStatus(id, "", req.Status, "manual operation")
 	if changed {
+		wsmanager.ClearChannelCapability(id)
+		if req.Status != common.ChannelStatusEnabled {
+			wsmanager.CloseChannel(id, "channel disabled")
+		}
 		model.InitChannelCache()
 		service.ResetProxyClientCache()
 	}
@@ -1134,6 +1150,10 @@ func BatchUpdateChannelStatus(c *gin.Context) {
 	for _, id := range req.Ids {
 		if model.UpdateChannelStatus(id, "", req.Status, "manual batch operation") {
 			changedCount++
+			wsmanager.ClearChannelCapability(id)
+			if req.Status != common.ChannelStatusEnabled {
+				wsmanager.CloseChannel(id, "channel disabled")
+			}
 		}
 	}
 	if changedCount > 0 {
