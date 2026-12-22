@@ -194,3 +194,51 @@ export async function getGroups(): Promise<ApiResponse<string[]>> {
   const res = await api.get('/api/group', { params: { scope: 'user' } })
   return res.data
 }
+
+export interface SubscriptionPaymentHistory {
+  orders: { trade_no: string; money: number; complete_time: number }[]
+  balance: boolean
+  known_usage: number
+  cycle: number
+  quota_per_unit: number
+}
+
+export interface SubscriptionPaymentReview {
+  trade_no: string
+  merchant_id: string
+  platform_trade_no: string
+  unit_price: number
+  quota_per_unit: number
+  used_usd: string
+  known_usage: number
+  cycle: number
+  confirmed: boolean
+}
+
+export async function getSubscriptionPaymentHistory(
+  id: number,
+  signal: AbortSignal
+) {
+  const res = await api.get<ApiResponse<SubscriptionPaymentHistory>>(
+    `/api/subscription/admin/user_subscriptions/${id}/payment-review`,
+    { signal, skipBusinessError: true }
+  )
+  if (!res.data.success || !res.data.data) {
+    throw new Error(res.data.message)
+  }
+  return res.data.data
+}
+
+export async function reviewSubscriptionPayment(
+  id: number,
+  input: SubscriptionPaymentReview
+) {
+  const res = await api.post<ApiResponse>(
+    `/api/subscription/admin/user_subscriptions/${id}/payment-review`,
+    input,
+    { skipBusinessError: true }
+  )
+  if (!res.data.success) {
+    throw new Error(res.data.message)
+  }
+}

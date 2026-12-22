@@ -33,8 +33,11 @@ import {
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import type { TopupRecord } from '@/features/wallet/types'
+import { hasPermission } from '@/lib/admin-permissions'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { previewRefund, submitRefund } from '../api'
+import { formatWalletUSD } from '../lib/format'
 import type { RefundQuote } from '../types'
 
 type RefundProps = {
@@ -50,6 +53,9 @@ export function AdminRefundAction(props: RefundProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const order = props.order
+  const canRefund = useAuthStore((s) =>
+    hasPermission(s.auth.user, 'refunds', 'write')
+  )
 
   if (
     order.refund_status === 'review' ||
@@ -71,7 +77,7 @@ export function AdminRefundAction(props: RefundProps) {
       </div>
     )
   }
-  if (!order.refund_available) return null
+  if (!order.refund_available || !canRefund) return null
 
   return (
     <>
@@ -89,33 +95,55 @@ export function AdminRefundAction(props: RefundProps) {
   )
 }
 
-function RefundDialog(props: RefundProps & { onClose: () => void }) {
+export function RefundDialog(props: {
+  order: { id: number; user_id: number; trade_no?: string }
+  subscription?: boolean
+  onSubmit: () => void
+  onClose: () => void
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const order = props.order
   const quoteQuery = useQuery({
-    queryKey: ['refund-quote', order.id, order.trade_no],
-    queryFn: () => previewRefund(order.id),
+    queryKey: [
+      'refund-quote',
+      props.subscription,
+      order.user_id,
+      order.id,
+      order.trade_no,
+    ],
+    queryFn: () => previewRefund(order.id, props.subscription),
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
   const quote = quoteQuery.data?.data
+  const tradeNo = quote?.trade_no ?? order.trade_no
+  const subId =
+    quote?.subscription_id ?? (props.subscription ? order.id : undefined)
+
   const refund = useMutation({
-    mutationFn: (confirmed: RefundQuote) => submitRefund(order.id, confirmed),
+    mutationFn: (confirmed: RefundQuote) =>
+      submitRefund(order.id, confirmed, props.subscription),
     retry: false,
     onSuccess: (response, confirmed) => {
       if (!response.success) return
       switch (response.data?.status) {
         case 'success':
           toast.success(
-            t('Refunded {{amount}}', { amount: yuan(confirmed.refund_cents) })
+            t('Refunded {{amount}}', {
+              amount: confirmed.balance_refund
+                ? formatWalletUSD(confirmed.refund_usd)
+                : yuan(confirmed.refund_cents),
+            })
           )
           break
         case 'failed':
           toast.error(
-            t('Refund declined. The user’s balance has been restored.')
+            confirmed.subscription_id
+              ? t('Refund declined. The subscription has been restored.')
+              : t('Refund declined. The user’s balance has been restored.')
           )
           break
         default:
@@ -128,7 +156,6 @@ function RefundDialog(props: RefundProps & { onClose: () => void }) {
       void queryClient.invalidateQueries({ queryKey: ['orders'] })
     },
   })
-
   return (
     <Dialog
       open
@@ -141,10 +168,22 @@ function RefundDialog(props: RefundProps & { onClose: () => void }) {
         className='sm:max-w-md'
       >
         <DialogHeader>
-          <DialogTitle>{t('Refund Details')}</DialogTitle>
+          <DialogTitle>
+            {subId ? t('Refund subscription') : t('Refund Details')}
+          </DialogTitle>
           <DialogDescription className='break-all'>
-            {t('User ID')} #{order.user_id} · {t('Order number')}{' '}
-            {order.trade_no}
+            {t('User ID')} #{order.user_id}
+            {subId && (
+              <>
+                {' '}
+                · {t('Subscription')} #{subId}
+              </>
+            )}
+            {tradeNo && (
+              <span className='block'>
+                {t('Order number')} {tradeNo}
+              </span>
+            )}
           </DialogDescription>
         </DialogHeader>
         {quoteQuery.isPending && <Spinner className='mx-auto' />}
@@ -153,43 +192,7 @@ function RefundDialog(props: RefundProps & { onClose: () => void }) {
             {quoteQuery.data?.message || t('Request failed')}
           </p>
         )}
-        {quote && (
-          <>
-            <dl className='bg-muted/40 space-y-3 rounded-lg border p-4 text-sm tabular-nums'>
-              <div className='flex justify-between gap-3'>
-                <dt>{t('Payment amount')}</dt>
-                <dd>{yuan(quote.paid_cents)}</dd>
-              </div>
-              <div className='flex justify-between gap-3'>
-                <dt>
-                  {t('Usage at original price')}
-                  <span className='text-muted-foreground mt-1 block text-xs'>
-                    ${quote.used_usd} × ¥{quote.unit_price}/USD
-                  </span>
-                </dt>
-                <dd>−{yuan(quote.used_cents)}</dd>
-              </div>
-              <div className='flex justify-between gap-3'>
-                <dt>{t('Refund before fee')}</dt>
-                <dd>{yuan(quote.gross_refund_cents)}</dd>
-              </div>
-              <div className='flex justify-between gap-3'>
-                <dt>{t('Refund fee (1%)')}</dt>
-                <dd>−{yuan(quote.fee_cents)}</dd>
-              </div>
-              <div className='flex items-baseline justify-between gap-3 border-t pt-3 font-semibold'>
-                <dt>{t('Refund to original payment method')}</dt>
-                <dd className='text-xl'>{yuan(quote.refund_cents)}</dd>
-              </div>
-            </dl>
-            <p className='text-muted-foreground text-sm'>
-              {t(
-                'The remaining {{amount}} USD from this order will be removed. The oldest credits are used first. Refunded orders cannot be invoiced.',
-                { amount: quote.remaining_usd }
-              )}
-            </p>
-          </>
-        )}
+        {quote && <RefundBreakdown quote={quote} />}
         <DialogFooter>
           <Button
             type='button'
@@ -212,5 +215,62 @@ function RefundDialog(props: RefundProps & { onClose: () => void }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function RefundBreakdown({ quote }: { quote: RefundQuote }) {
+  const { t } = useTranslation()
+  const money = (cents: number, usd?: string) =>
+    quote.balance_refund ? formatWalletUSD(usd) : yuan(cents)
+  return (
+    <>
+      <dl className='bg-muted/40 space-y-3 rounded-lg border p-4 text-sm tabular-nums'>
+        <div className='flex justify-between gap-3'>
+          <dt>{t('Payment amount')}</dt>
+          <dd>{money(quote.paid_cents, quote.paid_usd)}</dd>
+        </div>
+        <div className='flex justify-between gap-3'>
+          <dt>
+            {quote.subscription_id
+              ? t('Cumulative subscription usage')
+              : t('Usage at original price')}
+            {!quote.balance_refund && (
+              <span className='text-muted-foreground mt-1 block text-xs'>
+                ${quote.used_usd} × ¥{quote.unit_price}/USD
+              </span>
+            )}
+          </dt>
+          <dd>−{money(quote.used_cents, quote.used_usd)}</dd>
+        </div>
+        <div className='flex justify-between gap-3'>
+          <dt>{t('Refund before fee')}</dt>
+          <dd>{money(quote.gross_refund_cents, quote.remaining_usd)}</dd>
+        </div>
+        <div className='flex justify-between gap-3'>
+          <dt>{t('Refund fee (1%)')}</dt>
+          <dd>−{money(quote.fee_cents, quote.fee_usd)}</dd>
+        </div>
+        <div className='flex items-baseline justify-between gap-3 border-t pt-3 font-semibold'>
+          <dt>
+            {quote.balance_refund
+              ? t('Refund to wallet')
+              : t('Refund to original payment method')}
+          </dt>
+          <dd className='text-xl'>
+            {money(quote.refund_cents, quote.refund_usd)}
+          </dd>
+        </div>
+      </dl>
+      <p className='text-muted-foreground text-sm'>
+        {quote.subscription_id
+          ? t(
+              'Refunding ends this subscription. Usage from all billing cycles is deducted from the amount paid. Bonus quota has no cash value.'
+            )
+          : t(
+              'The remaining {{amount}} USD from this order will be removed. The oldest credits are used first. Refunded orders cannot be invoiced.',
+              { amount: quote.remaining_usd }
+            )}
+      </p>
+    </>
   )
 }

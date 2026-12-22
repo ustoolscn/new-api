@@ -44,6 +44,7 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'thinking_to_content',
   'pass_through_body_enabled',
   'responses_websocket_mode',
+  'claude_message_threads_mode',
   'proxy',
   'system_prompt',
   'system_prompt_override',

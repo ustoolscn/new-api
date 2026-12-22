@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -53,6 +54,7 @@ func getResponsesWSRequestEngine() *gin.Engine {
 		engine.ForwardedByClientIP = false
 		_ = engine.SetTrustedProxies(nil)
 		engine.POST("/v1/responses",
+			middleware.GatewayMonitor(), middleware.RouteTag("relay"),
 			func(c *gin.Context) {
 				state := c.Request.Context().Value(responsesWSRequestContextKey{}).(*responsesWSRequestState)
 				c.Set(common.RequestIdKey, state.requestID)
@@ -77,6 +79,7 @@ func getResponsesWSRequestEngine() *gin.Engine {
 				state := c.Request.Context().Value(responsesWSRequestContextKey{}).(*responsesWSRequestState)
 				state.apiError = state.handle(c)
 				if state.apiError != nil {
+					service.RecordFinalRelayFailure(c, service.IdentifyRelayFailure(c, nil, state.apiError))
 					status := state.apiError.StatusCode
 					if status < http.StatusBadRequest {
 						status = http.StatusInternalServerError

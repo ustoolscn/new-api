@@ -43,6 +43,7 @@ const ADMIN_PATH_PREFIXES = [
   '/order-management',
   '/invoice-management',
   '/billing-statistics',
+  '/system-monitor',
   '/system-info',
   '/system-settings',
 ]

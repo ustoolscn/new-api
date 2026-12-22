@@ -55,7 +55,11 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { RefundDialog } from '@/features/orders/components/refund-action'
+import { hasPermission } from '@/lib/admin-permissions'
 import { formatQuota } from '@/lib/format'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getAdminPlans,
@@ -67,6 +71,7 @@ import {
 } from '../../api'
 import { formatTimestamp } from '../../lib'
 import type { PlanRecord, UserSubscriptionRecord } from '../../types'
+import { PaymentReviewDialog } from './payment-review-dialog'
 
 interface Props {
   open: boolean
@@ -92,6 +97,22 @@ function SubscriptionStatusBadge(props: {
       />
     )
   }
+  if (
+    props.sub.status === 'refunded' ||
+    props.sub.status === 'refund_pending'
+  ) {
+    return (
+      <StatusBadge
+        label={
+          props.sub.status === 'refunded'
+            ? props.t('Refunded')
+            : props.t('Refund pending')
+        }
+        variant='info'
+        copyable={false}
+      />
+    )
+  }
   if (props.sub.status === 'cancelled') {
     return (
       <StatusBadge
@@ -112,6 +133,18 @@ function SubscriptionStatusBadge(props: {
 
 export function UserSubscriptionsDialog(props: Props) {
   const { t } = useTranslation()
+  const canRefund = useAuthStore(
+    (s) =>
+      hasPermission(s.auth.user, 'refunds', 'write') &&
+      hasPermission(s.auth.user, 'subscriptions', 'write')
+  )
+  const canReview = useAuthStore((s) => s.auth.user?.role === ROLE.SUPER_ADMIN)
+  const [reviewSub, setReviewSub] = useState<
+    UserSubscriptionRecord['subscription'] | null
+  >(null)
+  const [refundSub, setRefundSub] = useState<
+    UserSubscriptionRecord['subscription'] | null
+  >(null)
   const [loading, setLoading] = useState(false)
   const [creating, setCreating] = useState(false)
   const [plans, setPlans] = useState<PlanRecord[]>([])
@@ -345,9 +378,19 @@ export function UserSubscriptionsDialog(props: Props) {
                     const sub = record.subscription
                     const total = Number(sub.amount_total || 0)
                     const used = Number(sub.amount_used || 0)
-                    return total > 0
-                      ? `${formatQuota(used)}/${formatQuota(total)}`
-                      : t('Unlimited')
+                    return (
+                      <div>
+                        {total > 0
+                          ? `${formatQuota(used)}/${formatQuota(total)}`
+                          : t('Unlimited')}
+                        {sub.usage_tracked && (
+                          <div className='text-muted-foreground text-xs'>
+                            {t('Cumulative subscription usage')}{' '}
+                            {formatQuota(sub.lifetime_used ?? 0)}
+                          </div>
+                        )}
+                      </div>
+                    )
                   },
                 },
                 {
@@ -362,8 +405,34 @@ export function UserSubscriptionsDialog(props: Props) {
                       (sub.end_time || 0) > 0 && sub.end_time < now
                     const isActive = sub.status === 'active' && !isExpired
 
+                    if (
+                      sub.status === 'refunded' ||
+                      sub.status === 'refund_pending'
+                    ) {
+                      return null
+                    }
                     return (
                       <DataTableRowActionMenu ariaLabel={t('Actions')}>
+                        {canRefund &&
+                          (sub.source === 'balance' ||
+                            sub.source === 'order') &&
+                          (sub.status === 'active' ||
+                            sub.status === 'expired') && (
+                            <DropdownMenuItem
+                              disabled={
+                                sub.usage_tracked === false && !canReview
+                              }
+                              onClick={() =>
+                                sub.usage_tracked === false
+                                  ? setReviewSub(sub)
+                                  : setRefundSub(sub)
+                              }
+                            >
+                              {sub.usage_tracked === false
+                                ? t('Verify historical payment')
+                                : t('Refund subscription')}
+                            </DropdownMenuItem>
+                          )}
                         <DropdownMenuItem
                           disabled={!isActive}
                           onClick={() => {
@@ -420,6 +489,31 @@ export function UserSubscriptionsDialog(props: Props) {
         </SheetContent>
       </Sheet>
 
+      {reviewSub &&
+        canReview &&
+        props.open &&
+        props.user?.id === reviewSub.user_id && (
+          <PaymentReviewDialog
+            sub={reviewSub}
+            onClose={() => setReviewSub(null)}
+            onVerified={() => {
+              setReviewSub(null)
+              setRefundSub(reviewSub)
+              void loadData()
+            }}
+          />
+        )}
+      {refundSub && props.open && props.user?.id === refundSub.user_id && (
+        <RefundDialog
+          subscription
+          order={refundSub}
+          onClose={() => setRefundSub(null)}
+          onSubmit={() => {
+            void loadData()
+            props.onSuccess?.()
+          }}
+        />
+      )}
       {confirmAction && (
         <ConfirmDialog
           open

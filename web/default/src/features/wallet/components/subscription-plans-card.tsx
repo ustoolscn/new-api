@@ -432,6 +432,21 @@ export function SubscriptionPlansCard({
                         copyable={false}
                       />
                     )
+                  } else if (
+                    subscription?.status === 'refunded' ||
+                    subscription?.status === 'refund_pending'
+                  ) {
+                    statusBadge = (
+                      <StatusBadge
+                        label={
+                          subscription.status === 'refunded'
+                            ? t('Refunded')
+                            : t('Refund pending')
+                        }
+                        variant='info'
+                        copyable={false}
+                      />
+                    )
                   } else if (isCancelled) {
                     statusBadge = (
                       <StatusBadge
@@ -444,6 +459,10 @@ export function SubscriptionPlansCard({
 
                   let endTimeLabel = t('Expired at')
                   if (isActive) {
+                    endTimeLabel = t('Until')
+                  } else if (subscription?.status === 'refunded') {
+                    endTimeLabel = t('End')
+                  } else if (subscription?.status === 'refund_pending') {
                     endTimeLabel = t('Until')
                   } else if (isCancelled) {
                     endTimeLabel = t('Cancelled at')

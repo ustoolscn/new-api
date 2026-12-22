@@ -339,7 +339,10 @@ func GetAndValidateClaudeRequest(c *gin.Context) (textRequest *dto.ClaudeRequest
 	if err != nil {
 		return nil, err
 	}
-	if textRequest.Messages == nil || len(textRequest.Messages) == 0 {
+	// A paused Messages turn resumes with an explicit empty array. The
+	// authenticated thread lookup checks the previous stop reason.
+	continuation := textRequest.Thread != nil && textRequest.Thread.Type == "continue"
+	if textRequest.Messages == nil || (len(textRequest.Messages) == 0 && !continuation) {
 		return nil, errors.New("field messages is required")
 	}
 	if textRequest.Model == "" {

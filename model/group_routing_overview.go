@@ -75,6 +75,8 @@ func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now in
 	combined := traffic.health(RoutePolicy{}, now)
 	combined.TTFTSamples = h.TTFTSamples
 	combined.TTFT, combined.TotalMS = h.TTFT, ih.TTFT
+	combined.Latency = h.Latency
+	combined.Latency.Image = ih.Latency.Image
 	combined.LastUserAt = max(text.lastUserAt, images.lastUserAt)
 	// A display-only interval has no health policy or threshold to breach.
 	combined.SuccessLimit, combined.RateMinimum = 0, 0

@@ -107,7 +107,13 @@ export type UsageBillingPath =
   (typeof USAGE_BILLING_PATH)[keyof typeof USAGE_BILLING_PATH]
 
 export interface LogOtherData {
+  status_code?: number
   admin_info?: {
+    failure?: {
+      source: 'client' | 'upstream' | 'gateway' | 'unknown'
+      reason: string
+      upstream_status?: number
+    }
     response_model_name?: string
     upstream_model_name?: string
     usage_adjustment?: {
@@ -164,6 +170,7 @@ export interface LogOtherData {
     admin_role?: number
     auth_method?: 'session' | 'access_token' | string
     responses_ws_mode?: 'passthrough' | 'http_bridge' | string
+    claude_thread_mode?: 'create' | 'continue' | 'bridge'
     req_bytes?: number
     resp_bytes?: number
     // Quota saturation marker: set when a quota conversion clamped at the

@@ -18,6 +18,7 @@ import (
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/channel/task/sd99"
+	"github.com/QuantumNous/new-api/relay/claudethread"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -75,6 +76,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	var (
 		newAPIError *types.NewAPIError
 		ws          *websocket.Conn
+		thread      *claudethread.Turn
 	)
 
 	if relayFormat == types.RelayFormatOpenAIRealtime {
@@ -89,15 +91,22 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	defer func() {
 		if newAPIError != nil {
+			service.RecordFinalRelayFailure(c, service.IdentifyRelayFailure(c, nil, newAPIError))
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			if c.GetBool("responses_failure_sent") {
 				return
 			}
-			if c.GetBool("event_stream_headers_set") && (relayFormat == types.RelayFormatOpenAIResponses || relayFormat == types.RelayFormatOpenAI) {
+			if thread != nil && c.Request.Context().Err() != nil {
+				return
+			}
+			if c.GetBool("event_stream_headers_set") && (thread != nil || relayFormat == types.RelayFormatOpenAIResponses || relayFormat == types.RelayFormatOpenAI) {
 				if c.Writer.Written() {
 					// SSE headers are committed. Emit one protocol error instead of appending HTTP JSON.
-					if relayFormat == types.RelayFormatOpenAIResponses {
+					if thread != nil {
+						body, _ := common.Marshal(gin.H{"type": "error", "error": newAPIError.ToClaudeError()})
+						helper.ClaudeChunkData(c, dto.ClaudeResponse{Type: "error"}, string(body))
+					} else if relayFormat == types.RelayFormatOpenAIResponses {
 						body, _ := common.Marshal(gin.H{"type": "error", "error": newAPIError.ToOpenAIError()})
 						_ = helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "error"}, string(body))
 					} else {
@@ -133,6 +142,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = types.NewError(err, types.ErrorCodeInvalidRequest)
 		}
 		return
+	}
+
+	if req, ok := request.(*dto.ClaudeRequest); ok && req.Thread != nil {
+		thread, newAPIError = claudethread.Prepare(c, req)
+		if newAPIError != nil {
+			return
+		}
+		defer thread.Close()
 	}
 
 	relayInfo, err := relaycommon.GenRelayInfo(c, relayFormat, request, ws)
@@ -281,6 +298,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
+		cause := service.IdentifyRelayFailure(c, relayInfo, newAPIError)
+		if cause.Source == types.FailureClient && (cause.Reason == "request_canceled" || cause.Reason == "downstream_write") {
+			newAPIError.StatusCode = 499
+		}
 		relayInfo.LastError = newAPIError
 
 		if service.IsUpstreamAvailabilityError(newAPIError) {
@@ -288,6 +309,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError)
 
+		if thread != nil && thread.Sent() {
+			break
+		}
 		if !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry()) {
 			break
 		}
@@ -327,6 +351,7 @@ func recordRelayPrecheckErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInf
 		other[key] = value
 	}
 	adminInfo := make(map[string]interface{})
+	adminInfo["failure"] = service.IdentifyRelayFailure(c, relayInfo, err)
 	for key, value := range extra {
 		adminInfo[key] = value
 	}
@@ -383,6 +408,7 @@ func recordRelayModerationErrorLog(c *gin.Context, relayInfo *relaycommon.RelayI
 		other["moderation_error"] = moderationErr.Error()
 	}
 	adminInfo := make(map[string]interface{})
+	adminInfo["failure"] = service.IdentifyRelayFailure(c, relayInfo, err)
 	adminInfo["moderation"] = moderationResult
 	if moderationErr != nil {
 		adminInfo["moderation_error"] = moderationErr.Error()
@@ -484,7 +510,7 @@ func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) b
 	if openaiErr == nil {
 		return false
 	}
-	if c == nil || c.Request == nil || c.Request.Context().Err() != nil {
+	if c == nil || c.Request == nil || c.Request.Context().Err() != nil || (openaiErr.Failure != nil && openaiErr.Failure.Source == types.FailureClient) {
 		return false
 	}
 	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
@@ -516,7 +542,8 @@ func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) b
 }
 
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError) {
-	logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.Error())))
+	cause := service.IdentifyRelayFailure(c, nil, err)
+	logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d, source: %s, reason: %s): %s", channelError.ChannelId, err.StatusCode, cause.Source, cause.Reason, common.LocalLogPreview(err.Error())))
 	// 不要使用context获取渠道信息，异步处理时可能会出现渠道信息不一致的情况
 	// do not use context to get channel info, there may be inconsistent channel info when processing asynchronously
 	if service.ShouldDisableChannel(err) && channelError.AutoBan {
@@ -547,6 +574,7 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		other["channel_name"] = c.GetString("channel_name")
 		other["channel_type"] = c.GetInt("channel_type")
 		adminInfo := make(map[string]interface{})
+		adminInfo["failure"] = cause
 		if err.GetErrorType() == types.ErrorTypeOpenAIError {
 			adminInfo["upstream_error_type"] = err.ToOpenAIError().Type
 		}
@@ -570,6 +598,9 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		}
 		if snapshot := common.BuildRequestSnapshot(c); len(snapshot) > 0 {
 			adminInfo["request_snapshot"] = snapshot
+		}
+		if mode := c.GetString("claude_thread_mode"); mode != "" {
+			adminInfo["claude_thread_mode"] = mode
 		}
 		other["admin_info"] = adminInfo
 		startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
@@ -680,6 +711,17 @@ func RelayTask(c *gin.Context) {
 		return
 	}
 
+	// A balance-funded plan can be refunded even when ePay is disabled.
+	// Cover the gap between closing the reservation and inserting the
+	// unfinished task, which then blocks refunds until final settlement.
+	if relayInfo.UserId > 0 && common.NormalizeBillingPreference(relayInfo.UserSetting.BillingPreference) != "wallet_only" {
+		if err := model.BeginWalletRequest(relayInfo.UserId); err != nil {
+			respondTaskError(c, service.TaskErrorWrapperLocal(err, "wallet_unavailable", http.StatusServiceUnavailable))
+			return
+		}
+		defer model.EndWalletRequest(relayInfo.UserId)
+	}
+
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
 	defer func() {
@@ -742,7 +784,7 @@ func RelayTask(c *gin.Context) {
 			processChannelError(c,
 				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
 					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
-				types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode))
+				taskRelayFailure(c, taskErr))
 		}
 
 		if !shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
@@ -768,8 +810,7 @@ func RelayTask(c *gin.Context) {
 		if relayInfo.ChannelType == constant.ChannelTypeAdvancedCustom && relayInfo.ChannelOtherSettings.AdvancedCustom != nil {
 			task.PrivateData.AdvancedCustomVideoTask = relayInfo.ChannelOtherSettings.AdvancedCustom.VideoTask
 		}
-		task.PrivateData.BillingSource = relayInfo.BillingSource
-		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
+		service.BindTaskFunding(task, relayInfo)
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.NodeName = common.NodeName
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
@@ -793,8 +834,32 @@ func RelayTask(c *gin.Context) {
 	}
 }
 
+// Preserve the HTTP response observed by RelayTaskSubmit. An arbitrary
+// task status alone, including 499, does not identify a disconnecting peer.
+func taskRelayFailure(c *gin.Context, taskErr *dto.TaskError) *types.NewAPIError {
+	err := taskErr.Error
+	if err == nil {
+		err = errors.New(taskErr.Message)
+	}
+	code := types.ErrorCode(taskErr.Code)
+	if code == "" || code == "fail_to_fetch_task" {
+		code = types.ErrorCodeBadResponseStatusCode
+	}
+	apiErr := types.NewOpenAIError(err, code, taskErr.StatusCode)
+	if taskErr.Code == "fail_to_fetch_task" && !taskErr.LocalError {
+		apiErr.Failure = &types.FailureEvidence{Source: types.FailureUpstream, Reason: "upstream_http", UpstreamStatus: taskErr.StatusCode}
+	}
+	cause := service.IdentifyRelayFailure(c, nil, apiErr)
+	if cause.Source == types.FailureClient && (cause.Reason == "request_canceled" || cause.Reason == "downstream_write") {
+		apiErr.StatusCode = 499
+		taskErr.StatusCode = 499
+	}
+	return apiErr
+}
+
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
+	service.RecordFinalRelayFailure(c, taskRelayFailure(c, taskErr).Failure)
 	if taskErr.StatusCode == http.StatusTooManyRequests {
 		taskErr.Message = "当前分组上游负载已饱和，请稍后再试"
 	}
@@ -802,7 +867,7 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 }
 
 func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError, retryTimes int) bool {
-	if c.GetBool(sd99.SubmissionAttempted) {
+	if c.GetBool(sd99.SubmissionAttempted) || (c.Request != nil && c.Request.Context().Err() != nil) {
 		return false
 	}
 	if taskErr == nil {

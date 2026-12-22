@@ -34,13 +34,13 @@ import { cn } from '@/lib/utils'
 
 import { BalanceSummary } from './balance-reading'
 import {
-  durationLabel,
   quotaAmount,
   successPercent,
   type ChannelRow,
   type ChannelTab,
   type channelWindows,
 } from './channel-overview'
+import { Percentiles } from './latency'
 import { ProbeStrip } from './probe-history'
 
 type Props = {
@@ -94,6 +94,15 @@ export function ChannelMetrics(props: Props) {
   const { t } = useTranslation()
   const r = props.row
   const h = r.health
+  const timing = h.latency?.ttft ?? h.latency?.image ?? h.latency?.duration
+  let timingLabel = t('First token')
+  if (!h.latency?.ttft && h.ttft == null) {
+    if (h.latency?.image || h.total_ms != null) {
+      timingLabel = t('Image generation time')
+    } else if (h.latency?.duration) {
+      timingLabel = t('Total response time')
+    }
+  }
   const { short, long } = props.windows
   const target = { group: r.group, id: r.id }
   const minutes = h.rate_window || r.window
@@ -229,21 +238,20 @@ export function ChannelMetrics(props: Props) {
       <button
         type='button'
         {...reveal('health')}
-        className='text-muted-foreground hover:bg-muted/45 focus-visible:ring-ring grid min-w-0 cursor-pointer grid-rows-2 text-left focus-visible:ring-2 @min-[665px]/channel:border-l @min-[665px]/channel:pl-3 @min-[760px]/channel:pl-4 @min-[1120px]/channel:pl-6'
+        className='text-muted-foreground hover:bg-muted/45 focus-visible:ring-ring flex min-w-0 cursor-pointer flex-col justify-center text-left focus-visible:ring-2 @min-[665px]/channel:border-l @min-[665px]/channel:pl-3 @min-[760px]/channel:pl-4 @min-[1120px]/channel:pl-6'
       >
-        <span className='border-border/70 flex flex-wrap items-center justify-between gap-x-1 border-b py-1'>
+        <span className='border-border/70 flex flex-col gap-1 border-b pb-1.5'>
           <MetricLabel
             icon={Timer}
-            label={
-              h.total_ms != null
-                ? t('Median image time')
-                : `${t('First token')} P50`
-            }
+            label={timingLabel}
             tone='bg-sky-500/10 text-sky-700 dark:text-sky-300'
           />
-          <strong className={cn(speedValue, h.latency_bad && warning)}>
-            {durationLabel(h.total_ms ?? h.ttft)}
-          </strong>
+          <Percentiles
+            values={timing}
+            median={h.ttft ?? h.total_ms}
+            warning={h.latency_bad}
+            compact
+          />
         </span>
         <span className='flex flex-wrap items-center justify-between gap-x-1 py-1'>
           <MetricLabel

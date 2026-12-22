@@ -1291,7 +1291,7 @@
       "post": {
         "summary": "Claude 聊天",
         "deprecated": false,
-        "description": "Anthropic Claude Messages API 格式的请求。\n需要在请求头中包含 `anthropic-version`。\n",
+        "description": "Anthropic Claude Messages API 格式的请求。\n需要在请求头中包含 `anthropic-version`。\n可选用 Message Threads。在首轮设置 thread.type=create，在后续请求中设置 thread.type=continue 并提供上一轮响应的 id。请保留完整历史，以便在线程过期时重建。",
         "operationId": "createMessage",
         "tags": [
           "Claude格式(Messages)"
@@ -1306,6 +1306,16 @@
             "schema": {
               "type": "string",
               "example": "2023-06-01"
+            }
+          },
+          {
+            "name": "anthropic-beta",
+            "in": "header",
+            "description": "使用消息增量传输时添加 message-threads-2026-08-12，多个 beta 用逗号分隔。",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "message-threads-2026-08-12"
             }
           },
           {
@@ -1337,9 +1347,26 @@
                 "schema": {
                   "$ref": "#/components/schemas/ClaudeResponse"
                 }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "从 message_start 读取 message.id，等到 message_stop 后再续传。"
+                }
               }
             },
-            "headers": {}
+            "headers": {
+              "X-New-Api-Message-Threads": {
+                "description": "网关支持增量请求时返回 1。",
+                "schema": { "type": "string", "example": "1" }
+              }
+            }
+          },
+          "400": {
+            "description": "增量参数无效，或同一个 previous_message_id 已有请求正在处理（thread_continue_in_flight）。"
+          },
+          "404": {
+            "description": "当 error.details.error_code 为 thread_not_found 时，请携带完整会话和本轮新消息重新发起 create。"
           }
         },
         "security": [
@@ -3263,6 +3290,32 @@
           }
         }
       },
+      "ClaudeMessageThread": {
+        "description": "首次发送完整对话。后续只传新增消息，使用同一用户和令牌，并省略 system 和 tools。",
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": { "type": "string", "enum": ["create"] }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["type", "previous_message_id"],
+            "properties": {
+              "type": { "type": "string", "enum": ["continue"] },
+              "previous_message_id": {
+                "type": "string",
+                "description": "最近一次已完成的助手消息 ID，仅可成功续传一次。",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            }
+          }
+        ]
+      },
       "ClaudeRequest": {
         "type": "object",
         "required": [
@@ -3280,6 +3333,9 @@
             "items": {
               "$ref": "#/components/schemas/ClaudeMessage"
             }
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ClaudeMessageThread"
           },
           "system": {
             "oneOf": [

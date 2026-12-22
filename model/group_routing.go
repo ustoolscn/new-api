@@ -597,6 +597,7 @@ type RouteIQHealth struct {
 
 type RouteHealth struct {
 	RouteIQHealth
+	Latency RouteLatency `json:"latency,omitzero"`
 	// A dashboard read may have a newer poll than the routing snapshot.
 	balanceApplied, badBeforeBalance, readyBeforeBalance bool
 	ChannelUsers                                         int64 `json:"channel_users"`
@@ -677,12 +678,12 @@ func (d *RouteDelta) add(s RouteDelta) {
 }
 
 type routeTotals struct {
-	rates                *routeChannelRates
-	otherProbeRates      routeRateCounts
-	probePassed          int64
-	modelUse             map[string]int64
-	localRequests        int64
-	timings              []int64
+	rates           *routeChannelRates
+	otherProbeRates routeRateCounts
+	probePassed     int64
+	modelUse        map[string]int64
+	localRequests   int64
+	routeLatencySamples
 	cacheIgnored         int64
 	cacheRates           []RouteCacheUsage
 	lastUserAt           int64
@@ -696,13 +697,12 @@ type routeTotals struct {
 
 func (d *routeTotals) merge(row RouteDelta) {
 	d.add(row)
+	d.Image = row.Image
 	if row.Probes > 0 {
 		d.probePassed += min(row.Probes, row.Passed)
 	}
 	for _, sample := range row.samples {
-		if !row.Image && sample.TTFT != nil && *sample.TTFT >= 0 {
-			d.timings = append(d.timings, *sample.TTFT)
-		}
+		d.routeLatencySamples.addSample(sample, row.Image)
 		if row.Probes == 0 && !sample.Probe && sample.OK && sample.CacheMeasured {
 			d.addCache(sample.Input, sample.Cached)
 		}
@@ -770,16 +770,21 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	d.applyCacheP10(&h)
 	total := d.Requests + d.Probes
 	h.ProbePassed = d.probePassed
+	h.Latency = d.latency()
 	h.TTFTSamples = len(d.timings)
-	if h.TTFTSamples > 0 {
-		slices.Sort(d.timings)
-		n := len(d.timings)
-		lo, hi := d.timings[(n-1)/2], d.timings[n/2]
-		median := lo + (hi-lo)/2
+	if h.Latency.TTFT != nil {
+		median := h.Latency.TTFT.P50
 		h.TTFT = &median
-	} else {
-		// Legacy rows without per-attempt timings and image durations retain their histogram.
-		h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)
+	} else if bins := availability.HistogramLatency(d.histogram, d.Timed); bins != nil {
+		median := bins.P50
+		h.TTFT = &median
+		if d.Image {
+			if h.Latency.Image == nil {
+				h.Latency.Image = bins
+			}
+		} else {
+			h.Latency.TTFT = bins
+		}
 	}
 	p = p.thresholds()
 	d.applyChannelRates(&h, p)
@@ -1441,6 +1446,9 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 	all.timings = nil
 	all.combineTraffic(&images)
 	s.Overall = all.health(p, now)
+	// Additional percentiles belong only to channel rows. Preserve the
+	// existing flag and P50 fields consumed by group health checks.
+	s.Overall.Latency = RouteLatency{}
 	s.Overall.LatencyBad = text.LatencyBad || image.LatencyBad
 	s.Overall.TTFTSamples = text.TTFTSamples
 	s.Overall.TTFT, s.Overall.TotalMS = text.TTFT, image.TTFT

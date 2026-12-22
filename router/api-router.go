@@ -108,6 +108,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
 				selfRoute.GET("/orders", controller.GetUserOrders)
 				selfRoute.GET("/invoices", controller.GetUserInvoiceRequests)
+				selfRoute.GET("/invoices/:id/file", controller.GetInvoiceDocument)
 				selfRoute.POST("/invoices", middleware.CriticalRateLimit(), controller.CreateInvoiceRequest)
 				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
 				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
@@ -156,6 +157,8 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/invoices/admin", middleware.AdminAuth("invoices"), controller.AdminGetInvoiceRequests)
 				adminRoute.POST("/invoices/admin/:id/review", middleware.AdminAuth("invoices"), middleware.CriticalRateLimit(), controller.AdminReviewInvoiceRequest)
 				adminRoute.POST("/invoices/admin/:id/issue", middleware.AdminAuth("invoices"), middleware.CriticalRateLimit(), controller.AdminSetInvoiceURL)
+				adminRoute.POST("/invoices/admin/:id/upload", middleware.AdminAuth("invoices"), middleware.CriticalRateLimit(), controller.AdminUploadInvoice)
+				adminRoute.GET("/invoices/admin/:id/file", middleware.AdminAuth("invoices"), controller.AdminGetInvoiceDocument)
 				adminRoute.GET("/search", middleware.AdminAuth("users"), controller.SearchUsers)
 				adminRoute.GET("/:id/oauth/bindings", middleware.AdminAuth("users"), controller.GetUserOAuthBindingsByAdmin)
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", middleware.AdminAuth("users"), controller.UnbindCustomOAuthByAdmin)
@@ -198,6 +201,10 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionAdminRoute.GET("/users/:id/subscriptions", controller.AdminListUserSubscriptions)
 			subscriptionAdminRoute.POST("/users/:id/subscriptions", controller.AdminCreateUserSubscription)
 			subscriptionAdminRoute.POST("/users/:id/subscriptions/reset", controller.AdminResetUserSubscriptionsByPlan)
+			subscriptionAdminRoute.GET("/user_subscriptions/:id/payment-review", middleware.RootAuth(), controller.AdminReviewSubscriptionPayment)
+			subscriptionAdminRoute.POST("/user_subscriptions/:id/payment-review", middleware.RootAuth(), middleware.CriticalRateLimit(), controller.AdminReviewSubscriptionPayment)
+			subscriptionAdminRoute.GET("/user_subscriptions/:id/refund", middleware.AdminAuth("refunds"), controller.AdminRefundSubscription)
+			subscriptionAdminRoute.POST("/user_subscriptions/:id/refund", middleware.AdminAuth("refunds"), middleware.CriticalRateLimit(), controller.AdminRefundSubscription)
 			subscriptionAdminRoute.POST("/user_subscriptions/:id/invalidate", controller.AdminInvalidateUserSubscription)
 			subscriptionAdminRoute.DELETE("/user_subscriptions/:id", controller.AdminDeleteUserSubscription)
 		}
@@ -316,6 +323,9 @@ func SetApiRouter(router *gin.Engine) {
 			systemTaskRoute.GET("/current", controller.GetCurrentSystemTask)
 			systemTaskRoute.GET("/:task_id", controller.GetSystemTask)
 		}
+		apiRouter.GET("/system-monitor", middleware.AdminAuth("monitoring"), controller.GatewayMonitorReport)
+		apiRouter.GET("/system-monitor/resources", middleware.AdminAuth("monitoring"), controller.GatewayMonitorResources)
+		apiRouter.GET("/system-monitor/ping", middleware.AdminAuth("monitoring"), controller.GatewayMonitorPing)
 		systemInfoRoute := apiRouter.Group("/system-info")
 		systemInfoRoute.Use(middleware.RootAuth())
 		{

@@ -141,7 +141,7 @@ func ShouldDisableChannel(err *types.NewAPIError) bool {
 	if !common.AutomaticDisableChannelEnabled {
 		return false
 	}
-	if err == nil {
+	if err == nil || (err.Failure != nil && err.Failure.Source == types.FailureClient) {
 		return false
 	}
 	if types.IsChannelError(err) {

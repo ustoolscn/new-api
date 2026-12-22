@@ -159,3 +159,52 @@ func SubmitEpayRefund(ctx context.Context, operatorID, orderID int, confirmation
 	}
 	return status, nil
 }
+
+// Subscription management and the order list must submit through the same
+// payment-specific gates and the same idempotency record.
+func RefundSubscription(ctx context.Context, operatorID, subscriptionID int, confirmation *model.RefundQuote) (*model.RefundQuote, string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, "", err
+	}
+	if confirmation != nil && (confirmation.SubscriptionID != subscriptionID || confirmation.RefundQuota <= 0 || confirmation.TradeNo == "") {
+		return nil, "", errors.New("请重新确认订阅退款金额")
+	}
+	topUpID, balance, err := model.SubscriptionRefundPayment(subscriptionID)
+	if err != nil {
+		return nil, "", err
+	}
+	if balance {
+		quote, err := model.RefundBalanceSubscription(operatorID, subscriptionID, confirmation)
+		if err != nil {
+			return nil, "", err
+		}
+		return quote, model.RefundSuccess, nil
+	}
+	if confirmation != nil {
+		status, err := SubmitEpayRefund(ctx, operatorID, topUpID, *confirmation)
+		return nil, status, err
+	}
+	quote, err := PreviewEpayRefund(operatorID, topUpID)
+	if err != nil {
+		return nil, "", err
+	}
+	if quote.SubscriptionID != subscriptionID {
+		return nil, "", errors.New("订阅订单不匹配")
+	}
+	return quote, "", nil
+}
+
+func ReviewSubscriptionPayment(operatorID, subscriptionID int, input model.SubscriptionPaymentReview) error {
+	var merchant string
+	if input.MerchantID != "" {
+		gateway, err := currentEpayRefundGateway()
+		if err != nil {
+			return err
+		}
+		if input.MerchantID != gateway.pid {
+			return errors.New("历史商户 ID 与当前易支付配置不匹配")
+		}
+		merchant = gateway.merchant
+	}
+	return model.ReviewSubscriptionPayment(operatorID, subscriptionID, input, merchant)
+}

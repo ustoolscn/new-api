@@ -16,17 +16,22 @@ const (
 	ResponsesWebSocketModePassthrough = "passthrough"
 	ResponsesWebSocketModeHTTPBridge  = "http_bridge"
 	ResponsesWebSocketModeOff         = "off"
+
+	ClaudeMessageThreadsModeAuto   = "auto"
+	ClaudeMessageThreadsModeNative = "native"
+	ClaudeMessageThreadsModeBridge = "bridge"
 )
 
 type ChannelSettings struct {
-	UsageAdjustment        *UsageAdjustment `json:"usage_adjustment,omitempty"`
-	ForceFormat            bool             `json:"force_format,omitempty"`
-	ThinkingToContent      bool             `json:"thinking_to_content,omitempty"`
-	Proxy                  string           `json:"proxy"`
-	PassThroughBodyEnabled bool             `json:"pass_through_body_enabled,omitempty"`
-	SystemPrompt           string           `json:"system_prompt,omitempty"`
-	SystemPromptOverride   bool             `json:"system_prompt_override,omitempty"`
-	ResponsesWebSocketMode string           `json:"responses_websocket_mode,omitempty"`
+	UsageAdjustment          *UsageAdjustment `json:"usage_adjustment,omitempty"`
+	ForceFormat              bool             `json:"force_format,omitempty"`
+	ThinkingToContent        bool             `json:"thinking_to_content,omitempty"`
+	Proxy                    string           `json:"proxy"`
+	PassThroughBodyEnabled   bool             `json:"pass_through_body_enabled,omitempty"`
+	SystemPrompt             string           `json:"system_prompt,omitempty"`
+	SystemPromptOverride     bool             `json:"system_prompt_override,omitempty"`
+	ResponsesWebSocketMode   string           `json:"responses_websocket_mode,omitempty"`
+	ClaudeMessageThreadsMode string           `json:"claude_message_threads_mode,omitempty"`
 }
 
 func NormalizeResponsesWebSocketMode(mode string) string {
@@ -44,6 +49,15 @@ func NormalizeResponsesWebSocketMode(mode string) string {
 
 func (s ChannelSettings) EffectiveResponsesWebSocketMode() string {
 	return NormalizeResponsesWebSocketMode(s.ResponsesWebSocketMode)
+}
+
+func (s ChannelSettings) EffectiveClaudeMessageThreadsMode() string {
+	switch mode := strings.ToLower(strings.TrimSpace(s.ClaudeMessageThreadsMode)); mode {
+	case ClaudeMessageThreadsModeNative, ClaudeMessageThreadsModeBridge:
+		return mode
+	default:
+		return ClaudeMessageThreadsModeAuto
+	}
 }
 
 type VertexKeyType string

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"bytes"
 	"errors"
 	"math"
 	"net/url"
@@ -21,6 +22,7 @@ const (
 
 	MaxInvoiceOrderCount = 100
 	MaxInvoiceURLLength  = 2048
+	MaxInvoicePDFBytes   = 10 << 20
 
 	UserOrderTypeRecharge     = "recharge"
 	UserOrderTypeSubscription = "subscription"
@@ -33,12 +35,20 @@ type InvoiceRequest struct {
 	AmountCents  int64  `json:"-"`
 	Status       string `json:"status" gorm:"type:varchar(20);index;index:idx_invoice_request_user_status,priority:2"`
 	InvoiceURL   string `json:"invoice_url" gorm:"type:text"`
+	HasFile      bool   `json:"has_file" gorm:"not null;default:false"`
 	ReviewRemark string `json:"review_remark" gorm:"type:varchar(500)"`
 	ReviewedBy   int    `json:"reviewed_by"`
 	ReviewedAt   int64  `json:"reviewed_at"`
 	IssuedAt     int64  `json:"issued_at"`
 	CreatedAt    int64  `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt    int64  `json:"updated_at" gorm:"autoUpdateTime"`
+}
+
+// Keep the PDF out of list queries, log payloads and JSON responses. The
+// database shares the same document across all gateway instances.
+type InvoiceDocument struct {
+	InvoiceRequestId int    `json:"-" gorm:"primaryKey;autoIncrement:false"`
+	Content          []byte `json:"-" gorm:"size:10485760;not null"`
 }
 
 type InvoiceRequestItem struct {
@@ -98,6 +108,7 @@ type InvoiceRequestView struct {
 	Orders            []InvoiceOrder `json:"orders"`
 	InvoiceURL        string         `json:"invoice_url"`
 	DownloadAvailable bool           `json:"download_available"`
+	HasFile           bool           `json:"has_file"`
 }
 
 func normalizeInvoicePageInfo(pageInfo *common.PageInfo) error {
@@ -213,7 +224,7 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 			subscription_orders.payment_method, subscription_orders.payment_provider,
 			subscription_orders.create_time, subscription_orders.complete_time,
 			subscription_orders.status, COALESCE(top_ups.invoice_request_id, 0) AS invoice_request_id,
-			'' AS refund_status, 0 AS refund_cents
+			COALESCE(top_ups.refund_status, '') AS refund_status, COALESCE(top_ups.refund_cents, 0) AS refund_cents
 		FROM subscription_orders
 		LEFT JOIN subscription_plans ON subscription_plans.id = subscription_orders.plan_id
 		LEFT JOIN top_ups ON top_ups.trade_no = subscription_orders.trade_no
@@ -518,7 +529,8 @@ func buildInvoiceRequestView(request *InvoiceRequest, items []InvoiceRequestItem
 			CompleteTime:  item.CompleteTime,
 		})
 	}
-	view.DownloadAvailable = request.Status == InvoiceRequestStatusIssued && request.InvoiceURL != ""
+	view.HasFile = request.Status == InvoiceRequestStatusIssued && request.HasFile
+	view.DownloadAvailable = view.HasFile || (request.Status == InvoiceRequestStatusIssued && request.InvoiceURL != "")
 	return view
 }
 
@@ -535,7 +547,7 @@ func validateInvoiceOrders(tx *gorm.DB, request *InvoiceRequest) error {
 	}
 	var orders []TopUp
 	if err := lockForUpdate(tx).Select("id", "refund_status").
-		Where("id IN ? AND user_id = ? AND invoice_request_id = ?", ids, request.UserId, request.Id).
+		Where("id IN ? AND user_id = ? AND invoice_request_id = ? AND status = ?", ids, request.UserId, request.Id, common.TopUpStatusSuccess).
 		Order("id ASC").Find(&orders).Error; err != nil {
 		return err
 	}
@@ -596,38 +608,95 @@ func ReviewInvoiceRequest(requestId int, adminId int, approve bool, remark strin
 }
 
 func SetInvoiceURL(requestId int, adminId int, invoiceURL string) error {
-	if requestId <= 0 || adminId <= 0 {
-		return errors.New("无效的发票链接参数")
-	}
-	invoiceURL = strings.TrimSpace(invoiceURL)
-	if invoiceURL == "" || len(invoiceURL) > MaxInvoiceURLLength {
-		return errors.New("发票下载地址长度必须在 1 到 2048 个字符之间")
-	}
-	parsedURL, err := url.Parse(invoiceURL)
-	if err != nil || parsedURL.Host == "" || parsedURL.User != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		return errors.New("发票下载地址必须是有效的 HTTP 或 HTTPS URL")
-	}
+	return DeliverInvoice(requestId, adminId, InvoiceDelivery{URL: invoiceURL})
+}
 
+type InvoiceDelivery struct {
+	Approve bool
+	Remark  string
+	URL     string
+	PDF     []byte
+}
+
+// The document and the status change must commit together. An approval
+// cannot replace a document issued by another reviewer in the meantime.
+func DeliverInvoice(requestID, adminID int, delivery InvoiceDelivery) error {
+	if requestID <= 0 || adminID <= 0 {
+		return errors.New("无效的发票参数")
+	}
+	delivery.URL = strings.TrimSpace(delivery.URL)
+	delivery.Remark = strings.TrimSpace(delivery.Remark)
+	if utf8.RuneCountInString(delivery.Remark) > 500 {
+		return errors.New("审核备注不能超过 500 个字符")
+	}
+	if delivery.PDF != nil {
+		if delivery.URL != "" || len(delivery.PDF) > MaxInvoicePDFBytes || !bytes.HasPrefix(delivery.PDF, []byte("%PDF-")) ||
+			!bytes.HasSuffix(bytes.TrimSpace(delivery.PDF), []byte("%%EOF")) {
+			return errors.New("请上传不超过 10 MB 的完整 PDF 发票")
+		}
+	} else {
+		if delivery.URL == "" || len(delivery.URL) > MaxInvoiceURLLength {
+			return errors.New("请提供 PDF 发票或有效的发票下载地址")
+		}
+		u, err := url.Parse(delivery.URL)
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return errors.New("发票下载地址必须是有效的 HTTP 或 HTTPS URL")
+		}
+	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var request InvoiceRequest
-		if err := lockForUpdate(tx).Where("id = ?", requestId).First(&request).Error; err != nil {
+		if err := lockForUpdate(tx).First(&request, requestID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errors.New("发票申请不存在")
 			}
 			return err
 		}
-		if request.Status != InvoiceRequestStatusApproved && request.Status != InvoiceRequestStatusIssued {
+		if delivery.Approve {
+			if request.Status != InvoiceRequestStatusPending {
+				return errors.New("该发票申请已完成审核")
+			}
+		} else if request.Status != InvoiceRequestStatusApproved && request.Status != InvoiceRequestStatusIssued {
 			return errors.New("发票申请审核通过后才能设置下载地址")
 		}
 		if err := validateInvoiceOrders(tx, &request); err != nil {
 			return err
 		}
-
 		now := common.GetTimestamp()
-		return tx.Model(&InvoiceRequest{}).Where("id = ?", requestId).Updates(map[string]interface{}{
-			"status":      InvoiceRequestStatusIssued,
-			"invoice_url": invoiceURL,
-			"issued_at":   now,
-		}).Error
+		updates := map[string]any{
+			"status": InvoiceRequestStatusIssued, "issued_at": now, "invoice_url": delivery.URL,
+			"has_file": delivery.PDF != nil,
+		}
+		if delivery.Approve {
+			updates["reviewed_by"], updates["reviewed_at"], updates["review_remark"] = adminID, now, delivery.Remark
+		}
+		if delivery.PDF != nil {
+			if err := tx.Save(&InvoiceDocument{InvoiceRequestId: requestID, Content: delivery.PDF}).Error; err != nil {
+				return err
+			}
+		} else if request.HasFile {
+			if err := tx.Where("invoice_request_id = ?", requestID).Delete(&InvoiceDocument{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&request).Updates(updates).Error
 	})
+}
+
+// The admin route separately requires invoices:read. Always scope the
+// customer route to the authenticated account, including on direct downloads.
+func ReadInvoiceDocument(requestID, userID int, admin bool) ([]byte, error) {
+	if requestID <= 0 || userID <= 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	var doc InvoiceDocument
+	query := DB.Model(&InvoiceDocument{}).Select("invoice_documents.content").
+		Joins("JOIN invoice_requests ON invoice_requests.id = invoice_documents.invoice_request_id").
+		Where("invoice_requests.id = ? AND invoice_requests.status = ? AND invoice_requests.has_file = ?", requestID, InvoiceRequestStatusIssued, true)
+	if !admin {
+		query = query.Where("invoice_requests.user_id = ?", userID)
+	}
+	if err := query.Take(&doc).Error; err != nil {
+		return nil, err
+	}
+	return doc.Content, nil
 }

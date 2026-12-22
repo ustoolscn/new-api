@@ -129,8 +129,18 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 			other["ws"] = true
 			adminInfo["responses_ws_mode"] = wsMode
 		}
+		if mode := ctx.GetString("claude_thread_mode"); mode != "" {
+			adminInfo["claude_thread_mode"] = mode
+		}
 	}
 
+	if ms, ok := relayInfo.StreamTTFT(); ok && ctx != nil && !relayInfo.IsChannelTest {
+		ctx.Set(FinalRelayTTFTKey, ms)
+	}
+	if failure := StreamFailure(ctx, relayInfo.StreamStatus); failure != nil {
+		adminInfo["failure"] = failure
+		RecordFinalRelayFailure(ctx, failure)
+	}
 	other["admin_info"] = adminInfo
 	appendRequestPath(ctx, relayInfo, other)
 	appendRequestConversionChain(relayInfo, other)

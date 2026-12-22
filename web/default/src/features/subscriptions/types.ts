@@ -64,6 +64,8 @@ export const userSubscriptionSchema = z.object({
   end_time: z.number(),
   amount_total: z.number(),
   amount_used: z.number(),
+  lifetime_used: z.number().optional(),
+  usage_tracked: z.boolean().optional(),
   next_reset_time: z.number().optional(),
 })
 

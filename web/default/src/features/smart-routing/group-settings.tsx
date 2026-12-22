@@ -53,6 +53,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { BalanceReading, type Health } from './balance-reading'
 import { CacheRate } from './cache-rate'
+import { LatencySummary } from './latency'
 import { alarm, ChannelRateSources, ProbeHistory } from './probe-history'
 import { RouteUsageButton } from './route-usage'
 import { schema, strategyDefaults, type Policy } from './strategy'
@@ -149,14 +150,18 @@ export function GroupSettings({
   )
 }
 
-function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
+function Metrics({
+  health: h,
+  minutes,
+  hideLatency,
+}: {
+  health?: Health
+  minutes: number
+  hideLatency?: boolean
+}) {
   const { t } = useTranslation()
   if (!h || (!h.channel_users && !h.probes && !h.rate_total && !h.long_total)) {
     return <span className='text-muted-foreground'>{t('No data')}</span>
-  }
-  let ttftLabel = h.ttft == null ? 'TTFT' : t('Bucketed TTFT median')
-  if (h.ttft_samples) {
-    ttftLabel = `TTFT P50 · ${t('Requests')} ${h.ttft_samples}`
   }
   return (
     <div className='flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums'>
@@ -190,22 +195,7 @@ function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
           )}
         </span>
       )}
-      {(h.ttft != null || h.total_ms == null) && (
-        <span>
-          {ttftLabel}{' '}
-          <strong className={h.latency_bad ? alarm : undefined}>
-            {h.ttft !== null ? `${Math.round(h.ttft)} ms` : '—'}
-          </strong>
-        </span>
-      )}
-      {h.total_ms != null && (
-        <span>
-          {t('Median image time')}{' '}
-          <strong className={h.latency_bad ? alarm : undefined}>
-            {h.total_ms} ms
-          </strong>
-        </span>
-      )}
+      {!hideLatency && <LatencySummary health={h} minutes={minutes} />}
       {h.recovery_pending ? (
         <strong className='text-amber-600'>
           {t('Awaiting recovery')} {h.recovery_count}/{h.recovery_required}
@@ -447,7 +437,13 @@ function RouteEditor({
             </span>
           </h3>
           <div className='bg-muted space-y-3 rounded-lg p-3'>
-            <Metrics health={overall} minutes={snapshot.policy.window} />
+            {overall && (
+              <Metrics
+                health={overall}
+                minutes={snapshot.policy.window}
+                hideLatency
+              />
+            )}
             <label className='flex flex-wrap items-center gap-2'>
               {t('Live priority by model')}
               <select

@@ -29,6 +29,7 @@ func init() {
 		{"logs", "Usage Logs", false},
 		{"snapshots", "Request Snapshot", false},
 		{"dashboard", "Dashboard", false},
+		{"monitoring", "System monitor", false},
 		{"groups", "Groups", false},
 		{"prefill", "Prefill Groups", true},
 		{"tasks", "Tasks", false},

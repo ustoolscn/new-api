@@ -8,9 +8,11 @@ License, or (at your option) any later version.
 */
 import { useTranslation } from 'react-i18next'
 
+import type { RouteLatency } from './latency'
 import type { Check } from './probe-history'
 
 export type Health = {
+  latency?: RouteLatency
   cache_hit_rate?: number | null
   cache_p10?: { input: number; read: number }
   ttft_samples?: number

@@ -203,12 +203,20 @@ type ClaudeToolChoice struct {
 	DisableParallelToolUse bool   `json:"disable_parallel_tool_use,omitempty"`
 }
 
+// ClaudeMessageThread is the opt-in Messages API continuation envelope.
+// The gateway resolves the reference before any protocol conversion.
+type ClaudeMessageThread struct {
+	Type              string  `json:"type"`
+	PreviousMessageID *string `json:"previous_message_id,omitempty"`
+}
+
 type ClaudeRequest struct {
-	Model        string          `json:"model"`
-	Prompt       string          `json:"prompt,omitempty"`
-	System       any             `json:"system,omitempty"`
-	Messages     []ClaudeMessage `json:"messages,omitempty"`
-	CacheControl json.RawMessage `json:"cache_control,omitempty"`
+	Thread       *ClaudeMessageThread `json:"thread,omitempty"`
+	Model        string               `json:"model"`
+	Prompt       string               `json:"prompt,omitempty"`
+	System       any                  `json:"system,omitempty"`
+	Messages     []ClaudeMessage      `json:"messages,omitempty"`
+	CacheControl json.RawMessage      `json:"cache_control,omitempty"`
 	// InferenceGeo controls Claude data residency region.
 	// This field is filtered by default and can be enabled via channel setting allow_inference_geo.
 	InferenceGeo      string          `json:"inference_geo,omitempty"`

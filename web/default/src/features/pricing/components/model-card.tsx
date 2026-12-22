@@ -263,31 +263,28 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         }
       }}
       className={cn(
-        'group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border p-3 transition-all sm:p-5',
+        'group relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border p-3 transition-all sm:p-5',
         'hover:border-primary/40 hover:bg-muted/20'
       )}
     >
-      {/* Header: icon + name + price + actions */}
-      <div className='flex items-start justify-between gap-2.5 sm:gap-3'>
-        <div className='flex min-w-0 items-start gap-2.5 sm:gap-3'>
-          <div className='bg-muted/40 flex size-9 shrink-0 items-center justify-center rounded-lg sm:size-10 sm:rounded-xl'>
-            {modelIcon || (
-              <span className='text-muted-foreground text-sm font-bold'>
-                {initial}
-              </span>
-            )}
-          </div>
-          <div className='min-w-0'>
-            <h3 className='text-foreground group-hover:text-primary truncate font-mono text-[15px] leading-tight font-bold transition-colors'>
-              {props.model.model_name}
-            </h3>
-            <div className='mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs sm:mt-1 sm:gap-x-3'>
-              {priceSummary}
-            </div>
-          </div>
+      <div className='flex min-w-0 items-center gap-2.5 sm:gap-3'>
+        <div className='bg-muted/40 flex size-9 shrink-0 items-center justify-center rounded-lg sm:size-10 sm:rounded-xl'>
+          {modelIcon || (
+            <span className='text-muted-foreground text-sm font-bold'>
+              {initial}
+            </span>
+          )}
+        </div>
+        <h3 className='text-foreground group-hover:text-primary min-w-0 font-mono text-[15px] leading-snug font-bold [overflow-wrap:anywhere] whitespace-normal transition-colors'>
+          {props.model.model_name}
+        </h3>
+      </div>
+      <div className='mt-2.5 flex flex-wrap items-center justify-between gap-2'>
+        <div className='flex min-w-0 flex-1 basis-32 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs sm:gap-x-3'>
+          {priceSummary}
         </div>
 
-        <div className='flex shrink-0 items-center gap-1'>
+        <div className='ms-auto flex shrink-0 items-center gap-1'>
           <Link
             to='/playground'
             search={{ model: props.model.model_name || undefined }}

@@ -46,23 +46,6 @@ type SystemInstanceHostInfo struct {
 	Hostname string `json:"hostname"`
 }
 
-type SystemInstanceResources struct {
-	CPU     SystemInstanceResourceUsage  `json:"cpu"`
-	Memory  SystemInstanceResourceUsage  `json:"memory"`
-	Storage SystemInstanceStorageMetrics `json:"storage"`
-}
-
-type SystemInstanceResourceUsage struct {
-	UsagePercent float64 `json:"usage_percent"`
-}
-
-type SystemInstanceStorageMetrics struct {
-	TotalBytes  uint64  `json:"total_bytes"`
-	UsedBytes   uint64  `json:"used_bytes"`
-	FreeBytes   uint64  `json:"free_bytes"`
-	UsedPercent float64 `json:"used_percent"`
-}
-
 func StartSystemInstanceReporter() {
 	systemInstanceReporterOnce.Do(func() {
 		gopool.Go(func() {
@@ -77,20 +60,26 @@ func StartSystemInstanceReporter() {
 	})
 }
 
-func ReportCurrentSystemInstance() error {
+func systemInstanceIdentity() (common.NodeIdentity, string, error) {
 	identity := common.GetNodeIdentity()
 	hostname, hostnameErr := os.Hostname()
 	if strings.TrimSpace(identity.Name) == "" {
 		if hostnameErr != nil || strings.TrimSpace(hostname) == "" {
-			return fmt.Errorf("system instance node name is empty")
+			return identity, "", fmt.Errorf("system instance node name is empty")
 		}
 		identity.Name = hostname
 		identity.Source = common.NodeNameSourceHostname
 		identity.ManuallyConfigured = false
 		identity.ShouldConfigureManually = true
 	}
-	systemStatus := common.GetSystemStatus()
-	diskInfo := common.GetDiskSpaceInfo()
+	return identity, hostname, nil
+}
+
+func ReportCurrentSystemInstance() error {
+	identity, hostname, err := systemInstanceIdentity()
+	if err != nil {
+		return err
+	}
 	enabled := model.EpayRefundsEnabled()
 	info := SystemInstanceInfo{
 		SchemaVersion: 1,
@@ -108,20 +97,7 @@ func ReportCurrentSystemInstance() error {
 		Host: SystemInstanceHostInfo{
 			Hostname: hostname,
 		},
-		Resources: SystemInstanceResources{
-			CPU: SystemInstanceResourceUsage{
-				UsagePercent: systemStatus.CPUUsage,
-			},
-			Memory: SystemInstanceResourceUsage{
-				UsagePercent: systemStatus.MemoryUsage,
-			},
-			Storage: SystemInstanceStorageMetrics{
-				TotalBytes:  diskInfo.Total,
-				UsedBytes:   diskInfo.Used,
-				FreeBytes:   diskInfo.Free,
-				UsedPercent: diskInfo.UsedPercent,
-			},
-		},
+		Resources: currentInstanceResources(),
 	}
 	if err := model.UpsertSystemInstance(identity.Name, info, common.StartTime, common.GetTimestamp()); err != nil {
 		return err

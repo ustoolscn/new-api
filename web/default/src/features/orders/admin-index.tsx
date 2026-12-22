@@ -22,7 +22,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Download, FileCheck2, Link2, SearchCheck } from 'lucide-react'
+import { FileCheck2, Link2, SearchCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -50,21 +50,12 @@ import {
 } from '@/components/ui/table'
 import { formatNumber } from '@/lib/format'
 
-import {
-  getAdminInvoiceRequests,
-  issueInvoiceRequest,
-  reviewInvoiceRequest,
-} from './api'
-import { AdminInvoiceURLDialog } from './components/admin-invoice-url-dialog'
+import { getAdminInvoiceRequests, submitInvoiceDecision } from './api'
 import { AdminReviewDialog } from './components/admin-review-dialog'
+import { InvoiceDownloadButton } from './components/invoice-download-button'
 import { ListPagination } from './components/list-pagination'
 import { formatOrderTimestamp, getInvoiceStatusConfig } from './lib/format'
-import type {
-  InvoiceRequest,
-  InvoiceStatus,
-  IssueInvoiceRequestInput,
-  ReviewInvoiceRequestInput,
-} from './types'
+import type { InvoiceRequest, InvoiceStatus, InvoiceDecision } from './types'
 
 const PAGE_SIZE = 20
 
@@ -76,7 +67,6 @@ export function InvoiceManagement() {
   const [reviewRequest, setReviewRequest] = useState<InvoiceRequest | null>(
     null
   )
-  const [issueRequest, setIssueRequest] = useState<InvoiceRequest | null>(null)
 
   const invoicesQuery = useQuery({
     queryKey: ['invoice-requests', 'admin', page, PAGE_SIZE, status],
@@ -97,76 +87,33 @@ export function InvoiceManagement() {
   })
 
   const reviewMutation = useMutation({
-    mutationFn: async (variables: {
-      requestId: number
-      input: ReviewInvoiceRequestInput
+    mutationFn: async ({
+      id,
+      input,
+    }: {
+      id: number
+      input: InvoiceDecision
     }) => {
-      const response = await reviewInvoiceRequest(
-        variables.requestId,
-        variables.input
-      )
+      const response = await submitInvoiceDecision(id, input)
       if (!response.success) {
         throw new Error(
           response.message || t('Failed to review invoice request')
         )
       }
     },
-    onSuccess: async () => {
-      toast.success(t('Invoice request reviewed'))
+    onSuccess: async (_, { input }) => {
+      toast.success(
+        input.action === 'reject'
+          ? t('Invoice request reviewed')
+          : t('Invoice issued')
+      )
+      setReviewRequest(null)
       await queryClient.invalidateQueries({ queryKey: ['invoice-requests'] })
     },
     onError: (error: Error) => {
       toast.error(error.message || t('Failed to review invoice request'))
     },
   })
-
-  const issueMutation = useMutation({
-    mutationFn: async (variables: {
-      requestId: number
-      input: IssueInvoiceRequestInput
-    }) => {
-      const response = await issueInvoiceRequest(
-        variables.requestId,
-        variables.input
-      )
-      if (!response.success) {
-        throw new Error(response.message || t('Failed to save invoice link'))
-      }
-    },
-    onSuccess: async () => {
-      toast.success(t('Invoice link saved'))
-      await queryClient.invalidateQueries({ queryKey: ['invoice-requests'] })
-    },
-    onError: (error: Error) => {
-      toast.error(error.message || t('Failed to save invoice link'))
-    },
-  })
-
-  const submitReview = async (action: 'approve' | 'reject', remark: string) => {
-    if (!reviewRequest) return false
-    try {
-      await reviewMutation.mutateAsync({
-        requestId: reviewRequest.id,
-        input: { action, remark },
-      })
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  const submitInvoiceURL = async (invoiceURL: string) => {
-    if (!issueRequest) return false
-    try {
-      await issueMutation.mutateAsync({
-        requestId: issueRequest.id,
-        input: { invoice_url: invoiceURL },
-      })
-      return true
-    } catch {
-      return false
-    }
-  }
 
   const invoices = invoicesQuery.data?.items ?? []
 
@@ -178,7 +125,7 @@ export function InvoiceManagement() {
         </SectionPageLayout.Title>
         <SectionPageLayout.Description>
           {t(
-            'Review invoice applications, provide PDF download links, and manage issued invoices.'
+            'Review requests and issue invoices by uploading a PDF or providing a download link.'
           )}
         </SectionPageLayout.Description>
         <SectionPageLayout.Content>
@@ -358,32 +305,20 @@ export function InvoiceManagement() {
                                       type='button'
                                       size='sm'
                                       variant='outline'
-                                      onClick={() => setIssueRequest(invoice)}
+                                      onClick={() => setReviewRequest(invoice)}
                                     >
                                       <Link2 data-icon='inline-start' />
                                       {invoice.status === 'issued'
-                                        ? t('Replace link')
-                                        : t('Provide PDF link')}
+                                        ? t('Replace invoice')
+                                        : t('Issue invoice')}
                                     </Button>
                                   ) : null}
-                                  {invoice.download_available ? (
-                                    <Button
-                                      render={
-                                        <a
-                                          href={invoice.invoice_url}
-                                          target='_blank'
-                                          rel='noopener noreferrer'
-                                        />
-                                      }
-                                      nativeButton={false}
-                                      size='icon-sm'
-                                      variant='outline'
-                                      aria-label={t('Download PDF')}
-                                      title={invoice.invoice_url}
-                                    >
-                                      <Download />
-                                    </Button>
-                                  ) : null}
+                                  {invoice.download_available && (
+                                    <InvoiceDownloadButton
+                                      invoice={invoice}
+                                      admin
+                                    />
+                                  )}
                                 </div>
                               </TableCell>
                             </TableRow>
@@ -417,18 +352,19 @@ export function InvoiceManagement() {
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
-      <AdminReviewDialog
-        request={reviewRequest}
-        submitting={reviewMutation.isPending}
-        onOpenChange={(open) => !open && setReviewRequest(null)}
-        onSubmit={submitReview}
-      />
-      <AdminInvoiceURLDialog
-        request={issueRequest}
-        submitting={issueMutation.isPending}
-        onOpenChange={(open) => !open && setIssueRequest(null)}
-        onSubmit={submitInvoiceURL}
-      />
+      {reviewRequest && (
+        <AdminReviewDialog
+          key={reviewRequest.id}
+          request={reviewRequest}
+          submitting={reviewMutation.isPending}
+          onOpenChange={(open) =>
+            !open && !reviewMutation.isPending && setReviewRequest(null)
+          }
+          onSubmit={(input) =>
+            reviewMutation.mutate({ id: reviewRequest.id, input })
+          }
+        />
+      )}
     </>
   )
 }

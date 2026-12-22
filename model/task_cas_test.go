@@ -50,13 +50,16 @@ func TestMain(m *testing.M) {
 		&TopUpRefund{},
 		&InvoiceRequest{},
 		&InvoiceRequestItem{},
+		&InvoiceDocument{},
 		&SubscriptionPlan{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
+		&SubscriptionPreConsumeRecord{},
 		&UserOAuthBinding{},
 		&PerfMetric{},
 		&PerfMetricTtftBin{},
 		&PerfMetricDistribution{},
+		&GatewayMetricMinute{},
 		&SystemInstance{},
 		&SystemTask{},
 		&SystemTaskLock{},
@@ -85,12 +88,15 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM top_up_refunds")
 		DB.Exec("DELETE FROM referral_commissions")
 		DB.Exec("DELETE FROM invoice_request_items")
+		DB.Exec("DELETE FROM invoice_documents")
 		DB.Exec("DELETE FROM invoice_requests")
 		DB.Exec("DELETE FROM subscription_orders")
 		DB.Exec("DELETE FROM subscription_plans")
+		DB.Exec("DELETE FROM subscription_pre_consume_records")
 		DB.Exec("DELETE FROM user_subscriptions")
 		DB.Exec("DELETE FROM perf_metric_ttft_bins")
 		DB.Exec("DELETE FROM perf_metric_distributions")
+		DB.Exec("DELETE FROM gateway_metric_minutes")
 		DB.Exec("DELETE FROM perf_metrics")
 		DB.Exec("DELETE FROM system_instances")
 		DB.Exec("DELETE FROM system_task_locks")

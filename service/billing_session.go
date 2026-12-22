@@ -27,7 +27,7 @@ type BillingSession struct {
 	funding          FundingSource
 	preConsumedQuota int  // 实际预扣额度（信任用户可能为 0）
 	tokenConsumed    int  // 令牌额度实际扣减量
-	extraReserved    int  // 发送前补充预扣的额度（订阅退款时需要单独回滚）
+	extraReserved    int  // 发送前补充预扣的额度，已计入同一订阅预扣记录
 	trusted          bool // 是否命中信任额度旁路
 	fundingSettled   bool // funding.Settle 已成功，资金来源已提交
 	settled          bool // Settle 全部完成（资金 + 令牌）
@@ -46,6 +46,12 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 	delta := actualQuota - s.preConsumedQuota
 	if delta == 0 {
+		if s.funding.Source() == BillingSourceSubscription {
+			if err := s.funding.Settle(0); err != nil {
+				return err
+			}
+			s.fundingSettled = true
+		}
 		s.settled = true
 		return nil
 	}
@@ -105,19 +111,12 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	tokenKey := s.relayInfo.TokenKey
 	isPlayground := s.relayInfo.IsPlayground
 	tokenConsumed := s.tokenConsumed
-	extraReserved := s.extraReserved
-	subscriptionId := s.relayInfo.SubscriptionId
 	funding := s.funding
 
 	gopool.Go(func() {
 		// 1) 退还资金来源
 		if err := funding.Refund(); err != nil {
 			common.SysLog("error refunding billing source: " + err.Error())
-		}
-		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
-			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
-				common.SysLog("error refunding subscription extra reserved quota: " + err.Error())
-			}
 		}
 		// 2) 退还令牌额度
 		if tokenConsumed > 0 && !isPlayground {
@@ -169,26 +168,19 @@ func (s *BillingSession) settleSubscriptionOverflowToWallet(delta int) (bool, er
 	if remaining < 0 {
 		remaining = 0
 	}
-	if remaining > 0 {
-		if err := s.funding.Settle(remaining); err != nil {
-			return true, err
-		}
-		s.relayInfo.SubscriptionPostDelta += int64(remaining)
-	}
-	walletDelta := delta - remaining
-	if walletDelta <= 0 {
-		return true, nil
-	}
+	// Commit the reservation only after the wallet part has succeeded.
+	// This keeps failed overflow attempts refundable by request ID.
 	wallet := &WalletFunding{userId: s.relayInfo.UserId}
-	if err := wallet.PreConsume(walletDelta); err != nil {
-		if remaining > 0 {
-			if rollbackErr := s.funding.Settle(-remaining); rollbackErr != nil {
-				common.SysLog("error rolling back subscription overflow settlement: " + rollbackErr.Error())
-			}
-			s.relayInfo.SubscriptionPostDelta -= int64(remaining)
+	if err := wallet.PreConsume(delta - remaining); err != nil {
+		return true, err
+	}
+	if err := s.funding.Settle(remaining); err != nil {
+		if rollbackErr := wallet.Refund(); rollbackErr != nil {
+			common.SysLog("error rolling back wallet overflow settlement: " + rollbackErr.Error())
 		}
 		return true, err
 	}
+	s.relayInfo.SubscriptionPostDelta += int64(remaining)
 	s.relayInfo.BillingSource = BillingSourceWallet
 	return true, nil
 }
@@ -282,7 +274,7 @@ func (s *BillingSession) reserveFunding(delta int) error {
 		funding.consumed += delta
 		return nil
 	case *SubscriptionFunding:
-		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, int64(delta)); err != nil {
+		if err := model.AdjustSubscriptionReservation(funding.requestId, funding.subscriptionId, int64(delta)); err != nil {
 			return types.NewErrorWithStatusCode(
 				fmt.Errorf("订阅额度不足或未配置订阅: %s", err.Error()),
 				types.ErrorCodeInsufficientUserQuota,
@@ -306,7 +298,7 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 			funding.consumed -= delta
 		}
 	case *SubscriptionFunding:
-		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
+		if err := model.AdjustSubscriptionReservation(funding.requestId, funding.subscriptionId, -int64(delta)); err != nil {
 			common.SysLog("error rolling back subscription funding reserve: " + err.Error())
 		}
 	}
@@ -366,6 +358,7 @@ func (s *BillingSession) syncRelayInfo() {
 
 	if sub, ok := s.funding.(*SubscriptionFunding); ok {
 		info.SubscriptionId = sub.subscriptionId
+		info.SubscriptionUsageCycle = sub.usageCycle
 		info.SubscriptionPreConsumed = sub.preConsumed + int64(s.extraReserved)
 		info.SubscriptionPostDelta = 0
 		info.SubscriptionAmountTotal = sub.AmountTotal
@@ -374,6 +367,7 @@ func (s *BillingSession) syncRelayInfo() {
 		info.SubscriptionPlanTitle = sub.PlanTitle
 	} else {
 		info.SubscriptionId = 0
+		info.SubscriptionUsageCycle = 0
 		info.SubscriptionPreConsumed = 0
 	}
 }

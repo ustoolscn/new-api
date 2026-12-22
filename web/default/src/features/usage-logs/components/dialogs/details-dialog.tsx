@@ -64,6 +64,7 @@ import {
   parseLogOther,
   formatTrafficSize,
   getLogModels,
+  getLogTransport,
   getLogTrafficBytes,
   getParamOverrideActionLabel,
   parseAuditLine,
@@ -75,6 +76,7 @@ import {
   getResponseTimeColor,
   renderAuditContent,
 } from '../../lib/format'
+import { getFailureInfo } from '../../lib/log-failure'
 import { getUncachedInputTokens } from '../../lib/tokens'
 import {
   getLogTypeConfig,
@@ -823,13 +825,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const showAdminIp =
     !!props.log.ip && (showTiming || (props.isAdmin && isTopup))
   const adminInfo = other?.admin_info
-  const wsMode = props.isAdmin ? adminInfo?.responses_ws_mode : undefined
-  let transportLabel = 'WebSocket'
-  if (wsMode === 'passthrough') {
-    transportLabel = t('WebSocket Passthrough')
-  } else if (wsMode === 'http_bridge') {
-    transportLabel = t('WebSocket HTTP Bridge')
-  }
+  const transport = getLogTransport(other, props.isAdmin, t)
+  const failure = getFailureInfo(other, props.isAdmin, t)
   const requestSnapshot =
     props.isAdmin && adminInfo?.request_snapshot
       ? adminInfo.request_snapshot
@@ -1185,15 +1182,15 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-          {other?.ws && (
+          {transport && (
             <DetailRow
               label={t('Transport')}
               value={
                 <span className='inline-flex flex-wrap items-center gap-1.5'>
                   <span className='inline-flex items-center rounded border border-violet-500/25 bg-violet-500/12 px-1.5 py-px font-mono text-[11px] leading-tight font-semibold text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300'>
-                    WS
+                    {transport.badge}
                   </span>
-                  <span>{transportLabel}</span>
+                  <span>{transport.label}</span>
                 </span>
               }
             />
@@ -1293,6 +1290,26 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </DetailSection>
         )}
 
+        {failure && (
+          <DetailSection label={t('Failure source')}>
+            <DetailRow label={t('Source')} value={failure.label} />
+            {failure.status != null && (
+              <DetailRow
+                label={t('Status code')}
+                value={String(failure.status)}
+                mono
+              />
+            )}
+            {failure.upstreamStatus != null && (
+              <DetailRow
+                label={t('Upstream HTTP status')}
+                value={String(failure.upstreamStatus)}
+                mono
+              />
+            )}
+            <DetailRow label={t('Observed event')} value={failure.reason} />
+          </DetailSection>
+        )}
         {props.open &&
           props.isAdmin &&
           (requestSnapshot || props.log.has_request_snapshot) && (

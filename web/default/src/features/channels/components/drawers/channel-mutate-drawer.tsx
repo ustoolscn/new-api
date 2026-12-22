@@ -287,6 +287,7 @@ const SENSITIVE_FORM_FIELDS = [
   'proxy',
   'pass_through_body_enabled',
   'responses_websocket_mode',
+  'claude_message_threads_mode',
   'system_prompt',
   'system_prompt_override',
   'allow_service_tier',
@@ -344,6 +345,8 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.pass_through_body_enabled ||
     (values.responses_websocket_mode &&
       values.responses_websocket_mode !== 'auto') ||
+    (values.claude_message_threads_mode &&
+      values.claude_message_threads_mode !== 'auto') ||
     values.system_prompt_override ||
     values.claude_beta_query ||
     values.claude_code_mimic ||
@@ -749,6 +752,14 @@ export function ChannelMutateDrawer({
   const currentThinkingToContent = form.watch('thinking_to_content')
   const currentPassThroughBodyEnabled = form.watch('pass_through_body_enabled')
   const currentResponsesWebSocketMode = form.watch('responses_websocket_mode')
+  const currentThreadMode = form.watch('claude_message_threads_mode')
+  const supportsMessageThreads =
+    currentType === 14 || currentType === CHANNEL_TYPE_ADVANCED_CUSTOM
+  const threadModes = [
+    { value: 'auto', label: t('Auto') },
+    { value: 'native', label: t('Prefer native threads') },
+    { value: 'bridge', label: t('Send full history') },
+  ]
   const currentDisableTaskPollingSleep = form.watch(
     'disable_task_polling_sleep'
   )
@@ -1005,6 +1016,9 @@ export function ChannelMutateDrawer({
     currentPassThroughBodyEnabled ||
     (currentResponsesWebSocketMode &&
       currentResponsesWebSocketMode !== 'auto') ||
+    (supportsMessageThreads &&
+      currentThreadMode &&
+      currentThreadMode !== 'auto') ||
     currentDisableTaskPollingSleep ||
     currentProxy?.trim() ||
     currentSystemPrompt?.trim() ||
@@ -4129,6 +4143,53 @@ export function ChannelMutateDrawer({
                                 )}
                               />
                             </div>
+
+                            {supportsMessageThreads && (
+                              <FormField
+                                control={form.control}
+                                name='claude_message_threads_mode'
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>
+                                      {t('Claude Message Threads')}
+                                    </FormLabel>
+                                    <Select
+                                      items={threadModes}
+                                      onValueChange={field.onChange}
+                                      value={field.value || 'auto'}
+                                    >
+                                      <FormControl>
+                                        <SelectTrigger>
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                      </FormControl>
+                                      <SelectContent
+                                        alignItemWithTrigger={false}
+                                      >
+                                        <SelectGroup>
+                                          {threadModes.map(
+                                            ({ value, label }) => (
+                                              <SelectItem
+                                                key={value}
+                                                value={value}
+                                              >
+                                                {label}
+                                              </SelectItem>
+                                            )
+                                          )}
+                                        </SelectGroup>
+                                      </SelectContent>
+                                    </Select>
+                                    <FormDescription>
+                                      {t(
+                                        'Auto sends only new messages once the upstream confirms support. Use native mode only with a verified provider. The gateway restores the full history when switching channels.'
+                                      )}
+                                    </FormDescription>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            )}
 
                             <FormField
                               control={form.control}

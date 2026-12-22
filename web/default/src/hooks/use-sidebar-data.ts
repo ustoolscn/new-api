@@ -28,6 +28,7 @@ import {
   Key,
   LayoutDashboard,
   MessageSquare,
+  Gauge,
   Network,
   Radio,
   ServerCog,
@@ -192,6 +193,11 @@ export function useSidebarData(): SidebarData {
         workspace: 'admin',
         title: t('Platform'),
         items: [
+          {
+            title: t('System monitor'),
+            url: '/system-monitor',
+            icon: Gauge,
+          },
           {
             title: t('System Info'),
             url: '/system-info',

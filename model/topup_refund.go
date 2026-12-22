@@ -28,32 +28,54 @@ const (
 
 // One durable attempt per gateway submission. A timeout is not a rejection.
 type TopUpRefund struct {
-	OutRefundNo string `json:"out_refund_no" gorm:"type:varchar(32);uniqueIndex"`
-	RefundNo    string `json:"refund_no" gorm:"type:varchar(128)"`
-	Id          int    `json:"id"`
-	TopUpId     int    `json:"top_up_id" gorm:"index"`
-	UserId      int    `json:"user_id" gorm:"index"`
-	TradeNo     string `json:"trade_no" gorm:"type:varchar(255)"`
-	FeeCents    int64  `json:"fee_cents" gorm:"not null;default:0"`
-	RefundCents int64  `json:"refund_cents"`
-	RefundQuota int    `json:"refund_quota"`
-	Status      string `json:"status" gorm:"type:varchar(20);index"`
-	ReviewedBy  int    `json:"reviewed_by"`
-	CreatedAt   int64  `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt   int64  `json:"updated_at" gorm:"autoUpdateTime"`
+	SubscriptionID int    `json:"subscription_id,omitempty" gorm:"not null;default:0"`
+	PreviousStatus string `json:"-" gorm:"type:varchar(32)"`
+	OutRefundNo    string `json:"out_refund_no" gorm:"type:varchar(32);uniqueIndex"`
+	RefundNo       string `json:"refund_no" gorm:"type:varchar(128)"`
+	Id             int    `json:"id"`
+	TopUpId        int    `json:"top_up_id" gorm:"index"`
+	UserId         int    `json:"user_id" gorm:"index"`
+	TradeNo        string `json:"trade_no" gorm:"type:varchar(255)"`
+	FeeCents       int64  `json:"fee_cents" gorm:"not null;default:0"`
+	RefundCents    int64  `json:"refund_cents"`
+	RefundQuota    int    `json:"refund_quota"`
+	Status         string `json:"status" gorm:"type:varchar(20);index"`
+	ReviewedBy     int    `json:"reviewed_by"`
+	CreatedAt      int64  `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt      int64  `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 type RefundQuote struct {
-	TradeNo          string  `json:"trade_no"`
-	PaidCents        int64   `json:"paid_cents"`
-	UsedCents        int64   `json:"used_cents"`
-	GrossRefundCents int64   `json:"gross_refund_cents"`
-	FeeCents         int64   `json:"fee_cents"`
-	RefundCents      int64   `json:"refund_cents"`
-	RefundQuota      int     `json:"refund_quota"`
-	UnitPrice        float64 `json:"unit_price"`
-	UsedUSD          string  `json:"used_usd"`
-	RemainingUSD     string  `json:"remaining_usd"`
+	SubscriptionID        int     `json:"subscription_id,omitempty"`
+	SubscriptionUsedQuota int64   `json:"subscription_used_quota,omitempty"`
+	BalanceRefund         bool    `json:"balance_refund,omitempty"`
+	PaidUSD               string  `json:"paid_usd,omitempty"`
+	FeeUSD                string  `json:"fee_usd,omitempty"`
+	RefundUSD             string  `json:"refund_usd,omitempty"`
+	TradeNo               string  `json:"trade_no"`
+	PaidCents             int64   `json:"paid_cents"`
+	UsedCents             int64   `json:"used_cents"`
+	GrossRefundCents      int64   `json:"gross_refund_cents"`
+	FeeCents              int64   `json:"fee_cents"`
+	RefundCents           int64   `json:"refund_cents"`
+	RefundQuota           int     `json:"refund_quota"`
+	UnitPrice             float64 `json:"unit_price"`
+	UsedUSD               string  `json:"used_usd"`
+	RemainingUSD          string  `json:"remaining_usd"`
+}
+
+func (q *RefundQuote) matches(confirmation *RefundQuote) bool {
+	return confirmation != nil && confirmation.TradeNo == q.TradeNo && confirmation.RefundCents == q.RefundCents &&
+		confirmation.RefundQuota == q.RefundQuota && confirmation.SubscriptionID == q.SubscriptionID &&
+		confirmation.BalanceRefund == q.BalanceRefund && confirmation.SubscriptionUsedQuota == q.SubscriptionUsedQuota
+}
+
+func refundFee(gross int64) int64 {
+	fee := gross / 100
+	if gross%100 >= 50 {
+		fee++
+	}
+	return fee
 }
 
 func refundBlocksInvoice(status string) bool {
@@ -245,10 +267,7 @@ func (order *TopUp) refundQuote(user *User, laterReturns int64) (*RefundQuote, e
 	// to the nearest fen (half up). Only the net amount goes to Epay.
 	usedCents := amount.IntPart()
 	gross := paid - usedCents
-	fee := gross / 100
-	if gross%100 >= 50 {
-		fee++
-	}
+	fee := refundFee(gross)
 	usedUSD := used.Div(credited)
 	return &RefundQuote{
 		TradeNo: order.TradeNo, PaidCents: paid, UsedCents: usedCents, GrossRefundCents: gross,
@@ -270,9 +289,25 @@ func MarkAdminRefundOptions(orders []AdminTopUp) {
 	for i := range orders {
 		order := &orders[i]
 		order.RefundAvailable = order.PaymentProvider == PaymentProviderEpay && order.Status == common.TopUpStatusSuccess &&
-			order.Amount > 0 && order.PaidCents > 0 && order.CreditedQuota > 0 && order.EpayUnitPrice > 0 &&
+			order.Amount >= 0 && order.PaidCents > 0 && order.CreditedQuota > 0 && order.EpayUnitPrice > 0 &&
 			order.EpayTradeNo != "" && order.EpayMerchant == merchant && order.InvoiceRequestId == 0 && !refundBlocksInvoice(order.RefundStatus)
 	}
+}
+
+func checkRefundActivity(tx *gorm.DB, user *User) error {
+	if user.WalletInFlight != 0 {
+		return errors.New("钱包仍有请求待结算，请稍后重试")
+	}
+	var tasks int64
+	if err := tx.Model(&Task{}).Where("user_id = ? AND status NOT IN ?", user.Id, []string{TaskStatusSuccess, TaskStatusFailure}).
+		Count(&tasks).Error; err != nil {
+		return err
+	}
+	if tasks > 0 {
+		return errors.New("还有异步任务未结算，请在任务结束后退款")
+	}
+
+	return nil
 }
 
 // A nil confirmation previews the same calculation without reserving funds.
@@ -291,7 +326,7 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 		}
 		userID := order.UserId
 		if userID <= 0 || order.Status != common.TopUpStatusSuccess || order.PaymentProvider != PaymentProviderEpay ||
-			order.Amount <= 0 || order.EpayMerchant != merchant || order.TradeNo == "" || order.EpayTradeNo == "" {
+			order.Amount < 0 || order.EpayMerchant != merchant || order.TradeNo == "" || order.EpayTradeNo == "" {
 			return errors.New("该订单不支持易支付退款")
 		}
 		if order.InvoiceRequestId != 0 {
@@ -304,24 +339,21 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 		if err := lockForUpdate(tx).Select("id", "quota", "wallet_credits", "wallet_in_flight").First(&user, userID).Error; err != nil {
 			return err
 		}
-		if user.WalletInFlight != 0 {
-			return errors.New("钱包仍有请求待结算，请稍后重试")
-		}
-		var tasks int64
-		if err := tx.Model(&Task{}).Where("user_id = ? AND status NOT IN ?", userID, []string{TaskStatusSuccess, TaskStatusFailure}).
-			Count(&tasks).Error; err != nil {
+		if err := checkRefundActivity(tx, &user); err != nil {
 			return err
 		}
-		if tasks > 0 {
-			return errors.New("还有异步任务未结算，请在任务结束后退款")
-		}
-		var laterReturns int64
-		if err := tx.Model(&TopUp{}).Select("COALESCE(SUM(refund_quota), 0)").
-			Where("user_id = ? AND credit_end > ?", userID, order.CreditEnd).Scan(&laterReturns).Error; err != nil {
-			return err
-		}
+		var sub *UserSubscription
 		var err error
-		quote, err = order.refundQuote(&user, laterReturns)
+		if order.Amount == 0 {
+			quote, sub, err = subscriptionEpayRefundQuote(tx, &order)
+		} else {
+			var laterReturns int64
+			if err := tx.Model(&TopUp{}).Select("COALESCE(SUM(refund_quota), 0)").
+				Where("user_id = ? AND credit_end > ?", userID, order.CreditEnd).Scan(&laterReturns).Error; err != nil {
+				return err
+			}
+			quote, err = order.refundQuote(&user, laterReturns)
+		}
 		if err != nil {
 			return err
 		}
@@ -336,7 +368,7 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 		if confirmation == nil {
 			return nil
 		}
-		if confirmation.TradeNo != order.TradeNo || confirmation.RefundCents != quote.RefundCents || confirmation.RefundQuota != quote.RefundQuota {
+		if !quote.matches(confirmation) {
 			return errors.New("余额已变动，请重新确认退款金额")
 		}
 		if commission.Id != 0 {
@@ -346,6 +378,16 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 		}
 		attempt = &TopUpRefund{TopUpId: orderID, UserId: userID, ReviewedBy: operatorID, TradeNo: order.TradeNo, OutRefundNo: common.GetUUID(),
 			FeeCents: quote.FeeCents, RefundCents: quote.RefundCents, RefundQuota: quote.RefundQuota, Status: RefundProcessing}
+		if sub != nil {
+			attempt.SubscriptionID, attempt.PreviousStatus = sub.Id, sub.Status
+			held := tx.Model(sub).Where("status = ? AND lifetime_used = ?", sub.Status, quote.SubscriptionUsedQuota).Update("status", subscriptionRefundPending)
+			if held.Error != nil {
+				return held.Error
+			}
+			if held.RowsAffected != 1 {
+				return errors.New("订阅状态已变动")
+			}
+		}
 		if err := tx.Create(attempt).Error; err != nil {
 			return err
 		}
@@ -356,6 +398,9 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 		}
 		if result.RowsAffected != 1 {
 			return errors.New("订单状态已变动")
+		}
+		if sub != nil {
+			return nil
 		}
 		result = tx.Model(&user).Where("quota >= ? AND wallet_in_flight = 0", quote.RefundQuota).
 			Update("quota", gorm.Expr("quota - ?", quote.RefundQuota))
@@ -401,17 +446,23 @@ func ResolveEpayRefund(id int, status string, reviewer int) error {
 		if err := lockForUpdate(tx).First(&order, refund.TopUpId).Error; err != nil {
 			return err
 		}
-		if order.RefundStatus != refund.Status || order.UserId != refund.UserId || order.RefundQuota != refund.RefundQuota ||
+		if (order.Amount == 0) != (refund.SubscriptionID > 0) || order.TradeNo != refund.TradeNo || order.RefundStatus != refund.Status || order.UserId != refund.UserId || order.RefundQuota != refund.RefundQuota ||
 			order.RefundCents != refund.RefundCents || refund.RefundQuota <= 0 || refund.RefundQuota > order.CreditedQuota {
 			return errors.New("退款记录与订单不一致")
 		}
 		updates := map[string]any{"refund_status": status}
-		if status == RefundFailed {
+		if refund.SubscriptionID > 0 {
+			if err := resolveSubscriptionRefund(tx, &refund, status); err != nil {
+				return err
+			}
+		} else if status == RefundFailed {
 			result := tx.Model(&User{}).Where("id = ? AND quota <= ?", refund.UserId, common.MaxQuota-refund.RefundQuota).
 				Update("quota", gorm.Expr("quota + ?", refund.RefundQuota))
 			if result.Error != nil || result.RowsAffected != 1 {
 				return errors.New("未能恢复冻结额度，请人工核对")
 			}
+		}
+		if status == RefundFailed {
 			updates["refund_quota"], updates["refund_cents"] = 0, 0
 		}
 		if status != RefundReview {

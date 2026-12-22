@@ -43,6 +43,12 @@ export type UserOrder = {
 export type RefundStatus = 'processing' | 'review' | 'failed' | 'success'
 
 export type RefundQuote = {
+  subscription_id?: number
+  subscription_used_quota?: number
+  balance_refund?: boolean
+  paid_usd?: string
+  fee_usd?: string
+  refund_usd?: string
   trade_no: string
   paid_cents: number
   used_cents: number
@@ -81,6 +87,7 @@ export type InvoiceRequest = {
   orders: InvoiceOrder[]
   invoice_url: string
   download_available: boolean
+  has_file?: boolean
 }
 
 export type PageData<T> = {
@@ -101,11 +108,7 @@ export type CreateInvoiceRequestInput = {
   top_up_ids: number[]
 }
 
-export type ReviewInvoiceRequestInput = {
-  action: 'approve' | 'reject'
-  remark: string
-}
-
-export type IssueInvoiceRequestInput = {
-  invoice_url: string
-}
+export type InvoiceDecision =
+  | { action: 'reject'; remark: string }
+  | { action: 'approve' | 'issue'; remark: string; file: File }
+  | { action: 'approve' | 'issue'; remark: string; invoice_url: string }

@@ -636,6 +636,9 @@ func (s *responsesWSSession) runInitialTurn(c *gin.Context, state *responsesWSCa
 				statusCode = handshakeResp.StatusCode
 			}
 			callErr := types.NewErrorWithStatusCode(dialErr, types.ErrorCodeDoRequestFailed, statusCode)
+			if handshakeResp != nil && handshakeResp.StatusCode >= 400 {
+				callErr.Failure = &types.FailureEvidence{Source: types.FailureUpstream, Reason: "upstream_http", UpstreamStatus: handshakeResp.StatusCode}
+			}
 			service.ResetStatusCode(callErr, c.GetString("status_code_mapping"))
 			lastErr = callErr
 			info.LastError = callErr
@@ -1092,6 +1095,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 	// owner for refund, and account for this attempt outside the early retry loop.
 	fail := func(apiErr *types.NewAPIError) passthroughTurnResult {
 		if s.ctx.Err() != nil || state.cancelRequested() || errors.Is(apiErr, context.Canceled) {
+			s.noteInterruptedTurn(c, info, state, apiErr, false)
 			if info.Billing != nil {
 				info.Billing.Refund(c)
 			}
@@ -1100,6 +1104,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 			}
 			return passthroughTurnResult{}
 		}
+		service.IdentifyRelayFailure(c, info, apiErr)
 		info.LastError = apiErr
 		if service.IsUpstreamAvailabilityError(apiErr) {
 			perfmetrics.RecordFailedAttempt(info, info.ChannelId)
@@ -1485,6 +1490,7 @@ func (s *responsesWSSession) runHTTPBridgeTurnWithPreparedBilling(
 		}
 
 		turnErr = service.NormalizeViolationFeeError(turnErr)
+		service.IdentifyRelayFailure(c, info, turnErr)
 		lastErr = turnErr
 		info.LastError = turnErr
 
@@ -1634,6 +1640,7 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 	resp, doErr := adaptor.DoRequest(subCtx, info, requestBody)
 	if doErr != nil {
 		if turnCtx.Err() != nil && state.cancelRequested() {
+			s.noteInterruptedTurn(c, info, state, nil, false)
 			if info.Billing != nil {
 				info.Billing.Refund(c)
 			}
@@ -1676,6 +1683,7 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 	}
 
 	if writeFailed || (respErr != nil && (state.cancelRequested() || errors.Is(respErr, context.Canceled))) {
+		s.noteInterruptedTurn(c, info, state, respErr, writeFailed)
 		if info.Billing != nil {
 			info.Billing.Refund(c)
 		}
@@ -1867,6 +1875,24 @@ func (s *responsesWSSession) setupChannelContext(c *gin.Context, ch *model.Chann
 	return types.NewError(errors.New("SetupChannelContext hook is not configured"), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 }
 
+// A canceled turn returns nil to keep the socket usable. Still record the
+// interruption locally, without retrying or disabling its channel.
+func (s *responsesWSSession) noteInterruptedTurn(c *gin.Context, info *relaycommon.RelayInfo, state *responsesWSCallState, apiErr *types.NewAPIError, writeFailed bool) {
+	if apiErr == nil {
+		apiErr = relaycommon.ResponsesInterrupted(context.Canceled)
+	}
+	if state.cancelRequested() {
+		apiErr.Failure = &types.FailureEvidence{Source: types.FailureClient, Reason: "client_cancel_event"}
+	} else if writeFailed {
+		apiErr.Failure = &types.FailureEvidence{Source: types.FailureClient, Reason: "downstream_write"}
+	}
+	cause := service.IdentifyRelayFailure(c, info, apiErr)
+	service.RecordFinalRelayFailure(c, cause)
+	if info != nil && info.ChannelMeta != nil && s.deps.ProcessChannelError != nil {
+		s.deps.ProcessChannelError(c, *types.NewChannelError(info.ChannelId, info.ChannelType, c.GetString("channel_name"), false, "", false), apiErr)
+	}
+}
+
 func (s *responsesWSSession) notifyChannelError(c *gin.Context, ch *model.Channel, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
 	if s.deps.ProcessChannelError == nil || ch == nil || apiErr == nil {
 		return
@@ -1875,6 +1901,7 @@ func (s *responsesWSSession) notifyChannelError(c *gin.Context, ch *model.Channe
 	if info != nil {
 		key = info.ApiKey
 	}
+	service.IdentifyRelayFailure(c, info, apiErr)
 	s.deps.ProcessChannelError(c, *types.NewChannelError(ch.Id, ch.Type, ch.Name, ch.ChannelInfo.IsMultiKey, key, ch.GetAutoBan()), apiErr)
 }
 
@@ -2187,7 +2214,13 @@ func upstreamWSCloseToAPIError(err error) *types.NewAPIError {
 	if errors.As(err, &closeErr) && closeErr.Code == websocket.CloseTryAgainLater {
 		status = http.StatusServiceUnavailable
 	}
-	return types.NewErrorWithStatusCode(err, types.ErrorCodeDoRequestFailed, status)
+	apiErr := types.NewErrorWithStatusCode(err, types.ErrorCodeDoRequestFailed, status)
+	apiErr.Failure = &types.FailureEvidence{Source: types.FailureUpstream, Reason: "upstream_ws_close"}
+	var detached *passthroughDetachedError
+	if errors.As(err, &detached) && detached.fromChannelClose {
+		apiErr.Failure = &types.FailureEvidence{Source: types.FailureGateway, Reason: "channel_detached"}
+	}
+	return apiErr
 }
 
 func isPreviousResponseNotFoundError(errObj *types.OpenAIError) bool {
@@ -2674,7 +2707,8 @@ func recordResponsesWSPrecheckErrorLog(c *gin.Context, modelName string, err *ty
 		"error_code":   err.GetErrorCode(),
 		"status_code":  err.StatusCode,
 	}
-	adminInfo := make(map[string]any, len(extra)+2)
+	adminInfo := make(map[string]any, len(extra)+3)
+	adminInfo["failure"] = service.IdentifyRelayFailure(c, nil, err)
 	for key, value := range extra {
 		other[key] = value
 		adminInfo[key] = value

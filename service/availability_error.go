@@ -13,7 +13,7 @@ import (
 // availability samples entirely: they are neither successful nor failed service calls.
 // This classification must not control retries, error logs, or billing.
 func IsUpstreamAvailabilityError(err *types.NewAPIError) bool {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || (err.Failure != nil && err.Failure.Source == types.FailureClient) {
 		return false
 	}
 	if IsViolationFeeCode(err.GetErrorCode()) || HasCSAMViolationMarker(err) {

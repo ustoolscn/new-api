@@ -37,6 +37,37 @@ type TaskPollingAdaptor interface {
 // 打破 service -> relay -> relay/channel -> service 的循环依赖。
 var GetTaskAdaptorFunc func(platform constant.TaskPlatform) TaskPollingAdaptor
 
+// Keep a paid task visible to refund checks until the winner of the status
+// transition has also finished its quota adjustment. Balance purchases can
+// be refunded independently of the optional ePay wallet guards.
+func persistTaskTransition(task *model.Task, from model.TaskStatus, adjust func()) (bool, error) {
+	if from == model.TaskStatusSuccess || from == model.TaskStatusFailure {
+		if task.Status != from {
+			return false, nil
+		}
+		adjust = nil // allow a progress or metadata repair, never bill twice
+	}
+	if adjust != nil {
+		if task.PrivateData.SubscriptionId > 0 {
+			if err := model.BeginWalletRequest(task.UserId); err != nil {
+				return false, err
+			}
+			defer model.EndWalletRequest(task.UserId)
+		} else {
+			end, err := model.TrackWalletRequest(task.UserId)
+			if err != nil {
+				return false, err
+			}
+			defer end()
+		}
+	}
+	won, err := task.UpdateWithStatus(from)
+	if err == nil && won && adjust != nil {
+		adjust()
+	}
+	return won, err
+}
+
 // sweepTimedOutTasks 在主轮询之前独立清理超时任务。
 // 每次最多处理 100 条，剩余的下个周期继续处理。
 // 使用 per-task CAS (UpdateWithStatus) 防止覆盖被正常轮询已推进的任务。
@@ -69,7 +100,11 @@ func sweepTimedOutTasks(ctx context.Context) {
 			task.FailReason = reason
 		}
 
-		won, err := task.UpdateWithStatus(oldStatus)
+		var adjust func()
+		if !isLegacy && task.Quota != 0 {
+			adjust = func() { RefundTaskQuota(ctx, task, reason) }
+		}
+		won, err := persistTaskTransition(task, oldStatus, adjust)
 		if err != nil {
 			logger.LogError(ctx, fmt.Sprintf("sweepTimedOutTasks CAS update error for task %s: %v", task.TaskID, err))
 			continue
@@ -79,9 +114,6 @@ func sweepTimedOutTasks(ctx context.Context) {
 			continue
 		}
 		timedOutCount++
-		if !isLegacy && task.Quota != 0 {
-			RefundTaskQuota(ctx, task, reason)
-		}
 	}
 
 	if timedOutCount > 0 {
@@ -277,22 +309,27 @@ func updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM
 			continue
 		}
 
+		from := task.Status
 		task.Status = lo.If(model.TaskStatus(responseItem.Status) != "", model.TaskStatus(responseItem.Status)).Else(task.Status)
 		task.FailReason = lo.If(responseItem.FailReason != "", responseItem.FailReason).Else(task.FailReason)
 		task.SubmitTime = lo.If(responseItem.SubmitTime != 0, responseItem.SubmitTime).Else(task.SubmitTime)
 		task.StartTime = lo.If(responseItem.StartTime != 0, responseItem.StartTime).Else(task.StartTime)
 		task.FinishTime = lo.If(responseItem.FinishTime != 0, responseItem.FinishTime).Else(task.FinishTime)
-		if responseItem.FailReason != "" || task.Status == model.TaskStatusFailure {
+		var adjust func()
+		if task.Status == model.TaskStatusFailure || (responseItem.FailReason != "" && task.Status != model.TaskStatusSuccess) {
 			logger.LogInfo(ctx, task.TaskID+" 构建失败，"+task.FailReason)
+			task.Status = model.TaskStatusFailure
 			task.Progress = "100%"
-			RefundTaskQuota(ctx, task, task.FailReason)
+			if task.Quota != 0 {
+				adjust = func() { RefundTaskQuota(ctx, task, task.FailReason) }
+			}
 		}
 		if responseItem.Status == model.TaskStatusSuccess {
 			task.Progress = "100%"
 		}
 		task.Data = responseItem.Data
 
-		err = task.Update()
+		_, err = persistTaskTransition(task, from, adjust)
 		if err != nil {
 			common.SysLog("UpdateSunoTask task error: " + err.Error())
 		}
@@ -566,40 +603,26 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
 	if isDone && snap.Status != task.Status {
-		// Keep refunds blocked until the final wallet adjustment has been persisted.
-		if shouldSettle || shouldRefund {
-			end, err := model.TrackWalletRequest(task.UserId)
-			if err != nil {
-				return err
-			}
-			defer end()
+		var adjust func()
+		if shouldSettle {
+			adjust = func() { settleTaskBillingOnComplete(ctx, adaptor, task, taskResult) }
+		} else if shouldRefund {
+			adjust = func() { RefundTaskQuota(ctx, task, task.FailReason) }
 		}
-		won, err := task.UpdateWithStatus(snap.Status)
+		won, err := persistTaskTransition(task, snap.Status, adjust)
 		if err != nil {
-			logger.LogError(ctx, fmt.Sprintf("UpdateWithStatus failed for task %s: %s", task.TaskID, err.Error()))
-			shouldRefund = false
-			shouldSettle = false
-		} else if !won {
+			return fmt.Errorf("update task %s: %w", task.TaskID, err)
+		}
+		if !won {
 			logger.LogWarn(ctx, fmt.Sprintf("Task %s already transitioned by another process, skip billing", task.TaskID))
-			shouldRefund = false
-			shouldSettle = false
 		}
 	} else if !snap.Equal(task.Snapshot()) {
-		if _, err := task.UpdateWithStatus(snap.Status); err != nil {
+		if _, err := persistTaskTransition(task, snap.Status, nil); err != nil {
 			logger.LogError(ctx, fmt.Sprintf("Failed to update task %s: %s", task.TaskID, err.Error()))
 		}
 	} else {
-		// No changes, skip update
 		logger.LogDebug(ctx, "No update needed for task %s", task.TaskID)
 	}
-
-	if shouldSettle {
-		settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
-	}
-	if shouldRefund {
-		RefundTaskQuota(ctx, task, task.FailReason)
-	}
-
 	return nil
 }
 

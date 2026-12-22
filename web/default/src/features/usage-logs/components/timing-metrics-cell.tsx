@@ -33,7 +33,11 @@ import {
 import { formatUseTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { getFirstResponseTimeColor, getResponseTimeColor } from '../lib/format'
+import {
+  getFirstResponseTimeColor,
+  getLogTransport,
+  getResponseTimeColor,
+} from '../lib/format'
 import type { LogOtherData } from '../types'
 
 /**
@@ -151,28 +155,23 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
 
 interface StreamTpsCellProps {
   isStream: boolean
-  isWebSocket?: boolean
-  wsMode?: string
+  other: LogOtherData | null
+  isAdmin: boolean
   tokensPerSecond?: number | null
-  streamStatus?: LogOtherData['stream_status']
   className?: string
 }
 
 export function StreamTpsCell(props: StreamTpsCellProps) {
   const { t } = useTranslation()
+  const streamStatus = props.other?.stream_status
   const showStreamError =
-    props.isStream && props.streamStatus && props.streamStatus.status !== 'ok'
+    props.isStream && streamStatus && streamStatus.status !== 'ok'
   const tpsLabel =
     props.tokensPerSecond != null
       ? `${Math.round(props.tokensPerSecond)} t/s`
       : '—'
   const streamLabel = props.isStream ? t('Stream') : t('Non-stream')
-  const wsTooltip =
-    props.wsMode === 'passthrough'
-      ? t('WebSocket Passthrough')
-      : props.wsMode === 'http_bridge'
-        ? t('WebSocket HTTP Bridge')
-        : 'WebSocket'
+  const transport = getLogTransport(props.other, props.isAdmin, t)
 
   return (
     <div
@@ -188,7 +187,7 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
         )}
       >
         {streamLabel}
-        {props.isWebSocket && (
+        {transport && (
           <TooltipProvider delay={200}>
             <Tooltip>
               <TooltipTrigger
@@ -196,9 +195,9 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
                   <span className='inline-flex items-center rounded border border-violet-500/25 bg-violet-500/12 px-1 py-px font-mono text-[10px] leading-tight font-semibold text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300' />
                 }
               >
-                WS
+                {transport.badge}
               </TooltipTrigger>
-              <TooltipContent>{wsTooltip}</TooltipContent>
+              <TooltipContent>{transport.label}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
         )}
@@ -213,10 +212,10 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
                   <p>
                     {t('Stream Status')}: {t('Error')}
                   </p>
-                  <p>{props.streamStatus?.end_reason || 'unknown'}</p>
-                  {(props.streamStatus?.error_count ?? 0) > 0 && (
+                  <p>{streamStatus.end_reason || 'unknown'}</p>
+                  {(streamStatus.error_count ?? 0) > 0 && (
                     <p>
-                      {t('Soft Errors')}: {props.streamStatus?.error_count}
+                      {t('Soft Errors')}: {streamStatus.error_count}
                     </p>
                   )}
                 </div>

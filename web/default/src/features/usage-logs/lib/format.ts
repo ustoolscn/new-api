@@ -29,6 +29,36 @@ import type { LogOtherData } from '../types'
 
 export { formatTrafficSize, normalizeTierLabel }
 
+export function getLogTransport(
+  other: LogOtherData | null,
+  isAdmin: boolean,
+  t: (key: string) => string
+) {
+  const admin = isAdmin ? other?.admin_info : undefined
+  if (other?.ws) {
+    const mode = admin?.responses_ws_mode
+    let label = 'WebSocket'
+    if (mode === 'passthrough') {
+      label = t('WebSocket Passthrough')
+    } else if (mode === 'http_bridge') {
+      label = t('WebSocket HTTP Bridge')
+    }
+    return { badge: 'WS', label }
+  }
+
+  const badge = admin?.claude_thread_mode
+  switch (badge) {
+    case 'create':
+      return { badge, label: t('Claude Messages · Start with full history') }
+    case 'continue':
+      return { badge, label: t('Claude Messages · New messages only') }
+    case 'bridge':
+      return { badge, label: t('Claude Messages · Gateway restores history') }
+    default:
+      return null
+  }
+}
+
 const PARAM_OVERRIDE_ACTION_MAP: Record<string, string> = {
   set: 'Set',
   delete: 'Delete',

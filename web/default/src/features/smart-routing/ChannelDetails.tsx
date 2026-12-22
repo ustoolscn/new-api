@@ -38,6 +38,7 @@ import {
   type RateWindow,
   type channelWindows,
 } from './channel-overview'
+import { LatencySummary } from './latency'
 import {
   alarm,
   ChannelHistory,
@@ -123,11 +124,6 @@ function HealthDetails(props: Pick<DetailsProps, 'row' | 'windows'>) {
   const target = { group: r.group, id: r.id }
   const minutes = h.rate_window || r.window
   const historyMinutes = h.history_minutes || minutes
-  let timeTitle = 'TTFT'
-  if (h.total_ms != null) timeTitle = t('Median image time')
-  else if (h.ttft_samples) {
-    timeTitle = `${t('First token')} P50 · ${t('Requests')} ${h.ttft_samples}`
-  } else if (h.ttft != null) timeTitle = t('Bucketed TTFT median')
   const total = h.channel_users + h.probes
   return (
     <div className='space-y-3'>
@@ -192,13 +188,18 @@ function HealthDetails(props: Pick<DetailsProps, 'row' | 'windows'>) {
           )}
         </div>
       </div>
-      <dl className={cn(fine, 'items-start border-t pt-3')}>
-        <Stat title={timeTitle} bad={h.latency_bad}>
-          {(h.total_ms ?? h.ttft) == null ? '—' : `${h.total_ms ?? h.ttft} ms`}
+      <dl className='grid grid-cols-2 items-start gap-3 border-t pt-3 @min-[665px]/channel:grid-cols-3'>
+        <div className='col-span-full'>
+          <dt className='sr-only'>{t('Latency')}</dt>
+          <dd>
+            <LatencySummary health={h} minutes={r.window} />
+          </dd>
           {h.latency_bad && (
-            <span className='ml-1 text-xs'>&gt; {h.latency_limit} ms</span>
+            <dd className='text-destructive mt-1 text-xs'>
+              P50 &gt; {h.latency_limit} ms
+            </dd>
           )}
-        </Stat>
+        </div>
         <div>
           <dt className='sr-only'>{t('Cache hit rate')}</dt>
           <dd>

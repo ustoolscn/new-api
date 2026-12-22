@@ -85,7 +85,7 @@ func TestEpayPaymentNotificationBindsRefundToOriginalTrade(t *testing.T) {
 }
 
 func TestEpayRefundRequiresAdminForPreviewAndSubmit(t *testing.T) {
-	for _, handler := range []gin.HandlerFunc{AdminPreviewEpayRefund, AdminSubmitEpayRefund} {
+	for _, handler := range []gin.HandlerFunc{AdminPreviewEpayRefund, AdminSubmitEpayRefund, AdminRefundSubscription} {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		c.Set("role", common.RoleCommonUser)
@@ -186,4 +186,78 @@ func TestInvoiceConflictOnlyReportsUnavailableOwnedOrders(t *testing.T) {
 		require.False(t, result.Success)
 		assert.Equal(t, tc.want, result.Unavailable)
 	}
+}
+
+func TestEpaySubscriptionVerifyAndQuoteAtCheckoutRate(t *testing.T) {
+	address, pid, key, methods := operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey, operation_setting.PayMethods
+	db, logs, scale, price := model.DB, model.LOG_DB, common.QuotaPerUnit, operation_setting.Price
+	t.Cleanup(func() {
+		operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey, operation_setting.PayMethods = address, pid, key, methods
+		model.DB, model.LOG_DB, common.QuotaPerUnit, operation_setting.Price = db, logs, scale, price
+	})
+	operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey = "https://merchant.example/", "9753", "test-only"
+	operation_setting.PayMethods = []map[string]string{{"type": "alipay"}}
+	operation_setting.Price, common.QuotaPerUnit = 7, 1000
+	testDB := openTokenControllerTestDB(t)
+	require.NoError(t, testDB.AutoMigrate(&model.Log{}, &model.User{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}, &model.Task{}, &model.TopUp{}, &model.ReferralCommission{}))
+	require.NoError(t, testDB.Create(&model.User{Id: 102, Username: "subscriber", Group: "default", Quota: 500}).Error)
+	plan := &model.SubscriptionPlan{Id: 983, Title: "Example", PriceAmount: 100, TotalAmount: 150000, Enabled: true, DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1}
+	require.NoError(t, testDB.Create(plan).Error)
+	model.InvalidateSubscriptionPlanCache(plan.Id)
+	t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(plan.Id) })
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Set("id", 102)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/epay/pay", strings.NewReader(`{"plan_id":983,"payment_method":"alipay"}`))
+	SubscriptionRequestEpay(c)
+	require.Contains(t, rec.Body.String(), `"message":"success"`)
+	var order model.SubscriptionOrder
+	require.NoError(t, testDB.First(&order).Error)
+	assert.InDelta(t, 700, order.Money, 0.001)
+	assert.NotEmpty(t, order.EpayMerchant)
+	operation_setting.Price, common.QuotaPerUnit = 8, 2000
+	for _, tt := range []struct{ pid, money, want string }{
+		{"2222", "700.00", "fail"},
+		{"9753", "600.00", "fail"},
+		{"9753", "700.00", "success"},
+		{"9753", "700.00", "success"},
+	} {
+		params := epay.GenerateParams(map[string]string{"pid": tt.pid, "out_trade_no": order.TradeNo, "trade_no": "external-payment", "type": "alipay", "money": tt.money, "trade_status": epay.StatusTradeSuccess}, operation_setting.EpayKey)
+		form := url.Values{}
+		for k, v := range params {
+			form.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/epay/notify", strings.NewReader(form.Encode()))
+		c.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		SubscriptionEpayNotify(c)
+		require.Equal(t, tt.want, w.Body.String())
+	}
+	var subs []model.UserSubscription
+	require.NoError(t, testDB.Find(&subs).Error)
+	require.Len(t, subs, 1)
+	sid := subs[0].Id
+	orderID, balance, err := model.SubscriptionRefundPayment(sid)
+	require.NoError(t, err)
+	assert.False(t, balance)
+	require.NoError(t, model.PostConsumeUserSubscriptionDelta(sid, 10000))
+	quote, _, err := model.PrepareEpayRefund(2, orderID, model.EpayMerchantID(operation_setting.PayAddress, "9753"), nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, 62370, quote.RefundCents)
+	assert.Equal(t, "10", quote.UsedUSD)
+	var user model.User
+	require.NoError(t, testDB.First(&user, 102).Error)
+	assert.Equal(t, 500, user.Quota)
+	assert.Zero(t, user.WalletCredits)
+}
+
+func TestSubscriptionPaymentReviewRequiresRoot(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Set("role", common.RoleAdminUser)
+	c.Set("id", 11)
+	c.Params = gin.Params{{Key: "id", Value: "13"}}
+	AdminReviewSubscriptionPayment(c)
+	assert.Contains(t, rec.Body.String(), "仅超级管理员")
 }

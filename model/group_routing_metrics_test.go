@@ -313,3 +313,59 @@ func TestLegacyCachePolicyCannotAffectHealthOrSelection(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "cache")
 }
+
+func TestRouteChannelLatencyPoolsRequestsAndMatchingProbes(t *testing.T) {
+	old, pending := DB, pendingRoutes
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB, pendingRoutes = db, map[routeKey][]RouteDelta{}
+	t.Cleanup(func() { DB, pendingRoutes = old, pending })
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}, &Ability{}, &RouteChannelSettings{}))
+	row := GroupRoute{Name: "g1", SampleRevision: "paid-probe"}
+	p := RoutePolicy{Auto: true, Window: 10, Interval: 1, Latency: 3000, Minimum: 1, Rules: []RouteRule{{ID: 1}, {ID: 2}, {ID: 3, Image: true}}}
+	for i, ms := range []int64{10, 20, 30, 40, 50, 60, 70, 80, 90, 100} {
+		id := 1
+		if i == 9 {
+			id = 2
+		}
+		elapsed := ms + 300
+		ObserveRouteUser("g1", id, true, ms, true, RouteSample{Duration: &elapsed})
+	}
+	ObserveRouteUser("g2", 1, true, 700, true)
+	observeRouteDelta("paid-probe", 1, true, true, 950, true, false)
+	ObserveRouteImage("g1", 3, true, 2321)
+	ObserveRouteImage("g1", 3, false, 25000)
+	require.NoError(t, FlushRoutes())
+	now := time.Now().Unix()
+	state, err := evaluateRoute(row, p, now)
+	require.NoError(t, err)
+	totals, err := loadRouteTotals(policyScopes(row, p.Rules), p.Window, now)
+	require.NoError(t, err)
+	assert.Empty(t, state.Overall.Latency)
+	assert.NotContains(t, common.GetJsonString(state.Overall), `"latency":`)
+	for _, h := range []RouteHealth{state.Health[1], passiveHealth(totals, "g1", 1, now)} {
+		require.NotNil(t, h.Latency.TTFT)
+		assert.EqualValues(t, 11, h.Latency.TTFT.Samples)
+		assert.EqualValues(t, 60, h.Latency.TTFT.P50)
+		assert.EqualValues(t, 90, h.Latency.TTFT.P75)
+		assert.EqualValues(t, 700, h.Latency.TTFT.P90)
+		assert.Equal(t, *h.TTFT, h.Latency.TTFT.P50)
+		assert.False(t, h.LatencyBad)
+		assert.EqualValues(t, 10, h.Latency.TTFT.P5)
+		assert.EqualValues(t, 80, h.Latency.TTFT.P70)
+		require.NotNil(t, h.Latency.Duration)
+		assert.EqualValues(t, 390, h.Latency.Duration.P90)
+	}
+	require.NotNil(t, state.Health[3].Latency.Image)
+	assert.Nil(t, state.Health[3].Latency.TTFT)
+	assert.EqualValues(t, 2321, state.Health[3].Latency.Image.P90)
+	assert.EqualValues(t, 1, state.Health[3].Latency.Image.Samples)
+	var legacy routeTotals
+	legacy.merge(RouteDelta{Requests: 10, Passed: 10, Timed: 10, Bin: 2})
+	h := legacy.health(p, now)
+	require.NotNil(t, h.Latency.TTFT)
+	assert.True(t, h.Latency.TTFT.Bucketed)
+	assert.EqualValues(t, 10, h.Latency.TTFT.P90)
+	legacy.merge(RouteDelta{Requests: 1, Timed: 1})
+	assert.Nil(t, legacy.health(p, now).Latency.TTFT)
+}

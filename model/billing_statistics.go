@@ -278,7 +278,7 @@ func addRechargeBillingStats(query BillingStatisticsQuery, userIds []int, userNa
 	var rows []billingRechargeStatsRow
 	tx := DB.Model(&TopUp{}).
 		Select(
-			"user_id, COALESCE(SUM(CASE WHEN amount = 0 THEN money ELSE 0 END), 0) AS subscription_amount, COALESCE(SUM(CASE WHEN amount <> 0 THEN "+netRechargeMoney+" ELSE 0 END), 0) AS recharge_amount",
+			"user_id, COALESCE(SUM(CASE WHEN amount = 0 THEN "+netRechargeMoney+" ELSE 0 END), 0) AS subscription_amount, COALESCE(SUM(CASE WHEN amount <> 0 THEN "+netRechargeMoney+" ELSE 0 END), 0) AS recharge_amount",
 		).
 		Where(
 			"status = ? AND ((complete_time > 0 AND complete_time >= ? AND complete_time < ?) OR (complete_time = 0 AND create_time >= ? AND create_time < ?))",
@@ -443,7 +443,7 @@ func billingStatsRechargeBucketSelectSQL(buckets []billingStatsBucketRange) (str
 	for index, bucket := range buckets {
 		condition := "((complete_time > 0 AND complete_time >= ? AND complete_time < ?) OR (complete_time = 0 AND create_time >= ? AND create_time < ?))"
 		parts = append(parts,
-			"COALESCE(SUM(CASE WHEN "+condition+" AND amount = 0 THEN money ELSE 0 END), 0) AS subscription_amount_"+strconv.Itoa(index),
+			"COALESCE(SUM(CASE WHEN "+condition+" AND amount = 0 THEN "+netRechargeMoney+" ELSE 0 END), 0) AS subscription_amount_"+strconv.Itoa(index),
 			"COALESCE(SUM(CASE WHEN "+condition+" AND amount <> 0 THEN "+netRechargeMoney+" ELSE 0 END), 0) AS recharge_amount_"+strconv.Itoa(index),
 		)
 		args = append(args, bucket.Start, bucket.End, bucket.Start, bucket.End)

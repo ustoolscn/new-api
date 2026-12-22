@@ -61,6 +61,7 @@ import {
   isViolationFeeLog,
   renderAuditContent,
 } from '../../lib/format'
+import { getFailureInfo } from '../../lib/log-failure'
 import { getUncachedInputTokens } from '../../lib/tokens'
 import {
   isDisplayableLogType,
@@ -732,10 +733,9 @@ export function useCommonLogsColumns(
         return (
           <StreamTpsCell
             isStream={log.is_stream}
-            isWebSocket={Boolean(other?.ws)}
-            wsMode={isAdmin ? other?.admin_info?.responses_ws_mode : undefined}
+            other={other}
+            isAdmin={isAdmin}
             tokensPerSecond={tokensPerSecond}
-            streamStatus={other?.stream_status}
           />
         )
       },
@@ -928,6 +928,7 @@ export function useCommonLogsColumns(
         const log = row.original
         const other = parseLogOther(log.other)
 
+        const failure = getFailureInfo(other, isAdmin, t)
         const segments = buildDetailSegments(log, other, t, isAdmin)
         const primary = segments[0]
         const hasMore = segments.length > 1
@@ -1015,6 +1016,24 @@ export function useCommonLogsColumns(
                   )}
                 </span>
               ) : null}
+              {failure && (
+                <span
+                  title={failure.reason}
+                  className={cn(
+                    'shrink-0 rounded px-1.5 py-0.5 font-medium tabular-nums',
+                    failure.source === 'client' &&
+                      'bg-slate-500/10 text-slate-700 dark:text-slate-300',
+                    failure.source === 'gateway' &&
+                      'bg-amber-500/10 text-amber-700 dark:text-amber-300',
+                    failure.source === 'upstream' &&
+                      'bg-red-500/10 text-red-700 dark:text-red-300',
+                    failure.source === 'unknown' &&
+                      'bg-muted text-muted-foreground'
+                  )}
+                >
+                  {failure.status} {failure.label}
+                </span>
+              )}
               <span className='min-w-0 truncate'>{detailPreview}</span>
             </button>
             {!onInspectLog ? (

@@ -31,6 +31,7 @@ export type InvoiceApplicationFormValues = z.infer<
 >
 
 export const invoiceReviewSchema = z.object({
+  invoiceURL: z.string().trim(),
   remark: z
     .string()
     .trim()
@@ -60,4 +61,12 @@ export const invoiceURLSchema = z.object({
     }, 'Enter a valid HTTP or HTTPS URL'),
 })
 
-export type InvoiceURLFormValues = z.infer<typeof invoiceURLSchema>
+export const MAX_INVOICE_PDF_BYTES = 10 * 1024 * 1024
+
+export function validInvoicePDF(file: Pick<File, 'name' | 'size'>) {
+  return (
+    /\.pdf$/i.test(file.name) &&
+    file.size > 0 &&
+    file.size <= MAX_INVOICE_PDF_BYTES
+  )
+}

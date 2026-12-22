@@ -19,8 +19,13 @@ type OpenAIError struct {
 }
 
 type ClaudeError struct {
-	Type    string `json:"type,omitempty"`
-	Message string `json:"message,omitempty"`
+	Type    string              `json:"type,omitempty"`
+	Message string              `json:"message,omitempty"`
+	Details *ClaudeErrorDetails `json:"details,omitempty"`
+}
+
+type ClaudeErrorDetails struct {
+	ErrorCode string `json:"error_code,omitempty"`
 }
 
 type ErrorType string
@@ -87,7 +92,23 @@ const (
 	ErrorCodePreConsumeTokenQuotaFailed ErrorCode = "pre_consume_token_quota_failed"
 )
 
+// FailureEvidence describes the observed side of the connection. Keep it
+// out of client error envelopes and never copy request or provider text here.
+type FailureEvidence struct {
+	Source         string `json:"source"`
+	Reason         string `json:"reason"`
+	UpstreamStatus int    `json:"upstream_status,omitempty"`
+}
+
+const (
+	FailureClient   = "client"
+	FailureGateway  = "gateway"
+	FailureUpstream = "upstream"
+	FailureUnknown  = "unknown"
+)
+
 type NewAPIError struct {
+	Failure        *FailureEvidence `json:"-"`
 	Err            error
 	cause          error // original local/transport error, retained when display text is masked
 	RelayError     any

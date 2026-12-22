@@ -5,3 +5,9 @@
 本版所有普通管理员默认无管理权限。旧 user: 授权不再参与计算，新授权使用 admin-v2: 命名空间。旧记录未删除，回滚旧版本会恢复旧权限。集群需全部节点完成升级。登录会话中原有管理身份会按数据库重新核验，页面菜单刷新后更新。前端隐藏入口只用于展示，服务端逐条校验接口权限。
 
 新增管理接口应在 service/authz 注册资源，并使用 middleware.AdminAuth 或 AdminPermission。默认 GET 检查 read，写操作检查 write。执行测试、查看密钥等操作使用专门的权限或 RootAuth。修改后运行 go test ./middleware ./service/authz ./router。
+
+## 监控、发票与退款
+
+- 「系统监控」仅提供查看权限 `monitoring:read`。可读取全站请求汇总、响应时间趋势、浏览器往返时间和各节点资源状态。真实节点名、系统信息和性能设置仍限超级管理员。错误明细仍需日志查看权限，用户自己的日志和令牌查询会移除诊断信息。
+- 发票审核、上传和替换需要 `invoices:write`，管理员下载需要 `invoices:read`。用户只能下载本人已开具的发票。
+- 从订单管理进入易支付退款时，查看订单需要 `orders:read`，预览和提交分别需要 `refunds:read` 和 `refunds:write`。从用户的「管理订阅」进入时，还需要对应的 `subscriptions:read` 和 `subscriptions:write`。历史支付核对和不确定的网关退款结果核销仅限超级管理员。

@@ -23,6 +23,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/pkg/gatewaymetrics"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/router"
@@ -174,6 +175,9 @@ func main() {
 
 	// Initialize HTTP server
 	server := gin.New()
+	stopMonitor := gatewaymetrics.Start()
+	defer stopMonitor()
+	server.Use(middleware.GatewayMonitor())
 	server.Use(gin.CustomRecovery(func(c *gin.Context, err any) {
 		common.SysLog(fmt.Sprintf("panic detected: %v", err))
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -364,7 +368,7 @@ func InitResources() error {
 	perfmetrics.Init()
 
 	// 启动系统监控
-	common.StartSystemMonitor()
+	common.StartSystemMonitor(gatewaymetrics.ObserveResources)
 
 	// Initialize i18n
 	err = i18n.Init()

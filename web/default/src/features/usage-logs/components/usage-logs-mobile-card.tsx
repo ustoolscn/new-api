@@ -307,10 +307,9 @@ function MobileStreamTimingField({ log }: { log: UsageLog }) {
       />
       <StreamTpsCell
         isStream={log.is_stream}
-        isWebSocket={Boolean(other?.ws)}
-        wsMode={isAdminView ? other?.admin_info?.responses_ws_mode : undefined}
+        other={other}
+        isAdmin={isAdminView}
         tokensPerSecond={tokensPerSecond}
-        streamStatus={other?.stream_status}
         className='shrink-0'
       />
     </div>

@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/claudethread"
 
 	"github.com/gin-gonic/gin"
 )
@@ -29,7 +30,7 @@ func CloseResponseBodyGracefully(httpResponse *http.Response) {
 // ID). When the upstream header is X-Oneapi-Request-Id, the value is captured
 // into the Gin context for later logging.
 func ShouldCopyUpstreamHeader(c *gin.Context, k string, v []string) bool {
-	if strings.EqualFold(k, "Content-Length") {
+	if strings.EqualFold(k, "Content-Length") || strings.EqualFold(k, claudethread.CapabilityHeader) {
 		return false
 	}
 	if strings.EqualFold(k, common.RequestIdKey) {
@@ -44,6 +45,12 @@ func ShouldCopyUpstreamHeader(c *gin.Context, k string, v []string) bool {
 func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 	if c.Writer == nil {
 		return
+	}
+	if thread := claudethread.FromContext(c); thread != nil && (src == nil || src.StatusCode == http.StatusOK) {
+		thread.ObserveMessage(c.Request.Context(), data)
+		if !thread.Complete() {
+			return // Leave the response unwritten so the relay can retry.
+		}
 	}
 
 	body := io.NopCloser(bytes.NewBuffer(data))

@@ -946,3 +946,134 @@ func TestBillingSession_SubscriptionFirstUsesSubscriptionWhenAnySingleSubscripti
 	assert.Equal(t, int64(150), getSubscriptionUsed(t, 44))
 	assert.Equal(t, int64(1), getSubscriptionPreConsumeRecordCount(t))
 }
+
+func TestBillingSession_SubscriptionReserveAndTaskAdjustmentAcrossResets(t *testing.T) {
+	truncate(t)
+	const id = 45
+	seedUser(t, id, 1000)
+	seedSubscription(t, id, id, 150000, 0)
+	_, err := model.AdminResetUserSubscriptionsByPlan(id, id, false)
+	require.NoError(t, err)
+
+	ctx, _ := gin.CreateTestContext(nil)
+	info := &relaycommon.RelayInfo{
+		RequestId:       "billing-task-across-resets",
+		UserId:          id,
+		OriginModelName: "test-model",
+		IsPlayground:    true,
+		UserSetting:     dto.UserSetting{BillingPreference: "subscription_first"},
+	}
+	session, apiErr := NewBillingSession(ctx, info, 1000)
+	require.Nil(t, apiErr)
+	require.Equal(t, BillingSourceSubscription, info.BillingSource)
+	require.EqualValues(t, 1, info.SubscriptionUsageCycle)
+	require.NoError(t, session.Reserve(3000))
+	require.NoError(t, session.Settle(3000)) // zero delta must release the refund hold
+	var reservation model.SubscriptionPreConsumeRecord
+	require.NoError(t, model.DB.Where("request_id = ?", info.RequestId).Take(&reservation).Error)
+	require.Equal(t, "settled", reservation.Status)
+	require.EqualValues(t, 3000, reservation.PreConsumed)
+	require.Equal(t, info.SubscriptionUsageCycle, reservation.UsageCycle)
+
+	task := &model.Task{UserId: id}
+	task.PrivateData.BillingSource = info.BillingSource
+	task.PrivateData.SubscriptionId = info.SubscriptionId
+	task.PrivateData.SubscriptionUsageCycle = info.SubscriptionUsageCycle
+	_, err = model.AdminResetUserSubscriptionsByPlan(id, id, false)
+	require.NoError(t, err)
+	require.NoError(t, model.PostConsumeUserSubscriptionDelta(id, 500))
+	require.NoError(t, taskAdjustFunding(task, -2000))
+
+	var sub model.UserSubscription
+	require.NoError(t, model.DB.First(&sub, id).Error)
+	assert.EqualValues(t, 500, sub.AmountUsed)
+	assert.EqualValues(t, 1500, sub.LifetimeUsed)
+	assert.Equal(t, 1000, getUserQuota(t, id))
+}
+
+func TestSubscriptionTaskSplitSurvivesResetAndTerminalRace(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		finalQuota, wallet int
+		lifetime           int64
+	}{
+		{"failed", 0, 1000, 27},
+		{"reduce both sources", 30, 1000, 57},
+		{"reduce wallet only", 90, 990, 107},
+		{"increase wallet", 130, 950, 107},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			const id = 46
+			seedUser(t, id, 1000)
+			seedSubscription(t, id, id, 100, 20)
+			ctx, _ := gin.CreateTestContext(nil)
+			info := &relaycommon.RelayInfo{
+				RequestId: "task-split", UserId: id, OriginModelName: "test-model",
+				IsPlayground: true, UserSetting: dto.UserSetting{BillingPreference: "subscription_first"},
+			}
+			session, apiErr := NewBillingSession(ctx, info, 50)
+			require.Nil(t, apiErr)
+			require.NoError(t, session.Settle(120))
+			require.Equal(t, 960, getUserQuota(t, id))
+			task := makeTask(id, 1, 120, 0, "", 0)
+			BindTaskFunding(task, info)
+			require.NoError(t, model.DB.Create(task).Error)
+			_, err := model.AdminResetUserSubscriptionsByPlan(id, id, false)
+			require.NoError(t, err)
+			require.NoError(t, model.PostConsumeUserSubscriptionDelta(id, 7))
+
+			var stored model.Task
+			require.NoError(t, model.DB.First(&stored, task.ID).Error)
+			require.EqualValues(t, 80, stored.PrivateData.SubscriptionPaidQuota)
+			from := stored.Status
+			stored.Status = model.TaskStatusSuccess
+			if tc.finalQuota == 0 {
+				stored.Status = model.TaskStatusFailure
+			}
+			applied := 0
+			adjust := func() {
+				applied++
+				var u model.User
+				require.NoError(t, model.DB.First(&u, id).Error)
+				require.Positive(t, u.WalletInFlight)
+				if tc.finalQuota == 0 {
+					RefundTaskQuota(context.Background(), &stored, "failed")
+				} else {
+					RecalculateTaskQuota(context.Background(), &stored, tc.finalQuota, "adjust")
+				}
+			}
+			won, err := persistTaskTransition(&stored, from, adjust)
+			require.NoError(t, err)
+			require.True(t, won)
+			won, err = persistTaskTransition(&stored, from, adjust)
+			require.NoError(t, err)
+			require.False(t, won)
+			_, err = persistTaskTransition(&stored, stored.Status, adjust)
+			require.NoError(t, err)
+			assert.Equal(t, 1, applied)
+			var u model.User
+			require.NoError(t, model.DB.First(&u, id).Error)
+			assert.Zero(t, u.WalletInFlight)
+			assert.Equal(t, tc.wallet, u.Quota)
+			var sub model.UserSubscription
+			require.NoError(t, model.DB.First(&sub, id).Error)
+			assert.EqualValues(t, 7, sub.AmountUsed)
+			assert.Equal(t, tc.lifetime, sub.LifetimeUsed)
+		})
+	}
+}
+
+func TestSubscriptionTaskSplitReversalRequiresBothSources(t *testing.T) {
+	truncate(t)
+	const id = 47
+	seedUser(t, id, 960)
+	seedSubscription(t, id, id, 100, 100)
+	task := makeTask(id, 1, 120, 0, BillingSourceWallet, id)
+	require.Error(t, taskAdjustFunding(task, -120)) // historical task without a provable split
+	task.PrivateData.SubscriptionPaidQuota = 80
+	require.NoError(t, model.DB.Model(&model.UserSubscription{}).Where("id = ?", id).Update("status", "refund_pending").Error)
+	require.Error(t, taskAdjustFunding(task, -120))
+	assert.Equal(t, 960, getUserQuota(t, id))
+	assert.EqualValues(t, 100, getSubscriptionUsed(t, id))
+}

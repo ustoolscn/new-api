@@ -13,6 +13,9 @@ var MaxRequestBodyMB int
 var ResponsesWSHTTPBridgeThresholdMB int
 var ResponsesWSBridgeHistoryLimitMB int
 var ResponsesWSBridgeProcessLimitMB int
+var ClaudeThreadHistoryLimitMB int
+var ClaudeThreadProcessLimitMB int
+var ClaudeThreadTTLSeconds int
 var AnonymousRequestBodyLimitKB int
 var AzureDefaultAPIVersion string
 var NotifyLimitCount int

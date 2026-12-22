@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -168,4 +169,57 @@ func TestKeepLastRelayErrorOnChannelExhaustedReturnsChannelErrorWithoutLastError
 	if got != channelErr {
 		t.Fatalf("expected channel error when no previous relay error exists, got %v", got)
 	}
+}
+
+func TestUpstream499IsPreservedInAdminLogOnly(t *testing.T) {
+	db := setupRelayErrorLogDB(t)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	c.Set("token_id", 178)
+	c.Set("channel_id", 7)
+	response := &http.Response{StatusCode: 499, Body: http.NoBody}
+	apiErr := service.RelayErrorHandler(c.Request.Context(), response, false)
+	service.ResetStatusCode(apiErr, `{"499":"502"}`)
+	processChannelError(c, types.ChannelError{ChannelId: 7}, apiErr)
+	var row model.Log
+	require.NoError(t, db.Last(&row).Error)
+	var other struct {
+		Status int `json:"status_code"`
+		Admin  struct {
+			Failure *types.FailureEvidence `json:"failure"`
+		} `json:"admin_info"`
+	}
+	require.NoError(t, common.UnmarshalJsonStr(row.Other, &other))
+	require.NotNil(t, other.Admin.Failure)
+	assert.Equal(t, 502, other.Status)
+	assert.Equal(t, types.FailureUpstream, other.Admin.Failure.Source)
+	assert.Equal(t, 499, other.Admin.Failure.UpstreamStatus)
+	logs, err := model.GetLogByTokenId(178)
+	require.NoError(t, err)
+	require.Len(t, logs, 1)
+	assert.NotContains(t, logs[0].Other, "admin_info")
+	assert.NotContains(t, logs[0].Other, "upstream_http")
+}
+
+func TestTaskRelayFailurePreservesHTTPAndDownstreamCancellation(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Request = httptest.NewRequest("POST", "/v1/videos", nil).WithContext(ctx)
+	upstream := service.TaskErrorWrapper(errors.New("upstream canceled"), "fail_to_fetch_task", 499)
+	cause := taskRelayFailure(c, upstream).Failure
+	require.Equal(t, types.FailureUpstream, cause.Source)
+	require.Equal(t, 499, cause.UpstreamStatus)
+	_, recorded := c.Get(service.FinalRelayFailureKey)
+	require.False(t, recorded)
+	unknown := service.TaskErrorWrapper(errors.New("unknown"), "unknown", 499)
+	require.Equal(t, types.FailureUnknown, taskRelayFailure(c, unknown).Failure.Source)
+
+	cancel()
+	assert.Equal(t, types.FailureUpstream, taskRelayFailure(c, upstream).Failure.Source)
+	disconnected := service.TaskErrorWrapper(ctx.Err(), "do_request_failed", 500)
+	require.False(t, shouldRetryTaskRelay(c, 1, disconnected, 2))
+	respondTaskError(c, disconnected)
+	assert.Equal(t, 499, c.Writer.Status())
+	failure, _ := c.Get(service.FinalRelayFailureKey)
+	require.Equal(t, &types.FailureEvidence{Source: types.FailureClient, Reason: "request_canceled"}, failure)
 }

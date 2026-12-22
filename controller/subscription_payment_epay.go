@@ -14,16 +14,11 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
-	"github.com/shopspring/decimal"
 )
 
 type SubscriptionEpayPayRequest struct {
 	PlanId        int    `json:"plan_id"`
 	PaymentMethod string `json:"payment_method"`
-}
-
-func getSubscriptionEpayMoney(priceAmount float64) float64 {
-	return decimal.NewFromFloat(priceAmount).Mul(decimal.NewFromFloat(operation_setting.Price)).InexactFloat64()
 }
 
 func SubscriptionRequestEpay(c *gin.Context) {
@@ -85,11 +80,19 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		return
 	}
 
-	paymentMoney := getSubscriptionEpayMoney(plan.PriceAmount)
+	unitPrice := operation_setting.Price
+	paymentMoney, err := model.SubscriptionEpayPurchaseAmount(plan.PriceAmount, unitPrice, common.QuotaPerUnit)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	order := &model.SubscriptionOrder{
 		UserId:          userId,
 		PlanId:          plan.Id,
 		Money:           paymentMoney,
+		EpayMerchant:    model.EpayMerchantID(client.BaseUrl.String(), client.Config.PartnerID),
+		EpayUnitPrice:   unitPrice,
+		QuotaPerUnit:    common.QuotaPerUnit,
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
 		PaymentProvider: model.PaymentProviderEpay,
@@ -149,7 +152,7 @@ func SubscriptionEpayNotify(c *gin.Context) {
 		return
 	}
 	verifyInfo, err := client.Verify(params)
-	if err != nil || !verifyInfo.VerifyStatus {
+	if err != nil || !verifyInfo.VerifyStatus || params["pid"] != client.Config.PartnerID {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
@@ -162,7 +165,8 @@ func SubscriptionEpayNotify(c *gin.Context) {
 	LockOrder(verifyInfo.ServiceTradeNo)
 	defer UnlockOrder(verifyInfo.ServiceTradeNo)
 
-	if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
+	if err := model.CompleteEpaySubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), verifyInfo.Type,
+		verifyInfo.Money, model.EpayMerchantID(client.BaseUrl.String(), client.Config.PartnerID), verifyInfo.TradeNo); err != nil {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
@@ -204,14 +208,15 @@ func SubscriptionEpayReturn(c *gin.Context) {
 		return
 	}
 	verifyInfo, err := client.Verify(params)
-	if err != nil || !verifyInfo.VerifyStatus {
+	if err != nil || !verifyInfo.VerifyStatus || params["pid"] != client.Config.PartnerID {
 		c.Redirect(http.StatusFound, paymentReturnPath("/console/topup?pay=fail"))
 		return
 	}
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
+		if err := model.CompleteEpaySubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), verifyInfo.Type,
+			verifyInfo.Money, model.EpayMerchantID(client.BaseUrl.String(), client.Config.PartnerID), verifyInfo.TradeNo); err != nil {
 			c.Redirect(http.StatusFound, paymentReturnPath("/console/topup?pay=fail"))
 			return
 		}

@@ -40,3 +40,10 @@ export function getInvoiceStatusConfig(status: InvoiceStatus, t: TFunction) {
       return { label: t('Pending review'), variant: 'warning' as const }
   }
 }
+
+// Keep sub-cent precision from the wallet ledger without rounding through a float.
+export function formatWalletUSD(value?: string) {
+  if (!value) return '—'
+  const [whole, fraction = ''] = value.split('.')
+  return `$${whole}.${fraction.padEnd(2, '0')}`
+}

@@ -17,12 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Download, FileCheck2 } from 'lucide-react'
+import { FileCheck2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Select,
@@ -46,6 +45,7 @@ import { formatNumber } from '@/lib/format'
 import { getUserInvoiceRequests } from '../api'
 import { formatOrderTimestamp, getInvoiceStatusConfig } from '../lib/format'
 import type { InvoiceStatus } from '../types'
+import { InvoiceDownloadButton } from './invoice-download-button'
 import { ListPagination } from './list-pagination'
 
 const PAGE_SIZE = 20
@@ -215,21 +215,7 @@ export function InvoiceFolderTab() {
                       </TableCell>
                       <TableCell className='pr-4 text-right'>
                         {invoice.download_available ? (
-                          <Button
-                            render={
-                              <a
-                                href={invoice.invoice_url}
-                                target='_blank'
-                                rel='noopener noreferrer'
-                              />
-                            }
-                            nativeButton={false}
-                            variant='outline'
-                            size='sm'
-                          >
-                            <Download data-icon='inline-start' />
-                            {t('Download PDF')}
-                          </Button>
+                          <InvoiceDownloadButton invoice={invoice} />
                         ) : (
                           <span className='text-muted-foreground text-sm'>
                             -

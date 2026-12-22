@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/claudethread"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
@@ -25,13 +26,28 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 	info.InitChannelMeta(c)
 
+	passthrough := model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled
+	viaResponses := !passthrough && service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName)
+	thread := claudethread.FromContext(c)
+	nativeMessages := thread != nil && !viaResponses && claudethread.MessagesUpstream(info)
+	if thread != nil {
+		thread.BeginAttempt()
+		c.Set("claude_thread_mode", "bridge")
+	}
+
 	claudeReq, ok := info.Request.(*dto.ClaudeRequest)
 
 	if !ok {
 		return types.NewErrorWithStatusCode(fmt.Errorf("invalid request type, expected *dto.ClaudeRequest, got %T", info.Request), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 
-	request, err := common.DeepCopy(claudeReq)
+	// The native adaptor maps model and reasoning options. Keep the raw
+	// history out of its DTO copies, especially on a small continuation.
+	input := *claudeReq
+	if nativeMessages {
+		input.Messages = nil
+	}
+	request, err := common.DeepCopy(&input)
 	if err != nil {
 		return types.NewError(fmt.Errorf("failed to copy request to ClaudeRequest: %w", err), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -135,9 +151,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		}
 	}
 
-	if !model_setting.GetGlobalSettings().PassThroughRequestEnabled &&
-		!info.ChannelSetting.PassThroughBodyEnabled &&
-		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) {
+	if viaResponses {
 		result, convErr := service.ConvertRequest(c, info, types.RelayFormatOpenAI, request)
 		if convErr != nil {
 			return types.NewError(convErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -152,33 +166,39 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			return newApiErr
 		}
 
+		if thread != nil && !thread.Complete() {
+			return thread.Interrupted(c.Request.Context())
+		}
 		service.PostTextConsumeQuota(c, info, usage, nil)
 		return nil
 	}
 
 	var requestBody io.Reader
-	if model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled {
+	var jsonData []byte
+	if passthrough {
 		storage, err := common.GetBodyStorage(c)
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
-		if relaycommon.ShouldMimicClaudeCode(info) && !relaycommon.IsIncomingClaudeCodeRequest(c, info) {
+		mimic := relaycommon.ShouldMimicClaudeCode(info) && !relaycommon.IsIncomingClaudeCodeRequest(c, info)
+		if mimic || thread != nil {
 			rawBytes, bErr := storage.Bytes()
 			if bErr != nil {
 				return types.NewErrorWithStatusCode(bErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 			}
-			jsonData, mErr := relaycommon.ApplyClaudeCodeMimicBody(rawBytes, c, info)
-			if mErr != nil {
-				return types.NewError(mErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			jsonData = rawBytes
+			if thread != nil {
+				jsonData, err = thread.PatchPassthrough(jsonData, nativeMessages)
+				if err != nil {
+					return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+				}
 			}
-			logger.LogDebug(c, "requestBody (cc-mimic passthrough): %s", jsonData)
-			body, size, closer, oErr := relaycommon.NewOutboundJSONBody(jsonData)
-			if oErr != nil {
-				return types.NewError(oErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			if mimic {
+				jsonData, err = relaycommon.ApplyClaudeCodeMimicBody(jsonData, c, info)
+				if err != nil {
+					return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+				}
 			}
-			defer closer.Close()
-			info.UpstreamRequestBodySize = size
-			requestBody = body
 		} else {
 			info.UpstreamRequestBodySize = storage.Size()
 			requestBody = common.ReaderOnly(storage)
@@ -189,11 +209,10 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 		relaycommon.AppendRequestConversionFromRequest(info, convertedRequest)
-		jsonData, err := common.Marshal(convertedRequest)
+		jsonData, err = common.Marshal(convertedRequest)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
-
 		// remove disabled fields for Claude API
 		jsonData, err = relaycommon.RemoveDisabledFields(jsonData, info.ChannelOtherSettings, info.ChannelSetting.PassThroughBodyEnabled)
 		if err != nil {
@@ -209,13 +228,25 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 		// apply param override
 		if len(info.ParamOverride) > 0 {
+			if nativeMessages {
+				jsonData, err = thread.WithMessages(jsonData)
+				if err != nil {
+					return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+				}
+			}
 			jsonData, err = relaycommon.ApplyParamOverrideWithRelayInfo(jsonData, info)
 			if err != nil {
 				return newAPIErrorFromParamOverride(err)
 			}
 		}
+	}
 
-		logger.LogDebug(c, "requestBody: %s", jsonData)
+	if nativeMessages {
+		requestBody = thread.Body(jsonData, !passthrough && len(info.ParamOverride) > 0)
+	} else if jsonData != nil {
+		if thread == nil {
+			logger.LogDebug(c, "requestBody: %s", jsonData)
+		}
 		body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -258,6 +289,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		return newAPIError
 	}
 
+	if thread != nil && !thread.Complete() {
+		return thread.Interrupted(c.Request.Context())
+	}
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), nil)
 	return nil
 }

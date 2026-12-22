@@ -1,11 +1,13 @@
 package common
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/shirou/gopsutil/cpu"
 	"github.com/shirou/gopsutil/mem"
+	psnet "github.com/shirou/gopsutil/net"
 )
 
 // DiskSpaceInfo 磁盘空间信息
@@ -22,57 +24,112 @@ type DiskSpaceInfo struct {
 
 // SystemStatus 系统状态信息
 type SystemStatus struct {
-	CPUUsage    float64
-	MemoryUsage float64
-	DiskUsage   float64
+	SampledAt       int64
+	CPUUsage        float64
+	CPUAvailable    bool
+	MemoryUsage     float64
+	MemoryTotal     uint64
+	MemoryUsed      uint64
+	MemoryAvailable uint64
+	DiskUsage       float64
+	Disk            DiskSpaceInfo
+	Network         *NetworkThroughput
+}
+
+type NetworkThroughput struct {
+	ReceivedPerSec float64 `json:"received_per_sec"`
+	SentPerSec     float64 `json:"sent_per_sec"`
+}
+
+// Use deltas from the same process and a monotonic clock. No rate exists
+// on startup, after an interface reset, or during a sampling error.
+type networkMeter struct {
+	at             time.Time
+	received, sent uint64
+}
+
+func (m *networkMeter) observe(now time.Time, received, sent uint64) *NetworkThroughput {
+	old := *m
+	*m = networkMeter{at: now, received: received, sent: sent}
+	seconds := now.Sub(old.at).Seconds()
+	if old.at.IsZero() || seconds <= 0 || received < old.received || sent < old.sent {
+		return nil
+	}
+	return &NetworkThroughput{ReceivedPerSec: float64(received-old.received) / seconds, SentPerSec: float64(sent-old.sent) / seconds}
 }
 
 var latestSystemStatus atomic.Value
+var systemMonitorOnce sync.Once
 
 func init() {
 	latestSystemStatus.Store(SystemStatus{})
 }
 
-// StartSystemMonitor 启动系统监控
-func StartSystemMonitor() {
-	go func() {
-		for {
-			config := GetPerformanceMonitorConfig()
-			if !config.Enabled {
-				time.Sleep(30 * time.Second)
-				continue
+// StartSystemMonitor samples independently of the optional relay overload
+// guard. Disabling request shedding must not leave stale hardware readings.
+func StartSystemMonitor(observe func(SystemStatus)) {
+	systemMonitorOnce.Do(func() {
+		go func() {
+			var meter networkMeter
+			tick := time.NewTicker(5 * time.Second)
+			defer tick.Stop()
+			for {
+				status := sampleSystemStatus(&meter)
+				latestSystemStatus.Store(status)
+				if observe != nil {
+					observe(status)
+				}
+				<-tick.C
 			}
-
-			updateSystemStatus()
-			time.Sleep(5 * time.Second)
-		}
-	}()
+		}()
+	})
 }
 
-func updateSystemStatus() {
-	var status SystemStatus
-
-	// CPU
-	// 注意：cpu.Percent(0, false) 返回自上次调用以来的 CPU 使用率
-	// 如果是第一次调用，可能会返回错误或不准确的值，但在循环中会逐渐正常
-	percents, err := cpu.Percent(0, false)
-	if err == nil && len(percents) > 0 {
-		status.CPUUsage = percents[0]
+func sampleSystemStatus(meter *networkMeter) SystemStatus {
+	var s SystemStatus
+	if values, err := cpu.Percent(0, false); err == nil && len(values) > 0 && values[0] >= 0 && values[0] <= 100 {
+		s.CPUUsage, s.CPUAvailable = values[0], true
 	}
-
-	// Memory
-	memInfo, err := mem.VirtualMemory()
-	if err == nil {
-		status.MemoryUsage = memInfo.UsedPercent
+	if info, err := mem.VirtualMemory(); err == nil && info != nil && info.Total > 0 && info.UsedPercent >= 0 && info.UsedPercent <= 100 {
+		s.MemoryUsage, s.MemoryTotal, s.MemoryUsed, s.MemoryAvailable = info.UsedPercent, info.Total, info.Used, info.Available
 	}
-
-	// Disk
-	diskInfo := GetDiskSpaceInfo()
-	if diskInfo.Total > 0 {
-		status.DiskUsage = diskInfo.UsedPercent
+	disk := GetDiskSpaceInfo()
+	if disk.Total > 0 && disk.UsedPercent >= 0 && disk.UsedPercent <= 100 {
+		s.DiskUsage, s.Disk = disk.UsedPercent, disk
 	}
+	if counters, err := psnet.IOCounters(false); err == nil && len(counters) > 0 {
+		s.Network = meter.observe(time.Now(), counters[0].BytesRecv, counters[0].BytesSent)
+	} else {
+		*meter = networkMeter{}
+	}
+	s.SampledAt = time.Now().Unix()
+	return s
+}
 
-	latestSystemStatus.Store(status)
+// OverloadedResources reports all matching limits in admission order.
+// Keep the existing integer comparison. The common healthy path allocates nothing.
+func (s SystemStatus) OverloadedResources(cfg PerformanceMonitorConfig) []string {
+	if !cfg.Enabled {
+		return nil
+	}
+	var hits []string
+	if cfg.CPUThreshold > 0 && int(s.CPUUsage) > cfg.CPUThreshold {
+		hits = append(hits, "cpu")
+	}
+	if cfg.MemoryThreshold > 0 && int(s.MemoryUsage) > cfg.MemoryThreshold {
+		hits = append(hits, "memory")
+	}
+	if cfg.DiskThreshold > 0 && int(s.DiskUsage) > cfg.DiskThreshold {
+		hits = append(hits, "disk")
+	}
+	return hits
+}
+
+func (s SystemStatus) OverloadedResource(cfg PerformanceMonitorConfig) string {
+	if hits := s.OverloadedResources(cfg); len(hits) > 0 {
+		return hits[0]
+	}
+	return ""
 }
 
 // GetSystemStatus 获取当前系统状态

@@ -140,7 +140,8 @@ type RelayInfo struct {
 	// "" or "wallet" => wallet; "subscription" => subscription
 	BillingSource string
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
-	SubscriptionId int
+	SubscriptionId         int
+	SubscriptionUsageCycle int64
 	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
 	SubscriptionPreConsumed int64
 	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
@@ -672,6 +673,7 @@ func (info *RelayInfo) GetEstimatePromptTokens() int {
 // BeginAttempt keeps the end-to-end clock intact and resets per-attempt measurements.
 func (info *RelayInfo) BeginAttempt() {
 	info.AttemptStart = time.Now()
+	info.StreamStatus = nil
 	info.FirstResponseTime = info.StartTime.Add(-time.Second)
 	info.isFirstResponse = true
 	info.OutboundModelName = ""

@@ -23,11 +23,10 @@ import type {
   CreateInvoiceRequestInput,
   InvoiceRequest,
   InvoiceStatus,
-  IssueInvoiceRequestInput,
+  InvoiceDecision,
   PageData,
   RefundQuote,
   RefundStatus,
-  ReviewInvoiceRequestInput,
   UserOrder,
 } from './types'
 
@@ -51,10 +50,17 @@ export async function getUserOrders(
   return response.data
 }
 
+function refundPath(id: number, subscription: boolean) {
+  return subscription
+    ? `/api/subscription/admin/user_subscriptions/${id}/refund`
+    : `/api/user/topup/${id}/refund`
+}
+
 export async function previewRefund(
-  orderId: number
+  orderId: number,
+  subscription = false
 ): Promise<ApiResponse<RefundQuote>> {
-  const response = await api.get(`/api/user/topup/${orderId}/refund`, {
+  const response = await api.get(refundPath(orderId, subscription), {
     skipBusinessError: true,
   })
   return response.data
@@ -62,12 +68,16 @@ export async function previewRefund(
 
 export async function submitRefund(
   orderId: number,
-  quote: RefundQuote
+  quote: RefundQuote,
+  subscription = false
 ): Promise<ApiResponse<{ status: RefundStatus }>> {
-  const response = await api.post(`/api/user/topup/${orderId}/refund`, {
+  const response = await api.post(refundPath(orderId, subscription), {
     trade_no: quote.trade_no,
     refund_cents: quote.refund_cents,
     refund_quota: quote.refund_quota,
+    subscription_id: quote.subscription_id,
+    subscription_used_quota: quote.subscription_used_quota,
+    balance_refund: quote.balance_refund,
   })
   return response.data
 }
@@ -109,26 +119,36 @@ export async function getAdminInvoiceRequests(
   return response.data
 }
 
-export async function reviewInvoiceRequest(
+export async function submitInvoiceDecision(
   requestId: number,
-  input: ReviewInvoiceRequestInput
+  input: InvoiceDecision
 ): Promise<ApiResponse<null>> {
-  const response = await api.post(
-    `/api/user/invoices/admin/${requestId}/review`,
-    input
-  )
+  const base = `/api/user/invoices/admin/${requestId}`
+  if ('file' in input) {
+    const body = new FormData()
+    body.append('action', input.action)
+    body.append('remark', input.remark)
+    body.append('file', input.file)
+    const response = await api.post(`${base}/upload`, body)
+    return response.data
+  }
+  const path = input.action === 'issue' ? 'issue' : 'review'
+  const response = await api.post(`${base}/${path}`, input)
   return response.data
 }
 
-export async function issueInvoiceRequest(
-  requestId: number,
-  input: IssueInvoiceRequestInput
-): Promise<ApiResponse<null>> {
-  const response = await api.post(
-    `/api/user/invoices/admin/${requestId}/issue`,
-    input
+export async function downloadInvoiceFile(id: number, admin: boolean) {
+  const response = await api.get<Blob>(
+    `/api/user/invoices/${admin ? 'admin/' : ''}${id}/file`,
+    { responseType: 'blob' }
   )
-  return response.data
+  if (response.data.type !== 'application/pdf') throw new Error('Invalid PDF')
+  const url = URL.createObjectURL(response.data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `invoice-${id}.pdf`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export const invoiceStatuses: InvoiceStatus[] = [

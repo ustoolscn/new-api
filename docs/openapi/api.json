@@ -124,6 +124,98 @@
         ]
       }
     },
+    "/api/system-monitor": {
+      "get": {
+        "summary": "查询系统监控",
+        "deprecated": false,
+        "description": "需要 monitoring:read 权限。汇总所有上报节点的请求数、错误来源、收发字节数、成功请求耗时、首字节和首字延迟分位数。",
+        "tags": [
+          "系统"
+        ],
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                15,
+                60,
+                360,
+                1440
+              ],
+              "default": 60
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "data 中包含 as_of、window、nodes、active、summary 和 trend。汇总与趋势点均含 all、relay、api、web 四类指标，延迟单位为毫秒。resources 包含对应区间的 CPU、内存和磁盘占用峰值百分比，缺少读数的指标不返回。"
+          },
+          "400": {
+            "description": "不支持的统计时段"
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      }
+    },
+    "/api/system-monitor/resources": {
+      "get": {
+        "summary": "查询服务器资源与节点状态",
+        "deprecated": false,
+        "description": "需要 monitoring:read 权限。返回当前各节点的 CPU、内存、缓存所在磁盘、网卡速率、进程、主数据库连接池、缓存和过载保护状态。仅超级管理员可见节点名称。",
+        "tags": [
+          "系统"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "data 包含 as_of、stale_after_seconds、nodes。过期或无可用采样时省略节点的 resources，速率单位为字节每秒。",
+            "headers": {}
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      }
+    },
+    "/api/system-monitor/ping": {
+      "get": {
+        "summary": "测量当前浏览器往返耗时",
+        "deprecated": false,
+        "description": "需要 monitoring:read 权限。耗时包括网络、反向代理和身份校验，响应禁止缓存。",
+        "tags": [
+          "系统"
+        ],
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "成功，无响应体"
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      }
+    },
     "/api/status": {
       "get": {
         "summary": "获取系统状态",
@@ -1710,6 +1802,51 @@
         ]
       }
     },
+    "/api/user/invoices/{id}/file": {
+      "get": {
+        "summary": "下载本人发票",
+        "deprecated": false,
+        "description": "需要登录。仅申请人可下载已开具的上传文件。使用链接开票时请访问 invoice_url。",
+        "tags": [
+          "订单与发票"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "下载已上传的 PDF 发票",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "文件不存在或无权访问"
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      }
+    },
     "/api/user/invoices/admin": {
       "get": {
         "summary": "管理员获取发票申请",
@@ -1773,7 +1910,7 @@
       "post": {
         "summary": "管理员审核发票申请",
         "deprecated": false,
-        "description": "🔐 需要管理员权限。待审核申请可以通过或驳回",
+        "description": "需要 invoices:write 权限。approve 时须提供 invoice_url 并同时开票。上传 PDF 请使用 upload 接口。reject 仍可单独提交。",
         "tags": [
           "订单与发票"
         ],
@@ -1804,6 +1941,12 @@
                       "reject"
                     ]
                   },
+                  "invoice_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "description": "通过审核时必填的 HTTP 或 HTTPS 发票下载链接",
+                    "maxLength": 2048
+                  },
                   "remark": {
                     "type": "string",
                     "maxLength": 500
@@ -1817,6 +1960,119 @@
           "200": {
             "description": "审核成功",
             "headers": {}
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      }
+    },
+    "/api/user/invoices/admin/{id}/upload": {
+      "post": {
+        "summary": "上传或替换 PDF 发票",
+        "deprecated": false,
+        "description": "需要 invoices:write 权限。approve 同时通过审核并开具发票。issue 为已通过审核或已开具的申请补交或替换发票。成功后旧链接或 PDF 失效。",
+        "tags": [
+          "订单与发票"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action",
+                  "file"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "approve",
+                      "issue"
+                    ]
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "仅一份 PDF，最大 10 MiB。不可同时提供 invoice_url。"
+                  },
+                  "remark": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "审核备注"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "申请状态变为 issued，has_file 为 true。",
+            "headers": {}
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      }
+    },
+    "/api/user/invoices/admin/{id}/file": {
+      "get": {
+        "summary": "管理员下载发票",
+        "deprecated": false,
+        "description": "需要 invoices:read 权限。下载指定申请已上传的 PDF。",
+        "tags": [
+          "订单与发票"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "下载已上传的 PDF 发票",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "文件不存在或无权访问"
           }
         },
         "security": [
@@ -1872,6 +2128,245 @@
         "responses": {
           "200": {
             "description": "保存成功，申请状态变为 issued",
+            "headers": {}
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      }
+    },
+    "/api/subscription/admin/user_subscriptions/{id}/refund": {
+      "get": {
+        "summary": "预览套餐退款",
+        "deprecated": false,
+        "description": "需要 subscriptions:read 与 refunds:read 权限。实付金额扣除所有周期的累计消费后扣 1% 手续费。易支付按原支付单价折算，余额购买按实际扣款额度结算。",
+        "tags": [
+          "订单与发票"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回退款报价。确认时将 data 原样提交。",
+            "headers": {}
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "确认套餐退款",
+        "deprecated": false,
+        "description": "需要 subscriptions:write 与 refunds:write 权限。重新核对报价。易支付原路退回，余额购买退回站内钱包。网关结果不明确时保留冻结，避免重复退款。",
+        "tags": [
+          "订单与发票"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "subscription_id",
+                  "trade_no",
+                  "refund_cents",
+                  "refund_quota"
+                ],
+                "properties": {
+                  "subscription_id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "trade_no": {
+                    "type": "string"
+                  },
+                  "subscription_used_quota": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  },
+                  "balance_refund": {
+                    "type": "boolean"
+                  },
+                  "refund_cents": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  },
+                  "refund_quota": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回退款状态。请检查 success 和 data.status。",
+            "headers": {}
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      }
+    },
+    "/api/subscription/admin/user_subscriptions/{id}/payment-review": {
+      "get": {
+        "summary": "查询历史套餐的候选支付记录",
+        "deprecated": false,
+        "description": "仅超级管理员可查询。筛选同一用户、套餐、支付来源且在订阅创建后一分钟内完成的未关联订单。",
+        "tags": [
+          "订单与发票"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "返回 orders、balance、known_usage、cycle 和 quota_per_unit。",
+            "headers": {}
+          }
+        },
+        "security": [
+          {
+            "Combination343": []
+          },
+          {
+            "Combination1243": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "核对历史套餐原始支付与累计用量",
+        "deprecated": false,
+        "description": "仅超级管理员可操作。核实所有周期的累计消费后确认。易支付还须核对商户 ID、平台流水号和原始单价。只补录凭证和累计用量，不会退款。",
+        "tags": [
+          "订单与发票"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "trade_no",
+                  "used_usd",
+                  "quota_per_unit",
+                  "known_usage",
+                  "cycle",
+                  "confirmed"
+                ],
+                "properties": {
+                  "trade_no": {
+                    "type": "string"
+                  },
+                  "merchant_id": {
+                    "type": "string"
+                  },
+                  "platform_trade_no": {
+                    "type": "string"
+                  },
+                  "unit_price": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "quota_per_unit": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "used_usd": {
+                    "type": "string",
+                    "description": "所有周期的累计消费金额，单位为美元。",
+                    "maxLength": 30
+                  },
+                  "known_usage": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  },
+                  "cycle": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "核对完成。退款仍需另行预览和确认。",
             "headers": {}
           }
         },

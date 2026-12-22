@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Link } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -36,7 +37,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -455,9 +456,9 @@ export function PerformanceSection(props: Props) {
             </SettingsCategoryCard>
 
             <SettingsCategoryCard
-              title={t('System Performance Monitoring')}
+              title={t('Relay overload protection')}
               description={t(
-                'When performance monitoring is enabled and system resource usage exceeds the set threshold, new Relay requests will be rejected.'
+                'System monitoring continues when overload protection is off. This switch only controls whether new relay requests are rejected above the thresholds.'
               )}
             >
               <div className='space-y-4'>
@@ -467,9 +468,7 @@ export function PerformanceSection(props: Props) {
                   render={({ field }) => (
                     <SettingsSwitchItem className='py-0'>
                       <SettingsSwitchContent>
-                        <FormLabel>
-                          {t('Enable Performance Monitoring')}
-                        </FormLabel>
+                        <FormLabel>{t('Enable overload protection')}</FormLabel>
                         <FormDescription>
                           {t(
                             'Protect server stability by shedding relay traffic when resource limits are exceeded'
@@ -559,6 +558,12 @@ export function PerformanceSection(props: Props) {
         >
           <div className='space-y-4'>
             <div className='flex flex-wrap items-center gap-2'>
+              <Link
+                to='/system-monitor'
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
+              >
+                {t('System monitor')}
+              </Link>
               <Button variant='outline' size='sm' onClick={fetchStats}>
                 {t('Refresh Stats')}
               </Button>

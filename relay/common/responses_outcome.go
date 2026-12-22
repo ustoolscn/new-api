@@ -26,7 +26,9 @@ func ResponsesOutcome(event string, response *dto.OpenAIResponsesResponse) (term
 	}
 	if event == "response.cancelled" || event == "response.canceled" || status == "cancelled" || status == "canceled" {
 		if response == nil || response.Usage == nil || (response.Usage.InputTokens == 0 && response.Usage.OutputTokens == 0) {
-			return true, true, ResponsesInterrupted(context.Canceled)
+			interrupted := ResponsesInterrupted(context.Canceled)
+			interrupted.Failure = &types.FailureEvidence{Source: types.FailureUpstream, Reason: "upstream_canceled"}
+			return true, true, interrupted
 		}
 		return true, true, nil
 	}
@@ -62,11 +64,16 @@ func streamEnvelopeError(raw string) *types.NewAPIError {
 	return nil
 }
 
+var ErrMissingTerminal = errors.New("upstream stream ended before a terminal event")
+
 func ResponsesInterrupted(cause error) *types.NewAPIError {
 	if errors.Is(cause, context.Canceled) {
 		return types.NewErrorWithStatusCode(context.Canceled, types.ErrorCodeBadResponse, 499, types.ErrOptionWithSkipRetry())
 	}
-	return types.NewErrorWithStatusCode(errors.New("upstream stream ended before a terminal event"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	if errors.Is(cause, context.DeadlineExceeded) {
+		return types.NewErrorWithStatusCode(cause, types.ErrorCodeBadResponse, http.StatusGatewayTimeout, types.ErrOptionWithSkipRetry())
+	}
+	return types.NewErrorWithStatusCode(ErrMissingTerminal, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 }
 
 // UpstreamBodyError handles errors delivered inside a successful HTTP transport.
@@ -78,7 +85,9 @@ func UpstreamBodyError(e *types.OpenAIError) *types.NewAPIError {
 	if e.Type == "invalid_request_error" {
 		status = http.StatusBadRequest
 	}
-	return types.WithOpenAIError(*e, status, types.ErrOptionWithSkipRetry())
+	apiErr := types.WithOpenAIError(*e, status, types.ErrOptionWithSkipRetry())
+	apiErr.Failure = &types.FailureEvidence{Source: types.FailureUpstream, Reason: "upstream_response"}
+	return apiErr
 }
 
 // Chat upstreams can end with finish_reason, a final usage chunk, or [DONE].

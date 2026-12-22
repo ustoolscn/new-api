@@ -208,6 +208,9 @@ export const channelFormSchema = z
     responses_websocket_mode: z
       .enum(['auto', 'passthrough', 'http_bridge', 'off'])
       .optional(),
+    claude_message_threads_mode: z
+      .enum(['auto', 'native', 'bridge'])
+      .optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
     // Type-specific settings (stored in settings JSON)
@@ -367,6 +370,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   proxy: '',
   pass_through_body_enabled: false,
   responses_websocket_mode: 'auto',
+  claude_message_threads_mode: 'auto',
   system_prompt: '',
   system_prompt_override: false,
   // Type-specific settings
@@ -418,6 +422,7 @@ export function transformChannelToFormDefaults(
       | 'passthrough'
       | 'http_bridge'
       | 'off',
+    claude_message_threads_mode: 'auto' as 'auto' | 'native' | 'bridge',
     system_prompt: '',
     system_prompt_override: false,
   }
@@ -439,6 +444,11 @@ export function transformChannelToFormDefaults(
           parsed.responses_websocket_mode === 'http_bridge' ||
           parsed.responses_websocket_mode === 'off'
             ? parsed.responses_websocket_mode
+            : 'auto',
+        claude_message_threads_mode:
+          parsed.claude_message_threads_mode === 'native' ||
+          parsed.claude_message_threads_mode === 'bridge'
+            ? parsed.claude_message_threads_mode
             : 'auto',
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
@@ -562,6 +572,12 @@ function buildSettingJSON(formData: ChannelFormValues): string {
     proxy: formData.proxy || '',
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
     responses_websocket_mode: formData.responses_websocket_mode || 'auto',
+    claude_message_threads_mode:
+      (formData.type === 14 ||
+        formData.type === CHANNEL_TYPE_ADVANCED_CUSTOM) &&
+      formData.claude_message_threads_mode !== 'auto'
+        ? formData.claude_message_threads_mode
+        : undefined,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
   }

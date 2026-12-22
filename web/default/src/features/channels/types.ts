@@ -100,6 +100,7 @@ export interface ChannelSettings {
   system_prompt?: string
   system_prompt_override?: boolean
   responses_websocket_mode?: ResponsesWebSocketMode
+  claude_message_threads_mode?: 'auto' | 'native' | 'bridge'
 }
 
 export interface ChannelOtherSettings {

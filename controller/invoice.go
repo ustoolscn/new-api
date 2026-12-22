@@ -2,6 +2,8 @@ package controller
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,8 +20,9 @@ type createInvoiceRequestRequest struct {
 }
 
 type reviewInvoiceRequestRequest struct {
-	Action string `json:"action"`
-	Remark string `json:"remark"`
+	Action     string `json:"action"`
+	Remark     string `json:"remark"`
+	InvoiceURL string `json:"invoice_url"`
 }
 
 type issueInvoiceRequestRequest struct {
@@ -96,7 +99,12 @@ func AdminReviewInvoiceRequest(c *gin.Context) {
 		common.ApiErrorMsg(c, "审核操作必须为 approve 或 reject")
 		return
 	}
-	if err := model.ReviewInvoiceRequest(requestId, c.GetInt("id"), action == "approve", request.Remark); err != nil {
+	if action == "approve" {
+		err = model.DeliverInvoice(requestId, c.GetInt("id"), model.InvoiceDelivery{Approve: true, URL: request.InvoiceURL, Remark: request.Remark})
+	} else {
+		err = model.ReviewInvoiceRequest(requestId, c.GetInt("id"), false, request.Remark)
+	}
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -121,4 +129,68 @@ func AdminSetInvoiceURL(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, nil)
+}
+
+func AdminUploadInvoice(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "发票申请编号无效")
+		return
+	}
+	const limit = model.MaxInvoicePDFBytes + 64<<10
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	if err := c.Request.ParseMultipartForm(limit); err != nil {
+		common.ApiErrorMsg(c, "请上传不超过 10 MB 的 PDF 文件")
+		return
+	}
+	form := c.Request.MultipartForm
+	defer form.RemoveAll()
+	action := form.Value["action"]
+	files := form.File["file"]
+	if len(action) != 1 || (action[0] != "approve" && action[0] != "issue") || len(form.File) != 1 || len(files) != 1 || len(form.Value["invoice_url"]) != 0 ||
+		files[0].Size <= 0 || files[0].Size > model.MaxInvoicePDFBytes || !strings.HasSuffix(strings.ToLower(files[0].Filename), ".pdf") {
+		common.ApiErrorMsg(c, "请选择一份不超过 10 MB 的 PDF 发票")
+		return
+	}
+	file, err := files[0].Open()
+	if err != nil {
+		common.ApiErrorMsg(c, "无法读取发票文件")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, model.MaxInvoicePDFBytes+1))
+	if err != nil {
+		common.ApiErrorMsg(c, "无法读取发票文件")
+		return
+	}
+	err = model.DeliverInvoice(id, c.GetInt("id"), model.InvoiceDelivery{
+		Approve: action[0] == "approve", Remark: c.Request.PostFormValue("remark"), PDF: data,
+	})
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
+func GetInvoiceDocument(c *gin.Context) {
+	downloadInvoice(c, false)
+}
+
+func AdminGetInvoiceDocument(c *gin.Context) {
+	downloadInvoice(c, true)
+}
+
+func downloadInvoice(c *gin.Context, admin bool) {
+	c.Header("Cache-Control", "private, no-store")
+	id, _ := strconv.Atoi(c.Param("id"))
+	data, err := model.ReadInvoiceDocument(id, c.GetInt("id"), admin)
+	if err != nil {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="invoice-%d.pdf"`, id))
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "sandbox")
+	c.Data(http.StatusOK, "application/pdf", data)
 }

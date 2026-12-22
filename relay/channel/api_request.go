@@ -13,6 +13,7 @@ import (
 
 	common2 "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/claudethread"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -349,6 +350,11 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 		common.ApplyClaudeCodeMimicHeaders(req, c, info)
 	}
 	applyHeaderOverrideToRequest(req, explicitHeaders)
+	if body, ok := requestBody.(*claudethread.Body); ok {
+		return body.Do(c, req, info, func(attempt *http.Request) (*http.Response, error) {
+			return doRequest(c, attempt, info)
+		})
+	}
 	resp, err := doRequest(c, req, info)
 	if err != nil {
 		return nil, fmt.Errorf("do request failed: %w", err)
@@ -540,7 +546,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	resp, err := client.Do(req)
 	if err != nil {
 		logger.LogError(c, "do request failed: "+err.Error())
-		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
+		apiErr := types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
+		service.IdentifyRelayFailure(c, info, apiErr)
+		return nil, apiErr
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")

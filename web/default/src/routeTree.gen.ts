@@ -43,6 +43,7 @@ import { Route as AuthenticatedWalletIndexRouteImport } from './routes/_authenti
 import { Route as AuthenticatedUsersIndexRouteImport } from './routes/_authenticated/users/index'
 import { Route as AuthenticatedUsageLogsIndexRouteImport } from './routes/_authenticated/usage-logs/index'
 import { Route as AuthenticatedSystemSettingsIndexRouteImport } from './routes/_authenticated/system-settings/index'
+import { Route as AuthenticatedSystemMonitorIndexRouteImport } from './routes/_authenticated/system-monitor/index'
 import { Route as AuthenticatedSystemInfoIndexRouteImport } from './routes/_authenticated/system-info/index'
 import { Route as AuthenticatedSubscriptionsIndexRouteImport } from './routes/_authenticated/subscriptions/index'
 import { Route as AuthenticatedSmartRoutingIndexRouteImport } from './routes/_authenticated/smart-routing/index'
@@ -255,6 +256,12 @@ const AuthenticatedSystemSettingsIndexRoute =
     id: '/',
     path: '/',
     getParentRoute: () => AuthenticatedSystemSettingsRouteRoute,
+  } as any)
+const AuthenticatedSystemMonitorIndexRoute =
+  AuthenticatedSystemMonitorIndexRouteImport.update({
+    id: '/system-monitor/',
+    path: '/system-monitor/',
+    getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedSystemInfoIndexRoute =
   AuthenticatedSystemInfoIndexRouteImport.update({
@@ -545,6 +552,7 @@ export interface FileRoutesByFullPath {
   '/smart-routing/': typeof AuthenticatedSmartRoutingIndexRoute
   '/subscriptions/': typeof AuthenticatedSubscriptionsIndexRoute
   '/system-info/': typeof AuthenticatedSystemInfoIndexRoute
+  '/system-monitor/': typeof AuthenticatedSystemMonitorIndexRoute
   '/system-settings/': typeof AuthenticatedSystemSettingsIndexRoute
   '/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/users/': typeof AuthenticatedUsersIndexRoute
@@ -618,6 +626,7 @@ export interface FileRoutesByTo {
   '/smart-routing': typeof AuthenticatedSmartRoutingIndexRoute
   '/subscriptions': typeof AuthenticatedSubscriptionsIndexRoute
   '/system-info': typeof AuthenticatedSystemInfoIndexRoute
+  '/system-monitor': typeof AuthenticatedSystemMonitorIndexRoute
   '/system-settings': typeof AuthenticatedSystemSettingsIndexRoute
   '/usage-logs': typeof AuthenticatedUsageLogsIndexRoute
   '/users': typeof AuthenticatedUsersIndexRoute
@@ -695,6 +704,7 @@ export interface FileRoutesById {
   '/_authenticated/smart-routing/': typeof AuthenticatedSmartRoutingIndexRoute
   '/_authenticated/subscriptions/': typeof AuthenticatedSubscriptionsIndexRoute
   '/_authenticated/system-info/': typeof AuthenticatedSystemInfoIndexRoute
+  '/_authenticated/system-monitor/': typeof AuthenticatedSystemMonitorIndexRoute
   '/_authenticated/system-settings/': typeof AuthenticatedSystemSettingsIndexRoute
   '/_authenticated/usage-logs/': typeof AuthenticatedUsageLogsIndexRoute
   '/_authenticated/users/': typeof AuthenticatedUsersIndexRoute
@@ -771,6 +781,7 @@ export interface FileRouteTypes {
     | '/smart-routing/'
     | '/subscriptions/'
     | '/system-info/'
+    | '/system-monitor/'
     | '/system-settings/'
     | '/usage-logs/'
     | '/users/'
@@ -844,6 +855,7 @@ export interface FileRouteTypes {
     | '/smart-routing'
     | '/subscriptions'
     | '/system-info'
+    | '/system-monitor'
     | '/system-settings'
     | '/usage-logs'
     | '/users'
@@ -920,6 +932,7 @@ export interface FileRouteTypes {
     | '/_authenticated/smart-routing/'
     | '/_authenticated/subscriptions/'
     | '/_authenticated/system-info/'
+    | '/_authenticated/system-monitor/'
     | '/_authenticated/system-settings/'
     | '/_authenticated/usage-logs/'
     | '/_authenticated/users/'
@@ -1206,6 +1219,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/system-settings/'
       preLoaderRoute: typeof AuthenticatedSystemSettingsIndexRouteImport
       parentRoute: typeof AuthenticatedSystemSettingsRouteRoute
+    }
+    '/_authenticated/system-monitor/': {
+      id: '/_authenticated/system-monitor/'
+      path: '/system-monitor'
+      fullPath: '/system-monitor/'
+      preLoaderRoute: typeof AuthenticatedSystemMonitorIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/system-info/': {
       id: '/_authenticated/system-info/'
@@ -1605,6 +1625,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSmartRoutingIndexRoute: typeof AuthenticatedSmartRoutingIndexRoute
   AuthenticatedSubscriptionsIndexRoute: typeof AuthenticatedSubscriptionsIndexRoute
   AuthenticatedSystemInfoIndexRoute: typeof AuthenticatedSystemInfoIndexRoute
+  AuthenticatedSystemMonitorIndexRoute: typeof AuthenticatedSystemMonitorIndexRoute
   AuthenticatedUsageLogsIndexRoute: typeof AuthenticatedUsageLogsIndexRoute
   AuthenticatedUsersIndexRoute: typeof AuthenticatedUsersIndexRoute
   AuthenticatedWalletIndexRoute: typeof AuthenticatedWalletIndexRoute
@@ -1642,6 +1663,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSmartRoutingIndexRoute: AuthenticatedSmartRoutingIndexRoute,
   AuthenticatedSubscriptionsIndexRoute: AuthenticatedSubscriptionsIndexRoute,
   AuthenticatedSystemInfoIndexRoute: AuthenticatedSystemInfoIndexRoute,
+  AuthenticatedSystemMonitorIndexRoute: AuthenticatedSystemMonitorIndexRoute,
   AuthenticatedUsageLogsIndexRoute: AuthenticatedUsageLogsIndexRoute,
   AuthenticatedUsersIndexRoute: AuthenticatedUsersIndexRoute,
   AuthenticatedWalletIndexRoute: AuthenticatedWalletIndexRoute,

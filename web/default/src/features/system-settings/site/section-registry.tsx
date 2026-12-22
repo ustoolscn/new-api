@@ -16,15 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { lazy, Suspense } from 'react'
+
+import { Skeleton } from '@/components/ui/skeleton'
+
 import { SystemInfoSection } from '../general/system-info-section'
 import {
   parseHeaderNavModules,
   serializeHeaderNavModules,
 } from '../maintenance/config'
-import { HeaderNavigationSection } from '../maintenance/header-navigation-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { AITranslationSection } from './ai-translation-section'
+
+// The sidebar needs only section names. Loading the navigation editor
+// eagerly also pulls the full IQ gallery and layout back into the sidebar.
+const HeaderNavigationSection = lazy(async () => ({
+  default: (await import('../maintenance/header-navigation-section'))
+    .HeaderNavigationSection,
+}))
 
 const SITE_SECTIONS = [
   {
@@ -57,14 +67,16 @@ const SITE_SECTIONS = [
       const headerNavConfig = parseHeaderNavModules(settings.HeaderNavModules)
       const headerNavSerialized = serializeHeaderNavModules(headerNavConfig)
       return (
-        <HeaderNavigationSection
-          config={headerNavConfig}
-          initialSerialized={headerNavSerialized}
-          rankingsDisplayMultiplier={settings.RankingsDisplayMultiplier}
-          rankingsDisplayJitterRatio={settings.RankingsDisplayJitterRatio}
-          docsLink={settings['general_setting.docs_link']}
-          about={settings.About}
-        />
+        <Suspense fallback={<Skeleton className='h-40 w-full' />}>
+          <HeaderNavigationSection
+            config={headerNavConfig}
+            initialSerialized={headerNavSerialized}
+            rankingsDisplayMultiplier={settings.RankingsDisplayMultiplier}
+            rankingsDisplayJitterRatio={settings.RankingsDisplayJitterRatio}
+            docsLink={settings['general_setting.docs_link']}
+            about={settings.About}
+          />
+        </Suspense>
       )
     },
   },

@@ -49,6 +49,9 @@ func AttachRequestTrafficCounter(c *gin.Context) {
 	if c == nil || c.Request == nil || c.Request.Body == nil {
 		return
 	}
+	if _, exists := c.Get(contextKeyRequestByteCounter); exists {
+		return
+	}
 	counter := NewCountingReadCloser(c.Request.Body)
 	c.Request.Body = counter
 	c.Set(contextKeyRequestByteCounter, counter)
@@ -75,6 +78,15 @@ func SetResponseTrafficBytes(c *gin.Context, n int64) {
 // GetTrafficBytes returns the best available inbound (reqBytes) and outbound
 // (respBytes) payload byte counts for the current request or WebSocket turn.
 func GetTrafficBytes(c *gin.Context) (reqBytes int64, respBytes int64) {
+	return trafficBytes(c, true)
+}
+
+// MeasuredTrafficBytes excludes declared but unread request bodies.
+func MeasuredTrafficBytes(c *gin.Context) (int64, int64) {
+	return trafficBytes(c, false)
+}
+
+func trafficBytes(c *gin.Context, allowDeclared bool) (reqBytes int64, respBytes int64) {
 	if c == nil {
 		return 0, 0
 	}
@@ -89,7 +101,7 @@ func GetTrafficBytes(c *gin.Context) (reqBytes int64, respBytes int64) {
 				reqBytes = counter.Bytes()
 			}
 		}
-		if reqBytes == 0 && c.Request != nil && c.Request.ContentLength > 0 {
+		if allowDeclared && reqBytes == 0 && c.Request != nil && c.Request.ContentLength > 0 {
 			reqBytes = c.Request.ContentLength
 		}
 	}
