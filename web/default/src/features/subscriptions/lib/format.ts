@@ -23,6 +23,7 @@ import { formatQuota } from '@/lib/format'
 
 import type {
   SubscriptionBillingOption,
+  SubscriptionBillingUnit,
   SubscriptionPlan,
   SubscriptionQuotaWindowRule,
   UserSubscriptionWindow,
@@ -154,14 +155,32 @@ export function formatWindowTitle(
   return `${sec}s`
 }
 
+export function formatAllowance(
+  value: number,
+  unit: SubscriptionBillingUnit | undefined,
+  t: TFunction,
+  money: (quota: number) => string = formatQuota
+): string {
+  if (unit === 'requests') {
+    if (Math.abs(value) === 1) return t('{{value}} request', { value })
+    return t('{{value}} requests', { value: value.toLocaleString() })
+  }
+  if (unit === 'tokens') {
+    if (Math.abs(value) === 1) return t('{{value}} token', { value })
+    return t('{{value}} tokens', { value: value.toLocaleString() })
+  }
+  return money(value)
+}
+
 export function formatWindowRuleSummary(
   rule: SubscriptionQuotaWindowRule,
-  t: TFunction
+  t: TFunction,
+  unit?: SubscriptionBillingUnit
 ): string {
   const title = formatWindowTitle(rule, t)
   const parts: string[] = []
   if (rule.quota_limit > 0) {
-    parts.push(formatQuota(rule.quota_limit))
+    parts.push(formatAllowance(rule.quota_limit, unit, t))
   }
   if ((rule.request_limit || 0) > 0) {
     parts.push(t('{{count}} reqs', { count: rule.request_limit }))

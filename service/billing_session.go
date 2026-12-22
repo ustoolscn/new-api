@@ -51,15 +51,18 @@ func (s *BillingSession) releaseLimitsLocked() {
 func (s *BillingSession) Settle(actualQuota int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.settled {
+	if s.settled || s.refunded {
 		return nil
+	}
+	if actualQuota < 0 || actualQuota > common.MaxQuota {
+		return errors.New("invalid settlement quota")
 	}
 	defer s.releaseLimitsLocked()
 
 	if !s.fundingSettled {
 		// Some transports only report the final group at settlement.
-		if hf, ok := s.funding.(*HybridFunding); ok && hf.groupChanged(s.relayInfo.UsingGroup) {
-			if err := hf.rebind(s.relayInfo.UsingGroup, actualQuota, true); err != nil {
+		if hf, ok := s.funding.(*HybridFunding); ok && (hf.metered() || hf.groupChanged(s.relayInfo.UsingGroup)) {
+			if err := hf.reconcile(s.relayInfo.UsingGroup, actualQuota, s.relayInfo.SubscriptionActualTokens, true); err != nil {
 				return err
 			}
 		} else if err := s.funding.Settle(actualQuota - s.preConsumedQuota); err != nil {
@@ -87,7 +90,9 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 
 	// 3) 同步最终的计费结果到 RelayInfo（用于日志、任务绑定、通知）
-	s.syncRelayInfoAfterSettle()
+	if _, ok := s.funding.(*HybridFunding); ok {
+		s.syncRelayInfo()
+	}
 	s.settled = true
 	return tokenErr
 }
@@ -147,7 +152,7 @@ func (s *BillingSession) needsRefundLocked() bool {
 	}
 	switch f := s.funding.(type) {
 	case *HybridFunding:
-		return f.subPreConsumed > 0 || f.walletConsumed > 0
+		return len(f.allocations) > 0 || f.subPreConsumed > 0 || f.walletConsumed > 0
 	case *SubscriptionFunding:
 		return f.preConsumed > 0
 	case *WalletFunding:
@@ -169,7 +174,7 @@ func (s *BillingSession) RebindGroup() *types.NewAPIError {
 	if !ok || s.fundingSettled || s.refunded || !hf.groupChanged(s.relayInfo.UsingGroup) {
 		return nil
 	}
-	if err := hf.rebind(s.relayInfo.UsingGroup, s.preConsumedQuota, false); err != nil {
+	if err := hf.reconcile(s.relayInfo.UsingGroup, s.preConsumedQuota, hf.estimatedTokens, false); err != nil {
 		return billingFundingError(err)
 	}
 	s.syncRelayInfo()
@@ -189,20 +194,45 @@ func billingFundingError(err error) *types.NewAPIError {
 }
 
 func (s *BillingSession) Reserve(targetQuota int) error {
+	return s.reserve(targetQuota, 0)
+}
+
+// A realtime connection can accumulate raw tokens even at a flat price.
+func (s *BillingSession) reserve(targetQuota, targetTokens int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.settled || s.refunded || s.trusted || targetQuota <= s.preConsumedQuota {
+	if s.settled || s.fundingSettled || s.refunded || s.trusted {
 		return nil
 	}
-
+	if targetQuota <= s.preConsumedQuota {
+		hf, ok := s.funding.(*HybridFunding)
+		if !ok || !hf.metered() || targetTokens <= hf.estimatedTokens {
+			return nil
+		}
+		targetQuota = s.preConsumedQuota
+	}
 	delta := targetQuota - s.preConsumedQuota
-	if delta <= 0 {
-		return nil
-	}
 
 	switch funding := s.funding.(type) {
 	case *HybridFunding:
+		if funding.metered() {
+			// Raising the price estimate does not create another request.
+			if err := s.reserveToken(delta); err != nil {
+				return err
+			}
+			targetTokens = max(targetTokens, funding.estimatedTokens)
+			if err := funding.reconcile(funding.usingGroup, targetQuota, targetTokens, false); err != nil {
+				if delta > 0 && !s.relayInfo.IsPlayground {
+					if rbErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, delta); rbErr != nil {
+						common.SysError("API key quota rollback failed: " + rbErr.Error())
+					}
+				}
+				return billingFundingError(err)
+			}
+			funding.estimatedTokens = targetTokens
+			break
+		}
 		subAdded, walletAdded, err := funding.ReserveExtra(delta)
 		if err != nil {
 			return billingFundingError(err)
@@ -345,6 +375,8 @@ func toAllocationLogs(allocs []model.SubscriptionAllocation) []relaycommon.Subsc
 			})
 		}
 		out = append(out, relaycommon.SubscriptionAllocationLog{
+			BillingUnit:        a.BillingUnit,
+			CoveredQuota:       a.CoveredQuota,
 			UserSubscriptionId: a.UserSubscriptionId,
 			PlanId:             a.PlanId,
 			PlanTitle:          a.PlanTitle,
@@ -368,8 +400,28 @@ func (s *BillingSession) syncRelayInfo() {
 	case *HybridFunding:
 		info.WalletQuotaDeducted = int64(f.walletConsumed)
 		info.WalletFallbackReason = f.fallbackReason
-		info.SubscriptionPreConsumed = f.subPreConsumed
-		info.SubscriptionPostDelta = f.subFinalUsed - f.subPreConsumed
+		reserved, consumed := f.subPreConsumed, f.subFinalUsed
+		if f.metered() {
+			// Logs use native units. A monetary contribution to the same
+			// request belongs only in the per-subscription breakdown.
+			first := f.allocations[0]
+			consumed = 0
+			for _, a := range f.allocations {
+				if a.BillingUnit == first.BillingUnit {
+					consumed += a.Consumed
+				}
+			}
+			reserved = consumed
+			if s.fundingSettled && info.SubscriptionId == first.UserSubscriptionId {
+				reserved = info.SubscriptionPreConsumed
+			}
+		}
+		info.SubscriptionPreConsumed = reserved
+		info.SubscriptionPostDelta = consumed - reserved
+		info.ReferralAdjustment = 0
+		for _, a := range f.allocations {
+			info.ReferralAdjustment += a.ReferralAdjustment
+		}
 		info.SubscriptionAllocations = toAllocationLogs(f.allocations)
 		if len(f.allocations) > 0 {
 			first := f.allocations[0]
@@ -378,7 +430,11 @@ func (s *BillingSession) syncRelayInfo() {
 			info.SubscriptionPlanId = first.PlanId
 			info.SubscriptionPlanTitle = first.PlanTitle
 			info.SubscriptionAmountTotal = first.AmountTotal
-			info.SubscriptionAmountUsedAfterPreConsume = first.AmountUsedAfter
+			if !s.fundingSettled || !f.metered() {
+				info.SubscriptionAmountUsedAfterPreConsume = first.AmountUsedAfter - info.SubscriptionPostDelta
+			} else {
+				info.SubscriptionAmountUsedAfterPreConsume = first.AmountUsedAfter - (first.Consumed - first.PreConsumed)
+			}
 		} else {
 			info.SubscriptionId = 0
 			info.SubscriptionUsageCycle = 0
@@ -404,34 +460,6 @@ func (s *BillingSession) syncRelayInfo() {
 		info.SubscriptionPostDelta = 0
 		info.SubscriptionAllocations = nil
 		info.WalletQuotaDeducted = int64(s.preConsumedQuota)
-	}
-}
-
-func (s *BillingSession) syncRelayInfoAfterSettle() {
-	info := s.relayInfo
-	info.BillingSource = s.funding.Source()
-	if hf, ok := s.funding.(*HybridFunding); ok {
-		info.WalletQuotaDeducted = int64(hf.walletConsumed)
-		info.WalletFallbackReason = hf.fallbackReason
-		info.SubscriptionPreConsumed = hf.subPreConsumed
-		info.SubscriptionPostDelta = hf.subFinalUsed - hf.subPreConsumed
-		info.SubscriptionAllocations = toAllocationLogs(hf.allocations)
-		if len(hf.allocations) > 0 {
-			first := hf.allocations[0]
-			info.SubscriptionId = first.UserSubscriptionId
-			info.SubscriptionUsageCycle = first.UsageCycle
-			info.SubscriptionPlanId = first.PlanId
-			info.SubscriptionPlanTitle = first.PlanTitle
-			info.SubscriptionAmountTotal = first.AmountTotal
-			info.SubscriptionAmountUsedAfterPreConsume = first.AmountUsedAfter - (hf.subFinalUsed - hf.subPreConsumed)
-		} else {
-			info.SubscriptionId = 0
-			info.SubscriptionUsageCycle = 0
-			info.SubscriptionPlanId = 0
-			info.SubscriptionPlanTitle = ""
-			info.SubscriptionAmountTotal = 0
-			info.SubscriptionAmountUsedAfterPreConsume = 0
-		}
 	}
 }
 
@@ -491,13 +519,19 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 
 	// Keep an out-of-scope wallet reservation eligible for a later group
 	// retry. The locked cascade determines which plans actually contribute.
+	estimated := max(1, relayInfo.SubscriptionEstimatedTokens, relayInfo.GetEstimatePromptTokens())
+	// Task prices and image placeholders are not token measurements.
+	if relayInfo.TaskRelayInfo != nil || relayInfo.RelayFormat == types.RelayFormatOpenAIImage {
+		estimated = 0
+	}
 	funding := &HybridFunding{
-		requestId:  relayInfo.RequestId,
-		userId:     relayInfo.UserId,
-		usingGroup: relayInfo.UsingGroup,
-		modelName:  relayInfo.OriginModelName,
-		modelType:  modelType,
-		limits:     subscriptionLimits{requestID: relayInfo.RequestId},
+		estimatedTokens: estimated,
+		requestId:       relayInfo.RequestId,
+		userId:          relayInfo.UserId,
+		usingGroup:      relayInfo.UsingGroup,
+		modelName:       relayInfo.OriginModelName,
+		modelType:       modelType,
+		limits:          subscriptionLimits{requestID: relayInfo.RequestId},
 	}
 	session := &BillingSession{
 		relayInfo:        relayInfo,

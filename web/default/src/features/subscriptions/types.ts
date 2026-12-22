@@ -50,7 +50,13 @@ export const quotaWindowRuleSchema = z.object({
 
 export type SubscriptionQuotaWindowRule = z.infer<typeof quotaWindowRuleSchema>
 
+export const billingUnitSchema = z
+  .enum(['quota', 'tokens', 'requests'])
+  .default('quota')
+export type SubscriptionBillingUnit = z.infer<typeof billingUnitSchema>
+
 export const subscriptionPlanSchema = z.object({
+  billing_unit: billingUnitSchema,
   id: z.number(),
   title: z.string(),
   subtitle: z.string().optional(),
@@ -129,6 +135,7 @@ export type UserSubscriptionWindow = z.infer<
 >
 
 export const userSubscriptionSchema = z.object({
+  billing_unit: billingUnitSchema,
   id: z.number(),
   user_id: z.number(),
   plan_id: z.number(),
@@ -141,6 +148,7 @@ export const userSubscriptionSchema = z.object({
   amount_total: z.number(),
   amount_used: z.number(),
   lifetime_used: z.number().optional(),
+  purchased_units: z.number().optional(),
   usage_tracked: z.boolean().optional(),
   next_reset_time: z.number().optional(),
   allowed_groups: z.array(z.string()).optional(),

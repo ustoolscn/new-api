@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
@@ -50,13 +51,43 @@ func lockSubscriptionForRefund(tx *gorm.DB, order *SubscriptionOrder, source str
 	if !sub.UsageTracked || sub.LifetimeUsed < sub.AmountUsed || sub.AmountUsed < 0 {
 		return nil, errSubscriptionPayment
 	}
-	if sub.LifetimeUsed >= int64(order.PaidQuota) {
-		return nil, errors.New("累计消费已达到实付金额，无法退款")
+	switch sub.BillingUnit {
+	case SubscriptionUnitQuota:
+		if sub.LifetimeUsed >= int64(order.PaidQuota) {
+			return nil, errors.New("累计消费已达到实付金额，无法退款")
+		}
+	case SubscriptionUnitRequests, SubscriptionUnitTokens:
+		if sub.PurchasedUnits <= 0 {
+			return nil, errSubscriptionPayment
+		}
+		if sub.LifetimeUsed >= sub.PurchasedUnits {
+			return nil, errors.New("套餐用量已耗尽，无法退款")
+		}
+	default:
+		return nil, errSubscriptionPayment
 	}
 	if err := checkSubscriptionSettled(tx, sub.Id); err != nil {
 		return nil, err
 	}
 	return &sub, nil
+}
+
+// Round down the refundable part of the actual payment once, in its own
+// smallest unit. The product can exceed int64 even for valid token packs.
+func (s *UserSubscription) unusedPayment(paid int64) int64 {
+	if s.BillingUnit == SubscriptionUnitQuota {
+		return paid - s.LifetimeUsed
+	}
+	return unusedSubscriptionShare(paid, s.PurchasedUnits, s.LifetimeUsed)
+}
+
+func (s *UserSubscription) refundQuote(tradeNo string) *RefundQuote {
+	q := &RefundQuote{TradeNo: tradeNo, SubscriptionID: s.Id, SubscriptionUsedQuota: s.LifetimeUsed}
+	if s.BillingUnit != SubscriptionUnitQuota {
+		q.SubscriptionBillingUnit = s.BillingUnit
+		q.SubscriptionTotalUnits = s.PurchasedUnits
+	}
+	return q
 }
 
 func checkSubscriptionSettled(tx *gorm.DB, subscriptionID int) error {
@@ -85,30 +116,37 @@ func subscriptionEpayRefundQuote(tx *gorm.DB, topUp *TopUp) (*RefundQuote, *User
 	if err != nil {
 		return nil, nil, err
 	}
-	// Value the billed quota in USD, then convert once at checkout's CNY
-	// price. The plan's advertised quota and reset schedule never enter here.
 	scale := decimal.NewFromFloat(order.QuotaPerUnit)
-	used := decimal.NewFromInt(sub.LifetimeUsed)
 	price := decimal.NewFromFloat(order.EpayUnitPrice)
-	amount, remainder := used.Mul(price).Shift(2).QuoRem(scale, 0)
-	if !remainder.IsZero() {
-		amount = amount.Add(decimal.NewFromInt(1))
+	var gross int64
+	if sub.BillingUnit == SubscriptionUnitQuota {
+		// Monetary plans retain the original checkout exchange rate.
+		amount, remainder := decimal.NewFromInt(sub.LifetimeUsed).Mul(price).Shift(2).QuoRem(scale, 0)
+		if !remainder.IsZero() {
+			amount = amount.Add(decimal.NewFromInt(1))
+		}
+		if amount.IsNegative() || amount.GreaterThanOrEqual(decimal.NewFromInt(paid)) {
+			return nil, nil, errors.New("累计消费已达到实付金额，无法退款")
+		}
+		gross = paid - amount.IntPart()
+	} else {
+		gross = sub.unusedPayment(paid)
 	}
-	if amount.IsNegative() || amount.GreaterThanOrEqual(decimal.NewFromInt(paid)) {
-		return nil, nil, errors.New("累计消费已达到实付金额，无法退款")
-	}
-	remaining, clamp := common.QuotaFromDecimalChecked(decimal.NewFromInt(int64(order.PaidQuota)).Sub(used))
+	remaining, clamp := common.QuotaFromDecimalChecked(decimal.NewFromInt(sub.unusedPayment(int64(order.PaidQuota))))
 	if clamp != nil {
 		return nil, nil, clamp
 	}
-	gross := paid - amount.IntPart()
-	fee := refundFee(gross)
-	return &RefundQuote{
-		TradeNo: order.TradeNo, SubscriptionID: sub.Id, SubscriptionUsedQuota: sub.LifetimeUsed,
-		PaidCents: paid, UsedCents: amount.IntPart(), GrossRefundCents: gross, FeeCents: fee, RefundCents: gross - fee,
-		RefundQuota: remaining, UnitPrice: order.EpayUnitPrice, UsedUSD: used.Div(scale).String(),
-		RemainingUSD: decimal.NewFromInt(gross).Shift(-2).Div(price).String(),
-	}, sub, nil
+	if gross <= 0 || remaining <= 0 {
+		return nil, nil, errors.New("剩余用量折算后无可退金额")
+	}
+	quote := sub.refundQuote(order.TradeNo)
+	quote.PaidCents, quote.UsedCents = paid, paid-gross
+	quote.GrossRefundCents, quote.FeeCents = gross, refundFee(gross)
+	quote.RefundCents = gross - quote.FeeCents
+	quote.RefundQuota, quote.UnitPrice = remaining, order.EpayUnitPrice
+	quote.UsedUSD = decimal.NewFromInt(int64(order.PaidQuota - remaining)).Div(scale).String()
+	quote.RemainingUSD = decimal.NewFromInt(gross).Shift(-2).Div(price).String()
+	return quote, sub, nil
 }
 
 func finishSubscriptionRefund(tx *gorm.DB, sub *UserSubscription, now int64) error {
@@ -199,41 +237,90 @@ func RefundBalanceSubscription(operatorID, subscriptionID int, confirmation *Ref
 	if operatorID <= 0 || subscriptionID <= 0 {
 		return nil, errSubscriptionPayment
 	}
+	var order SubscriptionOrder
+	if err := DB.Where("user_subscription_id = ? AND payment_method = ? AND payment_provider = ?", subscriptionID, PaymentMethodBalance, PaymentProviderBalance).Take(&order).Error; err != nil {
+		return nil, errSubscriptionPayment
+	}
+	return order.creditRemainingToWallet(operatorID, false, confirmation)
+}
+
+// TransferSubscriptionToWallet returns unused value without a cash payout or fee.
+// Resolve ownership before looking up any provider or payment information.
+func TransferSubscriptionToWallet(userID, orderID int, confirmation *RefundQuote) (*RefundQuote, error) {
+	var order SubscriptionOrder
+	if userID <= 0 || orderID <= 0 || DB.Where("id = ? AND user_id = ?", orderID, userID).Take(&order).Error != nil {
+		return nil, errSubscriptionPayment
+	}
+	return order.creditRemainingToWallet(userID, true, confirmation)
+}
+
+func (original *SubscriptionOrder) creditRemainingToWallet(operatorID int, transfer bool, confirmation *RefundQuote) (*RefundQuote, error) {
 	var quote *RefundQuote
 	var order SubscriptionOrder
+	external := original.PaymentProvider != PaymentProviderBalance
+	subscriptionID := original.UserSubscriptionId
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockForUpdate(tx).Where("user_subscription_id = ? AND payment_method = ? AND payment_provider = ?", subscriptionID, PaymentMethodBalance, PaymentProviderBalance).Take(&order).Error; err != nil {
+		// Match the external refund lock order. The companion also excludes invoices.
+		source := PaymentMethodBalance
+		var payment TopUp
+		if external {
+			source = "order"
+			if !transfer || (original.PaymentProvider != PaymentProviderEpay && original.PaymentProvider != PaymentProviderStripe) {
+				return errSubscriptionPayment
+			}
+			if err := lockForUpdate(tx).Where("trade_no = ? AND user_id = ? AND amount = 0 AND payment_provider = ?", original.TradeNo, original.UserId, original.PaymentProvider).Take(&payment).Error; err != nil {
+				return errSubscriptionPayment
+			}
+			if payment.Status != common.TopUpStatusSuccess || payment.InvoiceRequestId != 0 || refundBlocksInvoice(payment.RefundStatus) {
+				return errors.New("开票中、已开票、退款中或已退回的订单无法转入余额")
+			}
+		} else if original.PaymentMethod != PaymentMethodBalance {
 			return errSubscriptionPayment
 		}
-		if order.BalanceRefundQuota != 0 || order.RefundedAt != 0 {
-			return errors.New("该订阅已退款")
-		}
 		var user User
-		if err := lockForUpdate(tx).Select("id", "quota", "wallet_in_flight").First(&user, order.UserId).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "quota", "wallet_credits", "wallet_in_flight").First(&user, original.UserId).Error; err != nil {
 			return err
 		}
 		if err := checkRefundActivity(tx, &user); err != nil {
 			return err
 		}
-		sub, err := lockSubscriptionForRefund(tx, &order, PaymentMethodBalance)
+		if err := lockForUpdate(tx).Where("id = ? AND user_id = ? AND trade_no = ? AND user_subscription_id = ? AND payment_provider = ? AND payment_method = ?",
+			original.Id, user.Id, original.TradeNo, subscriptionID, original.PaymentProvider, original.PaymentMethod).Take(&order).Error; err != nil {
+			return errSubscriptionPayment
+		}
+		if order.BalanceRefundQuota != 0 || order.RefundedAt != 0 || order.TransferredQuota != 0 {
+			return errors.New("该订阅已退回")
+		}
+		if external && (payment.CreditEnd != 0 || payment.CreditedQuota != order.PaidQuota || payment.Money != order.Money) {
+			return errSubscriptionPayment
+		}
+		sub, err := lockSubscriptionForRefund(tx, &order, source)
 		if err != nil {
 			return err
 		}
 		paid := int64(order.PaidQuota)
-		gross := paid - sub.LifetimeUsed
+		gross := sub.unusedPayment(paid)
+		if gross <= 0 {
+			return errors.New("剩余用量折算后无可退金额")
+		}
 		fee := refundFee(gross)
+		if transfer {
+			fee = 0
+		}
 		net, clamp := common.QuotaFromDecimalChecked(decimal.NewFromInt(gross - fee))
 		if clamp != nil {
 			return clamp
 		}
-		if net <= 0 || user.Quota > common.MaxQuota-net {
+		if net <= 0 || user.Quota > common.MaxQuota-net || (external && user.WalletCredits > math.MaxInt64-int64(net)) {
 			return errors.New("退款后余额超出上限")
 		}
 		usd := func(quota int64) string {
 			return decimal.NewFromInt(quota).Div(decimal.NewFromFloat(order.QuotaPerUnit)).String()
 		}
-		quote = &RefundQuote{TradeNo: order.TradeNo, SubscriptionID: sub.Id, SubscriptionUsedQuota: sub.LifetimeUsed, BalanceRefund: true,
-			RefundQuota: net, PaidUSD: usd(paid), UsedUSD: usd(sub.LifetimeUsed), RemainingUSD: usd(gross), FeeUSD: usd(fee), RefundUSD: usd(gross - fee)}
+		quote = sub.refundQuote(order.TradeNo)
+		quote.BalanceRefund, quote.RefundQuota, quote.WalletTransfer = true, net, transfer
+		quote.PaidUSD, quote.UsedUSD, quote.RemainingUSD = usd(paid), usd(paid-gross), usd(gross)
+		quote.FeeUSD, quote.RefundUSD = usd(fee), usd(gross-fee)
 		if confirmation == nil {
 			return nil
 		}
@@ -241,7 +328,13 @@ func RefundBalanceSubscription(operatorID, subscriptionID int, confirmation *Ref
 			return errors.New("消费已变动，请重新确认退款金额")
 		}
 		now := common.GetTimestamp()
-		result := tx.Model(&order).Where("balance_refund_quota = 0 AND refunded_at = 0").Updates(map[string]any{"balance_refund_quota": net, "refunded_by": operatorID, "refunded_at": now})
+		updates := map[string]any{"refunded_by": operatorID, "refunded_at": now}
+		if transfer {
+			updates["transferred_quota"] = net
+		} else {
+			updates["balance_refund_quota"] = net
+		}
+		result := tx.Model(&order).Where("balance_refund_quota = 0 AND transferred_quota = 0 AND refunded_at = 0").Updates(updates)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -251,7 +344,21 @@ func RefundBalanceSubscription(operatorID, subscriptionID int, confirmation *Ref
 		if err := finishSubscriptionRefund(tx, sub, now); err != nil {
 			return err
 		}
-		result = tx.Model(&user).Where("quota <= ? AND wallet_in_flight = 0", common.MaxQuota-net).Update("quota", gorm.Expr("quota + ?", net))
+		credit := map[string]any{"quota": gorm.Expr("quota + ?", net)}
+		if external {
+			// Fresh funds must not replenish an older refundable wallet deposit.
+			// No cash left the site. Retain the original payment exactly once.
+			credit = walletCreditUpdates(net)
+			result = tx.Model(&payment).Where("invoice_request_id = 0 AND refund_status IN ?", []string{"", RefundFailed}).
+				Update("refund_status", RefundTransferred)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return errSubscriptionPayment
+			}
+		}
+		result = tx.Model(&user).Where("quota <= ? AND wallet_in_flight = 0", common.MaxQuota-net).Updates(credit)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -265,7 +372,11 @@ func RefundBalanceSubscription(operatorID, subscriptionID int, confirmation *Ref
 	}
 	if confirmation != nil {
 		_ = invalidateUserCache(order.UserId)
-		RecordLog(order.UserId, LogTypeTopup, fmt.Sprintf("余额订阅退款 订单 %s，订阅 %d，操作人 %d，实付 $%s，累计消费 $%s，手续费 $%s，退回 $%s", order.TradeNo, subscriptionID, operatorID, quote.PaidUSD, quote.UsedUSD, quote.FeeUSD, quote.RefundUSD))
+		action := "余额订阅退款"
+		if transfer {
+			action = "订阅转余额"
+		}
+		RecordLog(order.UserId, LogTypeTopup, fmt.Sprintf("%s 订单 %s，订阅 %d，操作人 %d，实付 $%s，累计消费 $%s，手续费 $%s，退回 $%s", action, order.TradeNo, subscriptionID, operatorID, quote.PaidUSD, quote.UsedUSD, quote.FeeUSD, quote.RefundUSD))
 	}
 	return quote, nil
 }

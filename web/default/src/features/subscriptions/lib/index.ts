@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 export {
+  formatAllowance,
   formatBillingOptionLabel,
   formatDuration,
   formatDurationParts,
@@ -29,6 +30,7 @@ export {
   getEffectiveBillingOptions,
 } from './format'
 export {
+  fixedAllowance,
   getPlanFormSchema,
   PLAN_FORM_DEFAULTS,
   planToFormValues,

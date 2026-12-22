@@ -57,7 +57,6 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { RefundDialog } from '@/features/orders/components/refund-action'
 import { hasPermission } from '@/lib/admin-permissions'
-import { formatQuota } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -72,6 +71,7 @@ import {
 import {
   formatBillingOptionLabel,
   formatTimestamp,
+  formatAllowance,
   formatWindowTitle,
   getEffectiveBillingOptions,
 } from '../../lib'
@@ -451,7 +451,7 @@ export function UserSubscriptionsDialog(props: Props) {
                               </span>
                               <span className='font-medium'>
                                 {w.quota_limit > 0
-                                  ? `${formatQuota(w.quota_used)} / ${formatQuota(w.quota_limit)}`
+                                  ? `${formatAllowance(w.quota_used, sub.billing_unit, t)} / ${formatAllowance(w.quota_limit, sub.billing_unit, t)}`
                                   : t('Unlimited')}
                               </span>
                             </div>
@@ -459,14 +459,21 @@ export function UserSubscriptionsDialog(props: Props) {
                         ) : (
                           <div className='font-medium'>
                             {total > 0
-                              ? `${formatQuota(used)} / ${formatQuota(total)}`
+                              ? `${formatAllowance(used, sub.billing_unit, t)} / ${formatAllowance(total, sub.billing_unit, t)}`
                               : t('Unlimited')}
                           </div>
                         )}
                         {sub.usage_tracked && (
                           <div className='text-muted-foreground'>
                             {t('Cumulative subscription usage')}:{' '}
-                            {formatQuota(sub.lifetime_used ?? 0)}
+                            {formatAllowance(
+                              sub.lifetime_used ?? 0,
+                              sub.billing_unit,
+                              t
+                            )}
+                            {sub.purchased_units
+                              ? ` / ${formatAllowance(sub.purchased_units, sub.billing_unit, t)}`
+                              : null}
                           </div>
                         )}
                       </div>

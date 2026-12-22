@@ -111,6 +111,13 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.
 }
 
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (types.PriceData, error) {
+	if meta != nil {
+		// Reserve raw tokens before any model, group or pricing multipliers.
+		if promptTokens < 0 || meta.MaxTokens < 0 || promptTokens > common.MaxQuota-meta.MaxTokens {
+			return types.PriceData{}, fmt.Errorf("invalid estimated token count")
+		}
+		info.SubscriptionEstimatedTokens = promptTokens + meta.MaxTokens
+	}
 	modelPrice, usePrice := ratio_setting.GetModelPrice(info.OriginModelName, false)
 
 	groupRatioInfo := HandleGroupRatio(c, info)

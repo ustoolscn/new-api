@@ -21,7 +21,12 @@ import { z } from 'zod'
 
 import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 
-import type { PlanPayload, SubscriptionPlan } from '../types'
+import {
+  billingUnitSchema,
+  type PlanPayload,
+  type SubscriptionPlan,
+  type SubscriptionBillingUnit,
+} from '../types'
 
 export function getPlanFormSchema(t: TFunction) {
   const billingOptionItemSchema = z.object({
@@ -44,38 +49,60 @@ export function getPlanFormSchema(t: TFunction) {
     period: z.enum(['hour', 'day', 'week', 'month', 'custom', 'lifetime']),
     period_value: z.coerce.number().min(0).default(1),
     duration_seconds: z.coerce.number().min(0).optional().default(0),
-    quota_limit_dollars: z.coerce.number().min(0).default(0),
-    request_limit: z.coerce.number().min(0).optional().default(0),
+    limit: z.coerce.number().min(0).default(0),
+    request_limit: z.coerce.number().int().min(0).optional().default(0),
   })
 
-  return z.object({
-    title: z.string().min(1, t('Please enter plan title')),
-    subtitle: z.string().optional().default(''),
-    enabled: z.boolean().default(true),
-    sort_order: z.coerce.number().default(0),
-    allow_balance_pay: z.boolean().default(true),
-    max_purchase_per_user: z.coerce.number().min(0).default(0),
-    max_active_per_user: z.coerce.number().min(0).default(0),
-    stack_mode: z.enum(['extend', 'stack']).default('extend'),
-    billing_options: z
-      .array(billingOptionItemSchema)
-      .min(1, t('At least one billing option is required')),
-    quota_windows: z.array(quotaWindowItemSchema).default([]),
-    allowed_groups: z.array(z.string()).default([]),
-    grant_group_access: z.boolean().default(true),
-    model_scope_mode: z.enum(['all', 'allowlist', 'denylist']).default('all'),
-    model_rules: z.array(z.string()).default([]),
-    allowed_model_types: z.array(z.string()).default([]),
-    max_concurrency: z.coerce.number().min(0).default(0),
-    rpm_limit: z.coerce.number().min(0).default(0),
-    upgrade_group: z.string().optional().default(''),
-    downgrade_group: z.string().optional().default(''),
-  })
+  return z
+    .object({
+      billing_unit: billingUnitSchema,
+      title: z.string().min(1, t('Please enter plan title')),
+      subtitle: z.string().optional().default(''),
+      enabled: z.boolean().default(true),
+      sort_order: z.coerce.number().default(0),
+      allow_balance_pay: z.boolean().default(true),
+      max_purchase_per_user: z.coerce.number().min(0).default(0),
+      max_active_per_user: z.coerce.number().min(0).default(0),
+      stack_mode: z.enum(['extend', 'stack']).default('extend'),
+      billing_options: z
+        .array(billingOptionItemSchema)
+        .min(1, t('At least one billing option is required')),
+      quota_windows: z.array(quotaWindowItemSchema).default([]),
+      allowed_groups: z.array(z.string()).default([]),
+      grant_group_access: z.boolean().default(true),
+      model_scope_mode: z.enum(['all', 'allowlist', 'denylist']).default('all'),
+      model_rules: z.array(z.string()).default([]),
+      allowed_model_types: z.array(z.string()).default([]),
+      max_concurrency: z.coerce.number().min(0).default(0),
+      rpm_limit: z.coerce.number().min(0).default(0),
+      upgrade_group: z.string().optional().default(''),
+      downgrade_group: z.string().optional().default(''),
+    })
+    .superRefine((plan, ctx) => {
+      if (plan.billing_unit === 'quota') return
+      if (!plan.quota_windows.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['quota_windows'],
+          message: t('Add a usage limit'),
+        })
+      }
+      plan.quota_windows.forEach((w, idx) => {
+        if (!Number.isSafeInteger(w.limit) || w.limit < 1) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['quota_windows', idx, 'limit'],
+            message: t('Enter a positive integer'),
+          })
+        }
+      })
+    })
 }
 
 export type PlanFormValues = z.infer<ReturnType<typeof getPlanFormSchema>>
 
 export const PLAN_FORM_DEFAULTS: PlanFormValues = {
+  billing_unit: 'quota',
   title: '',
   subtitle: '',
   enabled: true,
@@ -106,7 +133,7 @@ export const PLAN_FORM_DEFAULTS: PlanFormValues = {
       period: 'hour',
       period_value: 5,
       duration_seconds: 5 * 3600,
-      quota_limit_dollars: 15,
+      limit: 15,
       request_limit: 0,
     },
     {
@@ -116,7 +143,7 @@ export const PLAN_FORM_DEFAULTS: PlanFormValues = {
       period: 'week',
       period_value: 1,
       duration_seconds: 7 * 86400,
-      quota_limit_dollars: 80,
+      limit: 80,
       request_limit: 0,
     },
   ],
@@ -131,7 +158,26 @@ export const PLAN_FORM_DEFAULTS: PlanFormValues = {
   downgrade_group: '',
 }
 
+export function fixedAllowance(
+  unit: SubscriptionBillingUnit
+): PlanFormValues['quota_windows'][number] {
+  const limits = { quota: 50, requests: 500, tokens: 1_000_000 }
+  return {
+    key: 'win_total',
+    label: '',
+    mode: 'lifetime',
+    period: 'lifetime',
+    period_value: 0,
+    duration_seconds: 0,
+    limit: limits[unit],
+    request_limit: 0,
+  }
+}
+
 export function planToFormValues(plan: SubscriptionPlan): PlanFormValues {
+  const unit = plan.billing_unit ?? 'quota'
+  const displayLimit = (limit: number) =>
+    unit === 'quota' ? quotaUnitsToDollars(limit) : limit
   const billingOptions =
     plan.billing_options && plan.billing_options.length > 0
       ? plan.billing_options.map((opt, idx) => ({
@@ -161,50 +207,44 @@ export function planToFormValues(plan: SubscriptionPlan): PlanFormValues {
           },
         ]
 
-  const quotaWindows =
-    plan.quota_windows && plan.quota_windows.length > 0
-      ? plan.quota_windows.map((w, idx) => ({
-          key: w.key || `win_${idx + 1}`,
-          label: w.label || '',
-          mode: w.mode || 'lifetime',
-          period: w.period || 'lifetime',
-          period_value: Number(w.period_value || 1),
-          duration_seconds: Number(w.duration_seconds || 0),
-          quota_limit_dollars: quotaUnitsToDollars(Number(w.quota_limit || 0)),
-          request_limit: Number(w.request_limit || 0),
-        }))
-      : Number(plan.total_amount || 0) > 0
-        ? [
-            {
-              key: 'legacy',
-              label: '',
-              mode:
-                plan.quota_reset_period === 'never'
-                  ? ('lifetime' as const)
-                  : plan.quota_reset_period === 'custom'
-                    ? ('fixed_interval' as const)
-                    : ('calendar' as const),
-              period:
-                plan.quota_reset_period === 'daily'
-                  ? ('day' as const)
-                  : plan.quota_reset_period === 'weekly'
-                    ? ('week' as const)
-                    : plan.quota_reset_period === 'monthly'
-                      ? ('month' as const)
-                      : plan.quota_reset_period === 'custom'
-                        ? ('custom' as const)
-                        : ('lifetime' as const),
-              period_value: 1,
-              duration_seconds: Number(plan.quota_reset_custom_seconds || 0),
-              quota_limit_dollars: quotaUnitsToDollars(
-                Number(plan.total_amount || 0)
-              ),
-              request_limit: 0,
-            },
-          ]
-        : []
+  const quotaWindows: PlanFormValues['quota_windows'] = (
+    plan.quota_windows ?? []
+  ).map((w, idx) => ({
+    key: w.key || `win_${idx + 1}`,
+    label: w.label || '',
+    mode: w.mode || 'lifetime',
+    period: w.period || 'lifetime',
+    period_value: Number(w.period_value || 1),
+    duration_seconds: Number(w.duration_seconds || 0),
+    limit: displayLimit(Number(w.quota_limit || 0)),
+    request_limit: Number(w.request_limit || 0),
+  }))
+  if (quotaWindows.length === 0 && plan.total_amount > 0) {
+    const periods = {
+      daily: 'day',
+      weekly: 'week',
+      monthly: 'month',
+      custom: 'custom',
+      never: 'lifetime',
+    } as const
+    const period = periods[plan.quota_reset_period] ?? 'lifetime'
+    let mode: PlanFormValues['quota_windows'][number]['mode'] = 'calendar'
+    if (period === 'lifetime') mode = 'lifetime'
+    if (period === 'custom') mode = 'fixed_interval'
+    quotaWindows.push({
+      key: 'legacy',
+      label: '',
+      mode,
+      period,
+      period_value: 1,
+      duration_seconds: Number(plan.quota_reset_custom_seconds || 0),
+      limit: displayLimit(plan.total_amount),
+      request_limit: 0,
+    })
+  }
 
   return {
+    billing_unit: unit,
     title: plan.title || '',
     subtitle: plan.subtitle || '',
     enabled: plan.enabled !== false,
@@ -255,8 +295,12 @@ export function formValuesToPlanPayload(values: PlanFormValues): PlanPayload {
         : Number(w.period_value || 1),
     duration_seconds:
       w.period === 'custom' ? Number(w.duration_seconds || 0) : 0,
-    quota_limit: parseQuotaFromDollars(Number(w.quota_limit_dollars || 0)),
-    request_limit: Number(w.request_limit || 0),
+    quota_limit:
+      values.billing_unit === 'quota'
+        ? parseQuotaFromDollars(w.limit)
+        : w.limit,
+    request_limit:
+      values.billing_unit === 'requests' ? 0 : Number(w.request_limit || 0),
   }))
 
   const maxQuota = windows.reduce(
@@ -266,6 +310,7 @@ export function formValuesToPlanPayload(values: PlanFormValues): PlanPayload {
 
   return {
     plan: {
+      billing_unit: values.billing_unit,
       title: values.title.trim(),
       subtitle: values.subtitle?.trim() || '',
       price_amount: primary?.price_amount ?? 0,

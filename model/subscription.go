@@ -178,6 +178,7 @@ type SubscriptionPlan struct {
 	BillingOptions     []SubscriptionBillingOption `json:"billing_options" gorm:"-"`
 
 	// Multi-window quota limits (JSON-backed; all rules apply concurrently)
+	BillingUnit      string                        `json:"billing_unit" gorm:"type:varchar(16);not null;default:'quota'"`
 	QuotaWindowsJSON string                        `json:"-" gorm:"column:quota_windows;type:text"`
 	QuotaWindows     []SubscriptionQuotaWindowRule `json:"quota_windows" gorm:"-"`
 
@@ -228,6 +229,9 @@ func (p *SubscriptionPlan) AfterFind(tx *gorm.DB) error {
 }
 
 func (p *SubscriptionPlan) NormalizeDefaults() {
+	if p.BillingUnit == "" {
+		p.BillingUnit = SubscriptionUnitQuota
+	}
 	if p.AllowBalancePay == nil {
 		p.AllowBalancePay = common.GetPointer(true)
 	}
@@ -260,6 +264,8 @@ type SubscriptionOrder struct {
 
 	ProviderPayload string `json:"provider_payload" gorm:"type:text"`
 	ReviewReason    string `json:"-" gorm:"type:text"`
+	// External payments can complete after the seller edits a pack's limits.
+	MeterWindowsJSON string `json:"-" gorm:"type:text"`
 
 	// Bind a payment to exactly one entitlement, even for repeat purchases.
 	UserSubscriptionId int     `json:"user_subscription_id" gorm:"index;not null;default:0"`
@@ -273,6 +279,7 @@ type SubscriptionOrder struct {
 	ReviewedUsage int64 `json:"-" gorm:"type:bigint;not null;default:0"`
 	// Balance refunds are local and committed with the wallet update.
 	BalanceRefundQuota int   `json:"-" gorm:"not null;default:0"`
+	TransferredQuota   int   `json:"-" gorm:"not null;default:0"`
 	RefundedAt         int64 `json:"-" gorm:"not null;default:0"`
 	RefundedBy         int   `json:"-" gorm:"not null;default:0"`
 }
@@ -308,8 +315,16 @@ type UserSubscription struct {
 	BillingOptionKey   string `json:"billing_option_key" gorm:"type:varchar(64);default:''"`
 	BillingOptionLabel string `json:"billing_option_label" gorm:"type:varchar(64);default:''"`
 
-	AmountTotal int64 `json:"amount_total" gorm:"type:bigint;not null;default:0"`
-	AmountUsed  int64 `json:"amount_used" gorm:"type:bigint;not null;default:0"`
+	// Amounts, lifetime usage and window limits are in the unit sold at checkout.
+	BillingUnit string `json:"billing_unit" gorm:"type:varchar(16);not null;default:'quota'"`
+	// Fixed at issuance, unaffected by renewals, resets or later plan edits.
+	PurchasedUnits int64 `json:"purchased_units,omitempty" gorm:"type:bigint;not null;default:0"`
+	// Value only settled usage in referral consumption reports. This is
+	// independent of the commission already earned at checkout.
+	PaidQuota    int   `json:"-" gorm:"not null;default:0"`
+	SettledUnits int64 `json:"-" gorm:"type:bigint;not null;default:0"`
+	AmountTotal  int64 `json:"amount_total" gorm:"type:bigint;not null;default:0"`
+	AmountUsed   int64 `json:"amount_used" gorm:"type:bigint;not null;default:0"`
 
 	// Include closed cycles. Legacy rows without complete history remain
 	// distinguishable from a new subscription with zero usage.
@@ -645,6 +660,9 @@ func CreateUserSubscriptionFromPlanWithOptionTx(tx *gorm.DB, userId int, plan *S
 	if err := lockForUpdate(tx).Select("id").First(&User{}, userId).Error; err != nil {
 		return nil, err
 	}
+	if err := plan.verifyPurchaseUnit(tx); err != nil {
+		return nil, err
+	}
 	nowUnix := GetDBTimestampTx(tx)
 	if err := checkPurchaseLimitsTx(tx, userId, plan, nowUnix, source != "order"); err != nil {
 		return nil, err
@@ -725,6 +743,7 @@ func CreateUserSubscriptionFromPlanWithOptionTx(tx *gorm.DB, userId int, plan *S
 		PlanId:             plan.Id,
 		BillingOptionKey:   optionKey,
 		BillingOptionLabel: optionLabel,
+		BillingUnit:        plan.BillingUnit,
 		AmountTotal:        plan.TotalAmount,
 		AmountUsed:         0,
 		StartTime:          startUnix,
@@ -745,6 +764,11 @@ func CreateUserSubscriptionFromPlanWithOptionTx(tx *gorm.DB, userId int, plan *S
 		DowngradeGroup:     strings.TrimSpace(plan.DowngradeGroup),
 		CreatedAt:          common.GetTimestamp(),
 		UpdatedAt:          common.GetTimestamp(),
+	}
+	// Amount plans may be unlimited. Preserve nominal usage for those plans.
+	sub.PurchasedUnits, err = purchasedSubscriptionUnits(plan.EffectiveQuotaWindows(), startUnix, endUnix)
+	if err != nil && plan.BillingUnit != SubscriptionUnitQuota {
+		return nil, err
 	}
 	if err := tx.Create(sub).Error; err != nil {
 		return nil, err
@@ -831,6 +855,13 @@ func completeSubscriptionOrder(tradeNo, providerPayload, expectedPaymentProvider
 		if err != nil {
 			return err
 		}
+		if order.MeterWindowsJSON != "" {
+			plan.QuotaWindows = unmarshalJSONString[SubscriptionQuotaWindowRule](order.MeterWindowsJSON)
+			if plan.BillingUnit == SubscriptionUnitQuota || len(plan.QuotaWindows) == 0 {
+				reviewReason = errors.New("订单原始套餐用量无法核对")
+				return order.flagPaymentReview(tx, providerPayload, reviewReason)
+			}
+		}
 		upgradeGroup = strings.TrimSpace(plan.UpgradeGroup)
 		var orderOption *SubscriptionBillingOption
 		if order.DurationUnit != "" {
@@ -879,6 +910,17 @@ func completeSubscriptionOrder(tradeNo, providerPayload, expectedPaymentProvider
 				return err
 			}
 		}
+		if payment != nil && order.PaymentProvider == PaymentProviderStripe && positiveFinite(order.QuotaPerUnit) {
+			// CheckStripeAmount already verified this exact USD payment.
+			order.PaidQuota, err = subscriptionPaidQuota(decimal.NewFromFloat(order.Money), 1, order.QuotaPerUnit)
+			if err != nil {
+				return err
+			}
+			topUp.CreditedQuota = order.PaidQuota
+			if err := tx.Save(topUp).Error; err != nil {
+				return err
+			}
+		}
 		order.Status = common.TopUpStatusSuccess
 		order.CompleteTime = common.GetTimestamp()
 		if providerPayload != "" {
@@ -907,6 +949,11 @@ func completeSubscriptionOrder(tradeNo, providerPayload, expectedPaymentProvider
 				}
 			}
 			if err := createReferralCommissionTx(tx, topUp, rechargeQuota); err != nil {
+				return err
+			}
+		}
+		if order.PaidQuota > 0 {
+			if err := tx.Model(sub).UpdateColumn("paid_quota", order.PaidQuota).Error; err != nil {
 				return err
 			}
 		}
@@ -1120,6 +1167,9 @@ func PurchaseSubscriptionWithBalanceWithOption(userId int, planId int, optionKey
 			return err
 		}
 
+		if err := tx.Model(sub).UpdateColumn("paid_quota", requiredQuota).Error; err != nil {
+			return err
+		}
 		now := common.GetTimestamp()
 		tradeNo := fmt.Sprintf("SUBBALUSR%dNO%s%d", userId, common.GetRandomString(6), time.Now().UnixNano())
 		order := &SubscriptionOrder{
@@ -1700,6 +1750,9 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 		}
 		for _, candidate := range subs {
 			sub := candidate
+			if sub.BillingUnit != SubscriptionUnitQuota {
+				continue
+			}
 			plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
 			if err != nil {
 				return err

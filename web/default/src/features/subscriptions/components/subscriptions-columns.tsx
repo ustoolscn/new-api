@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ColumnDef } from '@tanstack/react-table'
+import type { ColumnDef } from '@tanstack/react-table'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -24,11 +24,11 @@ import { BadgeCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
-import { formatQuota } from '@/lib/format'
 
 import {
   formatDuration,
   formatSubscriptionPrice,
+  formatAllowance,
   formatWindowRuleSummary,
   getEffectiveBillingOptions,
 } from '../lib'
@@ -110,7 +110,9 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
             const total = Number(plan.total_amount || 0)
             return (
               <span className='text-muted-foreground text-xs'>
-                {total > 0 ? formatQuota(total) : t('Unlimited')}
+                {total > 0
+                  ? formatAllowance(total, plan.billing_unit, t)
+                  : t('Unlimited')}
               </span>
             )
           }
@@ -118,7 +120,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
             <div className='flex flex-col gap-0.5 text-xs tabular-nums'>
               {windows.slice(0, 3).map((w) => (
                 <span key={w.key} className='truncate'>
-                  {formatWindowRuleSummary(w, t)}
+                  {formatWindowRuleSummary(w, t, plan.billing_unit)}
                 </span>
               ))}
               {windows.length > 3 && (
@@ -145,6 +147,20 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
             (plan.model_scope_mode !== 'all' && modelRules.length > 0) ||
             modelTypes.length > 0
 
+          const scopeParts: string[] = []
+          if (modelRules.length && plan.model_scope_mode === 'allowlist') {
+            scopeParts.push(
+              t('Models: {{count}} allowed', { count: modelRules.length })
+            )
+          }
+          if (modelRules.length && plan.model_scope_mode === 'denylist') {
+            scopeParts.push(
+              t('Models: {{count}} excluded', { count: modelRules.length })
+            )
+          }
+          if (modelTypes.length) {
+            scopeParts.push(modelTypes.map((mt) => mt.toUpperCase()).join('/'))
+          }
           if (!hasGroupLimit && !hasModelLimit) {
             return (
               <span className='text-muted-foreground text-xs'>
@@ -171,20 +187,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
               )}
               {hasModelLimit && (
                 <span className='text-muted-foreground truncate text-xs'>
-                  {plan.model_scope_mode === 'allowlist' &&
-                  modelRules.length > 0
-                    ? t('Models: {{count}} allowed', {
-                        count: modelRules.length,
-                      })
-                    : plan.model_scope_mode === 'denylist' &&
-                        modelRules.length > 0
-                      ? t('Models: {{count}} excluded', {
-                          count: modelRules.length,
-                        })
-                      : null}
-                  {modelTypes.length > 0
-                    ? `${plan.model_scope_mode !== 'all' && modelRules.length > 0 ? ' · ' : ''}${modelTypes.map((mt) => mt.toUpperCase()).join('/')}`
-                    : null}
+                  {scopeParts.join(' · ')}
                 </span>
               )}
             </div>
@@ -213,7 +216,11 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
               </div>
               <div className='text-muted-foreground'>
                 {formatSubscriptionPrice(stats.total_revenue_usd, 'USD')} /{' '}
-                {formatQuota(stats.total_consumed_quota)}
+                {formatAllowance(
+                  stats.total_consumed_quota,
+                  row.original.plan.billing_unit,
+                  t
+                )}
               </div>
             </div>
           )

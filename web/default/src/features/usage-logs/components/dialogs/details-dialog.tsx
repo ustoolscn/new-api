@@ -53,6 +53,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { DynamicPricingBreakdown } from '@/features/pricing/components/dynamic-pricing-breakdown'
+import { formatAllowance } from '@/features/subscriptions/lib/format'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
@@ -817,7 +818,17 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const isSubscription =
     other?.billing_source === 'subscription' ||
     other?.billing_source === 'hybrid'
+  let walletReason = other?.wallet_fallback_reason
+  if (walletReason === 'scope_mismatch') {
+    walletReason = t(
+      'Request group or model is outside subscription scope; billed to wallet.'
+    )
+  } else if (walletReason === 'window_exhausted') {
+    walletReason = t('Subscription window quota exhausted; billed to wallet.')
+  }
   const isHybrid = other?.billing_source === 'hybrid'
+  const allowance = (value: number) =>
+    formatAllowance(value, other?.subscription_billing_unit, t, formatLogQuota)
   const isTieredBilling =
     isConsume &&
     !isViolation &&
@@ -998,10 +1009,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
               <div className='grid grid-cols-3 gap-2'>
                 <div>
                   <div className='text-muted-foreground text-[11px]'>
-                    {t('Cost')}
+                    {other?.subscription_billing_unit
+                      ? t('Subscription Consumed')
+                      : t('Cost')}
                   </div>
                   <div className='font-mono text-sm font-semibold tabular-nums'>
-                    {formatLogQuota(props.log.quota)}
+                    {other?.subscription_billing_unit
+                      ? allowance(other.subscription_consumed ?? 0)
+                      : formatLogQuota(props.log.quota)}
                   </div>
                 </div>
                 <div>
@@ -1787,7 +1802,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             {other.subscription_pre_consumed != null && (
               <DetailRow
                 label={t('Pre-consumed')}
-                value={formatLogQuota(other.subscription_pre_consumed)}
+                value={allowance(other.subscription_pre_consumed)}
                 mono
               />
             )}
@@ -1795,14 +1810,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
               other.subscription_post_delta !== 0 && (
                 <DetailRow
                   label={t('Post Delta')}
-                  value={formatLogQuota(other.subscription_post_delta)}
+                  value={allowance(other.subscription_post_delta)}
                   mono
                 />
               )}
             {other.subscription_consumed != null && (
               <DetailRow
                 label={t('Subscription Consumed')}
-                value={formatLogQuota(other.subscription_consumed)}
+                value={allowance(other.subscription_consumed)}
                 mono
               />
             )}
@@ -1819,36 +1834,28 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 <DetailRow
                   key={`${alloc.user_subscription_id}-${alloc.plan_id}`}
                   label={`${alloc.plan_title || `#${alloc.plan_id}`} (#${alloc.user_subscription_id})`}
-                  value={formatLogQuota(alloc.consumed)}
+                  value={formatAllowance(
+                    alloc.consumed,
+                    alloc.billing_unit,
+                    t,
+                    formatLogQuota
+                  )}
                   mono
                 />
               ))}
             {other.subscription_remain != null && (
               <DetailRow
                 label={t('Remaining')}
-                value={`${formatLogQuota(other.subscription_remain)}${other.subscription_total != null ? ` / ${formatLogQuota(other.subscription_total)}` : ''}`}
+                value={`${allowance(other.subscription_remain)}${other.subscription_total != null ? ` / ${allowance(other.subscription_total)}` : ''}`}
                 mono
               />
             )}
           </DetailSection>
         )}
 
-        {!isSubscription && other?.wallet_fallback_reason && (
+        {!isSubscription && walletReason && (
           <DetailSection label={t('Wallet Billing Note')}>
-            <DetailRow
-              label={t('Reason')}
-              value={
-                other.wallet_fallback_reason === 'scope_mismatch'
-                  ? t(
-                      'Request group or model is outside subscription scope; billed to wallet.'
-                    )
-                  : other.wallet_fallback_reason === 'window_exhausted'
-                    ? t(
-                        'Subscription window quota exhausted; billed to wallet.'
-                      )
-                    : other.wallet_fallback_reason
-              }
-            />
+            <DetailRow label={t('Reason')} value={walletReason} />
           </DetailSection>
         )}
 

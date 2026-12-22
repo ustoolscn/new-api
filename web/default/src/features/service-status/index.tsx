@@ -42,6 +42,10 @@ import { cn } from '@/lib/utils'
 import { StatusSection } from './components/status-section'
 import { StatusTimeline } from './components/status-timeline'
 import { useServiceStatus } from './hooks/use-service-status'
+import {
+  resolveServiceStatusDisplayConfig,
+  resolveTtftMs,
+} from './lib/display-config'
 import type { ServiceStatusGranularity, ServiceStatusSnapshot } from './types'
 
 type HealthState = 'operational' | 'degraded' | 'outage' | 'unknown'
@@ -108,7 +112,7 @@ export function ServiceStatus() {
   return (
     <PublicLayout showMainContainer={false}>
       <main className='pt-[3.875rem]'>
-        <PageTransition className='mx-auto w-full max-w-[1440px] space-y-2 px-2.5 pb-6 sm:px-6 lg:px-8'>
+        <PageTransition className='mx-auto w-full max-w-[1440px] space-y-3 px-3 pb-6 sm:px-6 lg:px-8'>
           <header
             data-hairline-surface=''
             className='border-border/70 bg-card/65 relative isolate grid grid-cols-[minmax(0,1fr)_auto] items-center gap-y-1 overflow-hidden rounded-xl border px-3 py-1.5 sm:block sm:px-4 lg:flex lg:items-center lg:justify-between lg:gap-4'
@@ -207,33 +211,87 @@ export function ServiceStatus() {
   )
 }
 
+function getSummaryGridClass(count: number): string {
+  if (count >= 5) return 'sm:grid-cols-5 sm:divide-x'
+  if (count === 4) {
+    return 'min-[335px]:grid-cols-[1fr_1fr_1.4fr_1fr] min-[335px]:divide-x'
+  }
+  if (count === 3) return 'sm:grid-cols-3 sm:divide-x'
+  return 'sm:grid-cols-2 sm:divide-x'
+}
+
 function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
   const { t } = useTranslation()
   const health = getHealthState(props.snapshot)
+  const display = resolveServiceStatusDisplayConfig(props.snapshot)
+  const ttftLabel = t('First-token response {{percentile}}', {
+    percentile: display.ttftPercentileLabel,
+  })
+  const cacheLabel = t('Cache hit rate {{percentile}}', {
+    percentile: display.cachePercentileLabel,
+  })
+  const summaryItems: Array<{ key: string; label: string; value: string }> = []
+  if (display.showRequestCount) {
+    summaryItems.push({
+      key: 'requests',
+      label: t('Requests'),
+      value: formatCompactNumber(props.snapshot.overall.request_count),
+    })
+  }
+  summaryItems.push({
+    key: 'success_rate',
+    label: t('Success rate'),
+    value:
+      props.snapshot.overall.success_rate == null
+        ? t('No data')
+        : `${props.snapshot.overall.success_rate.toFixed(2)}%`,
+  })
+  if (display.showTtft) {
+    summaryItems.push({
+      key: 'ttft',
+      label: ttftLabel,
+      value: formatTtft(resolveTtftMs(props.snapshot.overall), t('No data')),
+    })
+  }
+  if (display.showCacheHitRate) {
+    summaryItems.push({
+      key: 'cache_hit_rate',
+      label: cacheLabel,
+      value:
+        props.snapshot.overall.cache_hit_rate == null
+          ? t('No data')
+          : `${props.snapshot.overall.cache_hit_rate.toFixed(2)}%`,
+    })
+  }
+  summaryItems.push({
+    key: 'active_groups',
+    label: t('Active groups'),
+    value: props.snapshot.groups_total.toLocaleString(),
+  })
   const statusConfig = {
     operational: {
       icon: CheckCircle2,
       title: t('All systems operational'),
       description: t('All requests are being processed normally.'),
-      className: 'text-emerald-600 dark:text-emerald-400',
+      className: 'text-emerald-700 dark:text-emerald-400',
       panelClassName:
-        'border-emerald-200/70 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30',
+        'border-emerald-200/80 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30',
     },
     degraded: {
       icon: Activity,
       title: t('Degraded performance recently'),
       description: t('Some requests failed during this period.'),
-      className: 'text-amber-600 dark:text-amber-400',
+      className: 'text-amber-700 dark:text-amber-400',
       panelClassName:
-        'border-amber-200/70 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/30',
+        'border-amber-200/80 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/30',
     },
     outage: {
       icon: AlertTriangle,
       title: t('Significant outages detected'),
       description: t('Request failures are affecting service availability.'),
-      className: 'text-rose-600 dark:text-rose-400',
+      className: 'text-rose-700 dark:text-rose-400',
       panelClassName:
-        'border-rose-200/70 bg-rose-50/70 dark:border-rose-900 dark:bg-rose-950/30',
+        'border-rose-200/80 bg-rose-50/70 dark:border-rose-900 dark:bg-rose-950/30',
     },
     unknown: {
       icon: Activity,
@@ -279,52 +337,26 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
         <dl
           className={cn(
             'grid grid-cols-2 gap-y-2 lg:border-l',
-            props.snapshot.show_cache_hit_rate
-              ? 'sm:grid-cols-5 sm:divide-x'
-              : 'min-[335px]:grid-cols-[1fr_1fr_1.4fr_1fr] min-[335px]:divide-x'
+            getSummaryGridClass(summaryItems.length)
           )}
         >
-          <StatusSummaryMetric
-            label={t('Requests')}
-            value={formatCompactNumber(props.snapshot.overall.request_count)}
-          />
-          <StatusSummaryMetric
-            label={t('Success rate')}
-            value={
-              props.snapshot.overall.success_rate == null
-                ? t('No data')
-                : `${props.snapshot.overall.success_rate.toFixed(2)}%`
-            }
-          />
-          <StatusSummaryMetric
-            label={t('P50 first-token response')}
-            value={formatTtft(
-              props.snapshot.overall.p50_ttft_ms ??
-                props.snapshot.overall.p75_ttft_ms ??
-                null,
-              t('No data')
-            )}
-          />
-          {props.snapshot.show_cache_hit_rate && (
+          {summaryItems.map((item) => (
             <StatusSummaryMetric
-              label={t('Cache hit rate P10')}
-              value={
-                props.snapshot.overall.cache_hit_rate == null
-                  ? t('No data')
-                  : `${props.snapshot.overall.cache_hit_rate.toFixed(2)}%`
-              }
+              key={item.key}
+              label={item.label}
+              value={item.value}
             />
-          )}
-          <StatusSummaryMetric
-            label={t('Active groups')}
-            value={props.snapshot.groups_total.toLocaleString()}
-          />
+          ))}
         </dl>
       </div>
       <StatusTimeline
         periods={props.snapshot.periods}
         series={props.snapshot.overall.series}
-        showCacheHitRate={props.snapshot.show_cache_hit_rate}
+        showRequestCount={display.showRequestCount}
+        showTtft={display.showTtft}
+        ttftLabel={ttftLabel}
+        showCacheHitRate={display.showCacheHitRate}
+        cacheLabel={cacheLabel}
       />
     </section>
   )
@@ -345,11 +377,11 @@ function StatusSummaryMetric(props: { label: string; value: string }) {
 
 function ServiceStatusLoading() {
   return (
-    <div className='space-y-2'>
+    <div className='space-y-3'>
       <Skeleton className='h-36 rounded-xl lg:h-24' />
-      <div className='grid gap-1'>
-        {Array.from({ length: 8 }, (_, index) => (
-          <Skeleton key={index} className='h-14 rounded-lg md:h-11' />
+      <div className='grid grid-cols-1 gap-3.5 xl:grid-cols-2'>
+        {Array.from({ length: 6 }, (_, index) => (
+          <Skeleton key={index} className='h-40 rounded-xl' />
         ))}
       </div>
     </div>

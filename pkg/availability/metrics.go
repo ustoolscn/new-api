@@ -105,3 +105,23 @@ func CacheBasisPoints(input, read int64) (int64, bool) {
 // One-based nearest ranks for nonempty request populations.
 func P75Rank(n int64) int64 { return n - n/4 }
 func P10Rank(n int64) int64 { return (n-1)/10 + 1 }
+
+// PercentileRank returns the 1-based nearest rank for percentile p (1..99)
+// without overflowing int64 for large request counts.
+func PercentileRank(n int64, p int) int64 {
+	if n <= 1 || p <= 0 {
+		return 1
+	}
+	if p >= 100 {
+		return n
+	}
+	q, r := n/100, n%100
+	rank := q*int64(p) + (r*int64(p)+99)/100
+	if rank < 1 {
+		return 1
+	}
+	if rank > n {
+		return n
+	}
+	return rank
+}

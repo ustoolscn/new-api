@@ -57,6 +57,7 @@ import {
 import {
   formatBillingOptionLabel,
   formatDurationParts,
+  formatAllowance,
   formatWindowRuleSummary,
   getEffectiveBillingOptions,
 } from '../../lib'
@@ -347,6 +348,20 @@ export function SubscriptionPurchaseDialog(props: Props) {
               )}
             </span>
           </div>
+          {plan.billing_unit === 'requests' && (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Each matching request counts once on success, even when streamed.'
+              )}
+            </p>
+          )}
+          {plan.billing_unit === 'tokens' && (
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'All input and output tokens count equally. Cached input counts once.'
+              )}
+            </p>
+          )}
           {quotaWindows.length > 0 ? (
             <div className='space-y-1'>
               <span className='text-muted-foreground text-sm'>
@@ -360,7 +375,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
                   >
                     <span className='text-muted-foreground flex items-center gap-1'>
                       <Package className='h-3 w-3' />
-                      {formatWindowRuleSummary(w, t)}
+                      {formatWindowRuleSummary(w, t, plan.billing_unit)}
                     </span>
                   </div>
                 ))}
@@ -374,7 +389,12 @@ export function SubscriptionPurchaseDialog(props: Props) {
               <span className='flex items-center gap-1 text-sm'>
                 <Package className='h-3.5 w-3.5' />
                 {totalAmount > 0
-                  ? formatQuotaWithCurrency(totalAmount)
+                  ? formatAllowance(
+                      totalAmount,
+                      plan.billing_unit,
+                      t,
+                      formatQuotaWithCurrency
+                    )
                   : t('Unlimited')}
               </span>
             </div>

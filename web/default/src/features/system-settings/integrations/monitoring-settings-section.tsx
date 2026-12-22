@@ -62,11 +62,45 @@ const numericString = z.string().refine((value) => {
   return !Number.isNaN(Number(trimmed)) && Number(trimmed) >= 0
 }, 'Enter a non-negative number or leave empty')
 
+const PERCENTILE_VALUES = [
+  'p10',
+  'p25',
+  'p50',
+  'p75',
+  'p90',
+  'p95',
+  'p99',
+] as const
+
+type ServiceStatusPercentile = (typeof PERCENTILE_VALUES)[number]
+
+const PERCENTILE_OPTIONS: Array<{
+  value: ServiceStatusPercentile
+  label: string
+}> = PERCENTILE_VALUES.map((value) => ({
+  value,
+  label: value.toUpperCase(),
+}))
+
+function normalizePercentile(
+  raw: string | undefined,
+  fallback: ServiceStatusPercentile
+): ServiceStatusPercentile {
+  const normalized = (raw ?? '').trim().toLowerCase()
+  return (PERCENTILE_VALUES as readonly string[]).includes(normalized)
+    ? (normalized as ServiceStatusPercentile)
+    : fallback
+}
+
 const monitoringSchema = z.object({
   QuotaRemindThreshold: numericString,
   perf_metrics_setting: z.object({
     enabled: z.boolean(),
+    show_request_count: z.boolean(),
+    show_ttft: z.boolean(),
+    ttft_percentile: z.enum(PERCENTILE_VALUES),
     show_cache_hit_rate: z.boolean(),
+    cache_hit_rate_percentile: z.enum(PERCENTILE_VALUES),
     flush_interval: z.coerce.number().min(1),
     bucket_time: z.enum(['minute', '5min', 'hour']),
     retention_days: z.coerce.number().min(0),
@@ -79,7 +113,11 @@ type MonitoringFormValues = z.output<typeof monitoringSchema>
 type FlatMonitoringDefaults = {
   QuotaRemindThreshold: string
   'perf_metrics_setting.enabled': boolean
+  'perf_metrics_setting.show_request_count': boolean
+  'perf_metrics_setting.show_ttft': boolean
+  'perf_metrics_setting.ttft_percentile': ServiceStatusPercentile
   'perf_metrics_setting.show_cache_hit_rate': boolean
+  'perf_metrics_setting.cache_hit_rate_percentile': ServiceStatusPercentile
   'perf_metrics_setting.flush_interval': number
   'perf_metrics_setting.bucket_time': 'minute' | '5min' | 'hour'
   'perf_metrics_setting.retention_days': number
@@ -95,7 +133,17 @@ const buildFormDefaults = (
   QuotaRemindThreshold: defaults.QuotaRemindThreshold ?? '',
   perf_metrics_setting: {
     enabled: defaults['perf_metrics_setting.enabled'],
+    show_request_count: defaults['perf_metrics_setting.show_request_count'],
+    show_ttft: defaults['perf_metrics_setting.show_ttft'],
+    ttft_percentile: normalizePercentile(
+      defaults['perf_metrics_setting.ttft_percentile'],
+      'p50'
+    ),
     show_cache_hit_rate: defaults['perf_metrics_setting.show_cache_hit_rate'],
+    cache_hit_rate_percentile: normalizePercentile(
+      defaults['perf_metrics_setting.cache_hit_rate_percentile'],
+      'p10'
+    ),
     flush_interval: defaults['perf_metrics_setting.flush_interval'],
     bucket_time: defaults['perf_metrics_setting.bucket_time'],
     retention_days: defaults['perf_metrics_setting.retention_days'],
@@ -107,8 +155,19 @@ const normalizeDefaults = (
 ): FlatMonitoringDefaults => ({
   QuotaRemindThreshold: (defaults.QuotaRemindThreshold ?? '').trim(),
   'perf_metrics_setting.enabled': defaults['perf_metrics_setting.enabled'],
+  'perf_metrics_setting.show_request_count':
+    defaults['perf_metrics_setting.show_request_count'],
+  'perf_metrics_setting.show_ttft': defaults['perf_metrics_setting.show_ttft'],
+  'perf_metrics_setting.ttft_percentile': normalizePercentile(
+    defaults['perf_metrics_setting.ttft_percentile'],
+    'p50'
+  ),
   'perf_metrics_setting.show_cache_hit_rate':
     defaults['perf_metrics_setting.show_cache_hit_rate'],
+  'perf_metrics_setting.cache_hit_rate_percentile': normalizePercentile(
+    defaults['perf_metrics_setting.cache_hit_rate_percentile'],
+    'p10'
+  ),
   'perf_metrics_setting.flush_interval':
     defaults['perf_metrics_setting.flush_interval'],
   'perf_metrics_setting.bucket_time':
@@ -122,8 +181,15 @@ const normalizeFormValues = (
 ): FlatMonitoringDefaults => ({
   QuotaRemindThreshold: values.QuotaRemindThreshold.trim(),
   'perf_metrics_setting.enabled': values.perf_metrics_setting.enabled,
+  'perf_metrics_setting.show_request_count':
+    values.perf_metrics_setting.show_request_count,
+  'perf_metrics_setting.show_ttft': values.perf_metrics_setting.show_ttft,
+  'perf_metrics_setting.ttft_percentile':
+    values.perf_metrics_setting.ttft_percentile,
   'perf_metrics_setting.show_cache_hit_rate':
     values.perf_metrics_setting.show_cache_hit_rate,
+  'perf_metrics_setting.cache_hit_rate_percentile':
+    values.perf_metrics_setting.cache_hit_rate_percentile,
   'perf_metrics_setting.flush_interval':
     values.perf_metrics_setting.flush_interval,
   'perf_metrics_setting.bucket_time': values.perf_metrics_setting.bucket_time,
@@ -164,6 +230,8 @@ export function MonitoringSettingsSection({
   }, [defaultValues])
 
   const perfMetricsEnabled = form.watch('perf_metrics_setting.enabled')
+  const showTtft = form.watch('perf_metrics_setting.show_ttft')
+  const showCacheHitRate = form.watch('perf_metrics_setting.show_cache_hit_rate')
 
   const onSubmit = async (values: MonitoringFormValues) => {
     const normalized = normalizeFormValues(values)
@@ -264,19 +332,16 @@ export function MonitoringSettingsSection({
 
                 <FormField
                   control={form.control}
-                  name='perf_metrics_setting.show_cache_hit_rate'
+                  name='perf_metrics_setting.show_request_count'
                   render={({ field }) => (
-                    <SettingsSwitchItem className='pb-0'>
+                    <SettingsSwitchItem>
                       <SettingsSwitchContent>
                         <FormLabel>
-                          {t('Show cache hit rates on Service Status')}
+                          {t('Show request count on Service Status')}
                         </FormLabel>
                         <FormDescription>
                           {t(
-                            'Requests below 50% cache hit rate are excluded from P10 and the sample count.'
-                          )}{' '}
-                          {t(
-                            'Hiding rates keeps collecting statistics and preserves historical data.'
+                            'Display total and per-group request counts on the public Service Status page.'
                           )}
                         </FormDescription>
                       </SettingsSwitchContent>
@@ -289,6 +354,137 @@ export function MonitoringSettingsSection({
                     </SettingsSwitchItem>
                   )}
                 />
+
+                <div className='space-y-3 py-3'>
+                  <FormField
+                    control={form.control}
+                    name='perf_metrics_setting.show_ttft'
+                    render={({ field }) => (
+                      <SettingsSwitchItem className='py-0'>
+                        <SettingsSwitchContent>
+                          <FormLabel>
+                            {t('Show first-token response on Service Status')}
+                          </FormLabel>
+                          <FormDescription>
+                            {t(
+                              'Display first-token latency at the selected percentile on the public Service Status page.'
+                            )}
+                          </FormDescription>
+                        </SettingsSwitchContent>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                          />
+                        </FormControl>
+                      </SettingsSwitchItem>
+                    )}
+                  />
+                  {showTtft ? (
+                    <FormField
+                      control={form.control}
+                      name='perf_metrics_setting.ttft_percentile'
+                      render={({ field }) => (
+                        <FormItem className='max-w-xs'>
+                          <FormLabel>
+                            {t('First-token response percentile')}
+                          </FormLabel>
+                          <Select
+                            items={PERCENTILE_OPTIONS}
+                            value={field.value}
+                            onValueChange={field.onChange}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent alignItemWithTrigger={false}>
+                              <SelectGroup>
+                                {PERCENTILE_OPTIONS.map((option) => (
+                                  <SelectItem
+                                    key={option.value}
+                                    value={option.value}
+                                  >
+                                    {option.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  ) : null}
+                </div>
+
+                <div className='space-y-3 pt-3 pb-0'>
+                  <FormField
+                    control={form.control}
+                    name='perf_metrics_setting.show_cache_hit_rate'
+                    render={({ field }) => (
+                      <SettingsSwitchItem className='py-0'>
+                        <SettingsSwitchContent>
+                          <FormLabel>
+                            {t('Show cache hit rates on Service Status')}
+                          </FormLabel>
+                          <FormDescription>
+                            {t(
+                              'Requests below 50% cache hit rate are excluded from cache percentile and sample count.'
+                            )}{' '}
+                            {t(
+                              'Hiding rates keeps collecting statistics and preserves historical data.'
+                            )}
+                          </FormDescription>
+                        </SettingsSwitchContent>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                          />
+                        </FormControl>
+                      </SettingsSwitchItem>
+                    )}
+                  />
+                  {showCacheHitRate ? (
+                    <FormField
+                      control={form.control}
+                      name='perf_metrics_setting.cache_hit_rate_percentile'
+                      render={({ field }) => (
+                        <FormItem className='max-w-xs'>
+                          <FormLabel>
+                            {t('Cache hit rate percentile')}
+                          </FormLabel>
+                          <Select
+                            items={PERCENTILE_OPTIONS}
+                            value={field.value}
+                            onValueChange={field.onChange}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent alignItemWithTrigger={false}>
+                              <SelectGroup>
+                                {PERCENTILE_OPTIONS.map((option) => (
+                                  <SelectItem
+                                    key={option.value}
+                                    value={option.value}
+                                  >
+                                    {option.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  ) : null}
+                </div>
               </div>
 
               {perfMetricsEnabled ? (

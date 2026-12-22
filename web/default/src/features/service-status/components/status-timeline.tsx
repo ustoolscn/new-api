@@ -21,18 +21,23 @@ import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
 
+import { resolveTtftMs } from '../lib/display-config'
 import type { ServiceStatusPeriod, ServiceStatusPoint } from '../types'
 
 type StatusTimelineProps = {
   periods: ServiceStatusPeriod[]
   series: ServiceStatusPoint[]
   compact?: boolean
+  showRequestCount: boolean
+  showTtft: boolean
+  ttftLabel: string
   showCacheHitRate: boolean
+  cacheLabel: string
 }
 
 function getPointClass(point: ServiceStatusPoint): string {
-  if (point.success_rate == null || point.request_count === 0) {
-    return 'bg-muted-foreground/20'
+  if (point.success_rate == null) {
+    return 'bg-muted-foreground/25'
   }
   if (point.success_rate >= 99) {
     return 'bg-emerald-500'
@@ -54,7 +59,7 @@ export const StatusTimeline = memo(function StatusTimeline(
       <div
         className={cn(
           'flex items-stretch',
-          props.compact ? 'h-2 md:h-3.5' : 'h-3.5 sm:h-4',
+          props.compact ? 'h-6 sm:h-7' : 'h-3.5 sm:h-4',
           props.series.length > 24 ? 'gap-px sm:gap-0.5' : 'gap-0.5 sm:gap-1'
         )}
         role='img'
@@ -66,20 +71,20 @@ export const StatusTimeline = memo(function StatusTimeline(
             point.success_rate == null
               ? t('No data')
               : `${point.success_rate.toFixed(2)}%`
-          const cacheLabel =
+          const cacheValueLabel =
             point.cache_hit_rate == null
               ? t('No data')
               : `${point.cache_hit_rate.toFixed(2)}%`
-          const ttftMs = point.p50_ttft_ms ?? point.p75_ttft_ms ?? null
-          const ttftLabel =
+          const ttftMs = resolveTtftMs(point)
+          const ttftValueLabel =
             ttftMs == null ? t('No data') : `${ttftMs.toLocaleString()} ms`
           const detail = [
             period?.bucket_label,
-            `${t('Requests')}: ${point.request_count.toLocaleString()}`,
+            props.showRequestCount &&
+              `${t('Requests')}: ${point.request_count.toLocaleString()}`,
             `${t('Success rate')}: ${rateLabel}`,
-            props.showCacheHitRate &&
-              `${t('Cache hit rate P10')}: ${cacheLabel}`,
-            `${t('P50 first-token response')}: ${ttftLabel}`,
+            props.showTtft && `${props.ttftLabel}: ${ttftValueLabel}`,
+            props.showCacheHitRate && `${props.cacheLabel}: ${cacheValueLabel}`,
           ]
             .filter(Boolean)
             .join(' · ')
@@ -87,7 +92,7 @@ export const StatusTimeline = memo(function StatusTimeline(
             <div
               key={period?.bucket_start ?? index}
               className={cn(
-                'min-w-0 flex-1 rounded-[2px] transition-opacity hover:opacity-75',
+                'min-w-0 flex-1 rounded-[3px] transition-opacity hover:opacity-80',
                 getPointClass(point)
               )}
               title={detail}

@@ -372,6 +372,7 @@ type RecordConsumeLogParams struct {
 	ModelName              string                 `json:"model_name"`
 	TokenName              string                 `json:"token_name"`
 	Quota                  int                    `json:"quota"`
+	ReferralAdjustment     int64                  `json:"-"`
 	Content                string                 `json:"content"`
 	TokenId                int                    `json:"token_id"`
 	UseTimeSeconds         int                    `json:"use_time_seconds"`
@@ -448,34 +449,36 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			tokenUsed += cacheTokenStatsFromLogOther(otherStr).total()
 		}
 		LogQuotaData(QuotaDataLogParams{
-			UserID:    userId,
-			Username:  username,
-			ModelName: params.ModelName,
-			Quota:     params.Quota,
-			CreatedAt: createdAt,
-			TokenUsed: tokenUsed,
-			ReqBytes:  reqBytes,
-			RespBytes: respBytes,
-			Margin:    channelMargin(params.ChannelId, params.Quota, params.Other, params.ChannelTest),
-			UseGroup:  params.Group,
-			TokenID:   params.TokenId,
-			ChannelID: params.ChannelId,
-			NodeName:  common.NodeName,
+			UserID:             userId,
+			Username:           username,
+			ModelName:          params.ModelName,
+			Quota:              params.Quota,
+			ReferralAdjustment: params.ReferralAdjustment,
+			CreatedAt:          createdAt,
+			TokenUsed:          tokenUsed,
+			ReqBytes:           reqBytes,
+			RespBytes:          respBytes,
+			Margin:             channelMargin(params.ChannelId, params.Quota, params.Other, params.ChannelTest),
+			UseGroup:           params.Group,
+			TokenID:            params.TokenId,
+			ChannelID:          params.ChannelId,
+			NodeName:           common.NodeName,
 		})
 	}
 }
 
 type RecordTaskBillingLogParams struct {
-	UserId    int
-	LogType   int
-	Content   string
-	ChannelId int
-	ModelName string
-	Quota     int
-	TokenId   int
-	Group     string
-	Other     map[string]interface{}
-	NodeName  string // 任务发起节点；为空时回退当前节点
+	UserId             int
+	LogType            int
+	Content            string
+	ChannelId          int
+	ModelName          string
+	Quota              int
+	ReferralAdjustment int64
+	TokenId            int
+	Group              string
+	Other              map[string]interface{}
+	NodeName           string // 任务发起节点；为空时回退当前节点
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
@@ -508,22 +511,34 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	if err != nil {
 		common.SysLog("failed to record task billing log: " + err.Error())
 	}
-	if params.LogType == LogTypeConsume && common.DataExportEnabled {
+	if common.DataExportEnabled && (params.LogType == LogTypeConsume || params.ReferralAdjustment != 0) {
 		nodeName := params.NodeName
 		if nodeName == "" {
 			nodeName = common.NodeName
 		}
+		if params.LogType == LogTypeRefund {
+			// A negative referral adjustment belongs to the original task. It
+			// must not create another request or positive channel revenue.
+			LogQuotaData(QuotaDataLogParams{
+				UserID: params.UserId, Username: username, ModelName: params.ModelName,
+				CreatedAt: createdAt, UseGroup: params.Group, TokenID: params.TokenId,
+				ChannelID: params.ChannelId, NodeName: nodeName, AdjustmentOnly: true,
+				ReferralAdjustment: params.ReferralAdjustment,
+			})
+			return
+		}
 		LogQuotaData(QuotaDataLogParams{
-			UserID:    params.UserId,
-			Username:  username,
-			ModelName: params.ModelName,
-			Quota:     params.Quota,
-			CreatedAt: createdAt,
-			UseGroup:  params.Group,
-			TokenID:   params.TokenId,
-			ChannelID: params.ChannelId,
-			NodeName:  nodeName,
-			Margin:    channelMargin(params.ChannelId, params.Quota, params.Other, false),
+			UserID:             params.UserId,
+			Username:           username,
+			ModelName:          params.ModelName,
+			Quota:              params.Quota,
+			ReferralAdjustment: params.ReferralAdjustment,
+			CreatedAt:          createdAt,
+			UseGroup:           params.Group,
+			TokenID:            params.TokenId,
+			ChannelID:          params.ChannelId,
+			NodeName:           nodeName,
+			Margin:             channelMargin(params.ChannelId, params.Quota, params.Other, false),
 		})
 	}
 }

@@ -140,6 +140,30 @@ func TestCacheHitRateVisibility(t *testing.T) {
 	}
 }
 
+func TestServiceStatusConfiguredPercentiles(t *testing.T) {
+	acc := newServiceStatusAccumulatorWithPercentiles(1, 90, 50)
+	acc.add(0, counters{
+		requestCount: 10,
+		successCount: 10,
+		timings: frequencies{
+			100: 5,
+			200: 4,
+			900: 1,
+		},
+		cacheRates: frequencies{
+			5500: 4,
+			8000: 6,
+		},
+	})
+	metric := serviceStatusMetric("group-a", acc, nil, common.PublicDisplaySettings{}, "group")
+	require.NotNil(t, metric.TtftMs)
+	assert.Equal(t, int64(200), *metric.TtftMs)
+	require.NotNil(t, metric.P50TtftMs)
+	assert.Equal(t, int64(150), *metric.P50TtftMs)
+	require.NotNil(t, metric.CacheHitRate)
+	assert.Equal(t, 80.0, *metric.CacheHitRate)
+}
+
 func groupRoutingFixture(t *testing.T) string {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})

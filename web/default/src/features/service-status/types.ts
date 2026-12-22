@@ -18,6 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 export type ServiceStatusGranularity = 'hour' | 'day'
 
+export type ServiceStatusPercentile =
+  | 'p10'
+  | 'p25'
+  | 'p50'
+  | 'p75'
+  | 'p90'
+  | 'p95'
+  | 'p99'
+
 export type ServiceStatusPeriod = {
   bucket_start: number
   bucket_label: string
@@ -28,6 +37,7 @@ export type ServiceStatusPoint = {
   success_count: number
   success_rate: number | null
   cache_hit_rate: number | null
+  ttft_ms?: number | null
   p50_ttft_ms: number | null
   p75_ttft_ms?: number | null
 }
@@ -38,13 +48,18 @@ export type ServiceStatusMetric = {
   success_count: number
   success_rate: number | null
   cache_hit_rate: number | null
+  ttft_ms?: number | null
   p50_ttft_ms: number | null
   p75_ttft_ms?: number | null
   series: ServiceStatusPoint[]
 }
 
 export type ServiceStatusSnapshot = {
+  show_request_count?: boolean
+  show_ttft?: boolean
+  ttft_percentile?: ServiceStatusPercentile | string
   show_cache_hit_rate: boolean
+  cache_hit_rate_percentile?: ServiceStatusPercentile | string
   generated_at: number
   start_timestamp: number
   end_timestamp: number

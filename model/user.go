@@ -77,34 +77,35 @@ func resolveUserSortOptions(sortOptions []UserSortOptions) UserSortOptions {
 // User if you add sensitive fields, don't forget to clean them in setupLogin function.
 // Otherwise, the sensitive information will be saved on local storage in plain text!
 type User struct {
-	Id               int     `json:"id"`
-	Username         string  `json:"username" gorm:"unique;index" validate:"max=20"`
-	Password         string  `json:"password" gorm:"not null;" validate:"min=8,max=20"`
-	OriginalPassword string  `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
-	DisplayName      string  `json:"display_name" gorm:"index" validate:"max=20"`
-	Role             int     `json:"role" gorm:"type:int;default:1"`   // admin, common
-	Status           int     `json:"status" gorm:"type:int;default:1"` // enabled, disabled
-	Email            string  `json:"email" gorm:"index" validate:"max=50"`
-	Phone            string  `json:"phone" gorm:"column:phone;index" validate:"max=20"`
-	GitHubId         string  `json:"github_id" gorm:"column:github_id;index"`
-	DiscordId        string  `json:"discord_id" gorm:"column:discord_id;index"`
-	OidcId           string  `json:"oidc_id" gorm:"column:oidc_id;index"`
-	WeChatId         string  `json:"wechat_id" gorm:"column:wechat_id;index"`
-	TelegramId       string  `json:"telegram_id" gorm:"column:telegram_id;index"`
-	VerificationCode string  `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
-	SmsCode          string  `json:"sms_code" gorm:"-:all"`                                  // this field is only for phone verification, don't save it to database!
-	AccessToken      *string `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
-	Quota            int     `json:"quota" gorm:"type:int;default:0"`
-	WalletCredits    int64   `json:"-" gorm:"not null;default:0"`
-	WalletInFlight   int     `json:"-" gorm:"not null;default:0"`
-	UsedQuota        int     `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
-	RequestCount     int     `json:"request_count" gorm:"type:int;default:0;"`               // request number
-	Group            string  `json:"group" gorm:"type:varchar(64);default:'default'"`
-	AffCode          string  `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
-	AffCount         int     `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota         int     `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota  int     `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
-	InviterId        int     `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	Id                 int     `json:"id"`
+	Username           string  `json:"username" gorm:"unique;index" validate:"max=20"`
+	Password           string  `json:"password" gorm:"not null;" validate:"min=8,max=20"`
+	OriginalPassword   string  `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
+	DisplayName        string  `json:"display_name" gorm:"index" validate:"max=20"`
+	Role               int     `json:"role" gorm:"type:int;default:1"`   // admin, common
+	Status             int     `json:"status" gorm:"type:int;default:1"` // enabled, disabled
+	Email              string  `json:"email" gorm:"index" validate:"max=50"`
+	Phone              string  `json:"phone" gorm:"column:phone;index" validate:"max=20"`
+	GitHubId           string  `json:"github_id" gorm:"column:github_id;index"`
+	DiscordId          string  `json:"discord_id" gorm:"column:discord_id;index"`
+	OidcId             string  `json:"oidc_id" gorm:"column:oidc_id;index"`
+	WeChatId           string  `json:"wechat_id" gorm:"column:wechat_id;index"`
+	TelegramId         string  `json:"telegram_id" gorm:"column:telegram_id;index"`
+	VerificationCode   string  `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
+	SmsCode            string  `json:"sms_code" gorm:"-:all"`                                  // this field is only for phone verification, don't save it to database!
+	AccessToken        *string `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
+	Quota              int     `json:"quota" gorm:"type:int;default:0"`
+	WalletCredits      int64   `json:"-" gorm:"not null;default:0"`
+	WalletInFlight     int     `json:"-" gorm:"not null;default:0"`
+	ReferralAdjustment int64   `json:"-" gorm:"type:bigint;not null;default:0"`
+	UsedQuota          int     `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	RequestCount       int     `json:"request_count" gorm:"type:int;default:0;"`               // request number
+	Group              string  `json:"group" gorm:"type:varchar(64);default:'default'"`
+	AffCode            string  `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
+	AffCount           int     `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
+	AffQuota           int     `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota    int     `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	InviterId          int     `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
 	// Computed referral fields for admin user list (not persisted).
 	InviteCount             int64                      `json:"invite_count" gorm:"-"`
 	ReferralCommissionTotal int64                      `json:"referral_commission_total" gorm:"-"`
@@ -568,17 +569,9 @@ func fillUsersReferralStats(users []*User) error {
 		}
 	}
 
-	type commissionAggregate struct {
-		InviterId    int
-		TotalQuota   int64
-		PendingQuota int64
-	}
-	var commissionAggregates []commissionAggregate
+	var commissionAggregates []referralCommissionTotals
 	if err := DB.Model(&ReferralCommission{}).
-		Select(
-			"inviter_id, COALESCE(SUM(commission_quota), 0) AS total_quota, COALESCE(SUM(CASE WHEN status = ? THEN commission_quota ELSE 0 END), 0) AS pending_quota",
-			ReferralCommissionStatusPending,
-		).
+		Select("inviter_id, "+referralCommissionTotalsSQL).
 		Where("inviter_id IN ?", userIds).
 		Group("inviter_id").
 		Scan(&commissionAggregates).Error; err != nil {
@@ -590,7 +583,7 @@ func fillUsersReferralStats(users []*User) error {
 			continue
 		}
 		user.ReferralCommissionTotal = aggregate.TotalQuota
-		user.ReferralPendingQuota = int64(user.AffQuota) + aggregate.PendingQuota
+		user.ReferralPendingQuota = int64(user.AffQuota) + max(0, aggregate.PendingQuota)
 		user.ReferralRevenueTotal = int64(user.AffHistoryQuota) + aggregate.TotalQuota
 	}
 	return nil
@@ -938,7 +931,7 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	if err = tx.First(&current, user.Id).Error; err != nil {
 		return err
 	}
-	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "wallet_credits", "wallet_in_flight").Updates(newUser).Error; err != nil {
+	if err = tx.Model(&current).Omit("quota", "used_quota", "referral_adjustment", "request_count", "wallet_credits", "wallet_in_flight").Updates(newUser).Error; err != nil {
 		return err
 	}
 	return tx.First(user, user.Id).Error
@@ -1392,7 +1385,7 @@ func GetDistinctUserGroups() []string {
 	var groups []string
 	if err := DB.Model(&User{}).
 		Distinct(commonGroupCol).
-		Where(commonGroupCol + " <> ''").
+		Where(commonGroupCol+" <> ''").
 		Pluck(commonGroupCol, &groups).Error; err != nil {
 		return nil
 	}

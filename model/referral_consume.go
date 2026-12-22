@@ -81,7 +81,7 @@ func GetReferralModelConsumeReport(inviterID, inviteeID int, startTimestamp, end
 	// leak into the totals query. Aggregate counters use 64 bits, not quota caps.
 	query = query.Session(&gorm.Session{})
 	var totals ReferralModelConsumption
-	if err := query.Select("COALESCE(SUM(quota_data.quota), 0) AS consume_quota, COALESCE(SUM(quota_data.count), 0) AS request_count, COALESCE(SUM(quota_data.token_used), 0) AS token_used").Scan(&totals).Error; err != nil {
+	if err := query.Select("COALESCE(SUM(quota_data.quota + quota_data.referral_adjustment), 0) AS consume_quota, COALESCE(SUM(quota_data.count), 0) AS request_count, COALESCE(SUM(quota_data.token_used), 0) AS token_used").Scan(&totals).Error; err != nil {
 		return nil, err
 	}
 	var total int64
@@ -89,7 +89,7 @@ func GetReferralModelConsumeReport(inviterID, inviteeID int, startTimestamp, end
 		return nil, err
 	}
 	items := make([]ReferralModelConsumption, 0)
-	if err := query.Select("quota_data.model_name, COALESCE(SUM(quota_data.quota), 0) AS consume_quota, COALESCE(SUM(quota_data.count), 0) AS request_count, COALESCE(SUM(quota_data.token_used), 0) AS token_used").
+	if err := query.Select("quota_data.model_name, COALESCE(SUM(quota_data.quota + quota_data.referral_adjustment), 0) AS consume_quota, COALESCE(SUM(quota_data.count), 0) AS request_count, COALESCE(SUM(quota_data.token_used), 0) AS token_used").
 		Group("quota_data.model_name").Order("consume_quota DESC, quota_data.model_name ASC").
 		Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Scan(&items).Error; err != nil {
 		return nil, err

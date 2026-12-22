@@ -99,11 +99,31 @@ func (f frequencies) p50() *int64 {
 	return &median
 }
 
-func (f frequencies) cacheP10() *float64 {
-	bp := f.percentile(availability.P10Rank)
+func (f frequencies) ttftPercentile(p int) *int64 {
+	if p == 50 {
+		return f.p50()
+	}
+	return f.percentile(func(n int64) int64 {
+		return availability.PercentileRank(n, p)
+	})
+}
+
+func (f frequencies) cachePercentile(p int) *float64 {
+	var bp *int64
+	if p == 50 {
+		bp = f.p50()
+	} else {
+		bp = f.percentile(func(n int64) int64 {
+			return availability.PercentileRank(n, p)
+		})
+	}
 	if bp == nil {
 		return nil
 	}
 	rate := float64(*bp) / 100
 	return &rate
+}
+
+func (f frequencies) cacheP10() *float64 {
+	return f.cachePercentile(10)
 }

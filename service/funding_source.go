@@ -72,24 +72,26 @@ func (w *WalletFunding) Refund() error {
 // ---------------------------------------------------------------------------
 
 type HybridFunding struct {
-	requestId      string
-	userId         int
-	usingGroup     string
-	modelName      string
-	modelType      string
-	allocations    []model.SubscriptionAllocation
-	subPreConsumed int64
-	subFinalUsed   int64
-	walletConsumed int
-	fallbackReason string
-	limits         subscriptionLimits
+	requestId       string
+	userId          int
+	usingGroup      string
+	modelName       string
+	modelType       string
+	estimatedTokens int
+	allocations     []model.SubscriptionAllocation
+	subPreConsumed  int64
+	subFinalUsed    int64
+	walletConsumed  int
+	fallbackReason  string
+	limits          subscriptionLimits
 }
 
 func (h *HybridFunding) Source() string {
+	hasPlan := h.subFinalUsed > 0 || len(h.allocations) != 0
 	switch {
-	case h.subFinalUsed > 0 && h.walletConsumed > 0:
+	case hasPlan && h.walletConsumed > 0:
 		return BillingSourceHybrid
-	case h.subFinalUsed > 0:
+	case hasPlan:
 		return BillingSourceSubscription
 	default:
 		return BillingSourceWallet
@@ -100,7 +102,8 @@ func (h *HybridFunding) PreConsume(amount int) error {
 	if amount <= 0 {
 		return nil
 	}
-	res, err := model.PreConsumeSubscriptionsWithAdmission(h.requestId, h.userId, h.usingGroup, h.modelName, h.modelType, int64(amount), h.limits.admit)
+	charge := model.SubscriptionCharge{Quota: int64(amount), Tokens: int64(h.estimatedTokens), Request: true}
+	res, err := model.PreConsumeSubscriptionCharge(h.requestId, h.userId, h.usingGroup, h.modelName, h.modelType, charge, h.limits.admit)
 	if err != nil {
 		return err
 	}
@@ -116,7 +119,7 @@ func (h *HybridFunding) PreConsume(amount int) error {
 
 	userQuota, err := model.GetUserQuota(h.userId, false)
 	if err != nil {
-		if h.subPreConsumed > 0 {
+		if len(h.allocations) > 0 {
 			_ = refundWithRetry(func() error {
 				return model.RefundSubscriptionCascade(h.requestId)
 			})
@@ -125,7 +128,7 @@ func (h *HybridFunding) PreConsume(amount int) error {
 		return err
 	}
 	if userQuota < walletNeed {
-		if h.subPreConsumed > 0 {
+		if len(h.allocations) > 0 {
 			_ = refundWithRetry(func() error {
 				return model.RefundSubscriptionCascade(h.requestId)
 			})
@@ -135,7 +138,7 @@ func (h *HybridFunding) PreConsume(amount int) error {
 			ErrInsufficientHybridQuota, logger.FormatQuota(userQuota), logger.FormatQuota(walletNeed))
 	}
 	if err := model.DecreaseUserQuota(h.userId, walletNeed, false); err != nil {
-		if h.subPreConsumed > 0 {
+		if len(h.allocations) > 0 {
 			_ = refundWithRetry(func() error {
 				return model.RefundSubscriptionCascade(h.requestId)
 			})
@@ -157,18 +160,27 @@ func (h *HybridFunding) groupChanged(group string) bool {
 	return group != "" && group != h.usingGroup
 }
 
-func (h *HybridFunding) rebind(group string, amount int, final bool) error {
+func (h *HybridFunding) metered() bool {
+	return len(h.allocations) > 0 && h.allocations[0].BillingUnit != model.SubscriptionUnitQuota
+}
+
+func (h *HybridFunding) reconcile(group string, amount, tokens int, final bool) error {
 	var admit model.SubscriptionAdmission
 	if !final {
 		admit = h.limits.admit
 	}
-	res, err := model.RebindSubscriptionCascade(h.requestId, h.userId, group, h.modelName, h.modelType, amount, h.walletConsumed, admit)
+	// Only successful turns reach settlement. Failures take the refund path.
+	charge := model.SubscriptionCharge{Quota: int64(amount), Tokens: int64(tokens), Request: true}
+	changed := h.groupChanged(group)
+	res, err := model.ReconcileSubscriptionCharge(h.requestId, h.userId, group, h.modelName, h.modelType, charge, h.walletConsumed, changed, admit)
 	if err != nil {
 		return err
 	}
 	h.usingGroup = group
 	h.allocations = res.Allocations
-	h.subPreConsumed = res.TotalPreConsumed
+	if !final || changed {
+		h.subPreConsumed = res.TotalPreConsumed
+	}
 	h.subFinalUsed = res.TotalPreConsumed
 	h.walletConsumed = int(res.RemainingForWallet)
 	h.fallbackReason = res.FallbackReason

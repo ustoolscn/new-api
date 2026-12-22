@@ -98,6 +98,121 @@ func TestReferralCommissionCreatedOnceAndClaimedToBalance(t *testing.T) {
 	assert.NotZero(t, commissions[0].ClaimedAt)
 }
 
+func TestReferralClaimedSubscriptionRefundOffsetsOtherInviteeCommissions(t *testing.T) {
+	plan := refundPlan(t)
+	settings := operation_setting.GetPaymentSetting()
+	originalRate := settings.ReferralCommissionRate
+	t.Cleanup(func() { settings.ReferralCommissionRate = originalRate })
+	settings.ReferralCommissionRate = 10
+	inviter := &User{Id: 931, Username: "referrer", AffCode: "referrer", AffQuota: 1500, AffHistoryQuota: 1500}
+	require.NoError(t, DB.Create(inviter).Error)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", 930).Update("inviter_id", inviter.Id).Error)
+	require.NoError(t, DB.Create(&User{Id: 901, Username: "other-buyer", AffCode: "other-buyer", InviterId: inviter.Id}).Error)
+	plan.BillingUnit, plan.TotalAmount, plan.QuotaResetPeriod = SubscriptionUnitRequests, 500, SubscriptionResetNever
+	require.NoError(t, DB.Save(plan).Error)
+	InvalidateSubscriptionPlanCache(plan.Id)
+	order := &SubscriptionOrder{UserId: 930, PlanId: plan.Id, TradeNo: "refunded-pack", Money: 700, EpayUnitPrice: 7, QuotaPerUnit: 1000, EpayMerchant: "store", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending}
+	require.NoError(t, order.ReserveCheckout(plan))
+	require.NoError(t, CompleteEpaySubscriptionOrder(order.TradeNo, "{}", "wxpay", "700.00", "store", "pack-tx"))
+	require.NoError(t, DB.First(order, order.Id).Error)
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", order.UserSubscriptionId).Update("lifetime_used", 100).Error)
+	id, _, err := SubscriptionRefundPayment(order.UserSubscriptionId)
+	require.NoError(t, err)
+	quote, _, err := PrepareEpayRefund(2, id, "store", nil)
+	require.NoError(t, err)
+	require.Equal(t, 80000, quote.RefundQuota)
+
+	check := func(pending, claimed, earned int64) {
+		t.Helper()
+		page := &common.PageInfo{Page: 1, PageSize: 10}
+		overview, err := GetReferralOverview(inviter.Id, page)
+		require.NoError(t, err)
+		assert.Equal(t, pending, overview.PendingQuota)
+		assert.Equal(t, claimed, overview.ClaimedQuota)
+		assert.Equal(t, earned, overview.TotalQuota)
+		assert.Equal(t, 1500, overview.InviteRewardPendingQuota)
+		var user User
+		require.NoError(t, DB.First(&user, inviter.Id).Error)
+		assert.EqualValues(t, claimed, user.Quota)
+		assert.Equal(t, claimed, user.WalletCredits)
+	}
+	claim := func(want int) {
+		t.Helper()
+		amount, err := ClaimReferralCommissions(inviter.Id)
+		require.NoError(t, err)
+		assert.Equal(t, want, amount)
+	}
+	// A claim between preview and confirmation must not block the refund.
+	claim(10000)
+	settings.ReferralCommissionRate = 5
+	_, hold, err := PrepareEpayRefund(2, id, "store", quote)
+	require.NoError(t, err)
+	require.NoError(t, ResolveEpayRefund(hold.Id, RefundReview, 0))
+	check(0, 10000, 10000)
+	require.NoError(t, ResolveEpayRefund(hold.Id, RefundSuccess, 1))
+	require.Error(t, ResolveEpayRefund(hold.Id, RefundSuccess, 1))
+	claim(0)
+	check(-8000, 10000, 2000)
+	admin, _, err := GetReferralInviterSummaries(&common.PageInfo{Page: 1, PageSize: 10}, inviter.Username)
+	require.NoError(t, err)
+	require.Len(t, admin, 1)
+	assert.EqualValues(t, -8000, admin[0].PendingQuota)
+	assert.EqualValues(t, 10000, admin[0].ClaimedQuota)
+	assert.EqualValues(t, 2000, admin[0].TotalQuota)
+	require.NoError(t, fillUsersReferralStats([]*User{inviter}))
+	assert.EqualValues(t, 1500, inviter.ReferralPendingQuota, "registration rewards remain claimable")
+
+	// Further eligible payments from a different invitee cover the shortfall.
+	newEpayRefundOrder(t, "other-5")
+	check(-3000, 10000, 7000)
+	claim(0)
+	settings.ReferralCommissionRate = 3
+	newEpayRefundOrder(t, "other-3")
+	check(0, 10000, 10000)
+	claim(0)
+	settings.ReferralCommissionRate = 2
+	newEpayRefundOrder(t, "other-2")
+	check(2000, 10000, 12000)
+	claim(2000)
+	claim(0)
+	check(0, 12000, 12000)
+}
+
+func TestReferralClaimedTopUpRefundOnlyReversesOnSuccess(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 901, 0)
+	settings := operation_setting.GetPaymentSetting()
+	originalRate := settings.ReferralCommissionRate
+	t.Cleanup(func() { settings.ReferralCommissionRate = originalRate })
+	settings.ReferralCommissionRate = 10
+	require.NoError(t, DB.Create(&User{Id: 902, Username: "inviter", AffCode: "invite"}).Error)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", 901).Update("inviter_id", 902).Error)
+	order := newEpayRefundOrder(t, "claimed-refund")
+	claimed, err := ClaimReferralCommissions(902)
+	require.NoError(t, err)
+	require.Positive(t, claimed)
+	require.NoError(t, DecreaseUserQuota(902, claimed, true))
+	for _, status := range []string{RefundFailed, RefundSuccess} {
+		quote, _, err := PrepareEpayRefund(2, order.Id, "merchant", nil)
+		require.NoError(t, err)
+		_, hold, err := PrepareEpayRefund(2, order.Id, "merchant", quote)
+		require.NoError(t, err)
+		require.NoError(t, ResolveEpayRefund(hold.Id, status, 0))
+		require.Error(t, ResolveEpayRefund(hold.Id, RefundSuccess, 0))
+		overview, err := GetReferralOverview(902, &common.PageInfo{Page: 1, PageSize: 10})
+		require.NoError(t, err)
+		assert.EqualValues(t, claimed, overview.ClaimedQuota)
+		assert.Zero(t, getUserQuotaForPaymentGuardTest(t, 902))
+		if status == RefundFailed {
+			assert.Zero(t, overview.PendingQuota)
+			assert.EqualValues(t, claimed, overview.TotalQuota)
+		} else {
+			assert.EqualValues(t, -claimed, overview.PendingQuota)
+			assert.Zero(t, overview.TotalQuota)
+		}
+	}
+}
+
 func TestReferralOverviewUsesSuccessfulTopUpsWithoutCommissionRows(t *testing.T) {
 	truncateTables(t)
 

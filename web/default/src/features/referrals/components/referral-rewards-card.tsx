@@ -124,9 +124,7 @@ export function ReferralRewardsCard(props: ReferralRewardsCardProps) {
             size='sm'
             className='h-8 shrink-0 gap-1.5 px-3.5 text-xs'
             disabled={
-              invitePending <= 0 ||
-              !claimEnabled ||
-              props.claimingInviteRewards
+              invitePending <= 0 || !claimEnabled || props.claimingInviteRewards
             }
             onClick={props.onClaimInviteRewards}
           >
@@ -157,9 +155,12 @@ export function ReferralRewardsCard(props: ReferralRewardsCardProps) {
             </IconBadge>
             <h3 className='text-sm font-semibold'>{t('Top-up commissions')}</h3>
             <span className='text-muted-foreground text-xs'>
-              {t('{{rate}}% of eligible credited top-ups', {
-                rate: props.overview?.commission_rate ?? 0,
-              })}
+              {t(
+                '{{rate}}% of eligible top-ups and externally paid subscriptions',
+                {
+                  rate: props.overview?.commission_rate ?? 0,
+                }
+              )}
             </span>
           </div>
           <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
@@ -176,6 +177,13 @@ export function ReferralRewardsCard(props: ReferralRewardsCardProps) {
               value={formatQuota(props.overview?.total_quota ?? 0)}
             />
           </div>
+          {commissionPending < 0 ? (
+            <p className='text-xs text-amber-700 dark:text-amber-400'>
+              {t(
+                'Refunds reduced the commission balance. Future commissions will cover the shortfall. The wallet balance is unchanged.'
+              )}
+            </p>
+          ) : null}
         </div>
         {!props.readonly ? (
           <Button

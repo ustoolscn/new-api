@@ -66,11 +66,39 @@ func AdjustSubscriptionTaskFunding(task *Task, delta int, modelName, modelType s
 	}
 	actual := task.Quota + delta
 	walletDelta := 0
+	var referralAdjustment int64
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Select("id").First(&User{}, task.UserId).Error; err != nil {
 			return err
 		}
-		if delta < 0 {
+		if splits[0].BillingUnit == SubscriptionUnitRequests {
+			// A task costs one request, even when its final price changes.
+			if len(splits) != 1 || originalWallet != 0 {
+				return errors.New("invalid per-request task payment")
+			}
+			sp := &splits[0]
+			var sub UserSubscription
+			if err := lockForUpdate(tx).Where("user_id = ?", task.UserId).First(&sub, sp.UserSubscriptionId).Error; err != nil {
+				return err
+			}
+			if sub.BillingUnit != SubscriptionUnitRequests || sub.LifetimeUsed < 1 || sub.refundLocked() {
+				return errors.New("invalid per-request task subscription")
+			}
+			var units int64
+			if actual == 0 {
+				units = -1
+				if err := applySubscriptionRecordDeltaTx(tx, &sub, sp.reservation(), -1, -1); err != nil {
+					return err
+				}
+			}
+			// Task price increases enter usage reports, refunds do not.
+			adjustment, err := sub.referralUsageTx(tx, units, int64(max(0, delta)))
+			if err != nil {
+				return err
+			}
+			referralAdjustment += adjustment
+			sp.PaidQuota = int64(actual)
+		} else if delta < 0 {
 			walletDelta = -min(-delta, originalWallet)
 			remaining := int64(walletDelta - delta)
 			for i := len(splits) - 1; i >= 0 && remaining > 0; i-- {
@@ -91,6 +119,11 @@ func AdjustSubscriptionTaskFunding(task *Task, delta int, modelName, modelType s
 				if err := applySubscriptionRecordDeltaTx(tx, &sub, sp.reservation(), -give, requests); err != nil {
 					return err
 				}
+				adjustment, err := sub.referralUsageTx(tx, -give, 0)
+				if err != nil {
+					return err
+				}
+				referralAdjustment += adjustment
 				remaining -= give
 				sp.PaidQuota -= give
 				if sp.PaidQuota == 0 {
@@ -127,6 +160,11 @@ func AdjustSubscriptionTaskFunding(task *Task, delta int, modelName, modelType s
 				if err != nil {
 					return err
 				}
+				adjustment, err := sub.referralUsageTx(tx, take, take)
+				if err != nil {
+					return err
+				}
+				referralAdjustment += adjustment
 				sp.PaidQuota += take
 				need -= take
 			}
@@ -135,6 +173,11 @@ func AdjustSubscriptionTaskFunding(task *Task, delta int, modelName, modelType s
 				return err
 			}
 			for _, a := range added.Allocations {
+				adjustment, err := a.subscription.referralUsageTx(tx, a.Consumed, a.CoveredQuota)
+				if err != nil {
+					return err
+				}
+				referralAdjustment += adjustment
 				splits = append(splits, TaskSubscriptionSplit{
 					UserSubscriptionId: a.UserSubscriptionId, PaidQuota: a.Consumed,
 					UsageCycle: a.UsageCycle, WindowCycles: a.WindowCycles,
@@ -172,6 +215,7 @@ func AdjustSubscriptionTaskFunding(task *Task, delta int, modelName, modelType s
 	if err != nil {
 		return err
 	}
+	task.ReferralAdjustment = referralAdjustment
 	if walletDelta != 0 {
 		_ = invalidateUserCache(task.UserId)
 	}

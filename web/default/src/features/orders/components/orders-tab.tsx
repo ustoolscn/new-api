@@ -41,13 +41,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { formatNumber } from '@/lib/format'
+import { formatNumber, formatQuota } from '@/lib/format'
 
 import { createInvoiceRequest, getUserOrders } from '../api'
 import { formatOrderTimestamp, getInvoiceStatusConfig } from '../lib/format'
 import type { UserOrder } from '../types'
 import { InvoiceApplicationDialog } from './invoice-application-dialog'
 import { ListPagination } from './list-pagination'
+import { RefundDialog } from './refund-action'
 
 const PAGE_SIZE = 20
 const MAX_SELECTED_ORDERS = 100
@@ -56,7 +57,8 @@ function getOrderSelectionKey(order: UserOrder): string {
   return `${order.order_type}-${order.id}`
 }
 
-export function OrdersTab() {
+export function OrdersTab({ onTransfer }: { onTransfer?: () => void }) {
+  const [transferOrder, setTransferOrder] = useState<UserOrder | null>(null)
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [page, setPage] = useState(1)
@@ -226,7 +228,7 @@ export function OrdersTab() {
               <CardTitle>{t('Completed orders')}</CardTitle>
               <p className='text-muted-foreground mt-1 text-sm'>
                 {t(
-                  'Completed recharge and externally paid subscription orders are shown here.'
+                  'You can transfer the unused value of eligible subscriptions to your balance with no fee.'
                 )}
               </p>
             </div>
@@ -290,7 +292,10 @@ export function OrdersTab() {
                   {t('Payment amount')}
                 </TableHead>
                 <TableHead>{t('Order type')}</TableHead>
-                <TableHead className='pr-4'>{t('Invoice status')}</TableHead>
+                <TableHead>{t('Invoice status')}</TableHead>
+                <TableHead className='pr-4 text-right'>
+                  {t('Actions')}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -315,8 +320,11 @@ export function OrdersTab() {
                       <TableCell>
                         <Skeleton className='h-5 w-16' />
                       </TableCell>
-                      <TableCell className='pr-4'>
+                      <TableCell>
                         <Skeleton className='h-5 w-24' />
+                      </TableCell>
+                      <TableCell className='pr-4'>
+                        <Skeleton className='ml-auto h-5 w-16' />
                       </TableCell>
                     </TableRow>
                   ))
@@ -380,12 +388,23 @@ export function OrdersTab() {
                           )}
                         </TableCell>
                         <TableCell>
-                          {order.payment_method ||
-                            order.payment_provider ||
-                            '-'}
+                          {order.payment_provider === 'balance'
+                            ? t('Balance')
+                            : order.payment_method ||
+                              order.payment_provider ||
+                              '-'}
                         </TableCell>
                         <TableCell className='text-right font-medium'>
                           {formatNumber(order.money)}
+                          {Boolean(order.balance_refund_quota) && (
+                            <div className='text-muted-foreground text-xs'>
+                              {t('Refunded {{amount}}', {
+                                amount: formatQuota(
+                                  order.balance_refund_quota ?? 0
+                                ),
+                              })}
+                            </div>
+                          )}
                           {order.refund_status === 'success' && (
                             <div className='mt-1'>
                               <StatusBadge
@@ -414,8 +433,28 @@ export function OrdersTab() {
                             showDot
                           />
                         </TableCell>
-                        <TableCell className='pr-4'>
-                          {invoiceStatusContent}
+                        <TableCell>{invoiceStatusContent}</TableCell>
+                        <TableCell className='pr-4 text-right'>
+                          {order.transfer_available && (
+                            <Button
+                              type='button'
+                              variant='outline'
+                              size='xs'
+                              onClick={() => setTransferOrder(order)}
+                            >
+                              {t('Transfer to Balance')}
+                            </Button>
+                          )}
+                          {order.transferred_quota ? (
+                            <span className='text-muted-foreground text-xs'>
+                              {t('Transferred {{amount}} to balance', {
+                                amount: formatQuota(order.transferred_quota),
+                              })}
+                            </span>
+                          ) : null}
+                          {!order.transfer_available &&
+                            !order.transferred_quota &&
+                            '—'}
                         </TableCell>
                       </TableRow>
                     )
@@ -439,6 +478,14 @@ export function OrdersTab() {
         </CardContent>
       </Card>
 
+      {transferOrder && (
+        <RefundDialog
+          transfer
+          order={transferOrder}
+          onClose={() => setTransferOrder(null)}
+          onSubmit={() => onTransfer?.()}
+        />
+      )}
       <InvoiceApplicationDialog
         open={dialogOpen}
         orders={selectedList}

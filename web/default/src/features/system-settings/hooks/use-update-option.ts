@@ -37,6 +37,10 @@ export function useUpdateOption() {
         queryClient.removeQueries({ queryKey: ['home-page-content'] })
       }
 
+      if (variables.key.startsWith('perf_metrics_setting.')) {
+        queryClient.invalidateQueries({ queryKey: ['service-status'] })
+      }
+
       // If updating frontend-display-related config, also refresh status
       if (shouldRefreshStatusForOption(variables.key)) {
         queryClient.invalidateQueries({ queryKey: ['status'] })

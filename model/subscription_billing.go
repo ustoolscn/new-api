@@ -13,6 +13,10 @@ import (
 
 // SubscriptionAllocation captures one subscription's contribution inside a request's billing lifecycle.
 type SubscriptionAllocation struct {
+	subscription       *UserSubscription
+	ReferralAdjustment int64                        `json:"-"`
+	BillingUnit        string                       `json:"billing_unit"`
+	CoveredQuota       int64                        `json:"covered_quota"`
 	RecordRequestId    string                       `json:"record_request_id"`
 	UserSubscriptionId int                          `json:"user_subscription_id"`
 	PlanId             int                          `json:"plan_id"`
@@ -27,6 +31,8 @@ type SubscriptionAllocation struct {
 
 // SubscriptionCascadePreConsumeResult summarizes a multi-subscription cascade pre-consume attempt.
 type SubscriptionCascadePreConsumeResult struct {
+	charge             SubscriptionCharge
+	tokensUsed         int64
 	Allocations        []SubscriptionAllocation
 	TotalPreConsumed   int64
 	RemainingForWallet int64
@@ -133,7 +139,7 @@ func activateDueScheduledForUserTx(tx *gorm.DB, userId int, now int64) (bool, er
 }
 
 // FindMatchingActiveSubscriptions returns active subscriptions for a user that match the given scope,
-// ordered by priority: specificity DESC -> plan sort_order DESC -> end_time ASC -> id ASC.
+// ordered by unit, specificity DESC, plan sort_order DESC, end_time ASC and id ASC.
 func FindMatchingActiveSubscriptions(userId int, usingGroup, modelName, modelType string) ([]UserSubscription, bool, error) {
 	if userId <= 0 {
 		return nil, false, nil
@@ -175,6 +181,9 @@ func filterAndSortMatchingSubscriptions(tx *gorm.DB, subs []UserSubscription, us
 		})
 	}
 	sort.Slice(ranked, func(i, j int) bool {
+		if a, b := subscriptionUnitRank(ranked[i].sub.BillingUnit), subscriptionUnitRank(ranked[j].sub.BillingUnit); a != b {
+			return a < b
+		}
 		if ranked[i].specificity != ranked[j].specificity {
 			return ranked[i].specificity > ranked[j].specificity
 		}
@@ -217,6 +226,7 @@ func loadExistingCascadeAllocationsTx(tx *gorm.DB, requestId string, userId int)
 			planTitle = plan.Title
 		}
 		allocs = append(allocs, SubscriptionAllocation{
+			BillingUnit:        sub.BillingUnit,
 			RecordRequestId:    rec.RequestId,
 			UserSubscriptionId: sub.Id,
 			PlanId:             sub.PlanId,
@@ -238,14 +248,21 @@ type SubscriptionAdmission func([]UserSubscription) error
 
 var ErrSubscriptionWalletInsufficient = errors.New("用户钱包余额不足")
 
-// RebindSubscriptionCascade replaces the original funding when an automatic
-// retry changes group. Reverse prior reservations, recompute the full amount,
-// and move only the net wallet difference, all in the same transaction.
+// RebindSubscriptionCascade is the monetary-only entry point for older callers.
 func RebindSubscriptionCascade(requestID string, userID int, group, name, modelType string, amount, walletPaid int, admit SubscriptionAdmission) (*SubscriptionCascadePreConsumeResult, error) {
-	if requestID == "" || userID <= 0 || amount < 0 || walletPaid < 0 {
+	return ReconcileSubscriptionCharge(requestID, userID, group, name, modelType, SubscriptionCharge{Quota: int64(amount)}, walletPaid, true, admit)
+}
+
+// ReconcileSubscriptionCharge keeps reservations in their original cycles
+// unless a group retry requires matching again. Only move the wallet delta.
+func ReconcileSubscriptionCharge(requestID string, userID int, group, name, modelType string, charge SubscriptionCharge, walletPaid int, groupChanged bool, admit SubscriptionAdmission) (*SubscriptionCascadePreConsumeResult, error) {
+	if requestID == "" || userID <= 0 || walletPaid < 0 || walletPaid > common.MaxQuota {
 		return nil, errors.New("invalid subscription rebind")
 	}
-	result := &SubscriptionCascadePreConsumeResult{RemainingForWallet: int64(amount)}
+	if err := charge.validate(); err != nil {
+		return nil, err
+	}
+	result := &SubscriptionCascadePreConsumeResult{charge: charge, RemainingForWallet: charge.Quota}
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := lockForUpdate(tx).Select("id", "quota").First(&user, userID).Error; err != nil {
@@ -253,9 +270,11 @@ func RebindSubscriptionCascade(requestID string, userID int, group, name, modelT
 		}
 		var records []SubscriptionPreConsumeRecord
 		if err := lockForUpdate(tx).Where("group_request_id = ? OR request_id = ?", requestID, requestID).
-			Order("seq desc, id desc").Find(&records).Error; err != nil {
+			Order("seq asc, id asc").Find(&records).Error; err != nil {
 			return err
 		}
+		now := GetDBTimestampTx(tx)
+		used := make(map[int]struct{}, len(records))
 		seq := 0
 		for i := range records {
 			rec := &records[i]
@@ -266,11 +285,21 @@ func RebindSubscriptionCascade(requestID string, userID int, group, name, modelT
 			if rec.Status == "refunded" {
 				continue
 			}
-			if err := refundCascadeRecordTx(tx, rec); err != nil {
+			if groupChanged {
+				if err := refundCascadeRecordTx(tx, rec); err != nil {
+					return err
+				}
+				continue
+			}
+			used[rec.UserSubscriptionId] = struct{}{}
+			if err := reconcileReservationTx(tx, rec, now, admit == nil, result); err != nil {
 				return err
 			}
 		}
-		if err := drainMatchingSubscriptionsTx(tx, userID, group, name, modelType, GetDBTimestampTx(tx), nil, result); err != nil {
+		if !groupChanged && len(used) == 0 {
+			return errors.New("subscription reservation unavailable")
+		}
+		if err := drainMatchingSubscriptionsTx(tx, userID, group, name, modelType, now, used, result); err != nil {
 			return err
 		}
 		delta := int(result.RemainingForWallet) - walletPaid
@@ -318,18 +347,26 @@ func PreConsumeUserSubscriptionsCascade(requestId string, userId int, usingGroup
 }
 
 func PreConsumeSubscriptionsWithAdmission(requestId string, userId int, usingGroup, modelName, modelType string, amount int64, admit SubscriptionAdmission) (*SubscriptionCascadePreConsumeResult, error) {
+	return PreConsumeSubscriptionCharge(requestId, userId, usingGroup, modelName, modelType, SubscriptionCharge{Quota: amount}, admit)
+}
+
+func PreConsumeSubscriptionCharge(requestId string, userId int, usingGroup, modelName, modelType string, charge SubscriptionCharge, admit SubscriptionAdmission) (*SubscriptionCascadePreConsumeResult, error) {
 	if userId <= 0 {
 		return nil, errors.New("invalid userId")
 	}
 	if strings.TrimSpace(requestId) == "" {
 		return nil, errors.New("requestId is empty")
 	}
-	if amount <= 0 {
+	if err := charge.validate(); err != nil {
+		return nil, err
+	}
+	if charge.Quota == 0 && !charge.Request && charge.Tokens == 0 {
 		return &SubscriptionCascadePreConsumeResult{RemainingForWallet: 0}, nil
 	}
 	now := GetDBTimestamp()
 	result := &SubscriptionCascadePreConsumeResult{
-		RemainingForWallet: amount,
+		charge:             charge,
+		RemainingForWallet: charge.Quota,
 	}
 	activatedScheduled := false
 
@@ -338,13 +375,11 @@ func PreConsumeSubscriptionsWithAdmission(requestId string, userId int, usingGro
 		if existing, found, err := loadExistingCascadeAllocationsTx(tx, requestId, userId); err != nil {
 			return err
 		} else if found {
-			var total int64
 			for _, a := range existing {
-				total += a.PreConsumed
+				if err := result.allocate(a); err != nil {
+					return err
+				}
 			}
-			result.Allocations = existing
-			result.TotalPreConsumed = total
-			result.RemainingForWallet = max(int64(0), amount-total)
 			result.MatchedAnyPlan = true
 			return nil
 		}
@@ -380,7 +415,7 @@ func refreshActivatedGroup(userId int) {
 // Drain newly participating subscriptions in priority order. Existing contributors
 // are adjusted separately against their original cycles, without a second request.
 func drainMatchingSubscriptionsTx(tx *gorm.DB, userId int, usingGroup, modelName, modelType string, now int64, excluded map[int]struct{}, result *SubscriptionCascadePreConsumeResult) error {
-	if result.RemainingForWallet <= 0 {
+	if result.RemainingForWallet <= 0 && result.need(SubscriptionUnitRequests) == 0 && result.need(SubscriptionUnitTokens) == 0 {
 		return nil
 	}
 	var subs []UserSubscription
@@ -403,12 +438,12 @@ func drainMatchingSubscriptionsTx(tx *gorm.DB, userId int, usingGroup, modelName
 	result.MatchedAnyPlan = true
 	result.MatchedSubs = matched
 
-	need := result.RemainingForWallet
 	for i := range matched {
-		if need <= 0 {
-			break
-		}
 		sub := matched[i]
+		need := result.need(sub.BillingUnit)
+		if need <= 0 {
+			continue
+		}
 		if _, skip := excluded[sub.Id]; skip || sub.refundLocked() {
 			continue
 		}
@@ -495,7 +530,9 @@ func drainMatchingSubscriptionsTx(tx *gorm.DB, userId int, usingGroup, modelName
 		if plan != nil {
 			planTitle = plan.Title
 		}
-		result.Allocations = append(result.Allocations, SubscriptionAllocation{
+		if err := result.allocate(SubscriptionAllocation{
+			subscription:       &sub,
+			BillingUnit:        sub.BillingUnit,
 			UserSubscriptionId: sub.Id,
 			PlanId:             sub.PlanId,
 			PlanTitle:          planTitle,
@@ -505,13 +542,12 @@ func drainMatchingSubscriptionsTx(tx *gorm.DB, userId int, usingGroup, modelName
 			AmountTotal:        sub.AmountTotal,
 			AmountUsedAfter:    sub.AmountUsed,
 			WindowCycles:       windowCycles,
-		})
-		result.TotalPreConsumed += take
-		need -= take
+		}); err != nil {
+			return err
+		}
 	}
 
-	result.RemainingForWallet = need
-	if result.TotalPreConsumed == 0 && result.MatchedAnyPlan {
+	if len(result.Allocations) == 0 && result.MatchedAnyPlan {
 		result.FallbackReason = "window_exhausted"
 	}
 	return nil
@@ -520,6 +556,17 @@ func drainMatchingSubscriptionsTx(tx *gorm.DB, userId int, usingGroup, modelName
 func recordCascadeTx(tx *gorm.DB, requestId string, userId, seq int, status string, result *SubscriptionCascadePreConsumeResult, admit SubscriptionAdmission) error {
 	for i := range result.Allocations {
 		a := &result.Allocations[i]
+		if status == "settled" && a.subscription != nil {
+			adjustment, err := a.subscription.referralUsageTx(tx, a.Consumed, a.CoveredQuota)
+			if err != nil {
+				return err
+			}
+			a.ReferralAdjustment = adjustment
+		}
+		a.subscription = nil
+		if a.RecordRequestId != "" {
+			continue // Existing reservation already updated in its original cycle.
+		}
 		a.RecordRequestId = cascadeRecordRequestID(requestId, seq)
 		record := SubscriptionPreConsumeRecord{
 			RequestId: a.RecordRequestId, GroupRequestId: requestId, Seq: seq, UserId: userId,
@@ -606,6 +653,10 @@ func SettleSubscriptionCascade(requestId string, userId int, usingGroup, modelNa
 	var added SubscriptionCascadePreConsumeResult
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		// Match the user → reservation → subscription order used for mixed billing.
+		if err := lockForUpdate(tx).Select("id").First(&User{}, userId).Error; err != nil {
+			return err
+		}
 		var records []SubscriptionPreConsumeRecord
 		if err := lockForUpdate(tx).
 			Where("group_request_id = ? OR request_id = ?", requestId, requestId).
@@ -641,7 +692,7 @@ func SettleSubscriptionCascade(requestId string, userId int, usingGroup, modelNa
 				break
 			}
 		}
-		if allSettled && subDelta == 0 {
+		if allSettled {
 			return nil
 		}
 
@@ -743,6 +794,13 @@ func SettleSubscriptionCascade(requestId string, userId int, usingGroup, modelNa
 				WindowCycles:       ParseWindowCycleRefs(rec.WindowCyclesJSON),
 			}
 			if sub != nil {
+				adjustment, err := sub.referralUsageTx(tx, alloc.Consumed, rec.PreConsumed)
+				if err != nil {
+					return err
+				}
+				alloc.ReferralAdjustment = adjustment
+				alloc.BillingUnit = sub.BillingUnit
+				alloc.CoveredQuota = rec.PreConsumed
 				alloc.PlanId = sub.PlanId
 				alloc.PlanTitle = planTitle
 				alloc.AmountTotal = sub.AmountTotal

@@ -50,17 +50,20 @@ export async function getUserOrders(
   return response.data
 }
 
-function refundPath(id: number, subscription: boolean) {
-  return subscription
+type RefundTarget = 'topup' | 'subscription' | 'transfer'
+
+function refundPath(id: number, target: RefundTarget) {
+  if (target === 'transfer') return `/api/subscription/orders/${id}/transfer`
+  return target === 'subscription'
     ? `/api/subscription/admin/user_subscriptions/${id}/refund`
     : `/api/user/topup/${id}/refund`
 }
 
 export async function previewRefund(
   orderId: number,
-  subscription = false
+  target: RefundTarget = 'topup'
 ): Promise<ApiResponse<RefundQuote>> {
-  const response = await api.get(refundPath(orderId, subscription), {
+  const response = await api.get(refundPath(orderId, target), {
     skipBusinessError: true,
   })
   return response.data
@@ -69,15 +72,18 @@ export async function previewRefund(
 export async function submitRefund(
   orderId: number,
   quote: RefundQuote,
-  subscription = false
+  target: RefundTarget = 'topup'
 ): Promise<ApiResponse<{ status: RefundStatus }>> {
-  const response = await api.post(refundPath(orderId, subscription), {
+  const response = await api.post(refundPath(orderId, target), {
     trade_no: quote.trade_no,
     refund_cents: quote.refund_cents,
     refund_quota: quote.refund_quota,
     subscription_id: quote.subscription_id,
     subscription_used_quota: quote.subscription_used_quota,
+    subscription_billing_unit: quote.subscription_billing_unit,
+    subscription_total_units: quote.subscription_total_units,
     balance_refund: quote.balance_refund,
+    wallet_transfer: quote.wallet_transfer,
   })
   return response.data
 }

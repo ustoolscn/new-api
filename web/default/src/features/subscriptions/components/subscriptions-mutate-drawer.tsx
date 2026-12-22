@@ -29,7 +29,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFieldArray, useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -49,6 +49,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import {
   Form,
   FormControl,
@@ -97,13 +98,14 @@ import {
   SUBSCRIPTION_MODEL_TYPES,
 } from '../constants'
 import {
+  fixedAllowance,
   formValuesToPlanPayload,
   getPlanFormSchema,
   PLAN_FORM_DEFAULTS,
   planToFormValues,
   type PlanFormValues,
 } from '../lib'
-import type { PlanRecord } from '../types'
+import type { PlanRecord, SubscriptionBillingUnit } from '../types'
 import { useSubscriptions } from './subscriptions-provider'
 
 interface Props {
@@ -146,8 +148,13 @@ export function SubscriptionsMutateDrawer({
     name: 'quota_windows',
   })
 
+  const savedWindows = useRef<
+    Partial<Record<SubscriptionBillingUnit, PlanFormValues['quota_windows']>>
+  >({})
+
   useEffect(() => {
     if (open) {
+      savedWindows.current = {}
       if (currentRow?.plan) {
         const vals = planToFormValues(currentRow.plan)
         form.reset(vals)
@@ -182,6 +189,40 @@ export function SubscriptionsMutateDrawer({
       }
     }
   }, [open, currentRow, form])
+
+  const unit = form.watch('billing_unit')
+  const unitLocked = Boolean(
+    currentRow?.stats?.total_orders ||
+    currentRow?.stats?.active_count ||
+    currentRow?.stats?.scheduled_count
+  )
+  const unitLabels = {
+    quota: t('By amount'),
+    tokens: t('By tokens'),
+    requests: t('Per Request'),
+  }
+  const limitLabels = {
+    quota: t('Quota ({{currency}})', { currency: currencyLabel }),
+    tokens: t('Token allowance'),
+    requests: t('Included requests'),
+  }
+  const windowDefaults = {
+    quota: [15, 80, 10],
+    tokens: [100_000, 500_000, 100_000],
+    requests: [50, 250, 50],
+  }[unit]
+
+  const switchUnit = (next: SubscriptionBillingUnit) => {
+    if (unitLocked || unit === next) return
+    savedWindows.current[unit] = form.getValues('quota_windows')
+    form.setValue('billing_unit', next, { shouldDirty: true })
+    const defaults =
+      next === 'quota'
+        ? PLAN_FORM_DEFAULTS.quota_windows
+        : [fixedAllowance(next)]
+    quotaWindowsField.replace(savedWindows.current[next] ?? defaults)
+    form.clearErrors('quota_windows')
+  }
 
   const allowedGroups = form.watch('allowed_groups') || []
   const modelScopeMode = form.watch('model_scope_mode') || 'all'
@@ -306,7 +347,7 @@ export function SubscriptionsMutateDrawer({
         period: 'hour',
         period_value: 5,
         duration_seconds: 5 * 3600,
-        quota_limit_dollars: 15,
+        limit: windowDefaults[0],
         request_limit: 0,
       },
       {
@@ -316,7 +357,7 @@ export function SubscriptionsMutateDrawer({
         period: 'week',
         period_value: 1,
         duration_seconds: 7 * 86400,
-        quota_limit_dollars: 80,
+        limit: windowDefaults[1],
         request_limit: 0,
       },
     ])
@@ -331,25 +372,14 @@ export function SubscriptionsMutateDrawer({
         period: 'day',
         period_value: 1,
         duration_seconds: 0,
-        quota_limit_dollars: 10,
+        limit: windowDefaults[2],
         request_limit: 0,
       },
     ])
   }
 
   const applyWindowPresetLifetime = () => {
-    quotaWindowsField.replace([
-      {
-        key: 'win_total',
-        label: t('Total Quota'),
-        mode: 'lifetime',
-        period: 'lifetime',
-        period_value: 0,
-        duration_seconds: 0,
-        quota_limit_dollars: 50,
-        request_limit: 0,
-      },
-    ])
+    quotaWindowsField.replace([fixedAllowance(unit)])
   }
 
   const onSubmit = async (values: PlanFormValues) => {
@@ -884,6 +914,15 @@ export function SubscriptionsMutateDrawer({
                     <RefreshCw />
                   </IconBadge>
                   {t('Quota Windows')}
+                  <FieldHelpTooltip ariaLabel={t('Quota Windows')}>
+                    {unit === 'quota'
+                      ? t(
+                          'All windows apply simultaneously (strictest wins). Empty means unlimited quota. When a window hits 0, remaining cost automatically falls back to wallet balance.'
+                        )
+                      : t(
+                          'All limits apply together. After plans run out, the wallet covers any remainder.'
+                        )}
+                  </FieldHelpTooltip>
                 </h3>
                 <Button
                   type='button'
@@ -898,7 +937,7 @@ export function SubscriptionsMutateDrawer({
                       period: 'hour',
                       period_value: 5,
                       duration_seconds: 5 * 3600,
-                      quota_limit_dollars: 10,
+                      limit: windowDefaults[2],
                       request_limit: 0,
                     })
                   }
@@ -907,6 +946,44 @@ export function SubscriptionsMutateDrawer({
                   {t('Add Window')}
                 </Button>
               </div>
+
+              <fieldset className='space-y-2'>
+                <legend className='flex items-center gap-1 text-sm font-medium'>
+                  {t('Billing Mode')}
+                  {unitLocked && (
+                    <FieldHelpTooltip ariaLabel={t('Billing Mode')}>
+                      {t(
+                        'Create a new plan to change the billing mode after issuance.'
+                      )}
+                    </FieldHelpTooltip>
+                  )}
+                </legend>
+                <div className='bg-muted grid grid-cols-3 gap-1 rounded-lg p-1'>
+                  {(['quota', 'tokens', 'requests'] as const).map((choice) => (
+                    <label
+                      key={choice}
+                      className={cn(
+                        'relative flex min-h-8 items-center justify-center rounded-md px-1 text-center text-sm font-medium has-focus-visible:ring-2 has-focus-visible:ring-ring',
+                        unit === choice
+                          ? 'bg-background text-foreground shadow-sm'
+                          : 'text-muted-foreground',
+                        !unitLocked && 'cursor-pointer'
+                      )}
+                    >
+                      <input
+                        type='radio'
+                        disabled={unitLocked}
+                        name='billing_unit'
+                        value={choice}
+                        checked={unit === choice}
+                        onChange={() => switchUnit(choice)}
+                        className='sr-only'
+                      />
+                      {unitLabels[choice]}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
 
               <div className='flex flex-wrap items-center gap-1.5'>
                 <span className='text-muted-foreground text-xs'>
@@ -939,22 +1016,18 @@ export function SubscriptionsMutateDrawer({
                 >
                   {t('Fixed Total')}
                 </Button>
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='sm'
-                  className='h-6 px-2 text-xs'
-                  onClick={() => quotaWindowsField.replace([])}
-                >
-                  {t('Unlimited')}
-                </Button>
-              </div>
-
-              <p className='text-muted-foreground text-xs'>
-                {t(
-                  'All windows apply simultaneously (strictest wins). Empty means unlimited quota. When a window hits 0, remaining cost automatically falls back to wallet balance.'
+                {unit === 'quota' && (
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    className='h-6 px-2 text-xs'
+                    onClick={() => quotaWindowsField.replace([])}
+                  >
+                    {t('Unlimited')}
+                  </Button>
                 )}
-              </p>
+              </div>
 
               {quotaWindowsField.fields.length === 0 ? (
                 <div className='text-muted-foreground rounded-lg border border-dashed p-3 text-center text-xs'>
@@ -986,6 +1059,10 @@ export function SubscriptionsMutateDrawer({
                             variant='ghost'
                             size='icon-sm'
                             className='text-destructive hover:text-destructive h-7 w-7'
+                            disabled={
+                              unit !== 'quota' &&
+                              quotaWindowsField.fields.length === 1
+                            }
                             onClick={() => quotaWindowsField.remove(idx)}
                             aria-label={t('Delete')}
                           >
@@ -1186,20 +1263,33 @@ export function SubscriptionsMutateDrawer({
 
                           <FormField
                             control={form.control}
-                            name={`quota_windows.${idx}.quota_limit_dollars`}
+                            name={`quota_windows.${idx}.limit`}
                             render={({ field }) => (
                               <FormItem>
                                 <FormLabel className='text-xs'>
-                                  {t('Quota ({{currency}})', {
-                                    currency: currencyLabel,
-                                  })}
+                                  {limitLabels[unit]}
+                                  {unit !== 'quota' && (
+                                    <FieldHelpTooltip
+                                      ariaLabel={limitLabels[unit]}
+                                    >
+                                      {unit === 'requests'
+                                        ? t(
+                                            'Each matching request counts once on success, even when streamed.'
+                                          )
+                                        : t(
+                                            'All input and output tokens count equally. Cached input counts once.'
+                                          )}
+                                    </FieldHelpTooltip>
+                                  )}
                                 </FormLabel>
                                 <FormControl>
                                   <Input
                                     {...field}
                                     type='number'
-                                    min={0}
-                                    step={tokensOnly ? 1 : 0.01}
+                                    min={unit === 'quota' ? 0 : 1}
+                                    step={
+                                      unit !== 'quota' || tokensOnly ? 1 : 0.01
+                                    }
                                     className='h-8 text-xs'
                                     onChange={(e) =>
                                       field.onChange(
@@ -1208,35 +1298,39 @@ export function SubscriptionsMutateDrawer({
                                     }
                                   />
                                 </FormControl>
+                                <FormMessage />
                               </FormItem>
                             )}
                           />
 
-                          <FormField
-                            control={form.control}
-                            name={`quota_windows.${idx}.request_limit`}
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel className='text-xs'>
-                                  {t('Max Requests')}
-                                </FormLabel>
-                                <FormControl>
-                                  <Input
-                                    {...field}
-                                    type='number'
-                                    min={0}
-                                    className='h-8 text-xs'
-                                    placeholder='0'
-                                    onChange={(e) =>
-                                      field.onChange(
-                                        Number.parseInt(e.target.value, 10) || 0
-                                      )
-                                    }
-                                  />
-                                </FormControl>
-                              </FormItem>
-                            )}
-                          />
+                          {unit !== 'requests' && (
+                            <FormField
+                              control={form.control}
+                              name={`quota_windows.${idx}.request_limit`}
+                              render={({ field }) => (
+                                <FormItem>
+                                  <FormLabel className='text-xs'>
+                                    {t('Max Requests')}
+                                  </FormLabel>
+                                  <FormControl>
+                                    <Input
+                                      {...field}
+                                      type='number'
+                                      min={0}
+                                      className='h-8 text-xs'
+                                      placeholder='0'
+                                      onChange={(e) =>
+                                        field.onChange(
+                                          Number.parseInt(e.target.value, 10) ||
+                                            0
+                                        )
+                                      }
+                                    />
+                                  </FormControl>
+                                </FormItem>
+                              )}
+                            />
+                          )}
                         </div>
                       </div>
                     )

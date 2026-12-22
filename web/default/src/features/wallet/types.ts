@@ -153,7 +153,13 @@ export interface TopupRecord {
   payment_provider?: string
   invoice_request_id: number
   refund_available?: boolean
-  refund_status: '' | 'processing' | 'review' | 'failed' | 'success'
+  refund_status:
+    | ''
+    | 'processing'
+    | 'review'
+    | 'failed'
+    | 'success'
+    | 'transferred'
   refund_cents: number
   /** Record ID */
   id: number

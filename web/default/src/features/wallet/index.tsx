@@ -30,6 +30,7 @@ import { getReferralOverview } from '@/features/referrals/api'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
+import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
@@ -128,7 +129,7 @@ export function Wallet(props: WalletProps) {
     const invitePending =
       referralOverviewQuery.data?.invite_reward_pending_quota ?? 0
     const commissionPending = referralOverviewQuery.data?.pending_quota ?? 0
-    return invitePending + commissionPending
+    return invitePending + Math.max(0, commissionPending)
   }, [referralOverviewQuery.data])
 
   const { redeeming, redeemCode } = useRedemption()
@@ -139,6 +140,10 @@ export function Wallet(props: WalletProps) {
       const response = await getSelf()
       if (response.success && response.data) {
         setUser(response.data as UserWalletData)
+        const auth = useAuthStore.getState().auth
+        if (auth.user?.id === response.data.id) {
+          auth.setUser(response.data as AuthUser)
+        }
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -373,7 +378,7 @@ export function Wallet(props: WalletProps) {
               </TabsContent>
 
               <TabsContent value='orders' className='mt-0'>
-                <OrdersContent />
+                <OrdersContent onTransfer={fetchUser} />
               </TabsContent>
             </Tabs>
           </div>

@@ -288,6 +288,7 @@ export interface LogOtherData {
   task_id?: string
   reason?: string
   // Subscription billing fields
+  subscription_billing_unit?: 'quota' | 'requests' | 'tokens'
   subscription_plan_id?: string | number
   subscription_plan_title?: string
   subscription_id?: string | number
@@ -299,6 +300,7 @@ export interface LogOtherData {
   wallet_quota_deducted?: number
   wallet_fallback_reason?: string
   subscription_allocations?: Array<{
+    billing_unit?: 'quota' | 'requests' | 'tokens'
     user_subscription_id: number
     plan_id: number
     plan_title?: string

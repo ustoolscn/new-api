@@ -151,9 +151,8 @@ export function AppHeader({
   })
 
   const hasClaimableReferrals =
-    (referralBadgeQuery.data?.invite_reward_pending_quota ?? 0) +
-      (referralBadgeQuery.data?.pending_quota ?? 0) >
-    0
+    (referralBadgeQuery.data?.invite_reward_pending_quota ?? 0) > 0 ||
+    (referralBadgeQuery.data?.pending_quota ?? 0) > 0
 
   const handleWorkspaceSwitch = (target: 'developer' | 'admin') => {
     if (target === workspace && view?.id !== 'system-settings') return

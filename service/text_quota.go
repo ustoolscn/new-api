@@ -379,6 +379,52 @@ func textPerformanceSample(usage *dto.Usage, summary textQuotaSummary, legacyCla
 	return sample
 }
 
+// Raw token counts never go through pricing coefficients. Bound individual
+// values before adding so malformed upstream counters cannot wrap the sum.
+func setSubscriptionTokens(info *relaycommon.RelayInfo, parts ...int) {
+	var total float64
+	for _, count := range parts {
+		total += float64(max(0, count))
+	}
+	tokens, clamp := common.QuotaFromFloatChecked(total)
+	noteQuotaClamp(info, clamp)
+	info.SubscriptionActualTokens = tokens
+}
+
+func meterTextSubscription(info *relaycommon.RelayInfo, usage *dto.Usage, summary textQuotaSummary) {
+	if info.RelayFormat == types.RelayFormatOpenAIImage || info.TaskRelayInfo != nil {
+		return // No reliable token count on per-image or asynchronous task routes.
+	}
+	if usage == nil {
+		setSubscriptionTokens(info, summary.PromptTokens, summary.CompletionTokens)
+		return
+	}
+	output := usageCompletionTokens(usage)
+	if summary.IsClaudeUsageSemantic || isLegacyClaudeDerivedOpenAIUsage(info, usage) {
+		// Claude excludes cache reads and writes from ordinary input. OpenRouter
+		// already had its inclusive prompt normalized when building the summary.
+		_, read, hit := usageCacheSignals(usage)
+		if read == 0 {
+			read = hit
+		}
+		write := max(0, summary.CacheCreationTokens)
+		short, long := max(0, summary.CacheCreationTokens5m), max(0, summary.CacheCreationTokens1h)
+		if short > write || long > write-short {
+			setSubscriptionTokens(info, summary.PromptTokens, int(read), short, long, output)
+		} else {
+			setSubscriptionTokens(info, summary.PromptTokens, int(read), write, output)
+		}
+		return
+	}
+	// OpenAI and Gemini include cache and reasoning in their input/output totals.
+	input := usagePromptTokens(usage)
+	if input == 0 && output == 0 && usage.TotalTokens > 0 {
+		setSubscriptionTokens(info, usage.TotalTokens)
+		return
+	}
+	setSubscriptionTokens(info, input, output)
+}
+
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
@@ -433,6 +479,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
 	}
 
+	meterTextSubscription(relayInfo, billingUsage, summary)
 	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
 		logger.LogError(ctx, "error settling billing: "+err.Error())
 	}
@@ -526,6 +573,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	attachQuotaSaturation(ctx, relayInfo, other)
 
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
+		ReferralAdjustment:     relayInfo.ReferralAdjustment,
 		ChannelId:              relayInfo.ChannelId,
 		PromptTokens:           summary.PromptTokens,
 		CompletionTokens:       summary.CompletionTokens,

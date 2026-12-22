@@ -25,7 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { InvoiceFolderTab } from './components/invoice-folder-tab'
 import { OrdersTab } from './components/orders-tab'
 
-export function OrdersContent() {
+export function OrdersContent({ onTransfer }: { onTransfer?: () => void }) {
   const { t } = useTranslation()
   const [tab, setTab] = useState('orders')
 
@@ -36,7 +36,7 @@ export function OrdersContent() {
         <TabsTrigger value='invoices'>{t('Invoice folder')}</TabsTrigger>
       </TabsList>
       <TabsContent value='orders'>
-        <OrdersTab />
+        <OrdersTab onTransfer={onTransfer} />
       </TabsContent>
       <TabsContent value='invoices'>
         <InvoiceFolderTab />

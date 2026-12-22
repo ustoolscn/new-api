@@ -62,24 +62,27 @@ type InvoiceRequestItem struct {
 }
 
 type UserOrder struct {
-	Id               int     `json:"id"`
-	InvoiceSourceId  int     `json:"invoice_source_id"`
-	OrderType        string  `json:"order_type"`
-	PlanId           int     `json:"plan_id"`
-	ProductName      string  `json:"product_name"`
-	Amount           int64   `json:"amount"`
-	Money            float64 `json:"money"`
-	TradeNo          string  `json:"trade_no"`
-	PaymentMethod    string  `json:"payment_method"`
-	PaymentProvider  string  `json:"payment_provider"`
-	CreateTime       int64   `json:"create_time"`
-	CompleteTime     int64   `json:"complete_time"`
-	Status           string  `json:"status"`
-	InvoiceRequestId int     `json:"invoice_request_id"`
-	InvoiceStatus    string  `json:"invoice_status"`
-	InvoiceEligible  bool    `json:"invoice_eligible"`
-	RefundStatus     string  `json:"refund_status"`
-	RefundCents      int64   `json:"refund_cents"`
+	Id                 int     `json:"id"`
+	InvoiceSourceId    int     `json:"invoice_source_id"`
+	OrderType          string  `json:"order_type"`
+	PlanId             int     `json:"plan_id"`
+	ProductName        string  `json:"product_name"`
+	Amount             int64   `json:"amount"`
+	Money              float64 `json:"money"`
+	TradeNo            string  `json:"trade_no"`
+	PaymentMethod      string  `json:"payment_method"`
+	PaymentProvider    string  `json:"payment_provider"`
+	CreateTime         int64   `json:"create_time"`
+	CompleteTime       int64   `json:"complete_time"`
+	Status             string  `json:"status"`
+	InvoiceRequestId   int     `json:"invoice_request_id"`
+	InvoiceStatus      string  `json:"invoice_status"`
+	InvoiceEligible    bool    `json:"invoice_eligible"`
+	RefundStatus       string  `json:"refund_status"`
+	RefundCents        int64   `json:"refund_cents"`
+	TransferAvailable  bool    `json:"transfer_available"`
+	TransferredQuota   int     `json:"transferred_quota,omitempty"`
+	BalanceRefundQuota int     `json:"balance_refund_quota,omitempty"`
 }
 
 type InvoiceOrder struct {
@@ -164,7 +167,7 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 	topUpQuery := DB.Model(&TopUp{}).
 		Where("user_id = ? AND amount > 0 AND status = ?", userId, common.TopUpStatusSuccess)
 	subscriptionQuery := DB.Model(&SubscriptionOrder{}).
-		Where("user_id = ? AND status = ? AND (payment_method IS NULL OR payment_method <> ?) AND (payment_provider IS NULL OR payment_provider <> ?)",
+		Where("user_id = ? AND status = ? AND ((user_subscription_id > 0 AND paid_quota > 0) OR ((payment_method IS NULL OR payment_method <> ?) AND (payment_provider IS NULL OR payment_provider <> ?)))",
 			userId, common.TopUpStatusSuccess, PaymentMethodBalance, PaymentProviderBalance)
 
 	topUpKeywordCondition := ""
@@ -213,7 +216,8 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 		SELECT id, id AS invoice_source_id, '` + UserOrderTypeRecharge + `' AS order_type,
 			0 AS plan_id, '' AS product_name,
 			amount, money, trade_no, payment_method, payment_provider, create_time, complete_time,
-			status, invoice_request_id, refund_status, refund_cents
+			status, invoice_request_id, refund_status, refund_cents,
+			0 AS transfer_available, 0 AS transferred_quota, 0 AS balance_refund_quota
 		FROM top_ups
 		WHERE user_id = ? AND amount > 0 AND status = ?` + topUpKeywordCondition + `
 		UNION ALL
@@ -224,14 +228,23 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 			subscription_orders.payment_method, subscription_orders.payment_provider,
 			subscription_orders.create_time, subscription_orders.complete_time,
 			subscription_orders.status, COALESCE(top_ups.invoice_request_id, 0) AS invoice_request_id,
-			COALESCE(top_ups.refund_status, '') AS refund_status, COALESCE(top_ups.refund_cents, 0) AS refund_cents
+			COALESCE(top_ups.refund_status, '') AS refund_status, COALESCE(top_ups.refund_cents, 0) AS refund_cents,
+			CASE WHEN subscription_orders.paid_quota > 0 AND subscription_orders.refunded_at = 0
+				AND user_subscriptions.status IN ('active', 'scheduled', 'expired') AND user_subscriptions.usage_tracked
+				AND user_subscriptions.lifetime_used < CASE WHEN user_subscriptions.billing_unit = 'quota'
+					THEN subscription_orders.paid_quota ELSE user_subscriptions.purchased_units END
+				THEN 1 ELSE 0 END AS transfer_available,
+			subscription_orders.transferred_quota, subscription_orders.balance_refund_quota
 		FROM subscription_orders
+		LEFT JOIN user_subscriptions ON user_subscriptions.id = subscription_orders.user_subscription_id
+			AND user_subscriptions.user_id = subscription_orders.user_id
 		LEFT JOIN subscription_plans ON subscription_plans.id = subscription_orders.plan_id
 		LEFT JOIN top_ups ON top_ups.trade_no = subscription_orders.trade_no
 			AND top_ups.user_id = subscription_orders.user_id AND top_ups.amount = 0
 		WHERE subscription_orders.user_id = ? AND subscription_orders.status = ?
-			AND (subscription_orders.payment_method IS NULL OR subscription_orders.payment_method <> ?)
-			AND (subscription_orders.payment_provider IS NULL OR subscription_orders.payment_provider <> ?)` + subscriptionKeywordCondition + `
+			AND ((subscription_orders.user_subscription_id > 0 AND subscription_orders.paid_quota > 0)
+				OR ((subscription_orders.payment_method IS NULL OR subscription_orders.payment_method <> ?)
+				AND (subscription_orders.payment_provider IS NULL OR subscription_orders.payment_provider <> ?)))` + subscriptionKeywordCondition + `
 		ORDER BY create_time DESC, order_type ASC, id DESC
 		LIMIT ? OFFSET ?`
 	if err := DB.Raw(orderQuery, queryArgs...).Scan(&orders).Error; err != nil {
@@ -261,7 +274,11 @@ func GetUserOrders(userId int, keyword string, pageInfo *common.PageInfo) (*comm
 			orders[index].InvoiceStatus = requestStatuses[orders[index].InvoiceRequestId]
 		}
 		_, amountErr := invoiceMoneyToCents(orders[index].Money)
-		orders[index].InvoiceEligible = orders[index].InvoiceSourceId > 0 &&
+		paidFromBalance := orders[index].PaymentProvider == PaymentProviderBalance || orders[index].PaymentMethod == PaymentMethodBalance
+		orders[index].TransferAvailable = orders[index].TransferAvailable && orders[index].InvoiceRequestId == 0 &&
+			!refundBlocksInvoice(orders[index].RefundStatus) && (paidFromBalance || (orders[index].InvoiceSourceId > 0 &&
+			(orders[index].PaymentProvider == PaymentProviderEpay || orders[index].PaymentProvider == PaymentProviderStripe)))
+		orders[index].InvoiceEligible = !paidFromBalance && orders[index].InvoiceSourceId > 0 &&
 			amountErr == nil && orders[index].InvoiceRequestId == 0 && !refundBlocksInvoice(orders[index].RefundStatus)
 		if orders[index].RefundStatus != RefundSuccess {
 			orders[index].RefundStatus = ""

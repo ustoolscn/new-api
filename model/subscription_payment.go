@@ -31,9 +31,30 @@ func (o *SubscriptionOrder) ReserveCheckout(plan *SubscriptionPlan) error {
 		!decimal.NewFromFloat(o.Money).Shift(2).IsInteger()) {
 		return errors.New("Stripe 订阅金额必须为正数且最多保留两位小数")
 	}
+	if o.PaymentProvider == PaymentProviderStripe {
+		o.QuotaPerUnit = common.QuotaPerUnit
+		if _, err := subscriptionPaidQuota(decimal.NewFromFloat(o.Money), 1, o.QuotaPerUnit); err != nil {
+			return err
+		}
+	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		if err := lockForUpdate(tx).Select("id").First(&User{}, o.UserId).Error; err != nil {
 			return err
+		}
+		plan.NormalizeDefaults()
+		if err := plan.verifyPurchaseUnit(tx); err != nil {
+			return err
+		}
+		if plan.BillingUnit != SubscriptionUnitQuota {
+			rules := plan.EffectiveQuotaWindows()
+			if len(rules) == 0 {
+				return errors.New("缺少套餐用量上限")
+			}
+			encoded, err := common.Marshal(rules)
+			if err != nil {
+				return err
+			}
+			o.MeterWindowsJSON = string(encoded)
 		}
 		o.CreateTime = GetDBTimestampTx(tx)
 		if err := checkPurchaseLimitsTx(tx, o.UserId, plan, o.CreateTime, true); err != nil {

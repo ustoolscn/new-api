@@ -108,6 +108,30 @@ func ReconcileEpayRefund(c *gin.Context) {
 	common.ApiSuccess(c, nil)
 }
 
+// TransferSubscriptionToWallet only accepts an order belonging to the signed-in user.
+func TransferSubscriptionToWallet(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	orderID, _ := strconv.Atoi(c.Param("id"))
+	var confirmation *model.RefundQuote
+	if c.Request.Method == http.MethodPost {
+		confirmation = &model.RefundQuote{}
+		if err := common.DecodeJson(c.Request.Body, confirmation); err != nil || !confirmation.WalletTransfer || confirmation.RefundQuota <= 0 {
+			common.ApiErrorMsg(c, "请先确认转入余额的金额")
+			return
+		}
+	}
+	quote, err := model.TransferSubscriptionToWallet(c.GetInt("id"), orderID, confirmation)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if confirmation == nil {
+		common.ApiSuccess(c, quote)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"status": model.RefundSuccess})
+}
+
 func AdminRefundSubscription(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	if c.GetInt("role") < common.RoleAdminUser || !model.IsAdmin(c.GetInt("id")) {

@@ -47,6 +47,7 @@ import {
   formatBillingOptionLabel,
   formatDurationParts,
   formatRelativeReset,
+  formatAllowance,
   formatWindowRuleSummary,
   formatWindowTitle,
   getEffectiveBillingOptions,
@@ -56,7 +57,6 @@ import type {
   UserSubscriptionRecord,
 } from '@/features/subscriptions/types'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { PaymentMethod, TopupInfo } from '../types'
@@ -519,9 +519,23 @@ export function SubscriptionPlansCard({
                                             <span className='cursor-help' />
                                           }
                                         >
-                                          {formatQuota(used)} /{' '}
-                                          {formatQuota(limit)} ·{' '}
-                                          {t('Remaining')} {formatQuota(remain)}
+                                          {formatAllowance(
+                                            used,
+                                            subscription?.billing_unit,
+                                            t
+                                          )}{' '}
+                                          /{' '}
+                                          {formatAllowance(
+                                            limit,
+                                            subscription?.billing_unit,
+                                            t
+                                          )}{' '}
+                                          · {t('Remaining')}{' '}
+                                          {formatAllowance(
+                                            remain,
+                                            subscription?.billing_unit,
+                                            t
+                                          )}
                                         </TooltipTrigger>
                                         <TooltipContent>
                                           {t('Raw Quota')}: {used}/{limit} ·{' '}
@@ -571,7 +585,7 @@ export function SubscriptionPlansCard({
                           <div className='text-muted-foreground'>
                             {t('Total Quota')}:{' '}
                             {totalAmount > 0
-                              ? `${formatQuota(usedAmount)} / ${formatQuota(totalAmount)} · ${t('Remaining')} ${formatQuota(remainAmount)}`
+                              ? `${formatAllowance(usedAmount, subscription?.billing_unit, t)} / ${formatAllowance(totalAmount, subscription?.billing_unit, t)} · ${t('Remaining')} ${formatAllowance(remainAmount, subscription?.billing_unit, t)}`
                               : t('Unlimited')}
                           </div>
                           {totalAmount > 0 && isActive && (
@@ -640,10 +654,12 @@ export function SubscriptionPlansCard({
                   t
                 )}`,
                 ...(quotaWindows.length > 0
-                  ? quotaWindows.map((w) => formatWindowRuleSummary(w, t))
+                  ? quotaWindows.map((w) =>
+                      formatWindowRuleSummary(w, t, plan.billing_unit)
+                    )
                   : [
                       Number(plan.total_amount || 0) > 0
-                        ? `${t('Total Quota')}: ${formatQuota(Number(plan.total_amount))}`
+                        ? `${t('Total Quota')}: ${formatAllowance(Number(plan.total_amount), plan.billing_unit, t)}`
                         : `${t('Total Quota')}: ${t('Unlimited')}`,
                     ]),
                 modelScopeLabel && modelRules.length > 0

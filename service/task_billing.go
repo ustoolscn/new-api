@@ -81,16 +81,18 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		other["is_model_mapped"] = true
 		other["upstream_model_name"] = info.UpstreamModelName
 	}
+	appendBillingInfo(info, other)
 	attachQuotaSaturation(c, info, other)
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
-		ChannelId: info.ChannelId,
-		ModelName: info.OriginModelName,
-		TokenName: tokenName,
-		Quota:     info.PriceData.Quota,
-		Content:   logContent,
-		TokenId:   info.TokenId,
-		Group:     info.UsingGroup,
-		Other:     other,
+		ReferralAdjustment: info.ReferralAdjustment,
+		ChannelId:          info.ChannelId,
+		ModelName:          info.OriginModelName,
+		TokenName:          tokenName,
+		Quota:              info.PriceData.Quota,
+		Content:            logContent,
+		TokenId:            info.TokenId,
+		Group:              info.UsingGroup,
+		Other:              other,
 	})
 	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
 	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
@@ -135,10 +137,17 @@ func BindTaskFunding(task *model.Task, info *relaycommon.RelayInfo) {
 					UsageCycle: wc.UsageCycle,
 				})
 			}
+			paid := a.Consumed
+			if a.BillingUnit == model.SubscriptionUnitRequests {
+				// One request covers the entire task. Task prices remain monetary.
+				paid = a.CoveredQuota
+				p.SubscriptionPaidQuota = paid
+			}
 			splits = append(splits, model.TaskSubscriptionSplit{
+				BillingUnit:        a.BillingUnit,
 				UserSubscriptionId: a.UserSubscriptionId,
 				UsageCycle:         a.UsageCycle,
-				PaidQuota:          a.Consumed,
+				PaidQuota:          paid,
 				WindowCycles:       cycles,
 			})
 		}
@@ -153,6 +162,7 @@ func taskIsSubscription(task *model.Task) bool {
 
 // taskAdjustFunding 调整任务的资金来源（钱包、订阅或混合），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
+	task.ReferralAdjustment = 0
 	p := &task.PrivateData
 	if len(p.SubscriptionSplits) > 0 || (delta > 0 && taskIsSubscription(task)) {
 		name := taskModelName(task)
@@ -269,15 +279,16 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) {
 	other["task_id"] = task.TaskID
 	other["reason"] = reason
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		UserId:    task.UserId,
-		LogType:   model.LogTypeRefund,
-		Content:   "",
-		ChannelId: task.ChannelId,
-		ModelName: taskModelName(task),
-		Quota:     quota,
-		TokenId:   task.PrivateData.TokenId,
-		Group:     task.Group,
-		Other:     other,
+		ReferralAdjustment: task.ReferralAdjustment,
+		UserId:             task.UserId,
+		LogType:            model.LogTypeRefund,
+		Content:            "",
+		ChannelId:          task.ChannelId,
+		ModelName:          taskModelName(task),
+		Quota:              quota,
+		TokenId:            task.PrivateData.TokenId,
+		Group:              task.Group,
+		Other:              other,
 	})
 }
 
@@ -343,16 +354,17 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		attachQuotaSaturationToOther(other, clamp)
 	}
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
-		UserId:    task.UserId,
-		LogType:   logType,
-		Content:   reason,
-		ChannelId: task.ChannelId,
-		ModelName: taskModelName(task),
-		Quota:     logQuota,
-		TokenId:   task.PrivateData.TokenId,
-		Group:     task.Group,
-		Other:     other,
-		NodeName:  task.PrivateData.NodeName,
+		ReferralAdjustment: task.ReferralAdjustment,
+		UserId:             task.UserId,
+		LogType:            logType,
+		Content:            reason,
+		ChannelId:          task.ChannelId,
+		ModelName:          taskModelName(task),
+		Quota:              logQuota,
+		TokenId:            task.PrivateData.TokenId,
+		Group:              task.Group,
+		Other:              other,
+		NodeName:           task.PrivateData.NodeName,
 	})
 }
 

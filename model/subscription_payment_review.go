@@ -42,7 +42,7 @@ type SubscriptionPaymentReview struct {
 // CreatedAt and CompleteTime came from the same process in one transaction.
 // Use them to narrow candidates only. An operator must confirm the trade.
 func historicalPaymentOrders(tx *gorm.DB, sub *UserSubscription) (*gorm.DB, error) {
-	if sub.Id <= 0 || sub.UserId <= 0 || sub.CreatedAt <= 0 || sub.UsageTracked || (sub.Status != "active" && sub.Status != "expired") {
+	if sub.Id <= 0 || sub.UserId <= 0 || sub.CreatedAt <= 0 || sub.BillingUnit != SubscriptionUnitQuota || sub.UsageTracked || (sub.Status != "active" && sub.Status != "expired") {
 		return nil, errSubscriptionPayment
 	}
 	q := tx.Model(&SubscriptionOrder{}).Where("user_id = ? AND plan_id = ? AND status = ? AND user_subscription_id IN ? AND paid_quota = 0 AND reviewed_at = 0 AND refunded_at = 0", sub.UserId, sub.PlanId, common.TopUpStatusSuccess, []int{0, sub.Id}).

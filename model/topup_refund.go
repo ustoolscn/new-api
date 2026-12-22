@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	RefundProcessing = "processing"
-	RefundReview     = "review"
-	RefundSuccess    = "success"
-	RefundFailed     = "failed"
+	RefundProcessing  = "processing"
+	RefundReview      = "review"
+	RefundSuccess     = "success"
+	RefundFailed      = "failed"
+	RefundTransferred = "transferred"
 
 	commissionRefundHold = "refund_hold"
 	commissionReversed   = "reversed"
@@ -46,28 +47,33 @@ type TopUpRefund struct {
 }
 
 type RefundQuote struct {
-	SubscriptionID        int     `json:"subscription_id,omitempty"`
-	SubscriptionUsedQuota int64   `json:"subscription_used_quota,omitempty"`
-	BalanceRefund         bool    `json:"balance_refund,omitempty"`
-	PaidUSD               string  `json:"paid_usd,omitempty"`
-	FeeUSD                string  `json:"fee_usd,omitempty"`
-	RefundUSD             string  `json:"refund_usd,omitempty"`
-	TradeNo               string  `json:"trade_no"`
-	PaidCents             int64   `json:"paid_cents"`
-	UsedCents             int64   `json:"used_cents"`
-	GrossRefundCents      int64   `json:"gross_refund_cents"`
-	FeeCents              int64   `json:"fee_cents"`
-	RefundCents           int64   `json:"refund_cents"`
-	RefundQuota           int     `json:"refund_quota"`
-	UnitPrice             float64 `json:"unit_price"`
-	UsedUSD               string  `json:"used_usd"`
-	RemainingUSD          string  `json:"remaining_usd"`
+	SubscriptionID          int     `json:"subscription_id,omitempty"`
+	SubscriptionUsedQuota   int64   `json:"subscription_used_quota,omitempty"`
+	SubscriptionBillingUnit string  `json:"subscription_billing_unit,omitempty"`
+	SubscriptionTotalUnits  int64   `json:"subscription_total_units,omitempty"`
+	BalanceRefund           bool    `json:"balance_refund,omitempty"`
+	WalletTransfer          bool    `json:"wallet_transfer,omitempty"`
+	PaidUSD                 string  `json:"paid_usd,omitempty"`
+	FeeUSD                  string  `json:"fee_usd,omitempty"`
+	RefundUSD               string  `json:"refund_usd,omitempty"`
+	TradeNo                 string  `json:"trade_no"`
+	PaidCents               int64   `json:"paid_cents"`
+	UsedCents               int64   `json:"used_cents"`
+	GrossRefundCents        int64   `json:"gross_refund_cents"`
+	FeeCents                int64   `json:"fee_cents"`
+	RefundCents             int64   `json:"refund_cents"`
+	RefundQuota             int     `json:"refund_quota"`
+	UnitPrice               float64 `json:"unit_price"`
+	UsedUSD                 string  `json:"used_usd"`
+	RemainingUSD            string  `json:"remaining_usd"`
 }
 
 func (q *RefundQuote) matches(confirmation *RefundQuote) bool {
 	return confirmation != nil && confirmation.TradeNo == q.TradeNo && confirmation.RefundCents == q.RefundCents &&
 		confirmation.RefundQuota == q.RefundQuota && confirmation.SubscriptionID == q.SubscriptionID &&
-		confirmation.BalanceRefund == q.BalanceRefund && confirmation.SubscriptionUsedQuota == q.SubscriptionUsedQuota
+		confirmation.BalanceRefund == q.BalanceRefund && confirmation.WalletTransfer == q.WalletTransfer &&
+		confirmation.SubscriptionUsedQuota == q.SubscriptionUsedQuota &&
+		confirmation.SubscriptionBillingUnit == q.SubscriptionBillingUnit && confirmation.SubscriptionTotalUnits == q.SubscriptionTotalUnits
 }
 
 func refundFee(gross int64) int64 {
@@ -362,8 +368,9 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 		if result.Error != nil {
 			return result.Error
 		}
-		if commission.Id != 0 && commission.Status != ReferralCommissionStatusPending {
-			return errors.New("该订单返佣已结算，请联系管理员核对退款")
+		if commission.Id != 0 && ((commission.Status != ReferralCommissionStatusPending && commission.Status != ReferralCommissionStatusClaimed) ||
+			commission.ClawbackQuota != 0 || commission.CommissionQuota <= 0 || commission.CommissionQuota > common.MaxQuota) {
+			return errors.New("该订单返佣记录异常，请联系管理员核对退款")
 		}
 		if confirmation == nil {
 			return nil
@@ -371,7 +378,9 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 		if !quote.matches(confirmation) {
 			return errors.New("余额已变动，请重新确认退款金额")
 		}
-		if commission.Id != 0 {
+		// Claimed rewards cannot be claimed again. Leave the payout intact
+		// while the gateway result is unknown.
+		if commission.Status == ReferralCommissionStatusPending {
 			if err := tx.Model(&commission).Update("status", commissionRefundHold).Error; err != nil {
 				return err
 			}
@@ -423,6 +432,49 @@ func PrepareEpayRefund(operatorID, orderID int, merchant string, confirmation *R
 	return quote, attempt, nil
 }
 
+// resolveReferralRefund runs under the same payment lock as refund settlement.
+// Pending and previously paid commissions retain the same share of the original
+// award, independent of later changes to the rate or the gateway fee.
+func resolveReferralRefund(tx *gorm.DB, order *TopUp, status string) error {
+	var commission ReferralCommission
+	if err := lockForUpdate(tx).Where("top_up_id = ?", order.Id).Limit(1).Find(&commission).Error; err != nil {
+		return err
+	}
+	if commission.Id == 0 {
+		return nil
+	}
+	claimed := commission.Status == ReferralCommissionStatusClaimed
+	if !claimed && commission.Status != commissionRefundHold {
+		return errors.New("退款返佣记录状态异常")
+	}
+	if status == RefundFailed {
+		if claimed {
+			return nil
+		}
+		return tx.Model(&commission).Update("status", ReferralCommissionStatusPending).Error
+	}
+	if status != RefundSuccess || commission.ClawbackQuota != 0 || commission.CommissionQuota <= 0 ||
+		commission.CommissionQuota > common.MaxQuota || order.CreditedQuota > common.MaxQuota {
+		return errors.New("退款返佣记录异常")
+	}
+	used := order.CreditedQuota - order.RefundQuota
+	portion := decimal.NewFromInt(int64(commission.CommissionQuota)).Mul(decimal.NewFromInt(int64(used)))
+	retainedQuota, _ := portion.QuoRem(decimal.NewFromInt(int64(order.CreditedQuota)), 0)
+	retained, clamp := common.QuotaFromDecimalChecked(retainedQuota)
+	if clamp != nil {
+		return clamp
+	}
+	commission.Status = ReferralCommissionStatusPending
+	if claimed {
+		commission.ClawbackQuota = commission.CommissionQuota - retained
+		commission.Status = commissionClawback
+	} else if retained == 0 {
+		commission.Status = commissionReversed
+	}
+	commission.RechargeQuota, commission.CommissionQuota = used, retained
+	return tx.Save(&commission).Error
+}
+
 // ResolveEpayRefund never contacts the gateway. Only a confirmed rejection
 // releases the hold. A crashed worker's attempt can be reconciled by root.
 func ResolveEpayRefund(id int, status string, reviewer int) error {
@@ -466,28 +518,8 @@ func ResolveEpayRefund(id int, status string, reviewer int) error {
 			updates["refund_quota"], updates["refund_cents"] = 0, 0
 		}
 		if status != RefundReview {
-			var commission ReferralCommission
-			if err := lockForUpdate(tx).Where("top_up_id = ? AND status = ?", order.Id, commissionRefundHold).
-				Limit(1).Find(&commission).Error; err != nil {
+			if err := resolveReferralRefund(tx, &order, status); err != nil {
 				return err
-			}
-			if commission.Id != 0 {
-				commission.Status = ReferralCommissionStatusPending
-				if status == RefundSuccess {
-					used := order.CreditedQuota - refund.RefundQuota
-					portion := decimal.NewFromInt(int64(commission.CommissionQuota)).Mul(decimal.NewFromInt(int64(used)))
-					retained, clamp := common.QuotaFromDecimalChecked(portion.DivRound(decimal.NewFromInt(int64(order.CreditedQuota)), 12).Truncate(0))
-					if clamp != nil {
-						return clamp
-					}
-					commission.RechargeQuota, commission.CommissionQuota = used, retained
-					if retained == 0 {
-						commission.Status = commissionReversed
-					}
-				}
-				if err := tx.Save(&commission).Error; err != nil {
-					return err
-				}
 			}
 		}
 		if err := tx.Model(&order).Updates(updates).Error; err != nil {

@@ -245,7 +245,11 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 	}
 
 	err := model.DB.Transaction(func(tx *gorm.DB) error {
+		if err := model.CheckSubscriptionUnitChange(tx, id, req.Plan.BillingUnit); err != nil {
+			return err
+		}
 		updateMap := map[string]interface{}{
+			"billing_unit":               req.Plan.BillingUnit,
 			"title":                      req.Plan.Title,
 			"subtitle":                   req.Plan.Subtitle,
 			"price_amount":               req.Plan.PriceAmount,

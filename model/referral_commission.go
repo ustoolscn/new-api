@@ -18,7 +18,28 @@ import (
 const (
 	ReferralCommissionStatusPending = "pending"
 	ReferralCommissionStatusClaimed = "claimed"
+	commissionClawback              = "clawback"
 )
+
+// CommissionQuota is the net earned amount. Until a claim offsets a refund,
+// the original payout still counts as claimed and its reversal reduces pending.
+const referralCommissionTotalsSQL = `
+	COALESCE(SUM(CASE status
+		WHEN '` + ReferralCommissionStatusPending + `' THEN commission_quota
+		WHEN '` + commissionClawback + `' THEN -clawback_quota
+		ELSE 0 END), 0) AS pending_quota,
+	COALESCE(SUM(CASE status
+		WHEN '` + ReferralCommissionStatusClaimed + `' THEN commission_quota
+		WHEN '` + commissionClawback + `' THEN commission_quota + clawback_quota
+		ELSE 0 END), 0) AS claimed_quota,
+	COALESCE(SUM(commission_quota), 0) AS total_quota`
+
+type referralCommissionTotals struct {
+	InviterId    int
+	PendingQuota int64
+	ClaimedQuota int64
+	TotalQuota   int64
+}
 
 type ReferralCommission struct {
 	Id              int     `json:"id"`
@@ -27,6 +48,7 @@ type ReferralCommission struct {
 	TopUpId         int     `json:"topup_id" gorm:"uniqueIndex"`
 	RechargeQuota   int     `json:"recharge_quota"`
 	CommissionQuota int     `json:"commission_quota"`
+	ClawbackQuota   int     `json:"-" gorm:"not null;default:0"` // Retain the reversal on the original payment after it is offset.
 	Rate            float64 `json:"rate"`
 	Status          string  `json:"status" gorm:"type:varchar(20);index:idx_referral_commission_inviter_status,priority:2"`
 	CreatedAt       int64   `json:"created_at" gorm:"autoCreateTime"`
@@ -332,7 +354,7 @@ func GetReferralOverview(inviterId int, pageInfo *common.PageInfo) (*ReferralOve
 
 	users := make([]ReferralInvitedUser, 0)
 	if err := DB.Model(&User{}).
-		Select("id", "username", "display_name", "created_at", "used_quota").
+		Select("id", "username", "display_name", "created_at", "used_quota + referral_adjustment AS used_quota").
 		Where("inviter_id = ?", inviterId).
 		Order("id DESC").
 		Limit(pageInfo.GetPageSize()).
@@ -409,14 +431,9 @@ func GetReferralOverview(inviterId int, pageInfo *common.PageInfo) (*ReferralOve
 		}
 	}
 
-	type referralTotals struct {
-		PendingQuota int64
-		ClaimedQuota int64
-		TotalQuota   int64
-	}
-	var totals referralTotals
+	var totals referralCommissionTotals
 	if err := DB.Model(&ReferralCommission{}).
-		Select("COALESCE(SUM(CASE WHEN status = ? THEN commission_quota ELSE 0 END), 0) AS pending_quota, COALESCE(SUM(CASE WHEN status = ? THEN commission_quota ELSE 0 END), 0) AS claimed_quota, COALESCE(SUM(commission_quota), 0) AS total_quota", ReferralCommissionStatusPending, ReferralCommissionStatusClaimed).
+		Select(referralCommissionTotalsSQL).
 		Where("inviter_id = ?", inviterId).
 		Scan(&totals).Error; err != nil {
 		return nil, err
@@ -424,7 +441,7 @@ func GetReferralOverview(inviterId int, pageInfo *common.PageInfo) (*ReferralOve
 
 	var inviteeConsumeTotal int64
 	if err := DB.Model(&User{}).
-		Select("COALESCE(SUM(used_quota), 0)").
+		Select("COALESCE(SUM(used_quota + referral_adjustment), 0)").
 		Where("inviter_id = ?", inviterId).
 		Scan(&inviteeConsumeTotal).Error; err != nil {
 		return nil, err
@@ -478,7 +495,7 @@ func GetInviteeConsumeReport(inviterId int, startTimestamp int64, endTimestamp i
 
 	var lifetimeTotal int64
 	if err := DB.Model(&User{}).
-		Select("COALESCE(SUM(used_quota), 0)").
+		Select("COALESCE(SUM(used_quota + referral_adjustment), 0)").
 		Where("inviter_id = ?", inviterId).
 		Scan(&lifetimeTotal).Error; err != nil {
 		return nil, err
@@ -486,7 +503,7 @@ func GetInviteeConsumeReport(inviterId int, startTimestamp int64, endTimestamp i
 
 	var rangeConsumeTotal int64
 	if err := DB.Table("quota_data").
-		Select("COALESCE(SUM(quota_data.quota), 0)").
+		Select("COALESCE(SUM(quota_data.quota + quota_data.referral_adjustment), 0)").
 		Joins("JOIN users ON users.id = quota_data.user_id").
 		Where("users.inviter_id = ? AND quota_data.created_at >= ? AND quota_data.created_at < ?", inviterId, startTimestamp, endTimestamp).
 		Scan(&rangeConsumeTotal).Error; err != nil {
@@ -508,7 +525,7 @@ func GetInviteeConsumeReport(inviterId int, startTimestamp int64, endTimestamp i
 
 	users := make([]ReferralInviteeConsumeUser, 0)
 	if err := DB.Model(&User{}).
-		Select("id", "username", "display_name", "created_at", "used_quota AS lifetime_consume_quota").
+		Select("id", "username", "display_name", "created_at", "used_quota + referral_adjustment AS lifetime_consume_quota").
 		Where("inviter_id = ?", inviterId).
 		Order("id DESC").
 		Limit(pageInfo.GetPageSize()).
@@ -555,7 +572,7 @@ func GetInviteeConsumeReport(inviterId int, startTimestamp int64, endTimestamp i
 		}
 		var consumeRows []rangeConsumeRow
 		if err := DB.Table("quota_data").
-			Select("user_id, COALESCE(SUM(quota), 0) AS consume_quota").
+			Select("user_id, COALESCE(SUM(quota + referral_adjustment), 0) AS consume_quota").
 			Where("user_id IN ? AND created_at >= ? AND created_at < ?", userIds, startTimestamp, endTimestamp).
 			Group("user_id").
 			Scan(&consumeRows).Error; err != nil {
@@ -828,15 +845,9 @@ func GetReferralInviterSummaries(pageInfo *common.PageInfo, keyword string) ([]R
 		}
 	}
 
-	type commissionAggregate struct {
-		InviterId    int
-		PendingQuota int64
-		ClaimedQuota int64
-		TotalQuota   int64
-	}
-	var commissionAggregates []commissionAggregate
+	var commissionAggregates []referralCommissionTotals
 	if err := DB.Model(&ReferralCommission{}).
-		Select("inviter_id, COALESCE(SUM(CASE WHEN status = ? THEN commission_quota ELSE 0 END), 0) AS pending_quota, COALESCE(SUM(CASE WHEN status = ? THEN commission_quota ELSE 0 END), 0) AS claimed_quota, COALESCE(SUM(commission_quota), 0) AS total_quota", ReferralCommissionStatusPending, ReferralCommissionStatusClaimed).
+		Select("inviter_id, "+referralCommissionTotalsSQL).
 		Where("inviter_id IN ?", inviterIdList).
 		Group("inviter_id").
 		Scan(&commissionAggregates).Error; err != nil {
@@ -856,7 +867,7 @@ func GetReferralInviterSummaries(pageInfo *common.PageInfo, keyword string) ([]R
 	}
 	var inviteeConsumeAggregates []inviteeConsumeAggregate
 	if err := DB.Model(&User{}).
-		Select("inviter_id, COALESCE(SUM(used_quota), 0) AS consume_total").
+		Select("inviter_id, COALESCE(SUM(used_quota + referral_adjustment), 0) AS consume_total").
 		Where("inviter_id IN ?", inviterIdList).
 		Group("inviter_id").
 		Scan(&inviteeConsumeAggregates).Error; err != nil {
@@ -879,13 +890,14 @@ func ClaimReferralCommissions(inviterId int) (int, error) {
 	claimedQuota := 0
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var inviter User
-		if err := lockForUpdate(tx).Select("id", "quota").Where("id = ?", inviterId).First(&inviter).Error; err != nil {
+		if err := lockForUpdate(tx).Select("id", "quota", "wallet_credits").Where("id = ?", inviterId).First(&inviter).Error; err != nil {
 			return err
 		}
 
 		var commissions []ReferralCommission
+		statuses := []string{ReferralCommissionStatusPending, commissionClawback}
 		if err := lockForUpdate(tx).
-			Where("inviter_id = ? AND status = ?", inviterId, ReferralCommissionStatusPending).
+			Where("inviter_id = ? AND status IN ?", inviterId, statuses).
 			Order("id ASC").
 			Find(&commissions).Error; err != nil {
 			return err
@@ -894,16 +906,26 @@ func ClaimReferralCommissions(inviterId int) (int, error) {
 			return nil
 		}
 
-		var total int64
+		var earned, reversed int64
 		commissionIds := make([]int, 0, len(commissions))
 		for _, commission := range commissions {
-			if commission.CommissionQuota <= 0 || total > int64(common.MaxQuota)-int64(commission.CommissionQuota) {
+			amount, sum := commission.CommissionQuota, &earned
+			if commission.Status == commissionClawback {
+				amount, sum = commission.ClawbackQuota, &reversed
+			}
+			if amount <= 0 || amount > common.MaxQuota || *sum > math.MaxInt64-int64(amount) {
 				return errors.New("referral commission exceeds quota limit")
 			}
-			total += int64(commission.CommissionQuota)
+			*sum += int64(amount)
 			commissionIds = append(commissionIds, commission.Id)
 		}
-		if total <= 0 || int64(inviter.Quota) > int64(common.MaxQuota)-total {
+		// A shortfall stays on the commission ledger. It never debits the
+		// wallet or spends the independent registration reward.
+		total := earned - reversed
+		if total <= 0 {
+			return nil
+		}
+		if total > common.MaxQuota || int64(inviter.Quota) > common.MaxQuota-total || inviter.WalletCredits > math.MaxInt64-total {
 			return errors.New("claim would exceed account balance limit")
 		}
 
@@ -912,12 +934,11 @@ func ClaimReferralCommissions(inviterId int) (int, error) {
 			Updates(walletCreditUpdates(claimedQuota)).Error; err != nil {
 			return err
 		}
-		now := common.GetTimestamp()
 		result := tx.Model(&ReferralCommission{}).
-			Where("id IN ? AND inviter_id = ? AND status = ?", commissionIds, inviterId, ReferralCommissionStatusPending).
+			Where("id IN ? AND inviter_id = ? AND status IN ?", commissionIds, inviterId, statuses).
 			Updates(map[string]interface{}{
 				"status":     ReferralCommissionStatusClaimed,
-				"claimed_at": now,
+				"claimed_at": gorm.Expr("CASE WHEN clawback_quota > 0 THEN claimed_at ELSE ? END", common.GetTimestamp()),
 			})
 		if result.Error != nil {
 			return result.Error

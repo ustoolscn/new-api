@@ -44,6 +44,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { formatAllowance } from '@/features/subscriptions/lib/format'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
@@ -802,6 +803,12 @@ export function useCommonLogsColumns(
         const isHybrid = other?.billing_source === 'hybrid'
 
         if (isSubscription || isHybrid) {
+          const deduction = formatAllowance(
+            other?.subscription_consumed ?? quota,
+            other?.subscription_billing_unit,
+            t,
+            formatLogQuota
+          )
           return (
             <TooltipProvider>
               <Tooltip>
@@ -824,8 +831,7 @@ export function useCommonLogsColumns(
                   {isHybrid ? (
                     <div className='space-y-0.5 text-xs'>
                       <div>
-                        {t('Deducted by subscription')}:{' '}
-                        {formatLogQuota(other?.subscription_consumed ?? 0)}
+                        {t('Deducted by subscription')}: {deduction}
                       </div>
                       <div>
                         {t('Wallet remainder')}:{' '}
@@ -834,7 +840,7 @@ export function useCommonLogsColumns(
                     </div>
                   ) : (
                     <span>
-                      {t('Deducted by subscription')}: {formatLogQuota(quota)}
+                      {t('Deducted by subscription')}: {deduction}
                     </span>
                   )}
                 </TooltipContent>

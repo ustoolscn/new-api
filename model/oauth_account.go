@@ -32,7 +32,7 @@ func GetOAuthAccountSubscriptionData(userID int, now int64) (*OAuthAccountSubscr
 
 	var subscriptions []UserSubscription
 	if err := DB.Where("user_id = ? AND status = ? AND end_time > ?", userID, "active", now).
-		Select("id", "plan_id", "amount_total", "amount_used", "start_time", "end_time", "status", "last_reset_time", "next_reset_time").
+		Select("id", "plan_id", "billing_unit", "amount_total", "amount_used", "start_time", "end_time", "status", "last_reset_time", "next_reset_time").
 		Order("end_time asc, id asc").
 		Find(&subscriptions).Error; err != nil {
 		return nil, err

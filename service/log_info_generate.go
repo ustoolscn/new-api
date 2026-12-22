@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
@@ -225,10 +226,14 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other map[string]interf
 			other["subscription_plan_title"] = relayInfo.SubscriptionPlanTitle
 		}
 		consumed := relayInfo.SubscriptionPreConsumed + relayInfo.SubscriptionPostDelta
-		if consumed < 0 {
-			consumed = 0
-		}
 		usedFinal := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
+		if len(relayInfo.SubscriptionAllocations) > 0 {
+			first := relayInfo.SubscriptionAllocations[0]
+			if first.BillingUnit == model.SubscriptionUnitTokens || first.BillingUnit == model.SubscriptionUnitRequests {
+				other["subscription_billing_unit"] = first.BillingUnit
+				usedFinal = first.AmountUsedAfter
+			}
+		}
 		if usedFinal < 0 {
 			usedFinal = 0
 		}

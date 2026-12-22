@@ -94,6 +94,8 @@ type SubscriptionWindowCycleLog struct {
 }
 
 type SubscriptionAllocationLog struct {
+	BillingUnit        string                       `json:"billing_unit,omitempty"`
+	CoveredQuota       int64                        `json:"covered_quota,omitempty"`
 	UserSubscriptionId int                          `json:"user_subscription_id"`
 	PlanId             int                          `json:"plan_id"`
 	PlanTitle          string                       `json:"plan_title,omitempty"`
@@ -159,7 +161,7 @@ type RelayInfo struct {
 	// SubscriptionId is the primary user_subscriptions.id used when BillingSource is "subscription" or "hybrid"
 	SubscriptionId         int
 	SubscriptionUsageCycle int64
-	// SubscriptionPreConsumed is the amount pre-consumed on subscriptions
+	// SubscriptionPreConsumed is the reservation in the first contributing plan's unit.
 	SubscriptionPreConsumed int64
 	// SubscriptionPostDelta is the post-consume delta applied to subscriptions (can be negative).
 	SubscriptionPostDelta int64
@@ -168,6 +170,10 @@ type RelayInfo struct {
 	SubscriptionPlanTitle string
 	// SubscriptionAllocations captures per-subscription details when one or more subscriptions participate.
 	SubscriptionAllocations []SubscriptionAllocationLog
+	// Raw input and output are independent of the normal monetary charge.
+	SubscriptionEstimatedTokens int
+	SubscriptionActualTokens    int
+	ReferralAdjustment          int64
 	// WalletQuotaDeducted tracks the wallet portion in hybrid/wallet billing for clear logs.
 	WalletQuotaDeducted int64
 	// WalletFallbackReason explains why a request fell back to wallet ("scope_mismatch" / "window_exhausted" / "").

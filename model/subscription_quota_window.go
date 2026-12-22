@@ -239,7 +239,7 @@ func EnsureSubscriptionWindowsTx(tx *gorm.DB, sub *UserSubscription, plan *Subsc
 	}
 	// Legacy compatibility: if plan has explicit multi-window rules and subscription has zero usage,
 	// initialize from plan; otherwise materialize legacy single-bucket state without losing usage.
-	if plan != nil && len(plan.QuotaWindows) > 0 && sub.AmountUsed == 0 && sub.LifetimeUsed == 0 {
+	if plan != nil && plan.BillingUnit == sub.BillingUnit && len(plan.QuotaWindows) > 0 && sub.AmountUsed == 0 && sub.LifetimeUsed == 0 {
 		return InitSubscriptionWindowsTx(tx, sub, plan, now)
 	}
 	if sub.AmountTotal <= 0 {
@@ -374,6 +374,9 @@ func AdjustWindowUsage(w *UserSubscriptionWindow, quotaDelta int64, requestDelta
 	}
 	w.QuotaUsed = nextQuota
 	if requestDelta != 0 {
+		if requestDelta > 0 && w.RequestUsed > math.MaxInt64-requestDelta {
+			return errors.New("subscription request count overflow")
+		}
 		nextReq := max(int64(0), w.RequestUsed+requestDelta)
 		w.RequestUsed = nextReq
 	}

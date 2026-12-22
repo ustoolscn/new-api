@@ -9,6 +9,13 @@ import (
 	"github.com/QuantumNous/new-api/common"
 )
 
+// BillingUnit applies to all windows on a plan. PriceAmount remains the SKU price.
+const (
+	SubscriptionUnitQuota    = "quota"
+	SubscriptionUnitTokens   = "tokens"
+	SubscriptionUnitRequests = "requests"
+)
+
 // Subscription window modes
 const (
 	SubscriptionWindowModeRollingOnUse  = "rolling_on_use"
@@ -122,6 +129,7 @@ type SubscriptionWindowCycleRef struct {
 
 // TaskSubscriptionSplit stores one subscription's share of a task payment for reversal/recalculation.
 type TaskSubscriptionSplit struct {
+	BillingUnit        string                       `json:"billing_unit,omitempty"`
 	UserSubscriptionId int                          `json:"user_subscription_id"`
 	UsageCycle         int64                        `json:"usage_cycle"`
 	PaidQuota          int64                        `json:"paid_quota"`
@@ -636,6 +644,11 @@ func (p *SubscriptionPlan) SyncJSONFields() error {
 		return nil
 	}
 	p.NormalizeDefaults()
+	switch p.BillingUnit {
+	case SubscriptionUnitQuota, SubscriptionUnitTokens, SubscriptionUnitRequests:
+	default:
+		return errors.New("无效的套餐计费方式")
+	}
 	opts, err := NormalizeBillingOptions(p.BillingOptions)
 	if err != nil {
 		return err
@@ -661,6 +674,21 @@ func (p *SubscriptionPlan) SyncJSONFields() error {
 	windows, err := NormalizeQuotaWindowRules(p.QuotaWindows)
 	if err != nil {
 		return err
+	}
+	if p.BillingUnit != SubscriptionUnitQuota {
+		// Integer limits must round-trip exactly through the browser.
+		const maxSafeInteger = 1<<53 - 1
+		if len(windows) == 0 && (p.TotalAmount <= 0 || p.TotalAmount > maxSafeInteger) {
+			return errors.New("按量套餐需要设置有效的用量上限")
+		}
+		for _, w := range windows {
+			if w.QuotaLimit <= 0 || w.QuotaLimit > maxSafeInteger || w.RequestLimit > maxSafeInteger {
+				return errors.New("按量套餐的窗口用量上限必须是有效的正整数")
+			}
+			if p.BillingUnit == SubscriptionUnitRequests && w.RequestLimit != 0 {
+				return errors.New("按次套餐只需设置次数上限")
+			}
+		}
 	}
 	p.QuotaWindows = windows
 	p.QuotaWindowsJSON = marshalJSONString(windows)

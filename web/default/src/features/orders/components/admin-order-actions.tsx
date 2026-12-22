@@ -45,6 +45,16 @@ type Props = { order: TopupRecord; onSubmit: () => void }
 export function PaymentStatus(props: { order: TopupRecord }) {
   const { t } = useTranslation()
   const config = getStatusConfig(props.order.status)
+  if (props.order.refund_status === 'transferred') {
+    return (
+      <StatusBadge
+        label={t('Transferred to balance')}
+        variant='info'
+        showDot
+        copyable={false}
+      />
+    )
+  }
   const refunded = props.order.refund_status === 'success'
   return (
     <StatusBadge

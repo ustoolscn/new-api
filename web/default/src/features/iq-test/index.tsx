@@ -39,6 +39,7 @@ import {
 } from '@/components/ui/popover'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import dayjs from '@/lib/dayjs'
+import { cn } from '@/lib/utils'
 
 import {
   getResultPage,
@@ -261,11 +262,13 @@ export const GroupIQPreview = memo(function GroupIQPreview({
   items,
   selectedId,
   onSelect,
+  size = 'compact',
 }: {
   name: string
   items: PelicanIndexEntry[]
   selectedId?: string
   onSelect: (id: string | undefined) => void
+  size?: 'compact' | 'card'
 }) {
   const { t } = useTranslation()
   const container = useRef<HTMLDivElement>(null)
@@ -321,8 +324,12 @@ export const GroupIQPreview = memo(function GroupIQPreview({
     }
     return query.isPending ? t('Loading...') : t('No test results yet')
   }
+  const isCard = size === 'card'
   return (
-    <div ref={container} className='flex items-center justify-end'>
+    <div
+      ref={container}
+      className={cn(isCard ? 'w-full' : 'flex items-center justify-end')}
+    >
       <Popover
         open={open && !selectedId}
         onOpenChange={(next) => {
@@ -336,9 +343,21 @@ export const GroupIQPreview = memo(function GroupIQPreview({
           delay={140}
           closeDelay={160}
           aria-label={`${name} · ${t('IQ Test')} · ${t('Test results')}`}
-          className='group/iq focus-visible:ring-ring flex min-h-10 cursor-pointer items-center gap-1 rounded-md focus-visible:ring-2 focus-visible:outline-none'
+          className={cn(
+            'group/iq focus-visible:ring-ring flex cursor-pointer items-center focus-visible:ring-2 focus-visible:outline-none',
+            isCard
+              ? 'block w-full rounded-lg'
+              : 'min-h-10 gap-1 rounded-md'
+          )}
         >
-          <div className='bg-muted ring-border group-hover/iq:ring-primary/60 relative aspect-video w-14 overflow-hidden rounded-md ring-1 sm:w-16'>
+          <div
+            className={cn(
+              'bg-muted ring-border/80 group-hover/iq:ring-primary/75 relative aspect-video overflow-hidden ring-1 transition-all',
+              isCard
+                ? 'w-full rounded-lg shadow-xs group-hover/iq:shadow-sm'
+                : 'w-14 rounded-md sm:w-16'
+            )}
+          >
             {newest ? (
               <Illustration
                 key={newest.id}
@@ -351,11 +370,21 @@ export const GroupIQPreview = memo(function GroupIQPreview({
                 {current.isPending ? '…' : '—'}
               </span>
             )}
+            {isCard && (
+              <span
+                aria-hidden='true'
+                className='bg-background/75 text-foreground/85 ring-border/70 group-hover/iq:bg-background/95 group-hover/iq:text-foreground absolute right-1.5 bottom-1.5 grid size-5 place-items-center rounded-full shadow-xs ring-1 backdrop-blur-xs transition-all'
+              >
+                <ChevronDown className='size-3 transition-transform group-aria-expanded/iq:rotate-180' />
+              </span>
+            )}
           </div>
-          <ChevronDown
-            aria-hidden='true'
-            className='text-muted-foreground size-3.5 transition-transform group-aria-expanded/iq:rotate-180'
-          />
+          {!isCard && (
+            <ChevronDown
+              aria-hidden='true'
+              className='text-muted-foreground size-3.5 transition-transform group-aria-expanded/iq:rotate-180'
+            />
+          )}
         </PopoverTrigger>
         <PopoverContent
           side='bottom'

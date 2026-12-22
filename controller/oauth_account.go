@@ -25,6 +25,7 @@ type OAuthAccountPlan struct {
 }
 
 type OAuthAccountSubscription struct {
+	BillingUnit     string            `json:"billing_unit"`
 	Id              int               `json:"id"`
 	PlanId          int               `json:"plan_id"`
 	Status          string            `json:"status"`
@@ -86,6 +87,7 @@ func GetOAuthAccount(c *gin.Context) {
 	subscriptions := make([]OAuthAccountSubscription, 0, len(subscriptionData.Subscriptions))
 	for _, subscription := range subscriptionData.Subscriptions {
 		item := OAuthAccountSubscription{
+			BillingUnit:   subscription.BillingUnit,
 			Id:            subscription.Id,
 			PlanId:        subscription.PlanId,
 			Status:        subscription.Status,

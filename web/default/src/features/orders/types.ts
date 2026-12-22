@@ -36,6 +36,9 @@ export type UserOrder = {
   invoice_request_id: number
   invoice_status: InvoiceStatus | ''
   invoice_eligible: boolean
+  transfer_available?: boolean
+  transferred_quota?: number
+  balance_refund_quota?: number
   refund_status: 'success' | ''
   refund_cents: number
 }
@@ -45,7 +48,10 @@ export type RefundStatus = 'processing' | 'review' | 'failed' | 'success'
 export type RefundQuote = {
   subscription_id?: number
   subscription_used_quota?: number
+  subscription_billing_unit?: 'requests' | 'tokens'
+  subscription_total_units?: number
   balance_refund?: boolean
+  wallet_transfer?: boolean
   paid_usd?: string
   fee_usd?: string
   refund_usd?: string
