@@ -68,6 +68,7 @@ func RerankHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		jinaResp.Usage.PromptTokens = jinaResp.Usage.TotalTokens
 	}
 
+	info.ObserveJSONResponseModel(responseBody)
 	c.Writer.Header().Set("Content-Type", "application/json")
 	c.JSON(http.StatusOK, jinaResp)
 	return &jinaResp.Usage, nil

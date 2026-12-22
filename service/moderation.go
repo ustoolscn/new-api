@@ -87,6 +87,8 @@ var moderationCategoryNamesZH = map[string]string{
 	"violence/graphic":       "血腥暴力内容",
 }
 
+const blockedConversationHint = "当前会话的上下文已被违规内容污染，无法继续使用。请新建会话。"
+
 func (r *ModerationResult) BlockError() error {
 	categories := slices.Clone(r.BlockedCategories)
 	slices.Sort(categories)
@@ -97,7 +99,7 @@ func (r *ModerationResult) BlockError() error {
 			labels[i] = category
 		}
 	}
-	return fmt.Errorf("request content rejected by moderation: %s (内容审核未通过，命中“%s”)",
+	return fmt.Errorf("request content rejected by moderation: %s (内容审核未通过，命中“%s”。"+blockedConversationHint+")",
 		strings.Join(categories, ", "), strings.Join(labels, "”、“"))
 }
 

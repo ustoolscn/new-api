@@ -45,10 +45,15 @@ func DefaultRouteStrategySettings() RoutePolicy {
 		Ranking:         "cost",
 		CostBandPercent: 0,
 		Interval:        1,
-		Window:          5,
+		Window:          10,
 		Minimum:         3,
 		ProbeMinimum:    3,
 		Success:         95,
+		ShortMinimum:    10,
+		ShortSuccess:    70,
+		LongDays:        RouteSampleRetentionDays,
+		LongMinimum:     100,
+		LongSuccess:     90,
 		Latency:         3000,
 		ImageLatency:    120000,
 		HoldMinutes:     10,
@@ -78,6 +83,7 @@ func decodeRouteStrategy(item *RouteStrategy) error {
 		return err
 	}
 	item.Settings.syncRankOrder()
+	item.Settings.defaultChannelRates()
 	return nil
 }
 
@@ -317,6 +323,7 @@ func SaveRouteStrategy(item RouteStrategy) (RouteStrategy, error) {
 		return item, err
 	}
 	item.Settings.syncRankOrder()
+	item.Settings.defaultChannelRates()
 	if item.ID < 0 || (item.ID == 0) != (item.Revision == "") {
 		return item, ErrStrategyChanged
 	}

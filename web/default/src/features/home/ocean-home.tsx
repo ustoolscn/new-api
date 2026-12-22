@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Check, Copy, Download } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -236,6 +236,19 @@ export function OceanHome({
   terrain?: ReactNode
 }) {
   const { t } = useTranslation()
+  const catalogRef = useRef<HTMLElement>(null)
+  const [nearCatalog, setNearCatalog] = useState(false)
+  useEffect(() => {
+    const section = catalogRef.current
+    if (!section) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return
+      setNearCatalog(true)
+      observer.disconnect()
+    })
+    observer.observe(section)
+    return () => observer.disconnect()
+  }, [])
   const {
     data: vendors = [],
     isPending,
@@ -272,7 +285,12 @@ export function OceanHome({
         </div>
       </section>
       <OceanGuide overland={!!terrain} />
-      <section className='ocean-catalog' id='ocean-models' tabIndex={-1}>
+      <section
+        ref={catalogRef}
+        className='ocean-catalog'
+        id='ocean-models'
+        tabIndex={-1}
+      >
         <div className='ocean-panel'>
           <h2 className='ocean-kicker'>
             <Chapter number='02' />
@@ -288,7 +306,11 @@ export function OceanHome({
                 aria-pressed={v.id === active?.id}
                 onClick={() => setSelected(v.id)}
               >
-                {getLobeIcon(v.icon, 30)}
+                {nearCatalog ? (
+                  getLobeIcon(v.icon, 30)
+                ) : (
+                  <span aria-hidden style={{ width: 30, height: 30 }} />
+                )}
                 <span>{v.name}</span>
               </button>
             ))}

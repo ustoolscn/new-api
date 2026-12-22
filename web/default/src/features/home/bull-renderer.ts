@@ -179,7 +179,7 @@ export async function mountHerd(
   function measure() {
     const w = canvas.clientWidth || 1,
       h = canvas.clientHeight || 1
-    const ratio = Math.min(devicePixelRatio, 1.6, Math.sqrt(1870000 / (w * h)))
+    const ratio = Math.min(devicePixelRatio, 1.25, Math.sqrt(1440000 / (w * h)))
     if (
       canvas.width !== Math.round(w * ratio) ||
       canvas.height !== Math.round(h * ratio)
@@ -209,6 +209,10 @@ export async function mountHerd(
   function draw(now: number) {
     frame = 0
     if (signal.aborted || document.hidden) return
+    if (!reduced.matches && previous && now - previous < 15) {
+      frame = requestAnimationFrame(draw)
+      return
+    }
     const firstFrame = previous === 0
     const dt = firstFrame ? 0 : (now - previous) / 1000
     previous = now

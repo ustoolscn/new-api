@@ -109,7 +109,13 @@ export function CinematicBackdrop({
       const rect = canvas.getBoundingClientRect()
       width = Math.max(1, Math.round(rect.width))
       height = Math.max(1, Math.round(rect.height))
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+      // One animation loop per canvas, including after ResizeObserver updates.
+      cancelAnimationFrame(raf)
+      const dpr = Math.min(
+        window.devicePixelRatio || 1,
+        1,
+        Math.sqrt(1000000 / (width * height))
+      )
       canvas.width = Math.round(width * dpr)
       canvas.height = Math.round(height * dpr)
       context.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -120,8 +126,8 @@ export function CinematicBackdrop({
     function render(now: number, force = false) {
       raf = 0
       if (document.hidden) return
-      // Throttle ambient particles to ~30fps to keep main UI 100% fluid.
-      if (!force && now - lastDraw < 32) {
+      // Ambient motion can run below the foreground refresh rate.
+      if (!force && now - lastDraw < 48) {
         if (!reduced.matches) raf = requestAnimationFrame(render)
         return
       }
@@ -221,10 +227,10 @@ export function CinematicBackdrop({
 
     const observer = new ResizeObserver(resize)
     observer.observe(canvas)
-    resize()
+    reduced.addEventListener('change', resize)
 
     function onVisibility() {
-      if (!document.hidden && !raf && !reduced.matches) {
+      if (!document.hidden && !raf) {
         lastTick = performance.now()
         raf = requestAnimationFrame(render)
       }
@@ -234,6 +240,7 @@ export function CinematicBackdrop({
     return () => {
       cancelAnimationFrame(raf)
       observer.disconnect()
+      reduced.removeEventListener('change', resize)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [mode, resolvedTheme, variant])

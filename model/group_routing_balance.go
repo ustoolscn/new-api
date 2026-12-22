@@ -21,18 +21,19 @@ func (r RouteBalanceConfig) usd(amount float64) float64 {
 
 type RouteBalance struct {
 	RemainingSeconds *float64
-	NextLowAlert     int64  `gorm:"default:0"`
-	NextTimeAlert    int64  `gorm:"default:0"`
-	ChannelID        int    `gorm:"primaryKey;autoIncrement:false"`
-	Source           string `gorm:"primaryKey;size:32"`
-	NextCheck        int64
-	CheckedAt        int64
-	Available        bool
-	Amount           float64
-	Unit             string `gorm:"size:24"`
+	// Retained for rollback to releases with independent balance emails.
+	NextLowAlert  int64  `gorm:"default:0"`
+	NextTimeAlert int64  `gorm:"default:0"`
+	ChannelID     int    `gorm:"primaryKey;autoIncrement:false"`
+	Source        string `gorm:"primaryKey;size:32"`
+	NextCheck     int64
+	CheckedAt     int64
+	Available     bool
+	Amount        float64
+	Unit          string `gorm:"size:24"`
 }
 
-func validBalanceSource(source string) bool {
+func ValidBalanceSource(source string) bool {
 	switch source {
 	case "", "newapi", "sub2api", "apikeyfan", "change2pro", "billing":
 		return true
@@ -72,41 +73,18 @@ func balanceLifetime(prev RouteBalance, started int64, amount float64, unit stri
 }
 
 func StoreRouteBalance(id int, source string, started int64, amount float64, unit string, available bool) error {
-	_, err := StoreBalanceEstimate(id, source, started, amount, unit, available)
-	return err
-}
-
-// Return an alert only to the node committing this poll. The cooldown is per
-// channel/source, independent of the channel's absolute low balance warning.
-func StoreBalanceEstimate(id int, source string, started int64, amount float64, unit string, available bool) (*float64, error) {
 	var prev RouteBalance
 	if err := DB.Where("channel_id = ? AND source = ?", id, source).Take(&prev).Error; err != nil {
-		return nil, err
+		return err
 	}
 	values := map[string]any{"checked_at": started, "available": available, "remaining_seconds": nil}
-	var alert *float64
 	if available {
 		values["amount"], values["unit"] = amount, unit
-		lifetime := balanceLifetime(prev, started, amount, unit)
-		values["remaining_seconds"] = lifetime
-		if lifetime != nil && *lifetime < 1800 && started >= prev.NextTimeAlert && started > prev.CheckedAt {
-			alert = lifetime
-			values["next_time_alert"] = started + 1800
-		} else if amount > prev.Amount || (lifetime != nil && *lifetime >= 1800) {
-			values["next_time_alert"] = 0
-		}
+		values["remaining_seconds"] = balanceLifetime(prev, started, amount, unit)
 	}
-	res := DB.Model(&RouteBalance{}).Where("channel_id = ? AND source = ? AND next_check = ? AND checked_at = ? AND checked_at <= ?", id, source, started+RouteBalanceInterval, prev.CheckedAt, started).Updates(values)
-	if res.RowsAffected != 1 {
-		return nil, res.Error
-	}
-	return alert, res.Error
-}
-
-// Only one low-balance message per channel, including across scheduler nodes.
-func ClaimLowBalanceAlert(id int, source string, at, now int64) (bool, error) {
-	result := DB.Model(&RouteBalance{}).Where("channel_id = ? AND source = ? AND checked_at = ? AND available = ? AND next_low_alert <= ?", id, source, at, true, now).Update("next_low_alert", now+1800)
-	return result.RowsAffected == 1, result.Error
+	return DB.Model(&RouteBalance{}).
+		Where("channel_id = ? AND source = ? AND next_check = ? AND checked_at = ? AND checked_at <= ?", id, source, started+RouteBalanceInterval, prev.CheckedAt, started).
+		Updates(values).Error
 }
 
 type routeBalances map[int]RouteBalance

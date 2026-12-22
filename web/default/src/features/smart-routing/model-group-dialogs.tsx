@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowDown,
   ArrowUp,
@@ -27,7 +26,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -48,266 +47,9 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { getSystemOptions } from '@/features/system-settings/api'
-import { getOptionValue } from '@/features/system-settings/hooks/use-system-options'
-import { useUpdateOption } from '@/features/system-settings/hooks/use-update-option'
 import { UserRoleGroupsSection } from '@/features/system-settings/models/user-role-groups-section'
-import { safeJsonParse } from '@/features/system-settings/utils/json-parser'
-import { ROLE } from '@/lib/roles'
-import { useAuthStore } from '@/stores/auth-store'
 
-export type ModelGroupConfig = {
-  name: string
-  ratio: number
-  selectable: boolean
-  description: string
-}
-
-export function useGroupConfigOptions() {
-  const isRoot = useAuthStore((s) => s.auth.user?.role === ROLE.SUPER_ADMIN)
-  const optionsQuery = useQuery({
-    queryKey: ['system-options'],
-    queryFn: getSystemOptions,
-    enabled: isRoot,
-    staleTime: 5 * 60 * 1000,
-  })
-  const updateOption = useUpdateOption()
-  const queryClient = useQueryClient()
-
-  const parsedOptions = useMemo(
-    () =>
-      getOptionValue(optionsQuery.data?.data, {
-        GroupRatio: '{}',
-        UserUsableGroups: '{}',
-        AutoGroups: '["default"]',
-        DefaultUseAutoGroup: false,
-        TopupGroupRatio: '{}',
-        GroupGroupRatio: '{}',
-        'group_ratio_setting.group_special_usable_group': '{}',
-      }),
-    [optionsQuery.data?.data]
-  )
-
-  const rawGroupRatio = parsedOptions.GroupRatio
-  const rawUserUsableGroups = parsedOptions.UserUsableGroups
-  const rawAutoGroups = parsedOptions.AutoGroups
-  const defaultUseAutoGroup = parsedOptions.DefaultUseAutoGroup
-  const rawTopupGroupRatio = parsedOptions.TopupGroupRatio
-  const rawGroupGroupRatio = parsedOptions.GroupGroupRatio
-  const rawGroupSpecialUsableGroup =
-    parsedOptions['group_ratio_setting.group_special_usable_group']
-
-  const groupRatioMap = useMemo(
-    () =>
-      safeJsonParse<Record<string, number>>(rawGroupRatio, {
-        fallback: {},
-        silent: true,
-      }),
-    [rawGroupRatio]
-  )
-
-  const userUsableMap = useMemo(
-    () =>
-      safeJsonParse<Record<string, string>>(rawUserUsableGroups, {
-        fallback: {},
-        silent: true,
-      }),
-    [rawUserUsableGroups]
-  )
-
-  const autoGroups = useMemo(() => {
-    const parsed = safeJsonParse<unknown>(rawAutoGroups, {
-      fallback: ['default'],
-      silent: true,
-    })
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === 'string' && !!item)
-      : []
-  }, [rawAutoGroups])
-
-  const modelGroups = useMemo<ModelGroupConfig[]>(() => {
-    const names = new Set<string>([
-      ...Object.keys(groupRatioMap),
-      ...Object.keys(userUsableMap).filter((k) => k !== 'auto'),
-    ])
-    return [...names]
-      .filter((name) => name && name !== 'auto')
-      .sort((a, b) => {
-        if (a === 'default') return -1
-        if (b === 'default') return 1
-        return a.localeCompare(b)
-      })
-      .map((name) => {
-        const rawRatio = Number(groupRatioMap[name])
-        return {
-          name,
-          ratio: Number.isFinite(rawRatio) ? rawRatio : 1,
-          selectable: Object.hasOwn(userUsableMap, name),
-          description: userUsableMap[name] ?? '',
-        }
-      })
-  }, [groupRatioMap, userUsableMap])
-
-  const modelGroupMap = useMemo(() => {
-    const map = new Map<string, ModelGroupConfig>()
-    for (const item of modelGroups) {
-      map.set(item.name, item)
-    }
-    return map
-  }, [modelGroups])
-
-  const invalidateAll = useCallback(async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['system-options'] }),
-      queryClient.invalidateQueries({ queryKey: ['route-overview'] }),
-      queryClient.invalidateQueries({ queryKey: ['groups'] }),
-    ])
-  }, [queryClient])
-
-  const saveModelGroup = useCallback(
-    async (payload: {
-      originalName?: string
-      name: string
-      ratio: number
-      selectable: boolean
-      description: string
-    }) => {
-      const trimmed = payload.name.trim()
-      if (!trimmed) throw new Error('Group name is required')
-      if (trimmed === 'auto') {
-        throw new Error('auto is reserved for system auto-group')
-      }
-
-      const nextRatio = { ...groupRatioMap }
-      const nextUsable = { ...userUsableMap }
-      let nextAuto = [...autoGroups]
-      let autoChanged = false
-
-      if (payload.originalName && payload.originalName !== trimmed) {
-        delete nextRatio[payload.originalName]
-        delete nextUsable[payload.originalName]
-        if (nextAuto.includes(payload.originalName)) {
-          nextAuto = nextAuto.map((g) =>
-            g === payload.originalName ? trimmed : g
-          )
-          autoChanged = true
-        }
-      }
-
-      nextRatio[trimmed] = payload.ratio
-      if (payload.selectable) {
-        nextUsable[trimmed] = payload.description.trim()
-      } else {
-        delete nextUsable[trimmed]
-      }
-
-      await updateOption.mutateAsync({
-        key: 'GroupRatio',
-        value: JSON.stringify(nextRatio),
-      })
-      await updateOption.mutateAsync({
-        key: 'UserUsableGroups',
-        value: JSON.stringify(nextUsable),
-      })
-      if (autoChanged) {
-        await updateOption.mutateAsync({
-          key: 'AutoGroups',
-          value: JSON.stringify(nextAuto),
-        })
-      }
-      await invalidateAll()
-    },
-    [autoGroups, groupRatioMap, invalidateAll, updateOption, userUsableMap]
-  )
-
-  const deleteModelGroup = useCallback(
-    async (name: string) => {
-      const nextRatio = { ...groupRatioMap }
-      const nextUsable = { ...userUsableMap }
-      delete nextRatio[name]
-      delete nextUsable[name]
-      const nextAuto = autoGroups.filter((g) => g !== name)
-
-      await updateOption.mutateAsync({
-        key: 'GroupRatio',
-        value: JSON.stringify(nextRatio),
-      })
-      await updateOption.mutateAsync({
-        key: 'UserUsableGroups',
-        value: JSON.stringify(nextUsable),
-      })
-      if (nextAuto.length !== autoGroups.length) {
-        await updateOption.mutateAsync({
-          key: 'AutoGroups',
-          value: JSON.stringify(nextAuto),
-        })
-      }
-      await invalidateAll()
-    },
-    [autoGroups, groupRatioMap, invalidateAll, updateOption, userUsableMap]
-  )
-
-  const saveAutoGroupConfig = useCallback(
-    async (payload: { defaultUseAutoGroup: boolean; autoGroups: string[] }) => {
-      const cleaned = payload.autoGroups.filter((g) => g && g !== 'auto')
-      const effectiveAutoGroups =
-        payload.defaultUseAutoGroup && cleaned.length === 0
-          ? [modelGroups[0]?.name || 'default']
-          : cleaned
-
-      await updateOption.mutateAsync({
-        key: 'DefaultUseAutoGroup',
-        value: payload.defaultUseAutoGroup,
-      })
-      await updateOption.mutateAsync({
-        key: 'AutoGroups',
-        value: JSON.stringify(effectiveAutoGroups),
-      })
-      await invalidateAll()
-    },
-    [invalidateAll, modelGroups, updateOption]
-  )
-
-  const saveMembershipConfig = useCallback(
-    async (payload: {
-      TopupGroupRatio: string
-      GroupGroupRatio: string
-      GroupSpecialUsableGroup: string
-    }) => {
-      await updateOption.mutateAsync({
-        key: 'TopupGroupRatio',
-        value: JSON.stringify(JSON.parse(payload.TopupGroupRatio)),
-      })
-      await updateOption.mutateAsync({
-        key: 'GroupGroupRatio',
-        value: JSON.stringify(JSON.parse(payload.GroupGroupRatio)),
-      })
-      await updateOption.mutateAsync({
-        key: 'group_ratio_setting.group_special_usable_group',
-        value: JSON.stringify(JSON.parse(payload.GroupSpecialUsableGroup)),
-      })
-      await invalidateAll()
-    },
-    [invalidateAll, updateOption]
-  )
-
-  return {
-    isRoot,
-    isLoading: optionsQuery.isLoading,
-    isSaving: updateOption.isPending,
-    modelGroups,
-    modelGroupMap,
-    autoGroups,
-    defaultUseAutoGroup,
-    rawTopupGroupRatio,
-    rawGroupGroupRatio,
-    rawGroupSpecialUsableGroup,
-    saveModelGroup,
-    deleteModelGroup,
-    saveAutoGroupConfig,
-    saveMembershipConfig,
-  }
-}
+import type { ModelGroupConfig } from './use-group-config-options'
 
 type ModelGroupEditDialogProps = {
   open: boolean
@@ -371,7 +113,9 @@ export function ModelGroupEditDialog({
     }
     if (trimmed === 'auto') {
       setError(
-        t('auto is reserved for system auto-group and needs no manual creation.')
+        t(
+          'auto is reserved for system auto-group and needs no manual creation.'
+        )
       )
       return
     }
@@ -545,15 +289,15 @@ export function ModelGroupEditDialog({
       <ConfirmDialog
         open={confirmDeleteOpen}
         onOpenChange={setConfirmDeleteOpen}
-        title={t('Delete model group?')}
+        title={`${t('Delete model group?')} · ${group?.name ?? ''}`}
         desc={
           channelCount > 0
             ? t(
-                'This group currently has {{count}} bound channels. Deleting its pricing config will remove it from selectable groups while channel bindings remain untouched.',
+                'This group will be removed from {{count}} channels. Channels left without a group will be disabled but kept.',
                 { count: channelCount }
               )
             : t(
-                'Remove this group from group ratios and user-selectable groups.'
+                'This group will be removed from all linked channels. Channels left without a group will be disabled but kept.'
               )
         }
         destructive
@@ -601,9 +345,7 @@ export function AutoGroupConfigDialog({
 
   const addableGroups = useMemo(
     () =>
-      availableGroups.filter(
-        (g) => g && g !== 'auto' && !order.includes(g)
-      ),
+      availableGroups.filter((g) => g && g !== 'auto' && !order.includes(g)),
     [availableGroups, order]
   )
 
@@ -904,7 +646,10 @@ export function MembershipGroupsPanel({
 
       {mode === 'visual' ? (
         <UserRoleGroupsSection
-          modelGroups={modelGroups.map((g) => ({ name: g.name, ratio: g.ratio }))}
+          modelGroups={modelGroups.map((g) => ({
+            name: g.name,
+            ratio: g.ratio,
+          }))}
           topupGroupRatio={topup}
           groupGroupRatio={overrides}
           groupSpecialUsableGroup={special}
@@ -940,7 +685,9 @@ export function MembershipGroupsPanel({
               />
             </div>
             <div className='space-y-1.5'>
-              <Label className='text-xs'>{t('Special usable group rules')}</Label>
+              <Label className='text-xs'>
+                {t('Special usable group rules')}
+              </Label>
               <Textarea
                 rows={10}
                 className='font-mono text-xs'

@@ -137,23 +137,27 @@ func readRouteSettings(db *gorm.DB, rows []GroupRoute) (routeSettings, error) {
 	return settings, nil
 }
 
+func (v RouteChannelSettings) applyToRule(r *RouteRule) {
+	r.Cost = v.Cost
+	r.BalanceSource = v.BalanceSource
+	r.BalanceCurrency = v.BalanceCurrency
+	r.BalanceFloor = v.BalanceFloor
+	if v.ProbeConfigured {
+		r.probeConfigured = true
+		r.Model = v.ProbeModel
+		r.Image = v.ProbeImage
+		r.ProbeInterval = v.ProbeInterval
+		r.AutoRecover = v.AutoRecover
+		r.IQEnabled = v.IQEnabled
+		r.IQInterval = v.IQInterval
+		r.IQQuestion = v.IQQuestion
+		r.IQKeywords = v.IQKeywords
+	}
+}
+
 func (settings routeSettings) apply(p RoutePolicy) {
 	for i, r := range p.Rules {
-		v := settings[r.ID]
-		p.Rules[i].Cost = v.Cost
-		p.Rules[i].BalanceSource = v.BalanceSource
-		p.Rules[i].BalanceCurrency = v.BalanceCurrency
-		p.Rules[i].BalanceFloor = v.BalanceFloor
-		if v.ProbeConfigured {
-			p.Rules[i].Model = v.ProbeModel
-			p.Rules[i].Image = v.ProbeImage
-			p.Rules[i].ProbeInterval = v.ProbeInterval
-			p.Rules[i].AutoRecover = v.AutoRecover
-			p.Rules[i].IQEnabled = v.IQEnabled
-			p.Rules[i].IQInterval = v.IQInterval
-			p.Rules[i].IQQuestion = v.IQQuestion
-			p.Rules[i].IQKeywords = v.IQKeywords
-		}
+		settings[r.ID].applyToRule(&p.Rules[i])
 	}
 }
 
@@ -232,6 +236,9 @@ func RouteEditor(group string) (RoutePolicy, string, []RouteMember, error) {
 	settings, err := readRouteSettings(DB, nil)
 	if err != nil {
 		return p, "", nil, err
+	}
+	if p.Enabled {
+		p.bindMembers(members)
 	}
 	settings.apply(p)
 	ruleByID := make(map[int]RouteRule, len(p.Rules))
@@ -510,6 +517,9 @@ func SaveChannelProbeSettings(channelID int, req ChannelProbeUpdateRequest, oper
 		BalanceCurrency: strings.TrimSpace(req.BalanceCurrency),
 		BalanceFloor:    req.BalanceFloor,
 	}.balanceConfig()
+	if !ValidBalanceSource(balCfg.BalanceSource) || (balCfg.BalanceCurrency != "" && balCfg.BalanceCurrency != "USD" && balCfg.BalanceCurrency != "CNY") {
+		return errors.New("invalid balance source or currency")
+	}
 
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var rows []GroupRoute

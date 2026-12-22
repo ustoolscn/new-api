@@ -64,13 +64,13 @@ func TestRelayModerationRejections(t *testing.T) {
 		{
 			name: "only blocked categories in stable order", format: types.RelayFormatOpenAI, key: "test", text: "hello",
 			categories: []string{"sexual/minors", "harassment", "sexual"},
-			want:       "request content rejected by moderation: harassment, sexual/minors (内容审核未通过，命中“骚扰”、“涉及未成年人的色情内容”)",
+			want:       "request content rejected by moderation: harassment, sexual/minors (内容审核未通过，命中“骚扰”、“涉及未成年人的色情内容”。当前会话的上下文已被违规内容污染，无法继续使用。请新建会话。)",
 			code:       "invalid_request",
 		},
 		{
 			name: "custom category", format: types.RelayFormatClaude, key: "test", text: "hello",
 			categories: []string{"custom"},
-			want:       "request content rejected by moderation: custom (内容审核未通过，命中“custom”)",
+			want:       "request content rejected by moderation: custom (内容审核未通过，命中“custom”。当前会话的上下文已被违规内容污染，无法继续使用。请新建会话。)",
 		},
 		{
 			name: "closed on service error", format: types.RelayFormatOpenAI, text: "hello",
@@ -78,7 +78,7 @@ func TestRelayModerationRejections(t *testing.T) {
 		},
 		{
 			name: "local sensitive word", format: types.RelayFormatOpenAI, text: "这条消息包含测试关键词。",
-			want: "sensitive words detected: 测试关键词 (命中敏感词“测试关键词”，请求已拦截)", code: "sensitive_words_detected",
+			want: "sensitive words detected: 测试关键词 (命中敏感词“测试关键词”，请求已拦截。当前会话的上下文已被违规内容污染，无法继续使用。请新建会话。)", code: "sensitive_words_detected",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

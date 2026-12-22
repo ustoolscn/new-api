@@ -18,12 +18,46 @@ import (
 )
 
 func GetPelicanResults(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if c.Query("view") == "index" {
+		index, err := model.RecentPelicanIndex(nil)
+		if err != nil {
+			common.ApiErrorMsg(c, "Unable to load test results")
+			return
+		}
+		common.ApiSuccess(c, index)
+		return
+	}
 	results, err := model.RecentPelicanResults()
 	if err != nil {
 		common.ApiErrorMsg(c, "Unable to load test results")
 		return
 	}
+	common.ApiSuccess(c, results)
+}
+
+func GetPelicanPage(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
+	group, ok := c.GetQuery("group")
+	parts := strings.SplitN(c.Query("ids"), ",", model.PelicanPageSize+1)
+	if !ok || group == "" || len(parts) > model.PelicanPageSize {
+		common.ApiErrorMsg(c, "Invalid gallery page")
+		return
+	}
+	ids := make([]int64, 0, len(parts))
+	for _, part := range parts {
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id <= 0 {
+			common.ApiErrorMsg(c, "Invalid gallery page")
+			return
+		}
+		ids = append(ids, id)
+	}
+	results, err := model.PelicanPage(group, ids)
+	if err != nil {
+		common.ApiErrorMsg(c, "Unable to load test results")
+		return
+	}
 	common.ApiSuccess(c, results)
 }
 

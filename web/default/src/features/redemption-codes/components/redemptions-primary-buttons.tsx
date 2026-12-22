@@ -69,7 +69,7 @@ export function RedemptionsPrimaryButtons() {
         </Button>
         <Button size='sm' onClick={() => setOpen('create')}>
           <Plus className='h-4 w-4' />
-          {t('Create Code')}
+          {t('Create Redemption Code')}
         </Button>
       </div>
 

@@ -22,11 +22,9 @@ import {
   MoreHorizontal,
   Settings2,
   Trash2,
-  Tags,
   TestTube,
   DollarSign,
   ListChecks,
-  SortAsc,
   RefreshCw,
   ArrowUpFromLine,
 } from 'lucide-react'
@@ -38,14 +36,11 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import {
   Tooltip,
   TooltipContent,
@@ -68,17 +63,8 @@ import { useChannels } from './channels-provider'
 
 export function ChannelsPrimaryButtons() {
   const { t } = useTranslation()
-  const {
-    setOpen,
-    setCurrentRow,
-    enableTagMode,
-    setEnableTagMode,
-    idSort,
-    setIdSort,
-    batchMode,
-    setBatchMode,
-    upstream,
-  } = useChannels()
+  const { setOpen, setCurrentRow, batchMode, setBatchMode, upstream } =
+    useChannels()
   const queryClient = useQueryClient()
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [showConsistencyDialog, setShowConsistencyDialog] = useState(false)
@@ -90,67 +76,24 @@ export function ChannelsPrimaryButtons() {
     ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
   )
 
-  const handleTagModeToggle = (checked: boolean) => {
-    localStorage.setItem('enable-tag-mode', String(checked))
-    setEnableTagMode(checked)
-  }
-
-  const handleIdSortToggle = (checked: boolean) => {
-    localStorage.setItem('channels-id-sort', String(checked))
-    setIdSort(checked)
-  }
-
-  const handleBatchModeToggle = (checked: boolean) => {
-    setBatchMode(checked)
-  }
-
   return (
     <>
       <div className='flex items-center gap-2'>
-        {/* Desktop: Toggle switches visible */}
-        <div className='hidden items-center gap-2 rounded-md border px-3 py-1.5 sm:flex'>
-          <ListChecks className='text-muted-foreground h-4 w-4' />
-          <Label
-            htmlFor='channel-batch-mode'
-            className='cursor-pointer text-sm'
-          >
-            {t('Batch Operations')}
-          </Label>
-          <Switch
-            id='channel-batch-mode'
-            checked={batchMode}
-            onCheckedChange={handleBatchModeToggle}
-          />
-        </div>
+        <Button
+          type='button'
+          variant={batchMode ? 'secondary' : 'outline'}
+          size='sm'
+          aria-pressed={batchMode}
+          onClick={() => setBatchMode(!batchMode)}
+        >
+          <ListChecks data-icon='inline-start' />
+          <span>{batchMode ? t('Exit Batch') : t('Batch Operations')}</span>
+        </Button>
 
-        <div className='hidden items-center gap-2 rounded-md border px-3 py-1.5 sm:flex'>
-          <Tags className='text-muted-foreground h-4 w-4' />
-          <Label htmlFor='tag-mode' className='cursor-pointer text-sm'>
-            {t('Tag Mode')}
-          </Label>
-          <Switch
-            id='tag-mode'
-            checked={enableTagMode}
-            onCheckedChange={handleTagModeToggle}
-          />
-        </div>
-
-        <div className='hidden items-center gap-2 rounded-md border px-3 py-1.5 sm:flex'>
-          <SortAsc className='text-muted-foreground h-4 w-4' />
-          <Label htmlFor='id-sort' className='cursor-pointer text-sm'>
-            {t('Sort by ID')}
-          </Label>
-          <Switch
-            id='id-sort'
-            checked={idSort}
-            onCheckedChange={handleIdSortToggle}
-          />
-        </div>
-
-        {/* Create Channel */}
         <Tooltip>
           <TooltipTrigger render={<span className='inline-flex' />}>
             <Button
+              type='button'
               onClick={() => {
                 if (!canEditSensitive) return
                 setCurrentRow(null)
@@ -159,7 +102,7 @@ export function ChannelsPrimaryButtons() {
               size='sm'
               disabled={!canEditSensitive}
             >
-              <Plus className='h-4 w-4' />
+              <Plus data-icon='inline-start' />
               <span className='max-sm:hidden'>{t('Create Channel')}</span>
               <span className='sm:hidden'>{t('Create')}</span>
             </Button>
@@ -171,61 +114,39 @@ export function ChannelsPrimaryButtons() {
           )}
         </Tooltip>
 
-        {/* More Actions */}
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant='outline' size='sm' />}>
-            <MoreHorizontal className='h-4 w-4' />
+          <DropdownMenuTrigger
+            render={
+              <Button
+                type='button'
+                variant='outline'
+                size='icon-sm'
+                aria-label={t('Open menu')}
+              />
+            }
+          >
+            <MoreHorizontal className='size-4' />
           </DropdownMenuTrigger>
           <DropdownMenuContent align='end' className='w-56'>
-            {/* Mobile-only: toggle switches */}
-            <DropdownMenuCheckboxItem
-              className='sm:hidden'
-              checked={batchMode}
-              onCheckedChange={handleBatchModeToggle}
-            >
-              <ListChecks className='mr-2 h-4 w-4' />
-              {t('Batch Operations')}
-            </DropdownMenuCheckboxItem>
-
-            <DropdownMenuCheckboxItem
-              className='sm:hidden'
-              checked={enableTagMode}
-              onCheckedChange={handleTagModeToggle}
-            >
-              <Tags className='mr-2 h-4 w-4' />
-              {t('Tag Mode')}
-            </DropdownMenuCheckboxItem>
-
-            <DropdownMenuCheckboxItem
-              className='sm:hidden'
-              checked={idSort}
-              onCheckedChange={handleIdSortToggle}
-            >
-              <SortAsc className='mr-2 h-4 w-4' />
-              {t('Sort by ID')}
-            </DropdownMenuCheckboxItem>
-
-            <DropdownMenuSeparator className='sm:hidden' />
-
             <DropdownMenuItem
               onClick={() => {
-                handleTestAllChannels(queryClient)
+                void handleTestAllChannels(queryClient)
               }}
             >
               {t('Test All Channels')}
               <DropdownMenuShortcut>
-                <TestTube className='h-4 w-4' />
+                <TestTube className='size-4' />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
 
             <DropdownMenuItem
               onClick={() => {
-                handleUpdateAllBalances(queryClient)
+                void handleUpdateAllBalances(queryClient)
               }}
             >
               {t('Update All Balances')}
               <DropdownMenuShortcut>
-                <DollarSign className='h-4 w-4' />
+                <DollarSign className='size-4' />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
 
@@ -237,7 +158,7 @@ export function ChannelsPrimaryButtons() {
             >
               {t('Detect All Upstream Updates')}
               <DropdownMenuShortcut>
-                <RefreshCw className='h-4 w-4' />
+                <RefreshCw className='size-4' />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
 
@@ -247,7 +168,7 @@ export function ChannelsPrimaryButtons() {
             >
               {t('Apply All Upstream Updates')}
               <DropdownMenuShortcut>
-                <ArrowUpFromLine className='h-4 w-4' />
+                <ArrowUpFromLine className='size-4' />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
 
@@ -261,7 +182,7 @@ export function ChannelsPrimaryButtons() {
             >
               {t('Repair Channel Consistency')}
               <DropdownMenuShortcut>
-                <Settings2 className='h-4 w-4' />
+                <Settings2 className='size-4' />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
 
@@ -278,7 +199,7 @@ export function ChannelsPrimaryButtons() {
             >
               {t('Delete All Disabled')}
               <DropdownMenuShortcut>
-                <Trash2 className='h-4 w-4' />
+                <Trash2 className='size-4' />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -295,10 +216,7 @@ export function ChannelsPrimaryButtons() {
         destructive
         handleConfirm={() => {
           if (!canEditSensitive) return
-          handleDeleteAllDisabled(queryClient, (_count) => {
-            // eslint-disable-next-line no-console
-            console.log(`Deleted ${_count} channels`)
-          })
+          void handleDeleteAllDisabled(queryClient)
           setShowDeleteDialog(false)
         }}
       />
@@ -315,10 +233,7 @@ export function ChannelsPrimaryButtons() {
         handleConfirm={async () => {
           setIsRepairingConsistency(true)
           try {
-            await handleFixAbilities(queryClient, (_result) => {
-              // eslint-disable-next-line no-console
-              console.log('Repair channel consistency result:', _result)
-            })
+            await handleFixAbilities(queryClient)
             setShowConsistencyDialog(false)
           } finally {
             setIsRepairingConsistency(false)

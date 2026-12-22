@@ -94,7 +94,10 @@ interface PlaygroundProps {
 
 const BACKGROUND_POLL_INTERVAL_MS = 2500
 
-function replaceOrAppendMessage(messages: Message[], nextMsg: Message): Message[] {
+function replaceOrAppendMessage(
+  messages: Message[],
+  nextMsg: Message
+): Message[] {
   const idx = messages.findIndex((m) => m.key === nextMsg.key)
   if (idx >= 0) {
     const next = [...messages]
@@ -132,12 +135,8 @@ export function Playground({ initialModel }: PlaygroundProps) {
   const appliedInitialModelRef = useRef<string | undefined>(undefined)
 
   const {
-    config,
+    config: savedConfig,
     parameterEnabled,
-    models,
-    groups,
-    setModels,
-    setGroups,
     updateConfig,
   } = usePlaygroundState()
 
@@ -156,9 +155,13 @@ export function Playground({ initialModel }: PlaygroundProps) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
 
   // Rename & delete dialogs
-  const [renamingConv, setRenamingConv] = useState<ChatConversation | null>(null)
+  const [renamingConv, setRenamingConv] = useState<ChatConversation | null>(
+    null
+  )
   const [renameText, setRenameText] = useState('')
-  const [deletingConv, setDeletingConv] = useState<ChatConversation | null>(null)
+  const [deletingConv, setDeletingConv] = useState<ChatConversation | null>(
+    null
+  )
 
   // Per-conversation compaction state (only locks the compacting conversation)
   const [compactingConvId, setCompactingConvId] = useState<string | null>(null)
@@ -183,9 +186,7 @@ export function Playground({ initialModel }: PlaygroundProps) {
 
   const activeConversation = useMemo(
     () =>
-      activeId
-        ? conversations.find((c) => c.id === activeId) ?? null
-        : null,
+      activeId ? (conversations.find((c) => c.id === activeId) ?? null) : null,
     [activeId, conversations]
   )
 
@@ -208,14 +209,12 @@ export function Playground({ initialModel }: PlaygroundProps) {
   const isActiveGenerating = Boolean(
     activeConversation && activeConversation.runStatus === 'running'
   )
-  const isActiveCompacting = Boolean(
-    activeId && compactingConvId === activeId
-  )
+  const isActiveCompacting = Boolean(activeId && compactingConvId === activeId)
   const isActiveBusy = isActiveGenerating || isActiveCompacting
   const isLoadingActiveMessages = Boolean(
     activeId &&
-      loadingConvId === activeId &&
-      !activeConversation?.messagesLoaded
+    loadingConvId === activeId &&
+    !activeConversation?.messagesLoaded
   )
 
   // Sync a conversation's settings into the composer config when selecting it
@@ -271,10 +270,7 @@ export function Playground({ initialModel }: PlaygroundProps) {
                   (localLast.versions[0]?.content?.length ?? 0) >
                     (detailLast.versions[0]?.content?.length ?? 0)
                 ) {
-                  mergedMessages = [
-                    ...detail.messages.slice(0, -1),
-                    localLast,
-                  ]
+                  mergedMessages = [...detail.messages.slice(0, -1), localLast]
                 }
               }
               return {
@@ -293,7 +289,9 @@ export function Playground({ initialModel }: PlaygroundProps) {
         if (controller.signal.aborted) return
         if (!opts?.silent) {
           toast.error(
-            err instanceof Error ? err.message : t('Failed to load conversation')
+            err instanceof Error
+              ? err.message
+              : t('Failed to load conversation')
           )
         }
       } finally {
@@ -382,24 +380,34 @@ export function Playground({ initialModel }: PlaygroundProps) {
     setPendingReferences([])
   }, [activeId])
 
-  const { isLoadingModels } = usePlaygroundOptions({
-    currentGroup: config.group,
-    currentModel: config.model,
-    setGroups,
-    setModels,
+  const { groups, models, chatModels, isLoadingModels } = usePlaygroundOptions({
+    currentGroup: savedConfig.group,
+    currentModel: savedConfig.model,
+    capabilities: capabilitiesQuery.data,
     updateConfig,
   })
+
+  // Never expose an unchecked saved selection while switching groups or chats.
+  const config = useMemo(
+    () =>
+      chatModels.some((m) => m.value === savedConfig.model)
+        ? savedConfig
+        : { ...savedConfig, model: '' },
+    [chatModels, savedConfig]
+  )
 
   useEffect(() => {
     if (
       initialModel &&
       appliedInitialModelRef.current !== initialModel &&
-      models.length > 0
+      chatModels.length > 0
     ) {
       appliedInitialModelRef.current = initialModel
-      updateConfig('model', initialModel)
+      if (chatModels.some((model) => model.value === initialModel)) {
+        updateConfig('model', initialModel)
+      }
     }
-  }, [initialModel, models.length, updateConfig])
+  }, [chatModels, initialModel, updateConfig])
 
   // Lightweight background polling while any conversation is running
   // (keeps non-active running chats updated without opening extra SSE connections)
@@ -516,7 +524,8 @@ export function Playground({ initialModel }: PlaygroundProps) {
           const nextMessages = applyMessageStateUpdate(c.messages, updater)
           computedMessages = nextMessages
           const nextTitle =
-            c.title.trim() || deriveConversationTitle(nextMessages, t('New chat'))
+            c.title.trim() ||
+            deriveConversationTitle(nextMessages, t('New chat'))
           return {
             ...c,
             title: nextTitle,
@@ -659,7 +668,11 @@ export function Playground({ initialModel }: PlaygroundProps) {
                 )
               }
               if (chunks.content) {
-                updated = applyStreamingChunk(updated, 'content', chunks.content)
+                updated = applyStreamingChunk(
+                  updated,
+                  'content',
+                  chunks.content
+                )
               }
               return updated
             }),
@@ -832,17 +845,18 @@ export function Playground({ initialModel }: PlaygroundProps) {
     handleDeleteMessage,
   } = usePlaygroundConversation({
     messages,
+    canSend: Boolean(config.model),
     updateMessages: updateActiveMessages,
     sendChat: sendChatWithTarget,
   })
 
   const handleSendTextAndAttachments = useCallback(
     (text: string, imageUrls: string[] = []) => {
-      if (isActiveBusy) return
+      if (isActiveBusy || !config.model) return
       setPendingReferences([])
       handleSendMessage(text, imageUrls)
     },
-    [handleSendMessage, isActiveBusy]
+    [config.model, handleSendMessage, isActiveBusy]
   )
 
   const handleStopActiveGeneration = useCallback(() => {
@@ -954,7 +968,10 @@ export function Playground({ initialModel }: PlaygroundProps) {
           conv.messagesLoaded &&
           conv.runStatus === 'running' &&
           Boolean(conv.activeRunId)
-        if (!conv.messagesLoaded || (!sseWillSync && conv.runStatus === 'running')) {
+        if (
+          !conv.messagesLoaded ||
+          (!sseWillSync && conv.runStatus === 'running')
+        ) {
           void fetchConversationDetail(id, { silent: conv.messagesLoaded })
         }
       } else {
@@ -1272,7 +1289,9 @@ export function Playground({ initialModel }: PlaygroundProps) {
           models={models}
           pendingReferences={pendingReferences}
           onRemovePendingReference={(id) =>
-            setPendingReferences((prev) => prev.filter((item) => item.id !== id))
+            setPendingReferences((prev) =>
+              prev.filter((item) => item.id !== id)
+            )
           }
           onSkillsChange={handleSkillsChange}
           onSelectGroupAndModel={handleSelectGroupAndModel}

@@ -54,6 +54,16 @@ export async function updateSystemOption(request: UpdateOptionRequest) {
   return requireSuccessfulOptionUpdate(res.data)
 }
 
+export async function deleteModelGroup(name: string): Promise<void> {
+  const res = await api.delete<UpdateOptionResponse>(
+    '/api/option/model-group',
+    {
+      params: { name },
+    }
+  )
+  requireSuccessfulOptionUpdate(res.data)
+}
+
 export async function getClientIPBlacklistSettings() {
   const res = await api.get<ClientIPBlacklistSettingsResponse>(
     '/api/option/client-ip-blacklist'

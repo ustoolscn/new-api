@@ -68,7 +68,7 @@ export function RankOrder({
                 )
               : null,
             t(
-              'If all channels for a model fail the health checks, manual priorities and weights apply and the administrator is alerted.'
+              'If all channels for a model fail the health checks, manual priorities and weights apply.'
             ),
           ]
             .filter(Boolean)

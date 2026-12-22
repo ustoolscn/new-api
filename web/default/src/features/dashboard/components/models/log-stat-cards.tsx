@@ -45,6 +45,7 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 interface LogStatCardsProps {
+  globalView: boolean
   filters?: DashboardFilters
   onDataUpdate?: (data: QuotaDataItem[], loading: boolean) => void
 }
@@ -68,7 +69,7 @@ export function LogStatCards(props: LogStatCardsProps) {
   const { i18n } = useTranslation()
   const statCardsConfig = useModelStatCardsConfig()
   const user = useAuthStore((state) => state.auth.user)
-  const isAdmin = hasPermission(user, 'dashboard', 'read')
+  const isAdmin = props.globalView && hasPermission(user, 'dashboard', 'read')
   const [stats, setStats] = useState<{
     totalQuota: number
     totalCount: number

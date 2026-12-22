@@ -112,6 +112,24 @@ func CreateModelMeta(c *gin.Context) {
 	common.ApiSuccess(c, &m)
 }
 
+// UpdateOpenRouterMetadata applies only the selected fields of an existing model.
+func UpdateOpenRouterMetadata(c *gin.Context) {
+	var patch model.Model
+	if err := common.DecodeJson(c.Request.Body, &patch); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	changed, err := model.UpdateOpenRouterMetadata(patch, c.Query("overwrite") == "true")
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if changed {
+		model.InvalidatePricingCache()
+	}
+	common.ApiSuccess(c, changed)
+}
+
 // UpdateModelMeta 更新模型
 func UpdateModelMeta(c *gin.Context) {
 	statusOnly := c.Query("status_only") == "true"

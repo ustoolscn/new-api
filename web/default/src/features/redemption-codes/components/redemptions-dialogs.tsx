@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { RedemptionClaimsDialog } from './redemption-claims'
+import { RedemptionRestockDialog } from './redemption-restock-dialog'
 import { RedemptionsDeleteDialog } from './redemptions-delete-dialog'
 import { RedemptionsMutateDrawer } from './redemptions-mutate-drawer'
 import { useRedemptions } from './redemptions-provider'
@@ -32,6 +34,12 @@ export function RedemptionsDialogs() {
         currentRow={isUpdate ? currentRow || undefined : undefined}
       />
       <RedemptionsDeleteDialog />
+      {open === 'claims' && currentRow?.shared && (
+        <RedemptionClaimsDialog code={currentRow} />
+      )}
+      {open === 'restock' && currentRow?.shared && (
+        <RedemptionRestockDialog code={currentRow} />
+      )}
     </>
   )
 }

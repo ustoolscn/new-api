@@ -117,6 +117,14 @@ type OptionUpdateRequest struct {
 	Value any    `json:"value"`
 }
 
+func DeleteModelGroup(c *gin.Context) {
+	if err := model.DeleteModelGroup(c.Query("name")); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
 func UpdateOption(c *gin.Context) {
 	var option OptionUpdateRequest
 	err := common.DecodeJson(c.Request.Body, &option)

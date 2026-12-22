@@ -87,11 +87,7 @@ func recordRouteAttempt(info *relaycommon.RelayInfo, channel int, sample Sample,
 		start = info.StartTime
 	}
 	latencyMs := now.Sub(start).Milliseconds()
-	timed := info.IsStream && info.FirstResponseTime.After(start)
-	var ms int64
-	if timed {
-		ms = info.FirstResponseTime.Sub(start).Milliseconds()
-	}
+	ms, timed := info.StreamTTFTSince(start)
 	group := info.UsingGroup
 	if group == "" {
 		group = "default"

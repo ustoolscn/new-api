@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"html"
 	"net/http"
 	"slices"
 	"strconv"
@@ -39,16 +38,23 @@ func GetGroupRouting(c *gin.Context) {
 	group := c.Query("group")
 	if c.Query("samples") == "true" {
 		var q struct {
-			ChannelID int   `form:"channel_id"`
-			From      int64 `form:"from"`
-			Until     int64 `form:"until"`
-			Before    int64 `form:"before"`
+			ChannelID int    `form:"channel_id"`
+			From      int64  `form:"from"`
+			Until     int64  `form:"until"`
+			Before    int64  `form:"before"`
+			Source    string `form:"channel_history"`
 		}
 		if err := c.ShouldBindQuery(&q); err != nil {
 			common.ApiError(c, err)
 			return
 		}
-		page, err := model.RouteSamples(group, q.ChannelID, q.From, q.Until, q.Before)
+		var page model.RouteSamplesPage
+		var err error
+		if q.Source != "" {
+			page, err = model.RouteChannelSamples(group, q.ChannelID, q.From, q.Until, q.Before, q.Source)
+		} else {
+			page, err = model.RouteSamples(group, q.ChannelID, q.From, q.Until, q.Before)
+		}
 		if err != nil {
 			common.ApiError(c, err)
 			return
@@ -232,176 +238,27 @@ func refreshGroupRouting() {
 		if err := model.DB.Where("stamp < ?", now-30*86400).Delete(&model.RouteSwitch{}).Error; err != nil {
 			common.SysError(err.Error())
 		}
-		if err := model.DB.Where("stamp < ? AND (stamp < ? OR iq_verdict = ? OR iq_verdict IS NULL)", now-7200, now-model.RouteIQRetentionSeconds, "").Delete(&model.RouteDelta{}).Error; err != nil {
+		if err := model.PruneRouteSamples(now); err != nil {
 			common.SysError(err.Error())
 		}
 	}
 	scheduleRouteBalances(states, now)
 	for _, s := range states {
-		var fallback []string
-		var switches []model.RouteSwitch
-		if s.Policy.Auto {
-			fallback, switches, err = s.PublishRouteDecisionsDetailed(now)
-			if err != nil {
-				common.SysError("routing history: " + err.Error())
-			}
+		if !s.Policy.Auto && !s.Policy.Email {
+			continue
 		}
-		var notableSwitches []model.RouteSwitch
-		for _, sw := range switches {
-			if sw.HealthRelated || sw.Reason == "restore" {
-				notableSwitches = append(notableSwitches, sw)
-			}
+		publication, err := s.PublishRouteChanges(now)
+		if err != nil {
+			common.SysError("routing history: " + err.Error())
+			continue
 		}
-		if len(fallback) > 0 {
-			// Never suppress an all-failed alert because ordinary health mail
-			// is disabled or another alert was recently sent.
-			if s.NextFallbackAlert <= now && claimRouteAction(s, "next_fallback_alert", now, 1800) {
-				go sendFallbackAlertDetailed(s, fallback, notableSwitches, now)
-			}
-		} else if s.Policy.Email && len(notableSwitches) > 0 {
-			// A real route switch or recovery bypasses the 30m steady-state cooldown
-			// after a 5-minute anti-flap guard so admins immediately know which channel took over.
-			if claimRouteSwitchAlert(s, now) {
-				go sendDetailedRouteAlert(s, "switch", nil, notableSwitches)
-			}
-		} else if s.Policy.Email && s.NextAlert <= now {
-			hasAnomaly := s.Overall.Bad
-			if !hasAnomaly {
-				for _, r := range s.Policy.Rules {
-					if h := s.Health[r.ID]; h.Bad && !h.BalanceLow {
-						hasAnomaly = true
-						break
-					}
-				}
-			}
-			if hasAnomaly && claimRouteAction(s, "next_alert", now, 1800) {
-				go sendDetailedRouteAlert(s, "health", nil, nil)
-			}
+		// Only the node that committed this decision version gets events.
+		// A quiet refresh never retries or repeats a past warning.
+		if len(publication.Alerts) > 0 {
+			go sendRouteFailoverEmail(s, publication.Alerts, now)
 		}
 	}
 	scheduleChannelProbes(states, now)
-}
-
-func sendFallbackAlert(s *model.RouteState, models []string, now int64) {
-	sendFallbackAlertDetailed(s, models, nil, now)
-}
-
-func sendFallbackAlertDetailed(s *model.RouteState, models []string, switches []model.RouteSwitch, now int64) {
-	if sendDetailedRouteAlert(s, "fallback", models, switches) {
-		return
-	}
-	// A missing mailbox or failed SMTP delivery must not consume the entire
-	// cooldown. Only shorten our own lease, never one claimed by another node.
-	err := model.DB.Model(&model.GroupRoute{}).
-		Where("name = ? AND revision = ? AND next_fallback_alert = ?", s.Name, s.Revision, now+1800).
-		Update("next_fallback_alert", now+60).Error
-	if err != nil {
-		common.SysError("group routing alert retry: " + err.Error())
-	}
-}
-
-func claimRouteSwitchAlert(s *model.RouteState, now int64) bool {
-	if model.DB == nil {
-		return false
-	}
-	// Allow a genuine route switch email once at least 5 minutes have elapsed since the previous alert.
-	res := model.DB.Model(&model.GroupRoute{}).
-		Where("name = ? AND revision = ? AND next_alert <= ?", s.Name, s.Revision, now+1500).
-		Update("next_alert", now+1800)
-	if res.Error != nil {
-		common.SysError(res.Error.Error())
-		return false
-	}
-	return res.RowsAffected == 1
-}
-
-func fallbackAlertLines(s *model.RouteState, models []string) []string {
-	lines := []string{fmt.Sprintf("以下模型的所有启用渠道均未达到健康门槛，已按分组手动设置的优先级和权重分流。<br>受影响的模型为 %s。", html.EscapeString(strings.Join(models, "、")))}
-	for _, rule := range s.Policy.Rules {
-		h := s.Health[rule.ID]
-		if h.Bad {
-			label := fmt.Sprintf("渠道 #%d（优先级 %d，权重 %d）", rule.ID, rule.Priority, rule.Weight)
-			if h.BalanceLow {
-				label += "（余额不足）"
-			}
-			lines = append(lines, healthLine(label, h))
-		}
-	}
-	return lines
-}
-
-// Compare and update in the shared database so multiple masters cannot dispatch the same round.
-func claimRouteAction(s *model.RouteState, column string, now, delay int64) bool {
-	res := model.DB.Model(&model.GroupRoute{}).Where("name = ? AND revision = ? AND "+column+" <= ?", s.Name, s.Revision, now).Update(column, now+delay)
-	if res.Error != nil {
-		common.SysError(res.Error.Error())
-		return false
-	}
-	return res.RowsAffected == 1
-}
-
-func healthLine(label string, h model.RouteHealth) string {
-	latency := "无数据"
-	if h.TTFT != nil {
-		latency = fmt.Sprintf("%d ms", *h.TTFT)
-	}
-	if h.RecoveryPending {
-		label += fmt.Sprintf("（待恢复，连续探测 %d/%d）", h.RecoveryCount, h.RecoveryRequired)
-	}
-	if h.SlowBad {
-		label += fmt.Sprintf("（近 %d 分钟首字超过 %d ms 的请求 %d/%d，%.2f%%）", h.SlowWindow, h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate)
-	}
-	if h.IQLatestBad {
-		label += "（最近一次智商检测未通过）"
-	} else if h.IQBad {
-		label += fmt.Sprintf("（智商检测通过 %d/%d，%.2f%%，低于 %.2f%%）", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess)
-	}
-	timing := "首字响应分桶中位数 " + latency
-	if h.TTFTSamples > 0 {
-		timing = fmt.Sprintf("首字响应请求 P50 %s（%d 次有效计时，含探测）", latency, h.TTFTSamples)
-	}
-	if h.TotalMS != nil {
-		if h.TTFT == nil {
-			timing = ""
-		} else {
-			timing += "，"
-		}
-		timing += fmt.Sprintf("生图总耗时中位数 %d ms", *h.TotalMS)
-	}
-	return fmt.Sprintf("%s：成功率 %.2f%%，%s，本组用户请求 %d 次，跨组用户样本 %d 次，主动探测 %d 次", label, h.Rate, timing, h.Users, h.ChannelUsers, h.Probes)
-}
-
-func sendDetailedRouteAlert(s *model.RouteState, mode string, fallbackModels []string, switches []model.RouteSwitch) bool {
-	root := model.GetRootUser()
-	if root == nil || root.Email == "" {
-		common.SysError("group routing: missing root email")
-		return false
-	}
-	subject, body := buildRouteAlertEmail(s, mode, fallbackModels, switches)
-	if err := common.SendEmail(subject, root.Email, body); err != nil {
-		common.SysError("group routing email: " + err.Error())
-		return false
-	}
-	return true
-}
-
-func sendRouteAlert(s *model.RouteState, details []string) bool {
-	root := model.GetRootUser()
-	if root == nil || root.Email == "" {
-		common.SysError("group routing: missing root email")
-		return false
-	}
-	body := common.WrapPlainEmailHTML(
-		fmt.Sprintf("分组「%s」自动路由健康告警", s.Name),
-		fmt.Sprintf("分组 %s 最近 %d 分钟出现波动。成功率下限 %.2f%%，首字响应上限 %d ms，生图总耗时中位数上限 %d ms。\n%s",
-			s.Name, s.Policy.Window, s.Policy.Success, s.Policy.Latency, s.Policy.ImageLimit(), strings.Join(details, "\n")),
-		common.EmailSeverityWarning,
-	)
-	if err := common.SendEmail(fmt.Sprintf("【路由告警】分组「%s」健康异常", s.Name), root.Email, body); err != nil {
-		common.SysError("group routing email: " + err.Error())
-		return false
-	}
-	return true
 }
 
 // Preserve the original upstream status before the channel test wraps it as a 500.

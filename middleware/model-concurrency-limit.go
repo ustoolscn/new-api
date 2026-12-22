@@ -35,7 +35,7 @@ func GetUserCurrentConcurrency(ctx context.Context, userId int) int {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		val, err := common.RDB.Get(ctx, key).Int()
+		val, err := countRedisConcurrency.Run(ctx, common.RDB, []string{leaseKey(key)}).Int()
 		if err != nil || val < 0 {
 			return 0
 		}
@@ -79,37 +79,6 @@ func releaseMemoryModelRequestConcurrency(key string, limit int) {
 	modelRequestConcurrencyStore.counts[key] = current - 1
 }
 
-func acquireRedisModelRequestConcurrency(ctx context.Context, key string, limit int) (bool, error) {
-	if limit <= 0 {
-		return true, nil
-	}
-	current, err := common.RDB.Incr(ctx, key).Result()
-	if err != nil {
-		return false, err
-	}
-	_ = common.RDB.Expire(ctx, key, common.RateLimitKeyExpirationDuration).Err()
-	if current > int64(limit) {
-		_ = common.RDB.Decr(ctx, key).Err()
-		return false, nil
-	}
-	return true, nil
-}
-
-func releaseRedisModelRequestConcurrency(ctx context.Context, key string, limit int) {
-	if limit <= 0 {
-		return
-	}
-	current, err := common.RDB.Decr(ctx, key).Result()
-	if err != nil {
-		return
-	}
-	if current <= 0 {
-		_ = common.RDB.Del(ctx, key).Err()
-		return
-	}
-	_ = common.RDB.Expire(ctx, key, common.RateLimitKeyExpirationDuration).Err()
-}
-
 func ModelRequestConcurrencyLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !setting.ModelRequestConcurrencyLimitEnabled {
@@ -146,17 +115,16 @@ func ModelRequestConcurrencyLimit() gin.HandlerFunc {
 
 		key := modelRequestConcurrencyKey(userId)
 		if common.RedisEnabled {
-			ctx := context.Background()
-			allowed, err := acquireRedisModelRequestConcurrency(ctx, key, limit)
+			release, err := acquireRedisModelRequestConcurrency(common.RDB, key, limit)
 			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusInternalServerError, "concurrency_limit_check_failed")
 				return
 			}
-			if !allowed {
+			if release == nil {
 				abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("You have reached the concurrent request limit: at most %d in-flight requests", limit))
 				return
 			}
-			defer releaseRedisModelRequestConcurrency(ctx, key, limit)
+			defer release()
 		} else {
 			if !acquireMemoryModelRequestConcurrency(key, limit) {
 				abortWithOpenAiMessage(c, http.StatusTooManyRequests, fmt.Sprintf("You have reached the concurrent request limit: at most %d in-flight requests", limit))

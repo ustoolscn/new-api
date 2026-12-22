@@ -45,10 +45,11 @@ func ChatCompletionsToResponsesHandler(c *gin.Context, info *relaycommon.RelayIn
 	if err := common.Unmarshal(responseBody, &chatResponse); err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	if oaiError := chatResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	if apiErr := relaycommon.UpstreamBodyError(chatResponse.GetOpenAIError()); apiErr != nil {
+		return nil, apiErr
 	}
 
+	info.ObserveResponseModel(chatResponse.Model)
 	return WriteChatCompletionsResponseAsResponses(c, info, resp, &chatResponse)
 }
 
@@ -528,6 +529,7 @@ func ChatCompletionsToResponsesStreamHandler(c *gin.Context, info *relaycommon.R
 	}
 
 	converter := NewResponsesStreamConverter(c, info)
+	var outcome relaycommon.ChatStreamOutcome
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		var chunk dto.ChatCompletionsStreamResponse
 		if err := common.UnmarshalJsonStr(data, &chunk); err != nil {
@@ -535,8 +537,17 @@ func ChatCompletionsToResponsesStreamHandler(c *gin.Context, info *relaycommon.R
 			sr.Error(err)
 			return
 		}
+		outcome.Observe(&chunk, data)
+		if outcome.Err != nil {
+			sr.Stop(outcome.Err)
+			return
+		}
+		info.ObserveResponseModel(chunk.Model)
 		converter.HandleChatChunk(&chunk)
 	})
+	if err := outcome.Check(c.Request.Context(), info.StreamStatus); err != nil {
+		return nil, err
+	}
 
 	return converter.Finish(), nil
 }

@@ -25,7 +25,29 @@ For commercial licensing, please contact support@quantumnous.com
  * - Chained properties: "OpenAI.Avatar.type={'platform'}"
  * - Size parameter: getLobeIcon("OpenAI", 20)
  */
-import * as LobeIcons from '@lobehub/icons'
+import { lazy, Suspense } from 'react'
+
+type IconProps = { name: string; size: number }
+const iconComponents = new Map<string, React.ComponentType<IconProps>>()
+
+// Keep provider modules out of the app shell and share one lazy component
+// across every variant of a provider, including Avatar and Color.
+function getIconComponent(provider: string) {
+  const cached = iconComponents.get(provider)
+  if (cached) return cached
+  const icon = lazy(async () => {
+    const module = await import(
+      /* webpackInclude: /es[\\/][A-Z][a-zA-Z0-9]*[\\/]index\.js$/ */
+      `@lobehub/icons/es/${provider}/index.js`
+    ).catch(() => null)
+    return {
+      default: ({ name, size }: IconProps) =>
+        renderIcon(module?.default, name, size),
+    }
+  })
+  iconComponents.set(provider, icon)
+  return icon
+}
 
 /**
  * Parse a property value from string to appropriate type
@@ -99,13 +121,28 @@ export function getLobeIcon(
     )
   }
 
-  // Parse component path and chained properties
-  const segments = trimmedName.split('.')
-  const baseKey = segments[0]
-  const BaseIcon = (LobeIcons as Record<string, unknown>)[baseKey] as
-    | Record<string, unknown>
-    | undefined
+  const provider = trimmedName.split('.', 1)[0]
+  if (!/^[A-Z][a-zA-Z0-9]*$/.test(provider)) {
+    return renderIcon(undefined, trimmedName, size)
+  }
+  const LazyIcon = getIconComponent(provider)
+  return (
+    <Suspense
+      fallback={
+        <span style={{ display: 'inline-block', width: size, height: size }} />
+      }
+    >
+      <LazyIcon name={trimmedName} size={size} />
+    </Suspense>
+  )
+}
 
+function renderIcon(
+  BaseIcon: Record<string, unknown> | undefined,
+  trimmedName: string,
+  size: number
+) {
+  const segments = trimmedName.split('.')
   let IconComponent: React.ComponentType<Record<string, unknown>> | undefined
   let propStartIndex: number
 
@@ -115,7 +152,7 @@ export function getLobeIcon(
     >
     propStartIndex = 2
   } else {
-    IconComponent = (LobeIcons as Record<string, unknown>)[baseKey] as
+    IconComponent = BaseIcon as unknown as
       | React.ComponentType<Record<string, unknown>>
       | undefined
     propStartIndex = segments.length > 1 && /^[A-Z]/.test(segments[1]) ? 2 : 1

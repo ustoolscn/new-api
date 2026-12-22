@@ -1,9 +1,10 @@
 package controller
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
-	"strconv"
+	"html/template"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,243 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 )
-
-type routeChannelMeta struct {
-	ID      int
-	Name    string
-	Status  int
-	BaseURL string
-}
-
-type routeBalanceAlertItem struct {
-	ChannelID        int
-	ChannelName      string
-	BalanceUSD       float64
-	RawAmount        float64
-	RawUnit          string
-	FloorUSD         float64
-	EstimatedMinutes *float64
-	Source           string
-	Groups           []string
-	RouteTakeover    string
-	Kind             string // "floor" or "lifetime"
-}
-
-func loadRouteChannelMetaMap(ids []int) map[int]routeChannelMeta {
-	result := make(map[int]routeChannelMeta, len(ids))
-	if model.DB == nil || len(ids) == 0 {
-		return result
-	}
-	uniq := make([]int, 0, len(ids))
-	seen := make(map[int]struct{}, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		uniq = append(uniq, id)
-	}
-	if len(uniq) == 0 {
-		return result
-	}
-	var rows []struct {
-		Id      int
-		Name    string
-		Status  int
-		BaseURL *string
-	}
-	if err := model.DB.Table("channels").Select("id, name, status, base_url").Where("id IN ?", uniq).Find(&rows).Error; err != nil {
-		return result
-	}
-	for _, r := range rows {
-		baseURL := ""
-		if r.BaseURL != nil {
-			baseURL = strings.TrimSpace(*r.BaseURL)
-		}
-		result[r.Id] = routeChannelMeta{
-			ID:      r.Id,
-			Name:    strings.TrimSpace(r.Name),
-			Status:  r.Status,
-			BaseURL: baseURL,
-		}
-	}
-	return result
-}
-
-func formatRouteChannelLabel(id int, metas map[int]routeChannelMeta) string {
-	if meta, ok := metas[id]; ok && meta.Name != "" {
-		return fmt.Sprintf("#%d %s", id, meta.Name)
-	}
-	return fmt.Sprintf("#%d", id)
-}
-
-func routeSwitchReasonText(reason string) string {
-	switch strings.TrimSpace(reason) {
-	case "balance":
-		return "余额低于预警下限"
-	case "rate":
-		return "成功率低于健康门槛"
-	case "latency":
-		return "首字响应 P50 超过上限"
-	case "duration":
-		return "生图总耗时中位数超过上限"
-	case "slow":
-		return "慢请求占比超过上限"
-	case "iq":
-		return "智商检测通过率低于门槛"
-	case "iq_latest":
-		return "最近一次智商检测未通过"
-	case "recovering":
-		return "渠道恢复观察中（待连续探测达标）"
-	case "manual_fallback":
-		return "所有启用渠道均未达标，已回退手动优先级/权重"
-	case "restore":
-		return "原渠道已恢复健康，自动切回默认路由"
-	case "cost":
-		return "按成本优先切换至更优渠道"
-	case "prefer_rate":
-		return "切换至成功率更高的健康渠道"
-	case "prefer_ttft":
-		return "切换至首字响应更快的健康渠道"
-	case "prefer_priority":
-		return "按优先级切换至更高优先健康渠道"
-	case "samples":
-		return "原渠道样本不足，暂切至健康渠道"
-	case "ranking":
-		return "综合健康排序变更"
-	default:
-		if strings.TrimSpace(reason) == "" {
-			return "路由策略变更"
-		}
-		return reason
-	}
-}
-
-func formatBalanceSourceLabel(source string) string {
-	switch strings.TrimSpace(source) {
-	case "newapi":
-		return "New API 余额接口"
-	case "sub2api":
-		return "Sub2API 余额接口"
-	case "apikeyfan":
-		return "APIKey.fan 余额接口"
-	case "change2pro":
-		return "Change2Pro 余额接口"
-	case "billing":
-		return "OpenAI Billing 接口"
-	default:
-		if strings.TrimSpace(source) == "" {
-			return "上游余额"
-		}
-		return source
-	}
-}
-
-func formatBalanceAmountDisplay(usd float64, raw float64, unit string) string {
-	unit = strings.TrimSpace(strings.ToUpper(unit))
-	usdText := fmt.Sprintf("$%.4g USD", usd)
-	if unit == "CNY" {
-		return fmt.Sprintf("¥%.4g CNY（折合 %s）", raw, usdText)
-	}
-	return usdText
-}
-
-func formatChannelIssueList(rule model.RouteRule, h model.RouteHealth, p model.RoutePolicy) []string {
-	var issues []string
-	if h.BalanceLow {
-		if h.Balance != nil {
-			issues = append(issues, fmt.Sprintf("余额不足：剩余 %s < 下限 $%g USD",
-				formatBalanceAmountDisplay(*h.Balance, *h.Balance, h.BalanceUnit), rule.BalanceFloor))
-		} else {
-			issues = append(issues, fmt.Sprintf("余额低于下限（$%g USD）", rule.BalanceFloor))
-		}
-	}
-	if h.RateBad && !h.Recovered {
-		issues = append(issues, fmt.Sprintf("成功率过低：%.2f%% < 门槛 %.2f%%", h.Rate, p.Success))
-	}
-	if h.LatencyBad {
-		if rule.Image && h.TotalMS != nil {
-			issues = append(issues, fmt.Sprintf("生图总耗时过高：%d ms > 上限 %d ms", *h.TotalMS, p.ImageLimit()))
-		} else if h.TTFT != nil {
-			issues = append(issues, fmt.Sprintf("首字 P50 过高：%d ms > 上限 %d ms", *h.TTFT, p.Latency))
-		} else {
-			issues = append(issues, "响应延迟超过上限")
-		}
-	}
-	if h.SlowBad {
-		issues = append(issues, fmt.Sprintf("慢请求过多：近 %d 分钟 >%d ms 占比 %.2f%%（%d/%d 次）", h.SlowWindow, h.SlowMS, h.SlowRate, h.SlowCount, h.SlowTimed))
-	}
-	if h.IQLatestBad {
-		issues = append(issues, "最近一次智商检测未通过")
-	} else if h.IQBad {
-		issues = append(issues, fmt.Sprintf("智商通过率过低：%d/%d（%.2f%% < %.2f%%）", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess))
-	}
-	if h.RecoveryPending {
-		issues = append(issues, fmt.Sprintf("恢复观察中：已连续探测通过 %d/%d 次", h.RecoveryCount, h.RecoveryRequired))
-	}
-	if len(issues) == 0 && h.Bad {
-		issues = append(issues, "健康检查未达标")
-	}
-	return issues
-}
-
-func formatHealthMetricsBrief(h model.RouteHealth) string {
-	var parts []string
-	parts = append(parts, fmt.Sprintf("成功率 %.2f%%", h.Rate))
-	if h.TTFT != nil {
-		if h.TTFTSamples > 0 {
-			parts = append(parts, fmt.Sprintf("首字 P50 %d ms（%d 次有效计时）", *h.TTFT, h.TTFTSamples))
-		} else {
-			parts = append(parts, fmt.Sprintf("首字分桶中位数 %d ms", *h.TTFT))
-		}
-	} else {
-		parts = append(parts, "首字无数据")
-	}
-	if h.TotalMS != nil {
-		parts = append(parts, fmt.Sprintf("生图总耗时中位数 %d ms", *h.TotalMS))
-	}
-	if h.Balance != nil {
-		parts = append(parts, fmt.Sprintf("余额 $%.4g USD", *h.Balance))
-	}
-	parts = append(parts, fmt.Sprintf("样本：本组 %d / 跨组 %d / 探测 %d", h.Users, h.ChannelUsers, h.Probes))
-	return strings.Join(parts, "\n")
-}
-
-func summarizeModelsList(modelsCSV string) string {
-	parts := strings.Split(modelsCSV, ",")
-	cleaned := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if t := strings.TrimSpace(p); t != "" {
-			cleaned = append(cleaned, t)
-		}
-	}
-	if len(cleaned) <= 4 {
-		return strings.Join(cleaned, "、")
-	}
-	return fmt.Sprintf("%s 等 %d 个模型", strings.Join(cleaned[:4], "、"), len(cleaned))
-}
-
-func parseChannelIDsFromSwitchLabel(label string) []int {
-	var ids []int
-	for _, part := range strings.Split(label, "·") {
-		part = strings.TrimSpace(part)
-		if !strings.HasPrefix(part, "#") {
-			continue
-		}
-		rest := part[1:]
-		fields := strings.Fields(rest)
-		if len(fields) == 0 {
-			continue
-		}
-		if id, err := strconv.Atoi(fields[0]); err == nil && id > 0 {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
 
 func consoleRouteURL(path string) string {
 	base := strings.TrimRight(strings.TrimSpace(system_setting.ServerAddress), "/")
@@ -260,409 +24,183 @@ func consoleRouteURL(path string) string {
 	return base + path
 }
 
-// buildRouteAlertEmail creates a rich, structured HTML alert email for automatic routing
-// fallbacks, switches, and health degradations. Display-only cache hit rate is intentionally omitted.
-func buildRouteAlertEmail(
-	s *model.RouteState,
-	mode string, // "fallback" | "switch" | "health"
-	fallbackModels []string,
-	switches []model.RouteSwitch,
-) (subject string, htmlBody string) {
-	allIDs := make([]int, 0, len(s.Policy.Rules)+4)
-	for _, r := range s.Policy.Rules {
-		allIDs = append(allIDs, r.ID)
-	}
-	preferred := s.CurrentPreferred()
-	for _, ids := range preferred {
-		allIDs = append(allIDs, ids...)
-	}
-	for _, sw := range switches {
-		allIDs = append(allIDs, parseChannelIDsFromSwitchLabel(sw.Previous)...)
-		allIDs = append(allIDs, parseChannelIDsFromSwitchLabel(sw.Selected)...)
-	}
-	metas := loadRouteChannelMetaMap(allIDs)
+type routeMailReason struct{ Title, Value, Limit, Detail string }
 
-	var badRules []model.RouteRule
-	var badChannelLabels []string
-	for _, rule := range s.Policy.Rules {
-		h := s.Health[rule.ID]
-		if h.Bad || h.BalanceLow || h.RecoveryPending {
-			badRules = append(badRules, rule)
-			badChannelLabels = append(badChannelLabels, formatRouteChannelLabel(rule.ID, metas))
-		}
+func routeRateSummary(span int, unit string, passed, total, probes int64) string {
+	detail := fmt.Sprintf("近 %d %s，成功 %d/%d 次", span, unit, passed, total)
+	if probes > 0 {
+		detail += fmt.Sprintf("（含 %d 次探测）", probes)
 	}
-
-	severity := common.EmailSeverityWarning
-	badge := "路由健康告警"
-	title := fmt.Sprintf("分组「%s」自动路由健康告警", s.Name)
-	subtitle := fmt.Sprintf("监控窗口 %d 分钟内检测到渠道健康指标波动，请及时核查异常渠道。", s.Policy.Window)
-
-	switch mode {
-	case "fallback":
-		severity = common.EmailSeverityDanger
-		badge = "紧急全线降级"
-		title = fmt.Sprintf("分组「%s」自动路由全线降级（已回退手动策略）", s.Name)
-		subtitle = fmt.Sprintf("共 %d 个模型的所有启用渠道均未达到健康门槛，系统已自动按手动配置的优先级与权重分流。", len(fallbackModels))
-		subject = fmt.Sprintf("【紧急】自动路由全线降级：分组「%s」%d 个模型已回退手动策略", s.Name, len(fallbackModels))
-	case "switch":
-		allRestore := len(switches) > 0
-		for _, sw := range switches {
-			if sw.Reason != "restore" {
-				allRestore = false
-				break
-			}
-		}
-		if allRestore {
-			severity = common.EmailSeveritySuccess
-			badge = "自动切回恢复"
-			title = fmt.Sprintf("分组「%s」主渠道已恢复，流量自动切回", s.Name)
-			subtitle = "异常渠道已通过健康恢复门槛，自动路由已将受影响模型切回默认优先渠道。"
-			subject = fmt.Sprintf("【自动路由恢复】分组「%s」已切回默认渠道", s.Name)
-		} else {
-			severity = common.EmailSeverityWarning
-			badge = "自动路由切流"
-			first := switches[0]
-			title = fmt.Sprintf("分组「%s」触发自动路由切流", s.Name)
-			subtitle = fmt.Sprintf("检测到原渠道异常（%s），系统已自动将流量切换至健康备用渠道。", routeSwitchReasonText(first.Reason))
-			subject = fmt.Sprintf("【自动路由切流】分组「%s」%s → %s（%s）", s.Name, first.Previous, first.Selected, routeSwitchReasonText(first.Reason))
-		}
-	default:
-		if len(badChannelLabels) > 0 {
-			shortNames := strings.Join(badChannelLabels, "、")
-			if len(badChannelLabels) > 2 {
-				shortNames = fmt.Sprintf("%s、%s 等 %d 个渠道", badChannelLabels[0], badChannelLabels[1], len(badChannelLabels))
-			}
-			subject = fmt.Sprintf("【路由告警】分组「%s」%s 健康异常", s.Name, shortNames)
-		} else {
-			subject = fmt.Sprintf("【路由告警】分组「%s」整体健康波动", s.Name)
-		}
-	}
-
-	overallTTFT := "无数据"
-	if s.Overall.TTFT != nil {
-		overallTTFT = fmt.Sprintf("%d ms", *s.Overall.TTFT)
-	}
-	overallTone := common.EmailSeverityInfo
-	if s.Overall.Bad {
-		overallTone = common.EmailSeverityDanger
-	}
-	summary := []common.EmailKV{
-		{Label: "所属分组", Value: s.Name},
-		{Label: "分组整体健康", Value: fmt.Sprintf("成功率 %.2f%% · 首字 P50 %s", s.Overall.Rate, overallTTFT), Tone: overallTone},
-		{Label: "异常 / 预警渠道数", Value: fmt.Sprintf("%d / %d 个启用规则", len(badRules), len(s.Policy.Rules)), Tone: severity},
-		{Label: "健康门槛配置", Value: fmt.Sprintf("窗口 %d 分钟 · 成功率 ≥ %.2f%% · 首字 ≤ %d ms · 生图 ≤ %d ms", s.Policy.Window, s.Policy.Success, s.Policy.Latency, s.Policy.ImageLimit())},
-	}
-
-	var sections []common.EmailSection
-
-	// Section 1: Explicit route switch / takeover details (from which channel -> to which channel)
-	if len(switches) > 0 {
-		rows := make([][]string, 0, len(switches))
-		for _, sw := range switches {
-			selectedIDs := parseChannelIDsFromSwitchLabel(sw.Selected)
-			var targetHealthParts []string
-			for _, id := range selectedIDs {
-				h := s.Health[id]
-				ttft := "无数据"
-				if h.TTFT != nil {
-					ttft = fmt.Sprintf("%d ms", *h.TTFT)
-				}
-				part := fmt.Sprintf("%s：成功率 %.2f%%，首字 P50 %s", formatRouteChannelLabel(id, metas), h.Rate, ttft)
-				if h.Balance != nil {
-					part += fmt.Sprintf("，余额 $%.4g", *h.Balance)
-				}
-				targetHealthParts = append(targetHealthParts, part)
-			}
-			targetHealth := "—"
-			if len(targetHealthParts) > 0 {
-				targetHealth = strings.Join(targetHealthParts, "\n")
-			}
-			rows = append(rows, []string{
-				summarizeModelsList(sw.Models),
-				sw.Previous,
-				sw.Selected,
-				routeSwitchReasonText(sw.Reason),
-				targetHealth,
-			})
-		}
-		sections = append(sections, common.EmailSection{
-			Title:       "自动路由切流与接管去向",
-			Description: "以下为本次触发的渠道切换路径及接管渠道的实时状态：",
-			Table: &common.EmailTable{
-				Headers: []string{"受影响模型", "原路由渠道", "现转入渠道", "切流原因", "接管渠道状态"},
-				Rows:    rows,
-			},
-		})
-	} else if len(fallbackModels) > 0 || len(preferred) > 0 {
-		// Group current active serving channels so admin knows where traffic is currently routed.
-		byTarget := map[string][]string{}
-		for modelName, ids := range preferred {
-			var labels []string
-			for _, id := range ids {
-				labels = append(labels, formatRouteChannelLabel(id, metas))
-			}
-			key := strings.Join(labels, " · ")
-			if key == "" {
-				key = "无可用渠道"
-			}
-			byTarget[key] = append(byTarget[key], modelName)
-		}
-		var rows [][]string
-		for target, modelList := range byTarget {
-			sort.Strings(modelList)
-			rows = append(rows, []string{
-				summarizeModelsList(strings.Join(modelList, ",")),
-				target,
-			})
-		}
-		sort.Slice(rows, func(i, j int) bool { return rows[i][0] < rows[j][0] })
-		desc := "以下为当前分组各模型的实际承接渠道："
-		if len(fallbackModels) > 0 {
-			desc = fmt.Sprintf("以下受影响模型（%s）均已回退至手动优先级/权重分流，当前承接渠道如下：", summarizeModelsList(strings.Join(fallbackModels, ",")))
-		}
-		if len(rows) > 0 {
-			sections = append(sections, common.EmailSection{
-				Title:       "当前流量承接渠道",
-				Description: desc,
-				Table: &common.EmailTable{
-					Headers: []string{"模型范围", "当前承接渠道"},
-					Rows:    rows,
-				},
-			})
-		} else if len(fallbackModels) > 0 {
-			sections = append(sections, common.EmailSection{
-				Title:       "受影响模型",
-				Callout:     fmt.Sprintf("以下模型所有启用渠道均未达到健康门槛，已回退手动优先级与权重分流：%s", strings.Join(fallbackModels, "、")),
-				CalloutTone: common.EmailSeverityDanger,
-			})
-		}
-	}
-
-	// Section 2: Detailed anomaly diagnosis per channel
-	if len(badRules) > 0 {
-		rows := make([][]string, 0, len(badRules))
-		for _, rule := range badRules {
-			h := s.Health[rule.ID]
-			issues := formatChannelIssueList(rule, h, s.Policy)
-			channelCol := fmt.Sprintf("%s\n优先级 %d / 权重 %d", formatRouteChannelLabel(rule.ID, metas), rule.Priority, rule.Weight)
-			rows = append(rows, []string{
-				channelCol,
-				strings.Join(issues, "\n"),
-				formatHealthMetricsBrief(h),
-			})
-		}
-		sections = append(sections, common.EmailSection{
-			Title:       "异常渠道详细诊断",
-			Description: "以下渠道触发了健康门槛或余额预警，请重点核查对应上游状态：",
-			Table: &common.EmailTable{
-				Headers: []string{"异常渠道", "具体问题", "实时健康指标"},
-				Rows:    rows,
-			},
-		})
-	} else if s.Overall.Bad {
-		sections = append(sections, common.EmailSection{
-			Title:       "分组整体健康明细",
-			Callout:     healthLine("分组整体", s.Overall),
-			CalloutTone: common.EmailSeverityWarning,
-		})
-	}
-
-	var action *common.EmailAction
-	if link := consoleRouteURL("/channels"); link != "" {
-		action = &common.EmailAction{
-			Label: "前往智能路由与渠道管理",
-			URL:   link,
-		}
-	}
-
-	htmlBody = common.RenderEmailHTML(common.EmailTemplate{
-		Severity: severity,
-		Badge:    badge,
-		Title:    title,
-		Subtitle: subtitle,
-		Summary:  summary,
-		Sections: sections,
-		Action:   action,
-		FooterNotes: []string{
-			"冷却策略：常规健康告警每 30 分钟最多发送一次；发生实际路由切流时优先推送。",
-		},
-	})
-	return subject, htmlBody
+	return detail
 }
 
-func buildChannelTakeoverSummary(channelID int, states []*model.RouteState, metas map[int]routeChannelMeta) ([]string, string) {
-	var groups []string
-	var statusParts []string
-	for _, s := range states {
-		if _, ok := s.Rules[channelID]; !ok {
+// Use the channel measurements captured at the time of the decision.
+func failoverReason(reason string, h model.RouteHealth, window int) routeMailReason {
+	switch reason {
+	case "balance":
+		if h.Balance == nil {
+			return routeMailReason{Title: "上游余额不足", Detail: "最近一次有效读数低于渠道下限"}
+		}
+		if *h.Balance <= 0 {
+			return routeMailReason{Title: "上游余额已耗尽"}
+		}
+		return routeMailReason{"上游余额不足", fmt.Sprintf("%.2f 美元", *h.Balance), "", "低于渠道设置的余额下限"}
+	case "disabled":
+		return routeMailReason{Title: "原渠道已停用"}
+	case "recovering":
+		return routeMailReason{Title: "原渠道仍未通过恢复检查"}
+	case "rate":
+		return routeMailReason{"短期成功率过低", fmt.Sprintf("%.2f%%", h.Rate), fmt.Sprintf("下限 %g%%", h.SuccessLimit), routeRateSummary(window, "分钟", h.RatePassed, h.RateTotal, h.RateProbes)}
+	case "long_rate":
+		return routeMailReason{"长期成功率过低", fmt.Sprintf("%.2f%%", h.LongRate), fmt.Sprintf("下限 %g%%", h.LongLimit), routeRateSummary(h.LongDays, "天", h.LongPassed, h.LongTotal, h.LongProbes)}
+	case "slow":
+		return routeMailReason{"慢请求占比", fmt.Sprintf("%.2f%%", h.SlowRate), fmt.Sprintf("阈值 %g%%", h.SlowLimit),
+			fmt.Sprintf("近 %d 分钟，%d 次中有 %d 次首字超过 %g 秒", h.SlowWindow, h.SlowTimed, h.SlowCount, float64(h.SlowMS)/1000)}
+	case "latency":
+		if h.TTFT != nil {
+			return routeMailReason{"首字响应慢", fmt.Sprintf("%g 秒", float64(*h.TTFT)/1000), fmt.Sprintf("上限 %g 秒", float64(h.LatencyLimit)/1000), fmt.Sprintf("近 %d 分钟首字耗时中位数超限", window)}
+		}
+	case "duration":
+		if h.TotalMS != nil {
+			return routeMailReason{"生图耗时过长", fmt.Sprintf("%g 秒", float64(*h.TotalMS)/1000), fmt.Sprintf("上限 %g 秒", float64(h.LatencyLimit)/1000), fmt.Sprintf("近 %d 分钟生图耗时中位数超限", window)}
+		}
+	case "iq_latest":
+		return routeMailReason{Title: "最近一次智商检测未通过"}
+	case "iq":
+		return routeMailReason{"智商检测通过率", fmt.Sprintf("%.2f%%", h.IQRate), fmt.Sprintf("下限 %g%%", h.IQSuccess), ""}
+	}
+	return routeMailReason{}
+}
+
+type routeMailChange struct {
+	From, To string
+	Reason   routeMailReason
+}
+
+type routeMailRow struct {
+	routeMailChange
+	Models []string
+}
+
+// Inline presentation tables also work in mail clients that strip stylesheets.
+// html/template escapes group, model and channel names in text context.
+var routeMailTemplate = template.Must(template.New("route-mail").Parse(`
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f6f9" style="width:100%;background:#f4f6f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',Arial,sans-serif;color:#172338">
+<tr><td align="center" style="padding:20px 10px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:508px;background:#fff;border:1px solid #e1e6ed;border-radius:16px;table-layout:fixed">
+{{range $i,$row := .Rows}}
+<tr><td style="padding:{{if $i}}0{{else}}20px{{end}} 18px 20px">
+{{if $i}}<div style="border-top:1px solid #e8ecf2;height:16px"></div>{{end}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;table-layout:fixed">
+<tr>
+<td style="color:#52637a;font-size:14px;line-height:21px;word-break:break-all;padding-right:6px">
+{{if not $i}}<div style="font-size:23px;line-height:31px;font-weight:700;color:#172338;margin-bottom:4px">{{$.Group}}</div>{{end}}
+{{range $j,$model := .Models}}{{if $j}}、
+{{end}}{{$model}}{{end}}</td>
+<td width="108" align="right" style="width:108px">
+{{if .To}}<span style="display:inline-block;background:#eaf1ff;color:#2157bd;padding:5px 12px;border-radius:20px;font-size:13px;line-height:18px;font-weight:600">●&nbsp; 已切换</span>
+{{else}}<span style="display:inline-block;background:#ffebeb;color:#b62632;padding:5px 10px;border-radius:20px;font-size:13px;line-height:18px;font-weight:600">●&nbsp; 无健康渠道</span>{{end}}
+</td></tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;table-layout:fixed;margin-top:16px">
+<tr>
+<td align="center" bgcolor="#f3f5f8" style="background:#f3f5f8;border-radius:10px;padding:12px 4px;word-break:break-all">
+<div style="font-size:12px;line-height:19px;color:#627087">原渠道</div>
+<div style="font-size:16px;line-height:24px;font-weight:600;color:#27354a">{{.From}}</div>
+</td>
+<td width="32" align="center" style="width:32px;font-size:23px;color:#7688a4;line-height:28px">{{if .To}}→{{else}}×{{end}}</td>
+{{if .To}}<td align="center" bgcolor="#edf4ff" style="background:#edf4ff;border-radius:10px;padding:12px 4px;word-break:break-all">
+<div style="font-size:12px;line-height:19px;color:#49679a">当前渠道</div>
+<div style="font-size:16px;line-height:24px;font-weight:600;color:#1c53b2">{{.To}}</div>
+{{else}}<td align="center" bgcolor="#fff1f1" style="background:#fff1f1;border-radius:10px;padding:12px 4px">
+<div style="font-size:12px;line-height:19px;color:#994551">可接替渠道</div>
+<div style="font-size:16px;line-height:24px;font-weight:600;color:#b62632">暂无</div>
+{{end}}</td>
+</tr></table>
+<div style="margin-top:18px;border-left:3px solid #f0a139;padding-left:11px">
+<div style="font-size:15px;font-weight:600;line-height:22px;color:#26364d">{{.Reason.Title}}{{if .Reason.Value}}&nbsp; <span style="color:#b45309">{{.Reason.Value}}</span>{{end}}
+{{if .Reason.Limit}}<span style="font-size:13px;font-weight:400;color:#627087;white-space:nowrap">&nbsp; {{.Reason.Limit}}</span>{{end}}</div>
+{{if .Reason.Detail}}<div style="font-size:13px;line-height:21px;color:#58677e;margin-top:3px">{{.Reason.Detail}}</div>{{end}}
+</div>
+</td></tr>
+{{end}}
+<tr><td style="padding:0 18px">
+<div style="padding:13px 0 15px;border-top:1px solid #e8ecf2;color:#65748b;font-size:12px;line-height:18px">{{.Time}} 北京时间{{if .NeedsVerification}} &nbsp;·&nbsp; 切换后待验证{{end}}</div>
+</td></tr>
+</table>
+</td></tr></table>`))
+
+// Group equivalent failures and only list the models carrying real requests.
+// Never copy upstream error bodies, URLs, credentials or account details.
+func buildRouteFailoverEmail(s *model.RouteState, alerts []model.RouteAlert, stamp int64) (string, string) {
+	models := make(map[routeMailChange][]string)
+	affected := make(map[string]bool)
+	var changes []routeMailChange
+	for _, a := range alerts {
+		h := s.ModelHealth(a.ChannelID, a.Model)
+		why := failoverReason(a.Reason, h, s.Policy.Window)
+		if why.Title == "" {
 			continue
 		}
-		groups = append(groups, s.Name)
-		preferred := s.CurrentPreferred()
-		takeoverSet := map[int]struct{}{}
-		stillServing := 0
-		switchedAway := 0
-		for _, ids := range preferred {
-			hasSelf := false
-			for _, id := range ids {
-				if id == channelID {
-					hasSelf = true
-					break
-				}
-			}
-			if hasSelf {
-				stillServing++
-			} else {
-				switchedAway++
-				for _, id := range ids {
-					takeoverSet[id] = struct{}{}
-				}
-			}
+		from := strings.TrimSpace(fmt.Sprintf("#%d %s", a.ChannelID, a.Channel))
+		c := routeMailChange{from, a.Selected, why}
+		if _, found := models[c]; !found {
+			changes = append(changes, c)
 		}
-		if len(takeoverSet) > 0 {
-			var labels []string
-			for id := range takeoverSet {
-				labels = append(labels, formatRouteChannelLabel(id, metas))
-			}
-			sort.Strings(labels)
-			if stillServing == 0 {
-				statusParts = append(statusParts, fmt.Sprintf("分组「%s」已自动转至 %s", s.Name, strings.Join(labels, " / ")))
-			} else {
-				statusParts = append(statusParts, fmt.Sprintf("分组「%s」部分模型已转至 %s（仍有 %d 个模型在服役）", s.Name, strings.Join(labels, " / "), stillServing))
-			}
-		} else if stillServing > 0 {
-			statusParts = append(statusParts, fmt.Sprintf("分组「%s」当前仍在服役（无其他健康备选渠道）", s.Name))
-		} else if switchedAway == 0 {
-			statusParts = append(statusParts, fmt.Sprintf("分组「%s」未启用自动切流或暂无模型路由记录", s.Name))
-		}
+		models[c] = append(models[c], a.Model)
+		affected[a.Model] = true
 	}
-	sort.Strings(groups)
-	if len(statusParts) == 0 {
-		return groups, "等待下次路由评估"
+	if len(changes) == 0 {
+		return "", ""
 	}
-	return groups, strings.Join(statusParts, "\n")
+	slices.SortFunc(changes, func(a, b routeMailChange) int {
+		// Outages take precedence when several models change at once.
+		return cmp.Or(cmp.Compare(a.To, b.To), cmp.Compare(a.From, b.From), cmp.Compare(a.Reason.Title, b.Reason.Title), cmp.Compare(a.Reason.Value, b.Reason.Value), cmp.Compare(a.Reason.Limit, b.Reason.Limit), cmp.Compare(a.Reason.Detail, b.Reason.Detail))
+	})
+	subject := "【故障切换】" + s.Name
+	if changes[0].To == "" {
+		subject = "【无健康渠道】" + s.Name
+	}
+	if len(affected) == 1 {
+		subject += " · " + models[changes[0]][0]
+	} else {
+		subject += fmt.Sprintf(" · %d 个模型", len(affected))
+	}
+	subject = strings.Join(strings.Fields(subject), " ")
+	if runes := []rune(subject); len(runes) > 90 {
+		subject = string(runes[:89]) + "…"
+	}
+	at := time.Unix(stamp, 0).In(time.FixedZone("UTC+8", 8*60*60))
+	data := struct {
+		Group, Time       string
+		Rows              []routeMailRow
+		NeedsVerification bool
+	}{Group: s.Name, Time: at.Format("2006-01-02 15:04:05")}
+	for _, c := range changes {
+		names := models[c]
+		slices.Sort(names)
+		data.Rows = append(data.Rows, routeMailRow{c, slices.Compact(names)})
+		data.NeedsVerification = data.NeedsVerification || c.To != ""
+	}
+	var body strings.Builder
+	if err := routeMailTemplate.Execute(&body, data); err != nil {
+		common.SysError("group routing mail render: " + err.Error())
+		return "", ""
+	}
+	return subject, strings.ReplaceAll(strings.TrimSpace(body.String()), "\n", "\r\n")
 }
 
-// buildBalanceAlertEmail formats low-balance and <30min burn-rate alerts with full channel names,
-// exact remaining balances, floor thresholds, affected groups, and current routing takeover status.
-func buildBalanceAlertEmail(items []routeBalanceAlertItem) (subject string, htmlBody string) {
-	if len(items) == 0 {
-		return "【渠道余额预警】", ""
+func sendRouteFailoverEmail(s *model.RouteState, alerts []model.RouteAlert, stamp int64) {
+	subject, body := buildRouteFailoverEmail(s, alerts, stamp)
+	if subject == "" {
+		return
 	}
-	hasLifetime := false
-	for _, it := range items {
-		if it.Kind == "lifetime" || it.EstimatedMinutes != nil {
-			hasLifetime = true
-			break
-		}
+	root := model.GetRootUser()
+	if root == nil || root.Email == "" {
+		common.SysError("group routing: missing root email")
+		return
 	}
-	first := items[0]
-	firstLabel := fmt.Sprintf("#%d", first.ChannelID)
-	if first.ChannelName != "" {
-		firstLabel = fmt.Sprintf("#%d %s", first.ChannelID, first.ChannelName)
+	if err := common.SendEmail(subject, root.Email, body); err != nil {
+		common.SysError("group routing email: " + err.Error())
 	}
-
-	severity := common.EmailSeverityWarning
-	badge := "渠道余额不足"
-	title := "上游渠道余额低于预警下限"
-	subtitle := "以下上游渠道余额已触发您设置的美元下限，如余额耗尽将导致请求失败或触发自动切流，请尽快充值。"
-
-	if hasLifetime {
-		severity = common.EmailSeverityDanger
-		badge = "余额即将耗尽"
-		title = "上游渠道余额按当前消耗速率即将耗尽"
-		subtitle = "根据最近连续余额采样推算，以下渠道预计可用时间已低于 30 分钟，请立即检查或充值！"
-		if len(items) == 1 && first.EstimatedMinutes != nil {
-			subject = fmt.Sprintf("【渠道余额告急】%s 仅剩 $%.4g USD，预计 %.1f 分钟后耗尽", firstLabel, first.BalanceUSD, *first.EstimatedMinutes)
-		} else {
-			subject = fmt.Sprintf("【渠道余额告急】%s 等 %d 个渠道预计不足 30 分钟耗尽", firstLabel, len(items))
-		}
-	} else {
-		if len(items) == 1 {
-			subject = fmt.Sprintf("【渠道余额不足】%s 当前仅剩 $%.4g USD（预警下限 $%g USD）", firstLabel, first.BalanceUSD, first.FloorUSD)
-		} else {
-			subject = fmt.Sprintf("【渠道余额不足】%s 等 %d 个渠道低于预警下限", firstLabel, len(items))
-		}
-	}
-
-	summary := []common.EmailKV{
-		{Label: "预警渠道数", Value: fmt.Sprintf("%d 个渠道", len(items)), Tone: severity},
-		{Label: "首条告警渠道", Value: firstLabel},
-		{Label: "当前剩余余额", Value: formatBalanceAmountDisplay(first.BalanceUSD, first.RawAmount, first.RawUnit), Tone: severity},
-		{Label: "预警条件", Value: func() string {
-			if first.EstimatedMinutes != nil {
-				return fmt.Sprintf("预计仅可用 %.1f 分钟（< 30 分钟阈值）", *first.EstimatedMinutes)
-			}
-			return fmt.Sprintf("余额低于下限 $%g USD", first.FloorUSD)
-		}()},
-	}
-
-	rows := make([][]string, 0, len(items))
-	for _, it := range items {
-		chLabel := fmt.Sprintf("#%d", it.ChannelID)
-		if it.ChannelName != "" {
-			chLabel = fmt.Sprintf("#%d %s", it.ChannelID, it.ChannelName)
-		}
-		remainStr := formatBalanceAmountDisplay(it.BalanceUSD, it.RawAmount, it.RawUnit)
-		thresholdStr := fmt.Sprintf("预警下限：$%g USD", it.FloorUSD)
-		if it.EstimatedMinutes != nil {
-			thresholdStr += fmt.Sprintf("\n预估可用：约 %.1f 分钟", *it.EstimatedMinutes)
-		} else if it.FloorUSD > 0 {
-			diff := it.FloorUSD - it.BalanceUSD
-			if diff > 0 {
-				thresholdStr += fmt.Sprintf("\n低于下限：$%.4g USD", diff)
-			}
-		}
-		groupsStr := "—"
-		if len(it.Groups) > 0 {
-			groupsStr = strings.Join(it.Groups, "、")
-		}
-		rows = append(rows, []string{
-			chLabel + "\n" + formatBalanceSourceLabel(it.Source),
-			remainStr,
-			thresholdStr,
-			groupsStr,
-			it.RouteTakeover,
-		})
-	}
-
-	var action *common.EmailAction
-	if link := consoleRouteURL("/channels"); link != "" {
-		action = &common.EmailAction{
-			Label: "前往渠道管理处理充值",
-			URL:   link,
-		}
-	}
-
-	htmlBody = common.RenderEmailHTML(common.EmailTemplate{
-		Severity:  severity,
-		Badge:     badge,
-		Title:     title,
-		Subtitle:  subtitle,
-		Timestamp: time.Now(),
-		Summary:   summary,
-		Sections: []common.EmailSection{
-			{
-				Title:       "余额预警渠道明细",
-				Description: "请核对以下各渠道剩余余额、关联分组及自动路由接管状态：",
-				Table: &common.EmailTable{
-					Headers: []string{"渠道名称 / 来源", "当前剩余余额", "阈值与预估", "关联分组", "自动路由接管状态"},
-					Rows:    rows,
-				},
-			},
-			{
-				Title: "建议处理步骤",
-				Bullets: []string{
-					"登录对应上游供应商控制台核实余额并及时充值。",
-					"如该渠道仍有流量在服役且无备用渠道，请尽快补充健康备用渠道以免影响线上调用。",
-					"充值到账后，系统会在下一次余额轮询（约 5 分钟内）自动解除余额不足状态。",
-				},
-			},
-		},
-		Action: action,
-		FooterNotes: []string{
-			"同渠道相同余额预警每 30 分钟最多发送一次，避免重复打扰。",
-		},
-	})
-	return subject, htmlBody
 }

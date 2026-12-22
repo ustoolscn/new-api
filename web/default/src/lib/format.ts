@@ -77,6 +77,15 @@ export function formatQuota(quota: number): string {
   })
 }
 
+/** Keep fractional awards and large token amounts visible on redemption receipts. */
+export function formatRedemptionQuota(quota: number): string {
+  return formatQuotaWithCurrency(quota, {
+    digitsLarge: 6,
+    digitsSmall: 6,
+    abbreviate: false,
+  })
+}
+
 /**
  * Parse quota from the current display input back to quota units.
  */

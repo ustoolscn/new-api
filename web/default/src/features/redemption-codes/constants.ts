@@ -36,14 +36,14 @@ export const REDEMPTION_STATUS_VALUES = Object.values(REDEMPTION_STATUS).map(
 
 // labelKey values are i18n keys; use t(config.labelKey) in components
 export const REDEMPTION_STATUSES: Record<
-  number,
+  number | 'expired' | 'exhausted',
   Pick<StatusBadgeProps, 'variant'> & {
     labelKey: string
-    value: number
+    value: number | 'expired' | 'exhausted'
   }
 > = {
   [REDEMPTION_STATUS.ENABLED]: {
-    labelKey: 'Unused',
+    labelKey: 'Enabled',
     variant: 'success',
     value: REDEMPTION_STATUS.ENABLED,
   },
@@ -57,30 +57,31 @@ export const REDEMPTION_STATUSES: Record<
     variant: 'neutral',
     value: REDEMPTION_STATUS.USED,
   },
+  exhausted: {
+    labelKey: 'Fully claimed',
+    variant: 'warning',
+    value: 'exhausted',
+  },
+  expired: {
+    labelKey: 'Expired',
+    variant: 'warning',
+    value: 'expired',
+  },
 } as const
-
-// Virtual status filter value for expired redemption codes
-// Note: "Expired" is not a real DB status, it's computed from expired_time
-export const REDEMPTION_FILTER_EXPIRED = 'expired'
 
 export const REDEMPTION_FILTER_VALUES = [
   String(REDEMPTION_STATUS.ENABLED),
   String(REDEMPTION_STATUS.DISABLED),
   String(REDEMPTION_STATUS.USED),
-  REDEMPTION_FILTER_EXPIRED,
+  'exhausted',
+  'expired',
 ] as const
 
 export function getRedemptionStatusOptions(t: TFunction) {
-  return [
-    ...Object.values(REDEMPTION_STATUSES).map((config) => ({
-      label: t(config.labelKey),
-      value: String(config.value),
-    })),
-    {
-      label: t('Expired'),
-      value: REDEMPTION_FILTER_EXPIRED,
-    },
-  ]
+  return Object.values(REDEMPTION_STATUSES).map((config) => ({
+    label: t(config.labelKey),
+    value: String(config.value),
+  }))
 }
 
 // ============================================================================
@@ -92,6 +93,8 @@ export const REDEMPTION_VALIDATION = {
   NAME_MAX_LENGTH: 20,
   COUNT_MIN: 1,
   COUNT_MAX: 100,
+  QUOTA_MAX: 2_147_483_647, // common.MaxQuota in internal units
+  CLAIM_LIMIT_MAX: 2_147_483_647,
 } as const
 
 // ============================================================================

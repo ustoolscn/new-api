@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import i18next from 'i18next'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { toast } from 'sonner'
 
 import { isHttpUrl } from '@/lib/content-format'
@@ -32,66 +33,36 @@ const STORAGE_KEY = 'home_page_content'
  * Supports both Markdown/HTML content and iframe URLs
  */
 export function useHomePageContent(): HomePageContentResult {
-  const [content, setContent] = useState<string>('')
-  const [isLoaded, setIsLoaded] = useState(false)
-
-  useEffect(() => {
-    let mounted = true
-
-    const loadContent = async () => {
-      // Load from localStorage first for immediate display
-      let cached: string | null = null
+  // Keep the last successful response (including an empty built-in home)
+  // available during return navigation. Always revalidate on mount.
+  const { data, isPending, isError } = useQuery({
+    queryKey: ['home-page-content'],
+    staleTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const { success, data } = await getHomePageContent()
+      const content = success && data ? data : ''
       try {
-        cached = localStorage.getItem(STORAGE_KEY)
+        if (content) localStorage.setItem(STORAGE_KEY, content)
+        else localStorage.removeItem(STORAGE_KEY)
       } catch {
         /* Storage is optional. */
       }
-      if (cached && mounted) {
-        setContent(cached)
-      }
+      return content
+    },
+  })
 
-      try {
-        const response = await getHomePageContent()
-        const { success, data } = response
+  useEffect(() => {
+    if (isError) toast.error(i18next.t('Failed to load home page content'))
+  }, [isError])
 
-        if (!mounted) return
-
-        if (success && data) {
-          setContent(data)
-          try {
-            localStorage.setItem(STORAGE_KEY, data)
-          } catch {
-            /* The network response remains usable. */
-          }
-        } else {
-          // Clear content if API returns empty
-          setContent('')
-          try {
-            localStorage.removeItem(STORAGE_KEY)
-          } catch {
-            /* Storage is optional. */
-          }
-        }
-      } catch (error) {
-        if (!mounted) return
-        // eslint-disable-next-line no-console
-        console.error('Failed to load home page content:', error)
-        toast.error(i18next.t('Failed to load home page content'))
-      } finally {
-        if (mounted) {
-          setIsLoaded(true)
-        }
-      }
+  let content = data ?? ''
+  if (isError && data === undefined) {
+    try {
+      content = localStorage.getItem(STORAGE_KEY) ?? ''
+    } catch {
+      /* Storage is optional. */
     }
-
-    loadContent()
-
-    return () => {
-      mounted = false
-    }
-  }, [])
-
-  const isUrl = isHttpUrl(content)
-
-  return { content, isLoaded, isUrl }
+  }
+  return { content, isLoaded: !isPending, isUrl: isHttpUrl(content) }
 }

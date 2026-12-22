@@ -82,7 +82,7 @@ interface UsageLogsTableProps {
 
 export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const { t } = useTranslation()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { accountId, isAdminView: isAdmin } = useLogsViewScope()
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
 
@@ -129,6 +129,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       'logs',
       logCategory,
       isAdmin,
+      accountId,
       pagination.pageIndex + 1,
       pagination.pageSize,
       columnFilters,
@@ -225,7 +226,9 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
             | number
             | undefined
           let tintClass =
-            isLogStream && logType != null ? (logTypeRowTint[logType] ?? '') : ''
+            isLogStream && logType != null
+              ? (logTypeRowTint[logType] ?? '')
+              : ''
           if (isLogStream && isAdmin) {
             const other = parseLogOther(
               ((row.original as Record<string, unknown>).other as string) ?? ''

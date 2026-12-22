@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -25,7 +26,7 @@ type RouteSwitch struct {
 // Use the recorded cause, never today's thresholds or the metrics of the
 // replacement. A manual fallback means all candidates failed their gates.
 var healthSwitchReasons = []string{
-	"latency", "duration", "slow", "rate", "iq", "iq_latest", "balance",
+	"latency", "duration", "slow", "rate", "long_rate", "iq", "iq_latest", "balance",
 	"manual_fallback", "recovering", "cache_low", // historical cache gate, no longer emitted
 }
 
@@ -210,31 +211,82 @@ func (s *RouteState) PublishRouteDecisions(now int64) ([]string, error) {
 	return fallback, err
 }
 
-// PublishRouteDecisionsDetailed reports every model using its manual fallback along with
-// any merged RouteSwitch records newly committed by this node.
+func (s *RouteState) channelHistoryDetail(id int, h RouteHealth) string {
+	str := fmt.Sprintf("#%d", id)
+	if h.RateWindow > 0 {
+		str += fmt.Sprintf(" combined %d/%d %dmin >=%g%% min %d long %d/%d %dd >=%g%% min %d probes %d/%d long_probes %d/%d",
+			h.RatePassed, h.RateTotal, h.RateWindow, h.SuccessLimit, h.RateMinimum,
+			h.LongPassed, h.LongTotal, h.LongDays, h.LongLimit, h.LongMinimum,
+			h.RateProbePassed, h.RateProbes, h.LongProbePassed, h.LongProbes)
+	}
+	if h.SlowTimed > 0 {
+		str += fmt.Sprintf(" >%dms %d/%d (%.2f%%, %dmin)", h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate, h.SlowWindow)
+	}
+	if h.TotalMS != nil {
+		str += fmt.Sprintf(" total %dms", *h.TotalMS)
+	}
+	if h.TTFT != nil {
+		if h.TTFTSamples > 0 {
+			str += fmt.Sprintf(" request P50 (%d requests)", h.TTFTSamples)
+		} else {
+			str += " histogram P50"
+		}
+		str += fmt.Sprintf(" %dms", *h.TTFT)
+	}
+	if cost := s.Rules[id].Cost; cost != nil {
+		str += fmt.Sprintf(" ×%g", *cost)
+	}
+	if h.Balance != nil {
+		str += fmt.Sprintf(" · %g %s / %g", *h.Balance, h.BalanceUnit, s.Rules[id].BalanceFloor)
+	}
+	if h.IQVerdict != "" {
+		str += fmt.Sprintf(" IQ %d/%d %.2f%% / %.2f%%", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess) + " " + h.IQVerdict
+	}
+	return str
+}
+
+// PublishRouteDecisionsDetailed preserves the history API for callers that
+// need the merged switches but do not deliver notifications.
 func (s *RouteState) PublishRouteDecisionsDetailed(now int64) ([]string, []RouteSwitch, error) {
+	result, err := s.PublishRouteChanges(now)
+	return result.Fallback, result.Switches, err
+}
+
+// PublishRouteChanges returns new alerts only to the publisher that won the
+// decision version and committed the entire transaction.
+func (s *RouteState) PublishRouteChanges(now int64) (RoutePublication, error) {
+	var result RoutePublication
 	members, err := RouteMembers(s.Name)
 	if err != nil {
-		return nil, nil, err
+		return result, err
+	}
+	plan, err := newRouteAlertPlan(s.OpenOutages)
+	if err != nil {
+		return result, err
 	}
 	old := s.preferred
 	since := map[string]int64{}
-	names := map[int]string{}
+	byID := map[int]RouteMember{}
 	models := map[string][]Ability{}
 	for _, c := range members {
-		names[c.ID] = c.Name
-		if !c.Enabled {
-			continue
-		}
+		byID[c.ID] = c
 		p := int64(c.Priority)
 		for _, name := range c.Models {
+			if !c.Enabled {
+				// Keep the model visible to outage tracking when even the last
+				// channel was disabled. Never route requests to that binding.
+				if _, exists := models[name]; !exists {
+					models[name] = nil
+				}
+				continue
+			}
 			models[name] = append(models[name], Ability{Model: name, ChannelId: c.ID, Priority: &p, Weight: uint(c.Weight)})
 		}
 	}
 	label := func(ids []int) string {
 		var parts []string
 		for _, id := range ids {
-			parts = append(parts, fmt.Sprintf("#%d %s", id, names[id]))
+			parts = append(parts, fmt.Sprintf("#%d %s", id, byID[id].Name))
 		}
 		return strings.Join(parts, " · ")
 	}
@@ -244,11 +296,28 @@ func (s *RouteState) PublishRouteDecisionsDetailed(now int64) ([]string, []Route
 	static := *s
 	static.Policy.Auto = false
 	for name, items := range models {
-		view := s.forCandidates(items)
+		if len(items) == 0 {
+			plan.observe(s, name, byID, routeDecision{}, false, label)
+			continue
+		}
 		manual := static.decide(items, false)
+		if !s.Policy.Auto {
+			// An email-only group can still lose every serving channel.
+			// Observe eligibility without publishing any route or switch.
+			manual.fallback = true
+			ready := false
+			for _, item := range items {
+				h := s.ModelHealth(item.ChannelId, name)
+				manual.fallback = manual.fallback && h.Bad
+				ready = ready || (h.Ready && !h.Bad)
+			}
+			plan.observe(s, name, byID, manual, ready, label)
+			continue
+		}
+		view := s.forCandidates(items)
 		base := manual.selected
-		prev, ok := old[name]
-		if !ok {
+		prev, published := old[name]
+		if !published {
 			prev = base
 		}
 		decision := s.decide(items, false)
@@ -257,18 +326,29 @@ func (s *RouteState) PublishRouteDecisionsDetailed(now int64) ([]string, []Route
 		}
 		next := decision.selected
 		current[name] = next
-		if !decision.changed || (!ok && slices.Equal(base, next)) {
+		// A manual fallback with missing or stale samples cannot prove recovery.
+		ready := len(next) > 0 && !decision.fallback && !slices.ContainsFunc(next, func(id int) bool {
+			h := view.Health[id]
+			return !h.Ready || h.Bad
+		})
+		plan.observe(s, name, byID, decision, ready, label)
+		if !decision.changed || (!published && slices.Equal(base, next)) {
 			if stamp := s.since[name]; stamp > 0 {
 				since[name] = stamp
-			} else if !ok && !decision.fallback && s.Policy.Auto {
+			} else if ready && s.Policy.Auto {
 				since[name] = now
 			}
 			continue
 		}
-		since[name] = now
+		if ready {
+			since[name] = now
+		}
 		reason := "ranking"
 		if slices.Equal(base, next) {
-			reason = "restore"
+			reason = "samples"
+			if ready {
+				reason = "restore"
+			}
 		}
 		order := s.Policy.rankOrder()
 		// Identify the first differing key, not merely the first configured one.
@@ -299,21 +379,10 @@ func (s *RouteState) PublishRouteDecisionsDetailed(now int64) ([]string, []Route
 			h := view.Health[id]
 			if h.BalanceLow {
 				reason = "balance"
-			} else if h.IQLatestBad {
-				reason = "iq_latest"
-			} else if h.IQBad {
-				reason = "iq"
-			} else if h.SlowBad {
-				reason = "slow"
-			} else if h.RateBad && !h.Recovered {
-				reason = "rate"
-			} else if h.RecoveryPending && !h.LatencyBad {
+			} else if cause := h.performanceFailure(s.Rules[id].Image); cause != "" {
+				reason = cause
+			} else if h.RecoveryPending {
 				reason = "recovering"
-			} else if h.Bad {
-				reason = "latency"
-				if s.Rules[id].Image {
-					reason = "duration"
-				}
 			} else if !h.Ready && !slices.Equal(base, next) {
 				reason = "samples"
 			}
@@ -324,77 +393,78 @@ func (s *RouteState) PublishRouteDecisionsDetailed(now int64) ([]string, []Route
 		ids := slices.Concat(prev, next)
 		slices.Sort(ids)
 		for _, id := range slices.Compact(ids) {
-			h := view.Health[id]
-			str := fmt.Sprintf("#%d", id)
-			if h.ChannelUsers+h.Probes > 0 {
-				str += fmt.Sprintf(" %.2f%%", h.Rate)
-			}
-			if h.SlowTimed > 0 {
-				str += fmt.Sprintf(" >%dms %d/%d (%.2f%%, %dmin)", h.SlowMS, h.SlowCount, h.SlowTimed, h.SlowRate, h.SlowWindow)
-			}
-			if h.TotalMS != nil {
-				str += fmt.Sprintf(" total %dms", *h.TotalMS)
-			}
-			if h.TTFT != nil {
-				if h.TTFTSamples > 0 {
-					str += fmt.Sprintf(" request P50 (%d requests)", h.TTFTSamples)
-				} else {
-					str += " histogram P50"
-				}
-				str += fmt.Sprintf(" %dms", *h.TTFT)
-			}
-			if cost := s.Rules[id].Cost; cost != nil {
-				str += fmt.Sprintf(" ×%g", *cost)
-			}
-			if h.Balance != nil {
-				str += fmt.Sprintf(" · %g %s / %g", *h.Balance, h.BalanceUnit, s.Rules[id].BalanceFloor)
-			}
-			if h.IQVerdict != "" {
-				str += fmt.Sprintf(" IQ %d/%d %.2f%% / %.2f%%", h.IQPassed, h.IQCount, h.IQRate, h.IQSuccess) + " " + h.IQVerdict
-			}
-			detail = append(detail, str)
+			detail = append(detail, s.channelHistoryDetail(id, view.Health[id]))
 		}
-		events = append(events, RouteSwitch{RouteGroup: s.Name, Stamp: now, Models: name, Previous: label(prev), Selected: label(next), Reason: reason, Detail: strings.Join(detail, " · ")})
+		events = append(events, RouteSwitch{
+			RouteGroup: s.Name, Stamp: now, Models: name, Previous: label(prev), Selected: label(next),
+			Reason: reason, Detail: strings.Join(detail, " · "),
+		})
 	}
 	slices.Sort(fallback)
-	raw, err := common.Marshal(current)
+	result.Fallback = fallback
+	outages, err := plan.encode()
 	if err != nil {
-		return fallback, nil, err
+		return result, err
 	}
-	recovery := ""
-	if len(s.recovery) > 0 {
-		data, err := common.Marshal(s.recovery)
+	updated := *s
+	updated.OpenOutages = outages
+	updated.DecisionVersion++
+	columns := []string{"decision_version", "open_outages"}
+	if s.Policy.Auto {
+		raw, err := common.Marshal(current)
 		if err != nil {
-			return fallback, nil, err
+			return result, err
 		}
-		recovery = string(data)
+		updated.Decisions, updated.RecoveryState = string(raw), ""
+		if len(s.recovery) > 0 {
+			data, err := common.Marshal(s.recovery)
+			if err != nil {
+				return result, err
+			}
+			updated.RecoveryState = string(data)
+		}
+		updated.preferred, updated.since = current, since
 	}
-	if string(raw) == s.Decisions && recovery == s.RecoveryState {
-		return fallback, nil, nil
+	if updated.Decisions == s.Decisions && updated.RecoveryState == s.RecoveryState && outages == s.OpenOutages {
+		return result, nil
 	}
-	rawSince, err := common.Marshal(since)
-	if err != nil {
-		return fallback, nil, err
+	if s.Policy.Auto {
+		rawSince, err := common.Marshal(since)
+		if err != nil {
+			return result, err
+		}
+		updated.DecisionSince = string(rawSince)
+		columns = append(columns, "decisions", "recovery_state", "decision_since")
 	}
-	var committed []RouteSwitch
+	var committed bool
+	var merged []RouteSwitch
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&GroupRoute{}).Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).Updates(map[string]any{"recovery_state": recovery, "decisions": string(raw), "decision_since": string(rawSince), "decision_version": s.DecisionVersion + 1})
+		res := tx.Model(&GroupRoute{}).
+			Where("name = ? AND revision = ? AND decision_version = ?", s.Name, s.Revision, s.DecisionVersion).
+			Select(columns).Updates(&updated.GroupRoute)
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
 		}
-		merged := mergeRouteSwitches(events)
+		merged = mergeRouteSwitches(events)
 		for i := range merged {
 			merged[i].HealthRelated = IsHealthSwitchReason(merged[i].Reason)
 			if err := tx.Create(&merged[i]).Error; err != nil {
 				return err
 			}
 		}
-		committed = merged
+		committed = true
 		return nil
 	})
-	if err == nil && len(committed) > 0 {
-		s.Decisions = string(raw)
-		s.preferred = current
+	if err != nil || !committed {
+		return result, err
 	}
-	return fallback, committed, err
+	result.Switches, result.Alerts = merged, plan.alerts
+	// Keep the published snapshot immutable for concurrent requests. A
+	// refresh that has already replaced this group must not be overwritten.
+	if table := routes.Load(); table != nil && (*table)[s.Name] == s {
+		fresh := maps.Clone(*table)
+		fresh[s.Name] = &updated
+		routes.CompareAndSwap(table, &fresh)
+	}
+	return result, nil
 }

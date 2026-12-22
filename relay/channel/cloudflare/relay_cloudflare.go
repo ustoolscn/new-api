@@ -61,6 +61,7 @@ func cfStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Res
 			responseText += choice.Delta.GetContentString()
 		}
 		response.Id = id
+		info.ObserveResponseModel(response.Model)
 		response.Model = info.UpstreamModelName
 		err = helper.ObjectData(c, response)
 		if isFirst {
@@ -101,6 +102,7 @@ func cfHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}
+	info.ObserveResponseModel(response.Model)
 	response.Model = info.UpstreamModelName
 	var responseText string
 	for _, choice := range response.Choices {

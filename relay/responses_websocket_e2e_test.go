@@ -24,6 +24,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
@@ -714,10 +715,10 @@ func TestResponsesWebSocket_ForcedPassthroughEarlyCloseReturnsErrorWithoutZeroLo
 func TestResponsesWebSocket_PassthroughHotFallbackOnChannelDisabledInPool(t *testing.T) {
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 	var (
-		mu             sync.Mutex
-		chAWSFrames    []string
-		chBHTTPBodies  []string
-		chBHTTPCount   atomic.Int32
+		mu            sync.Mutex
+		chAWSFrames   []string
+		chBHTTPBodies []string
+		chBHTTPCount  atomic.Int32
 	)
 
 	// Channel A: native WS passthrough upstream.
@@ -735,7 +736,7 @@ func TestResponsesWebSocket_PassthroughHotFallbackOnChannelDisabledInPool(t *tes
 			mu.Lock()
 			chAWSFrames = append(chAWSFrames, string(msg))
 			mu.Unlock()
-			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp_a_1","status":"in_progress"}}`))
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.created","response":{"id":"resp_a_1","model":"snapshot-a","status":"in_progress"}}`))
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.output_item.done","item":{"id":"fc_a1","type":"function_call","call_id":"call_img_1","name":"inspect","arguments":"{}"}}`))
 			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"resp_a_1","status":"completed","output":[{"id":"fc_a1","type":"function_call","call_id":"call_img_1","name":"inspect","arguments":"{}"}],"usage":{"input_tokens":80,"output_tokens":12,"total_tokens":92}}}`))
 		}
@@ -754,7 +755,7 @@ func TestResponsesWebSocket_PassthroughHotFallbackOnChannelDisabledInPool(t *tes
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, _ := w.(http.Flusher)
 		respID := fmt.Sprintf("resp_b_%d", n)
-		fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"%s\",\"status\":\"in_progress\"}}\n\n", respID)
+		fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"%s\",\"model\":\"snapshot-b-%d\",\"status\":\"in_progress\"}}\n\n", respID, n)
 		flusher.Flush()
 		fmt.Fprintf(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"from-B-%d\"}\n\n", n)
 		flusher.Flush()
@@ -874,15 +875,29 @@ func TestResponsesWebSocket_PassthroughHotFallbackOnChannelDisabledInPool(t *tes
 	require.Equal(t, dto.ResponsesWebSocketModeHTTPBridge, gjson.Get(logs[1].Other, "admin_info.responses_ws_mode").String())
 	require.Equal(t, chB.Id, logs[2].ChannelId)
 	require.Equal(t, dto.ResponsesWebSocketModeHTTPBridge, gjson.Get(logs[2].Other, "admin_info.responses_ws_mode").String())
+	for i, expected := range []string{"snapshot-a", "snapshot-b-1", "snapshot-b-2"} {
+		assert.Equal(t, "gpt-5.4", logs[i].ModelName)
+		assert.Equal(t, expected, gjson.Get(logs[i].Other, "admin_info.response_model_name").String())
+	}
+	self, _, err := model.GetUserLogs(1, model.LogTypeConsume, 0, 0, "", "", 0, 10, "", "", "")
+	require.NoError(t, err)
+	byToken, err := model.GetLogByTokenId(1)
+	require.NoError(t, err)
+	for _, view := range [][]*model.Log{self, byToken} {
+		require.Len(t, view, 3)
+		for _, entry := range view {
+			assert.NotContains(t, entry.Other, "snapshot-")
+		}
+	}
 }
 
 func TestResponsesWebSocket_PassthroughHotFallbackOnUpstreamAccountSwitch(t *testing.T) {
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 	var (
-		mu          sync.Mutex
-		wsTurns     atomic.Int32
-		httpBodies  []string
-		httpTurns   atomic.Int32
+		mu         sync.Mutex
+		wsTurns    atomic.Int32
+		httpBodies []string
+		httpTurns  atomic.Int32
 	)
 	// Mock third-party upstream whose WS pool rotates accounts on turn 2 and returns
 	// previous_response_not_found, while its stateless HTTP endpoint works cleanly.
@@ -1358,6 +1373,7 @@ func TestResponsesWebSocket_ModerationAndSensitiveChecksAuditAndBlock(t *testing
 	evPrewarm := readWSEventsUntilTerminal(t, client1)
 	require.Equal(t, "error", gjson.Get(evPrewarm[len(evPrewarm)-1], "type").String())
 	require.Equal(t, int64(http.StatusForbidden), gjson.Get(evPrewarm[len(evPrewarm)-1], "status").Int())
+	require.Contains(t, gjson.Get(evPrewarm[len(evPrewarm)-1], "error.message").String(), "请新建会话")
 	require.Equal(t, int32(1), upstreamHTTPCount.Load(), "blocked prewarm must not hit upstream")
 
 	// 3. Disallowed image smuggled inside Codex function_call_output MUST be moderated and blocked!
@@ -1377,6 +1393,7 @@ func TestResponsesWebSocket_ModerationAndSensitiveChecksAuditAndBlock(t *testing
 	evBlock := readWSEventsUntilTerminal(t, client2)
 	require.Equal(t, "error", gjson.Get(evBlock[len(evBlock)-1], "type").String())
 	require.Equal(t, int64(http.StatusForbidden), gjson.Get(evBlock[len(evBlock)-1], "status").Int())
+	require.Contains(t, gjson.Get(evBlock[len(evBlock)-1], "error.message").String(), "请新建会话")
 	require.Contains(t, gjson.Get(evBlock[len(evBlock)-1], "error.message").String(), "内容审核未通过")
 	require.Equal(t, int32(1), upstreamHTTPCount.Load(), "moderation-blocked turn must never reach upstream")
 	require.GreaterOrEqual(t, modCalls.Load(), int32(2))
@@ -1472,4 +1489,81 @@ func seedTestUserAndToken(t *testing.T) {
 	}
 	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"gpt-5.4":1.0}`))
 	_ = dto.ResponsesWebSocketModeAuto
+}
+
+func TestResponsesWebSocketFailedTurnRefundAndRouting(t *testing.T) {
+	const created = `{"type":"response.created","response":{"id":"resp_broken"}}`
+	const failed = `{"type":"response.failed","response":{"status":"failed","usage":{"input_tokens":84522,"output_tokens":1}}}`
+	for _, mode := range []string{"passthrough", "http_bridge"} {
+		for _, failure := range []string{"EOF", "failed"} {
+			t.Run(mode+"/"+failure, func(t *testing.T) {
+				db, err := openInMemoryTestDBForWS(t)
+				require.NoError(t, err)
+				oldDB, oldLog := model.DB, model.LOG_DB
+				model.DB, model.LOG_DB = db, db
+				defer func() { model.DB, model.LOG_DB = oldDB, oldLog }()
+				require.NoError(t, db.AutoMigrate(&model.RouteDelta{}))
+				require.NoError(t, model.FlushRoutes())
+				const initial = 1_000_000
+				var reserved atomic.Bool
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var user model.User
+					if db.First(&user, 1).Error == nil && user.Quota < initial {
+						reserved.Store(true)
+					}
+					if r.Method == http.MethodGet {
+						upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+						conn, err := upgrader.Upgrade(w, r, nil)
+						if err != nil {
+							return
+						}
+						defer conn.Close()
+						if _, _, err = conn.ReadMessage(); err != nil {
+							return
+						}
+						_ = conn.WriteMessage(websocket.TextMessage, []byte(created))
+						if failure == "failed" {
+							_ = conn.WriteMessage(websocket.TextMessage, []byte(failed))
+						}
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: %s\n\n", created)
+					if failure == "failed" {
+						fmt.Fprintf(w, "data: %s\n\n", failed)
+					}
+				}))
+				defer upstream.Close()
+				settings := fmt.Sprintf(`{"responses_websocket_mode":"%s"}`, mode)
+				ch := &model.Channel{Id: 76893, Type: appconstant.ChannelTypeOpenAI, Key: "sk-mock", Status: common.ChannelStatusEnabled, Name: "mock", Models: "gpt-5.4", Group: "default", BaseURL: &upstream.URL, Setting: &settings}
+				require.NoError(t, db.Create(ch).Error)
+				seedTestUserAndToken(t)
+				require.NoError(t, db.Model(&model.User{}).Where("id = ?", 1).Update("quota", initial).Error)
+				model.InitChannelCache()
+				gw, cleanup := setupDirectWSTestServer(t, ch)
+				defer cleanup()
+				client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(gw.URL, "http")+"/v1/responses", nil)
+				require.NoError(t, err)
+				defer client.Close()
+				require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"gpt-5.4","input":"hello"}`)))
+				events := readWSEventsUntilTerminal(t, client)
+				require.Len(t, events, 2)
+				require.Equal(t, "error", gjson.Get(events[1], "type").String())
+				require.True(t, reserved.Load(), "test must exercise actual wallet pre-consumption")
+				require.Eventually(t, func() bool {
+					var user model.User
+					return db.First(&user, 1).Error == nil && user.Quota == initial && user.UsedQuota == 0
+				}, 2*time.Second, 10*time.Millisecond)
+				var count int64
+				require.NoError(t, db.Model(&model.Log{}).Where("type = ?", model.LogTypeConsume).Count(&count).Error)
+				require.Zero(t, count)
+				require.NoError(t, model.FlushRoutes())
+				var deltas []model.RouteDelta
+				require.NoError(t, db.Where("channel_id = ?", ch.Id).Find(&deltas).Error)
+				require.Len(t, deltas, 1)
+				require.EqualValues(t, 1, deltas[0].Requests)
+				require.Zero(t, deltas[0].Passed)
+			})
+		}
+	}
 }

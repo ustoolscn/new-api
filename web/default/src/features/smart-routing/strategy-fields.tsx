@@ -97,17 +97,19 @@ export function StrategyFields({
   const order = form.watch('rank_order')
   const [parallel, iq] = form.watch(['parallel', 'iq'])
   const windowMinutes = form.watch('window')
+  const [shortSuccess, longSuccess] = form.watch([
+    'short_success',
+    'long_success',
+  ])
   const [slowOff, slowWindow, auto] = form.watch([
     'disable_slow',
     'slow_window',
     'auto',
   ])
   const fields = [
-    ['window', t('Window (min)'), 1, 1440],
     ['hold_minutes', t('Minimum hold (min)'), 1, 1440],
     ['recovery_probes', t('Consecutive recovery probes'), 1, 30],
     ['minimum', t('Minimum samples'), 1, 100000],
-    ['success', t('Minimum success (%)'), 0.01, 100],
     ['image_latency', t('Maximum image time (ms)'), 1, 600000],
     ['latency', t('Maximum request P50 TTFT (ms)'), 1, 120000],
   ] as const
@@ -139,7 +141,9 @@ export function StrategyFields({
             {order[0] === 'cost' && (
               <div className='flex flex-wrap items-center gap-2'>
                 <label className='flex items-center gap-2 text-sm'>
-                  <span>{t('Cost band above the cheapest healthy channel (%)')}</span>
+                  <span>
+                    {t('Cost band above the cheapest healthy channel (%)')}
+                  </span>
                   <FieldHelpTooltip>
                     {t(
                       'At 50%, costs from 0.10 through 0.15 share a tier when 0.10 is cheapest. Set 0 for exact costs.'
@@ -186,7 +190,81 @@ export function StrategyFields({
           disabled={readOnly}
           className={`min-w-0 space-y-4 ${readOnly ? 'opacity-80' : ''}`}
         >
+          <section className='space-y-4 rounded-xl border p-5'>
+            <div className='space-y-1'>
+              <h4 className='font-medium'>{t('Channel success rate')}</h4>
+              <p className='text-muted-foreground text-xs leading-5'>
+                {t(
+                  'Each real request and routing probe counts once across all groups and models on the channel. Both windows use their own minimum sample count.'
+                )}
+              </p>
+            </div>
+            {(
+              [
+                [
+                  t('Long-term success rate'),
+                  'long_days',
+                  t('Window (days)'),
+                  7,
+                  'long_minimum',
+                  'long_success',
+                ],
+                [
+                  t('Short-term success rate'),
+                  'window',
+                  t('Window (min)'),
+                  1440,
+                  'short_minimum',
+                  'short_success',
+                ],
+              ] as const
+            ).map(([label, period, unit, max, minimum, success]) => (
+              <fieldset
+                key={period}
+                className='bg-muted/35 grid min-w-0 grid-cols-1 items-end gap-3 rounded-lg px-3 py-3 sm:grid-cols-3 xl:grid-cols-[1fr_repeat(3,minmax(0,1fr))]'
+              >
+                <legend className='sr-only'>{label}</legend>
+                <span
+                  aria-hidden
+                  className='self-center text-sm font-medium sm:col-span-3 xl:col-span-1'
+                >
+                  {label}
+                </span>
+                {(
+                  [
+                    [period, unit, 1, max],
+                    [minimum, t('Minimum samples'), 1, 100000],
+                    [success, t('Minimum success (%)'), 0.01, 100],
+                  ] as const
+                ).map(([key, title, step, limit]) => (
+                  <label key={key} className='space-y-1 text-xs'>
+                    {title}
+                    <Input
+                      required
+                      type='number'
+                      min={step}
+                      max={limit}
+                      step={step}
+                      {...register(key, { valueAsNumber: true })}
+                    />
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+            {shortSuccess > longSuccess && (
+              <p role='alert' className='text-destructive text-xs'>
+                {t(
+                  'Short-term minimum success cannot exceed the long-term minimum.'
+                )}
+              </p>
+            )}
+          </section>
           <section className='space-y-5 rounded-xl border p-5'>
+            <p className='text-muted-foreground text-xs leading-5'>
+              {t(
+                'Measured timings include matching probes. Missing samples alone do not displace a serving channel.'
+              )}
+            </p>
             <div className='grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4'>
               {fields.map(([key, label, min, max]) => (
                 <label key={key} className='space-y-1 text-xs'>
@@ -196,7 +274,7 @@ export function StrategyFields({
                     required
                     min={min}
                     max={max}
-                    step={key === 'success' ? 0.01 : 1}
+                    step={1}
                     {...register(key, { valueAsNumber: true })}
                   />
                 </label>

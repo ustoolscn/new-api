@@ -53,7 +53,13 @@ export interface AuthUser {
   permissions?: UserPermissions
 }
 
+export type UsageScope = 'all' | 'self'
+
 interface AuthState {
+  // Shared by dashboard and logs for this tab only. Each page still checks
+  // its own permission before requesting global data.
+  usageScope: UsageScope
+  setUsageScope: (scope: UsageScope) => void
   auth: {
     user: AuthUser | null
     setUser: (user: AuthUser | null) => void
@@ -85,6 +91,8 @@ export const useAuthStore = create<AuthState>()((set) => {
   })()
 
   return {
+    usageScope: 'all',
+    setUsageScope: (usageScope) => set({ usageScope }),
     auth: {
       user: initUser,
       setUser: (user) =>
@@ -97,7 +105,13 @@ export const useAuthStore = create<AuthState>()((set) => {
               window.localStorage.removeItem('user')
             }
           }
-          return { ...state, auth: { ...state.auth, user } }
+          return {
+            usageScope:
+              user && user.id === state.auth.user?.id
+                ? state.usageScope
+                : 'all',
+            auth: { ...state.auth, user },
+          }
         }),
       reset: () =>
         set((state) => {
@@ -105,7 +119,7 @@ export const useAuthStore = create<AuthState>()((set) => {
             window.localStorage.removeItem('user')
           }
           return {
-            ...state,
+            usageScope: 'all',
             auth: { ...state.auth, user: null },
           }
         }),

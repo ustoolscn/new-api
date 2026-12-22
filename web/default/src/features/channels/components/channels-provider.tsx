@@ -46,6 +46,7 @@ type DialogType =
   | 'tag-batch-edit'
   | 'edit-tag'
   | 'copy-channel'
+  | 'batch-set-tag'
   | null
 
 type UpstreamUpdateState = ReturnType<typeof useChannelUpstreamUpdates>
@@ -57,13 +58,11 @@ type ChannelsContextType = {
   setCurrentRow: (row: Channel | null) => void
   currentTag: string | null
   setCurrentTag: (tag: string | null) => void
+  batchTagTargetIds: number[]
+  openBatchSetTag: (ids: number[]) => void
   usageTarget: ChannelUsageTarget | null
   setUsageTarget: (target: ChannelUsageTarget | null) => void
   openUsageDrawer: (target: ChannelUsageTarget) => void
-  enableTagMode: boolean
-  setEnableTagMode: (enabled: boolean) => void
-  idSort: boolean
-  setIdSort: (enabled: boolean) => void
   batchMode: boolean
   setBatchMode: (enabled: boolean) => void
   sensitiveVisible: boolean
@@ -83,25 +82,27 @@ const ChannelsContext = createContext<ChannelsContextType | undefined>(
 // Provider
 // ============================================================================
 
-export function ChannelsProvider({ children }: { children: React.ReactNode }) {
+export function ChannelsProvider(props: { children: React.ReactNode }) {
   const [open, setOpen] = useState<DialogType>(null)
   const [currentRow, setCurrentRow] = useState<Channel | null>(null)
   const [currentTag, setCurrentTag] = useState<string | null>(null)
+  const [batchTagTargetIds, setBatchTagTargetIds] = useState<number[]>([])
   const [usageTarget, setUsageTarget] = useState<ChannelUsageTarget | null>(
     null
   )
+  const [batchMode, setBatchMode] = useState(false)
+  const [sensitiveVisible, setSensitiveVisible] = useState(true)
+
   const openUsageDrawer = useCallback((target: ChannelUsageTarget) => {
     setUsageTarget(target)
     setOpen('channel-usage')
   }, [])
-  const [enableTagMode, setEnableTagMode] = useState(() => {
-    return localStorage.getItem('enable-tag-mode') === 'true'
-  })
-  const [idSort, setIdSort] = useState(() => {
-    return localStorage.getItem('channels-id-sort') === 'true'
-  })
-  const [batchMode, setBatchMode] = useState(false)
-  const [sensitiveVisible, setSensitiveVisible] = useState(true)
+
+  const openBatchSetTag = useCallback((ids: number[]) => {
+    if (ids.length === 0) return
+    setBatchTagTargetIds(ids)
+    setOpen('batch-set-tag')
+  }, [])
 
   const queryClient = useQueryClient()
   const refreshChannels = useCallback(async () => {
@@ -109,9 +110,6 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient])
   const upstream = useChannelUpstreamUpdates(refreshChannels)
 
-  // useState setters are stable, so the context value only needs to change when
-  // an actual state value changes. Memoizing avoids handing every consumer
-  // (including all channel cards/cells) a brand-new object on each render.
   const value = useMemo<ChannelsContextType>(
     () => ({
       open,
@@ -120,13 +118,11 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
       setCurrentRow,
       currentTag,
       setCurrentTag,
+      batchTagTargetIds,
+      openBatchSetTag,
       usageTarget,
       setUsageTarget,
       openUsageDrawer,
-      enableTagMode,
-      setEnableTagMode,
-      idSort,
-      setIdSort,
       batchMode,
       setBatchMode,
       sensitiveVisible,
@@ -137,10 +133,10 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
       open,
       currentRow,
       currentTag,
+      batchTagTargetIds,
+      openBatchSetTag,
       usageTarget,
       openUsageDrawer,
-      enableTagMode,
-      idSort,
       batchMode,
       sensitiveVisible,
       upstream,
@@ -149,7 +145,7 @@ export function ChannelsProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ChannelsContext.Provider value={value}>
-      {children}
+      {props.children}
     </ChannelsContext.Provider>
   )
 }

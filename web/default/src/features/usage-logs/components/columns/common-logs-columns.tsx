@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
 import {
+  AlertTriangle,
   FileCode2,
   GitBranch,
   KeyRound,
@@ -51,8 +52,8 @@ import { cn } from '@/lib/utils'
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
-  formatModelName,
   formatTrafficSize,
+  getLogModels,
   getLogTrafficBytes,
   getTieredBillingSummary,
   hasAnyCacheTokens,
@@ -69,7 +70,7 @@ import {
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
-import { ModelBadge } from '../model-badge'
+import { ModelBadge, ReasoningLevelBadge } from '../model-badge'
 import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
 import { useUsageLogsContext } from '../usage-logs-provider'
 
@@ -680,14 +681,35 @@ export function useCommonLogsColumns(
         const log = row.original
         if (!isDisplayableLogType(log.type)) return null
 
-        const modelInfo = formatModelName(log)
+        const models = getLogModels(
+          log.model_name,
+          parseLogOther(log.other),
+          isAdmin
+        )
 
         return (
-          <div className='flex w-fit flex-col gap-0.5'>
-            <ModelBadge
-              modelName={modelInfo.name}
-              actualModel={modelInfo.actualModel}
-            />
+          <div className='flex w-fit max-w-full min-w-0 flex-col items-start gap-0.5'>
+            <div className='flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5'>
+              <ModelBadge
+                modelName={log.model_name}
+                upstreamModel={models.upstreamModel}
+              />
+              {isAdmin && models.reasoningEffort && (
+                <ReasoningLevelBadge level={models.reasoningEffort} />
+              )}
+            </div>
+            {models.responseModelMismatch && (
+              <span
+                className='flex max-w-full min-w-0 items-center gap-1 text-xs leading-4 text-amber-700 sm:max-w-64 dark:text-amber-400'
+                title={models.responseModel}
+              >
+                <AlertTriangle className='size-3.5 shrink-0' aria-hidden />
+                <span className='shrink-0'>{t('Response Model:')}</span>
+                <bdi className='truncate font-medium'>
+                  {models.responseModel}
+                </bdi>
+              </span>
+            )}
           </div>
         )
       },
@@ -861,9 +883,7 @@ export function useCommonLogsColumns(
           <TooltipProvider delay={200}>
             <Tooltip>
               <TooltipTrigger
-                render={
-                  <div className='flex flex-col gap-0.5 leading-tight' />
-                }
+                render={<div className='flex flex-col gap-0.5 leading-tight' />}
               >
                 <span
                   className={cn(
@@ -973,7 +993,7 @@ export function useCommonLogsColumns(
               {hasSnapshot ? (
                 <span
                   title={t('Request Snapshot')}
-                  className='bg-sky-500/12 text-sky-600 dark:text-sky-400 inline-flex size-4 shrink-0 items-center justify-center rounded'
+                  className='inline-flex size-4 shrink-0 items-center justify-center rounded bg-sky-500/12 text-sky-600 dark:text-sky-400'
                 >
                   <FileCode2 className='size-3' />
                 </span>

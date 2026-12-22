@@ -29,13 +29,14 @@ import ReactDOM from 'react-dom/client'
 import { toast } from 'sonner'
 
 import { getRelativeLocation } from '@/features/auth/lib/redirect'
-import { getStatus } from '@/lib/api'
+import { statusQueryOptions } from '@/hooks/use-status'
 import { installBuildMetadata } from '@/lib/build-metadata'
-import '@/lib/dayjs'
 import { applyFaviconToDom } from '@/lib/dom-utils'
+import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
@@ -145,20 +146,15 @@ if (!rootElement) {
       /* empty */
     }
     // Background refresh
-    getStatus()
+    queryClient
+      .fetchQuery(statusQueryOptions)
       .then((s) => {
-        if (s?.system_name) {
-          apply(s.system_name as string)
-          try {
-            localStorage.setItem('status', JSON.stringify(s))
-          } catch {
-            /* empty */
-          }
-        }
-        if (s?.logo) applyFaviconToDom(s.logo as string)
+        if (s?.system_name) apply(s.system_name)
+        if (s?.logo) applyFaviconToDom(s.logo)
       })
+      .finally(() => useSystemConfigStore.getState().setLoading(false))
       .catch(() => {
-        /* empty */
+        /* Keep cached branding when offline. */
       })
   } catch {
     /* empty */

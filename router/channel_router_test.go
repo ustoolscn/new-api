@@ -20,6 +20,7 @@ func TestGroupRoutingPermissions(t *testing.T) {
 	assertChannelRoutePermission(t, http.MethodDelete, "/group-routing/strategies", authz.RoutingWrite, controller.DeleteRouteStrategy)
 	assertChannelRoutePermission(t, http.MethodGet, "/:id/probe-settings", authz.ChannelRead, controller.GetChannelProbeSettings)
 	assertChannelRoutePermission(t, http.MethodPut, "/:id/probe-settings", authz.RoutingWrite, controller.SaveChannelProbeSettings)
+	assertChannelRoutePermission(t, http.MethodPost, "/:id/probe-settings/test-balance", authz.ChannelOperate, controller.TestChannelBalanceSource)
 	assertChannelRoutePermission(t, http.MethodGet, "/iq-questions", authz.ChannelRead, controller.GetIQQuestionBank)
 	assertChannelRoutePermission(t, http.MethodPut, "/iq-questions", authz.RoutingWrite, controller.SaveIQQuestionBank)
 	assertChannelRoutePermission(t, http.MethodPost, "/iq-probe/test", authz.ChannelOperate, controller.TestChannelIQProbe)

@@ -31,8 +31,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { hasPermission } from '@/lib/admin-permissions'
 import { computeTimeRange } from '@/lib/time'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { ModelsChartPreferences } from './components/models/models-chart-preferences'
 import { ModelsFilter } from './components/models/models-filter-dialog'
@@ -153,14 +155,39 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
 }
 
 export function Dashboard() {
+  const user = useAuthStore((state) => state.auth.user)
+  const canViewAll = hasPermission(user, 'dashboard', 'read')
+  return (
+    <DashboardWorkspace
+      key={`${user?.id}-${canViewAll}`}
+      canViewAll={canViewAll}
+    />
+  )
+}
+
+function DashboardWorkspace({ canViewAll }: { canViewAll: boolean }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const params = route.useParams()
-  const activeSection = (params.section ??
+  const section = (params.section ??
     DASHBOARD_DEFAULT_SECTION) as DashboardSectionId
+  const activeSection =
+    section === 'users' && !canViewAll ? DASHBOARD_DEFAULT_SECTION : section
+  const scope = useAuthStore((state) =>
+    canViewAll ? state.usageScope : 'self'
+  )
+  const setScope = useAuthStore((state) => state.setUsageScope)
+  const globalView = scope === 'all'
 
-  const [modelData, setModelData] = useState<QuotaDataItem[]>([])
-  const [dataLoading, setDataLoading] = useState(false)
+  const [modelResult, setModelResult] = useState<{
+    data: QuotaDataItem[]
+    loading: boolean
+    globalView: boolean
+  }>()
+  const modelData =
+    modelResult?.globalView === globalView ? modelResult.data : []
+  const dataLoading =
+    modelResult?.globalView !== globalView || modelResult.loading
   const [chartPreferences, setChartPreferences] =
     useState<DashboardChartPreferences>(() => getSavedChartPreferences())
   const [modelFilters, setModelFilters] = useState<DashboardFilters>(() =>
@@ -203,10 +230,9 @@ export function Dashboard() {
 
   const handleDataUpdate = useCallback(
     (data: QuotaDataItem[], loading: boolean) => {
-      setModelData(data)
-      setDataLoading(loading)
+      setModelResult({ data, loading, globalView })
     },
-    []
+    [globalView]
   )
 
   const handleChartPreferencesChange = useCallback(
@@ -237,6 +263,23 @@ export function Dashboard() {
   )
   const showSectionTabs =
     activeSection !== 'overview' && visibleSections.length > 1
+  const scopeSwitch = canViewAll && activeSection !== 'users' && (
+    <Tabs
+      value={scope}
+      onValueChange={(next) => {
+        if (next !== 'all' && next !== 'self') return
+        if (next === 'self') {
+          setModelFilters(({ username: _username, ...filters }) => filters)
+        }
+        setScope(next)
+      }}
+    >
+      <TabsList>
+        <TabsTrigger value='all'>{t('All')}</TabsTrigger>
+        <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
+      </TabsList>
+    </Tabs>
+  )
   const quickRangeStrip = (
     <div className='bg-card/80 inline-flex items-center rounded-lg border p-0.5'>
       {[
@@ -271,6 +314,8 @@ export function Dashboard() {
           onPreferencesChange={handleChartPreferencesChange}
         />
         <ModelsFilter
+          key={scope}
+          globalView={globalView}
           preferences={chartPreferences}
           currentFilters={modelFilters}
           onFilterChange={handleFilterChange}
@@ -307,6 +352,8 @@ export function Dashboard() {
           </TooltipContent>
         </Tooltip>
         <ModelsFilter
+          key={scope}
+          globalView={globalView}
           preferences={chartPreferences}
           currentFilters={modelFilters}
           onFilterChange={handleFilterChange}
@@ -339,18 +386,26 @@ export function Dashboard() {
                 <div />
               )}
               {sectionActions != null && (
-                <div className='flex shrink-0 flex-wrap items-center gap-2'>
+                <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                  {scopeSwitch}
                   {sectionActions}
                 </div>
               )}
             </div>
           )}
-          {activeSection === 'overview' && <OverviewDashboard />}
+          {activeSection === 'overview' && (
+            <OverviewDashboard
+              globalView={globalView}
+              scopeSwitch={scopeSwitch}
+            />
+          )}
           {activeSection === 'models' && (
             <>
               <FadeIn>
                 <Suspense fallback={<LogStatCardsFallback />}>
                   <LazyLogStatCards
+                    key={scope}
+                    globalView={globalView}
                     filters={modelFilters}
                     onDataUpdate={handleDataUpdate}
                   />
@@ -402,6 +457,8 @@ export function Dashboard() {
             <FadeIn>
               <Suspense fallback={<ModelChartsFallback />}>
                 <LazyFlowCharts
+                  key={scope}
+                  globalView={globalView}
                   filters={modelFilters}
                   sensitiveVisible={flowSensitiveVisible}
                 />

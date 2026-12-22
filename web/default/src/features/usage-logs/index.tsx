@@ -73,9 +73,13 @@ function UsageLogsContent() {
     affinityDialogOpen,
     setAffinityDialogOpen,
   } = useUsageLogsContext()
-  const { canManageScope, viewScope, setViewScope } = useLogsViewScope()
+  const { accountId, canManageScope, viewScope, setViewScope } =
+    useLogsViewScope()
   const baseSections = useMemo<readonly UsageLogsSectionId[]>(
-    () => (canManageScope ? (['common', 'task', 'probe'] as const) : (['common', 'task'] as const)),
+    () =>
+      canManageScope
+        ? (['common', 'task', 'probe'] as const)
+        : (['common', 'task'] as const),
     [canManageScope]
   )
   const tabNavGroups = useMemo<NavGroup[]>(
@@ -123,8 +127,7 @@ function UsageLogsContent() {
     [setViewScope]
   )
 
-  const pageMeta =
-    SECTION_META[activeCategory] ?? SECTION_META.common
+  const pageMeta = SECTION_META[activeCategory] ?? SECTION_META.common
   const showLogSwitcher = visibleSections.length > 1
 
   return (
@@ -159,7 +162,10 @@ function UsageLogsContent() {
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-3'>
             <div className='min-h-0 flex-1'>
-              <UsageLogsTable logCategory={activeCategory} />
+              <UsageLogsTable
+                key={`${accountId}-${viewScope}`}
+                logCategory={activeCategory}
+              />
             </div>
           </div>
         </SectionPageLayout.Content>

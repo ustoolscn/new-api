@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,24 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { getUserGroups, getUserModels } from '../api'
 import {
+  getChatModels,
   getGroupFallback,
   getModelFallback,
   getOptionLoadErrorMessage,
   shouldClearModelForGroup,
 } from '../lib'
-import type { GroupOption, ModelOption, PlaygroundConfig } from '../types'
+import type { ModelCapabilityMeta, PlaygroundConfig } from '../types'
 
 type UsePlaygroundOptionsParams = {
   currentGroup: string
   currentModel: string
-  setGroups: (groups: GroupOption[]) => void
-  setModels: (models: ModelOption[]) => void
+  capabilities?: Record<string, ModelCapabilityMeta>
   updateConfig: <K extends keyof PlaygroundConfig>(
     key: K,
     value: PlaygroundConfig[K]
@@ -44,8 +44,7 @@ type UsePlaygroundOptionsParams = {
 export function usePlaygroundOptions({
   currentGroup,
   currentModel,
-  setGroups,
-  setModels,
+  capabilities,
   updateConfig,
 }: UsePlaygroundOptionsParams) {
   const { t } = useTranslation()
@@ -60,6 +59,7 @@ export function usePlaygroundOptions({
     queryKey: ['playground-models', currentGroup],
     queryFn: () => getUserModels(currentGroup),
     enabled: currentGroup !== '',
+    staleTime: 60_000,
   })
 
   const {
@@ -93,34 +93,48 @@ export function usePlaygroundOptions({
     )
   }, [isGroupsError, groupsError, t])
 
-  useEffect(() => {
-    if (!modelsData || isFetchingModels) return
+  const chatModels = useMemo(
+    () =>
+      modelsData && capabilities ? getChatModels(modelsData, capabilities) : [],
+    [modelsData, capabilities]
+  )
 
-    setModels(modelsData)
-    const fallback = getModelFallback(modelsData, currentModel)
+  useEffect(() => {
+    if (!modelsData || isFetchingModels || !capabilities) return
+
+    const fallback = getModelFallback(chatModels, currentModel)
 
     if (fallback) {
       updateConfig('model', fallback)
       return
     }
 
-    if (shouldClearModelForGroup(modelsData, currentModel)) {
+    if (shouldClearModelForGroup(chatModels, currentModel)) {
       updateConfig('model', '')
     }
-  }, [modelsData, isFetchingModels, currentModel, setModels, updateConfig])
+  }, [
+    chatModels,
+    modelsData,
+    isFetchingModels,
+    capabilities,
+    currentModel,
+    updateConfig,
+  ])
 
   useEffect(() => {
     if (!groupsData) return
 
-    setGroups(groupsData)
     const fallback = getGroupFallback(groupsData, currentGroup)
 
     if (fallback) {
       updateConfig('group', fallback)
     }
-  }, [groupsData, currentGroup, setGroups, updateConfig])
+  }, [groupsData, currentGroup, updateConfig])
 
   return {
-    isLoadingModels,
+    groups: groupsData ?? [],
+    models: modelsData ?? [],
+    chatModels,
+    isLoadingModels: isLoadingModels || !capabilities,
   }
 }

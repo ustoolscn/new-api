@@ -17,36 +17,36 @@ func viewRevision(group string) string {
 }
 
 type RouteOverviewRow struct {
-	FallbackModels  []string    `json:"fallback_models,omitempty"`
-	PreferredModels []string    `json:"preferred_models,omitempty"`
-	TrafficAt       int64       `json:"traffic_at,omitempty"`
-	TodayCost       *float64    `json:"today_cost"`
-	TodayBilled     *int64      `json:"today_billed"`
-	TodayProfit     *float64    `json:"today_profit"`
+	FallbackModels    []string    `json:"fallback_models,omitempty"`
+	PreferredModels   []string    `json:"preferred_models,omitempty"`
+	TrafficAt         int64       `json:"traffic_at,omitempty"`
+	TodayCost         *float64    `json:"today_cost"`
+	TodayBilled       *int64      `json:"today_billed"`
+	TodayProfit       *float64    `json:"today_profit"`
 	Minimum           int         `json:"minimum,omitempty"`
 	ProbeMinimum      int         `json:"probe_minimum,omitempty"`
 	StrategyID        int         `json:"strategy_id,omitempty"`
 	StrategyName      string      `json:"strategy_name,omitempty"`
 	StrategyIsDefault bool        `json:"strategy_is_default,omitempty"`
 	ActivePreset      string      `json:"active_preset,omitempty"`
-	Ranking         string      `json:"ranking,omitempty"`
-	RankOrder       []string    `json:"rank_order,omitempty"`
-	Auto            bool        `json:"auto"`
-	BalanceCurrency string      `json:"balance_currency"`
-	BalanceSource   string      `json:"balance_source"`
-	BalanceFloor    float64     `json:"balance_floor"`
-	WindowEnd       int64       `json:"window_end"`
-	Cost            *float64    `json:"cost"`
-	GroupRatio      float64     `json:"group_ratio"`
-	Group           string      `json:"group"`
-	ID              int         `json:"id"`
-	Name            string      `json:"name"`
-	Enabled         bool        `json:"enabled"`
-	Managed         bool        `json:"managed"`
-	Priority        int         `json:"priority"`
-	Weight          int         `json:"weight"`
-	Window          int         `json:"window"`
-	Health          RouteHealth `json:"health"`
+	Ranking           string      `json:"ranking,omitempty"`
+	RankOrder         []string    `json:"rank_order,omitempty"`
+	Auto              bool        `json:"auto"`
+	BalanceCurrency   string      `json:"balance_currency"`
+	BalanceSource     string      `json:"balance_source"`
+	BalanceFloor      float64     `json:"balance_floor"`
+	WindowEnd         int64       `json:"window_end"`
+	Cost              *float64    `json:"cost"`
+	GroupRatio        float64     `json:"group_ratio"`
+	Group             string      `json:"group"`
+	ID                int         `json:"id"`
+	Name              string      `json:"name"`
+	Enabled           bool        `json:"enabled"`
+	Managed           bool        `json:"managed"`
+	Priority          int         `json:"priority"`
+	Weight            int         `json:"weight"`
+	Window            int         `json:"window"`
+	Health            RouteHealth `json:"health"`
 }
 
 func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now int64) RouteHealth {
@@ -76,8 +76,35 @@ func passiveHealth(totals map[routeKey]routeTotals, group string, id int, now in
 	combined.TTFTSamples = h.TTFTSamples
 	combined.TTFT, combined.TotalMS = h.TTFT, ih.TTFT
 	combined.LastUserAt = max(text.lastUserAt, images.lastUserAt)
+	// A display-only interval has no health policy or threshold to breach.
+	combined.SuccessLimit, combined.RateMinimum = 0, 0
+	combined.ShortBad, combined.RateBad = false, false
 	combined.Bad, combined.Ready = false, false
 	return combined
+}
+
+// Passive groups display the same paid IQ answers without making routing
+// decisions. Collect once per channel and window, even for multiple groups.
+func passiveIQHistory(groups routeScopes, settings routeSettings, window int, now int64) (map[int]RouteHealth, error) {
+	s := RouteState{
+		Policy:    RoutePolicy{Window: window},
+		Rules:     make(map[int]RouteRule),
+		Health:    make(map[int]RouteHealth),
+		refreshed: now,
+	}
+	for id := range groups {
+		v := settings[id]
+		if !v.ProbeConfigured || !v.HasActiveIQ() {
+			continue
+		}
+		r := RouteRule{ID: id}
+		v.applyToRule(&r)
+		s.Rules[id] = r
+	}
+	if err := s.applyProbeHistory(now); err != nil {
+		return nil, err
+	}
+	return s.Health, s.extendIQHistory(s.Health)
 }
 
 func RouteOverview() ([]RouteOverviewRow, error) {
@@ -275,12 +302,17 @@ func RouteOverview() ([]RouteOverviewRow, error) {
 		if err != nil {
 			return nil, err
 		}
+		iq, err := passiveIQHistory(groups, settings, minutes, now)
+		if err != nil {
+			return nil, err
+		}
 		for i := range rows {
 			row := &rows[i]
 			if row.Managed || row.Window != minutes {
 				continue
 			}
 			row.Health = passiveHealth(totals, row.Group, row.ID, now)
+			row.Health.RouteIQHealth = iq[row.ID].RouteIQHealth
 			row.Health.HistoryMinutes = max(routeHistorySize, minutes)
 		}
 	}
@@ -322,9 +354,14 @@ func PassiveRouteHealth(group string, window int, members []RouteMember) (map[in
 	if err != nil {
 		return nil, err
 	}
+	iq, err := passiveIQHistory(revisions, settings, window, now)
+	if err != nil {
+		return nil, err
+	}
 	health := map[int]RouteHealth{}
 	for _, m := range members {
 		h := passiveHealth(totals, group, m.ID, now)
+		h.RouteIQHealth = iq[m.ID].RouteIQHealth
 		h.HistoryMinutes = max(routeHistorySize, window)
 		health[m.ID] = h
 	}

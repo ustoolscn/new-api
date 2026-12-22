@@ -16,9 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-/**
- * Utility functions for redemption codes
- */
+import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
+import type { Redemption } from '../types'
+
+// Never reveal a whole short code, or repeat overlapping parts of it.
+export function maskRedemptionKey(key: string) {
+  const chars = [...key]
+  const visible = Math.min(4, Math.floor(chars.length / 4))
+  if (!visible) return '******'
+  return `${chars.slice(0, visible).join('')}******${chars.slice(-visible).join('')}`
+}
 
 /**
  * Check if a Unix timestamp (in seconds) is expired
@@ -27,7 +34,7 @@ For commercial licensing, please contact support@quantumnous.com
  */
 export function isTimestampExpired(timestamp: number): boolean {
   if (timestamp === 0) return false
-  return timestamp < Date.now() / 1000
+  return timestamp < Math.floor(Date.now() / 1000)
 }
 
 /**
@@ -41,5 +48,21 @@ export function isRedemptionExpired(
   expired_time: number,
   status: number
 ): boolean {
-  return status === 1 && isTimestampExpired(expired_time)
+  return (
+    status === REDEMPTION_STATUS.ENABLED && isTimestampExpired(expired_time)
+  )
+}
+
+export function getRedemptionStatus(code: Redemption) {
+  if (isRedemptionExpired(code.expired_time, code.status)) {
+    return REDEMPTION_STATUSES.expired
+  }
+  if (
+    code.status === REDEMPTION_STATUS.ENABLED &&
+    code.shared &&
+    code.claim_count >= code.claim_limit
+  ) {
+    return REDEMPTION_STATUSES.exhausted
+  }
+  return REDEMPTION_STATUSES[code.status]
 }

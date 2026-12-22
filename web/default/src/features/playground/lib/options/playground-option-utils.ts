@@ -16,7 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { GroupOption, ModelOption } from '../../types'
+import type { GroupOption, ModelCapabilityMeta, ModelOption } from '../../types'
+
+// The group query is shared with the image and video tools. Only filter the
+// chat view, including when restoring a conversation or opening a pricing link.
+export function getChatModels(
+  models: ModelOption[],
+  capabilities: Record<string, ModelCapabilityMeta>
+): ModelOption[] {
+  return models.filter((model) => {
+    const meta = capabilities[model.value]
+    const type = model.modelType ?? meta?.modelType
+    if (type !== 'llm') return false
+    const outputs = meta?.outputModalities
+    return !outputs?.length || outputs.includes('text')
+  })
+}
 
 export function getModelFallback(
   models: ModelOption[],

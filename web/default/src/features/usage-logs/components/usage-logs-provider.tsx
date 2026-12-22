@@ -20,10 +20,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { createContext, useContext, useState, type ReactNode } from 'react'
 
 import { useIsAdmin } from '@/hooks/use-admin'
+import { useAuthStore, type UsageScope } from '@/stores/auth-store'
 
 import type { ChannelAffinityInfo } from '../types'
 
-export type LogsViewScope = 'all' | 'self'
+export type LogsViewScope = UsageScope
 
 interface UsageLogsContextValue {
   selectedUserId: number | null
@@ -51,7 +52,8 @@ export function UsageLogsProvider({ children }: { children: ReactNode }) {
     useState<ChannelAffinityInfo | null>(null)
   const [affinityDialogOpen, setAffinityDialogOpen] = useState(false)
   const [sensitiveVisible, setSensitiveVisible] = useState(true)
-  const [viewScope, setViewScope] = useState<LogsViewScope>('all')
+  const viewScope = useAuthStore((state) => state.usageScope)
+  const setViewScope = useAuthStore((state) => state.setUsageScope)
 
   return (
     <UsageLogsContext.Provider
@@ -93,11 +95,13 @@ export function useUsageLogsContext() {
  */
 export function useLogsViewScope() {
   const canManageScope = useIsAdmin('logs')
+  const accountId = useAuthStore((state) => state.auth.user?.id)
   const { viewScope, setViewScope } = useUsageLogsContext()
 
   return {
+    accountId,
     canManageScope,
-    viewScope,
+    viewScope: canManageScope ? viewScope : 'self',
     setViewScope,
     isAdminView: canManageScope && viewScope === 'all',
   }

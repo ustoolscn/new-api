@@ -23,10 +23,8 @@ import {
   parseTiersFromExpr,
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
-
 import { formatTrafficSize } from '@/lib/format'
 
-import type { UsageLog } from '../data/schema'
 import type { LogOtherData } from '../types'
 
 export { formatTrafficSize, normalizeTierLabel }
@@ -152,25 +150,35 @@ export function getResponseTimeColor(
   return getThroughputColor(completionTokens / seconds)
 }
 
-/**
- * Format model name with mapping indicator
- */
-export function formatModelName(log: UsageLog): {
-  name: string
-  isMapped: boolean
-  actualModel?: string
+function logText(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.trim() || undefined : undefined
+}
+
+export function getLogModels(
+  requested: string,
+  other: LogOtherData | null,
+  isAdmin: boolean
+): {
+  upstreamModel?: string
+  responseModel?: string
+  responseModelMismatch: boolean
+  reasoningEffort?: string
 } {
-  const other = parseLogOther(log.other)
-  const isMapped = !!(
-    other?.is_model_mapped &&
-    other?.upstream_model_name &&
-    other.upstream_model_name !== ''
-  )
+  const admin = isAdmin ? other?.admin_info : undefined
+  const mapped = other?.is_model_mapped
+    ? logText(other.upstream_model_name)
+    : undefined
+  const upstreamModel = logText(admin?.upstream_model_name) ?? mapped
+  const responseModel = logText(admin?.response_model_name)
+  const expected = upstreamModel ?? logText(requested)
 
   return {
-    name: log.model_name,
-    isMapped,
-    actualModel: isMapped ? other.upstream_model_name : undefined,
+    upstreamModel,
+    responseModel,
+    reasoningEffort: logText(other?.reasoning_effort),
+    responseModelMismatch: Boolean(
+      responseModel && expected && responseModel !== expected
+    ),
   }
 }
 
@@ -197,7 +205,7 @@ export function decodeBillingExprB64(exprB64: string | undefined): string {
 
     return decodeURIComponent(
       Array.prototype.map
-        .call(bytes, (byte: number) => '%' + byte.toString(16).padStart(2, '0'))
+        .call(bytes, (byte: number) => `%${byte.toString(16).padStart(2, '0')}`)
         .join('')
     )
   } catch {
@@ -362,6 +370,10 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   // Redemption codes
   'redemption.create':
     'Created {{count}} redemption codes named {{name}} ({{quota}} each)',
+  'redemption.create_shared':
+    'Created shared code {{name}} for {{limit}} accounts ({{quota}} each)',
+  'redemption.restock':
+    'Added {{added}} claims to shared code {{name}} (ID {{id}}), new limit {{limit}}',
   'redemption.update': 'Updated a redemption code',
   'redemption.delete': 'Deleted a redemption code',
   'redemption.delete_invalid': 'Deleted invalid redemption codes',

@@ -61,13 +61,13 @@ function formatTokenStat(value: number | undefined) {
 export function CommonLogsStats() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { accountId, isAdminView: isAdmin } = useLogsViewScope()
   const searchParams = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
   const [breakdownOpen, setBreakdownOpen] = useState(false)
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+    queryKey: ['usage-logs-stats', isAdmin, accountId, searchParams],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,

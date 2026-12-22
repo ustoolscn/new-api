@@ -17,29 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import z from 'zod'
 
 import { Channels } from '@/features/channels'
+import {
+  channelsSearchSchema,
+  legacyGroupDestination,
+} from '@/features/channels/lib/group-navigation'
 import { canVisitAdminPage } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 
-const channelsSearchSchema = z.object({
-  page: z.number().optional().catch(1),
-  pageSize: z.number().optional().catch(undefined),
-  filter: z.string().optional().catch(''),
-  status: z.array(z.string()).optional().catch([]),
-  type: z.array(z.string()).optional().catch([]),
-  group: z.array(z.string()).optional().catch([]),
-  model: z.string().optional().catch(''),
-  panel: z
-    .enum(['group-ratios', 'strategies', 'history'])
-    .optional()
-    .catch(undefined),
-  routingGroup: z.string().optional().catch(undefined),
-})
-
 export const Route = createFileRoute('/_authenticated/channels/')({
-  beforeLoad: () => {
+  beforeLoad: ({ search }) => {
     const { auth } = useAuthStore.getState()
 
     if (!canVisitAdminPage(auth.user, '/channels')) {
@@ -47,6 +35,12 @@ export const Route = createFileRoute('/_authenticated/channels/')({
         to: '/403',
       })
     }
+
+    const destination = legacyGroupDestination(
+      search,
+      canVisitAdminPage(auth.user, '/smart-routing')
+    )
+    if (destination) throw redirect({ ...destination, replace: true })
   },
   validateSearch: channelsSearchSchema,
   component: Channels,

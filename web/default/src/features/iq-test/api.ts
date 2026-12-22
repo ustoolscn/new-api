@@ -35,6 +35,11 @@ export interface PelicanResult {
   tested_at: number
 }
 
+export type PelicanIndexEntry = Pick<
+  PelicanResult,
+  'id' | 'group' | 'tested_at'
+>
+
 export interface Schedule {
   group: string
   model: string
@@ -59,7 +64,41 @@ export interface Settings {
 }
 
 export async function getResults() {
-  const { data } = await api.get<ResponseData<PelicanResult[]>>('/api/iq-test')
+  const { data } = await api.get<ResponseData<PelicanIndexEntry[]>>(
+    '/api/iq-test',
+    {
+      params: { view: 'index' },
+    }
+  )
+  if (!data.success) throw new Error(data.message)
+  return data.data
+}
+
+export async function getResultPage(
+  group: string,
+  entries: PelicanIndexEntry[],
+  signal: AbortSignal
+): Promise<PelicanResult[]> {
+  // Public pages accept at most three IDs. Fetch only the requested works
+  // and start both parts of a five-item history page together.
+  if (entries.length > 3) {
+    const batches: Promise<PelicanResult[]>[] = []
+    for (let i = 0; i < entries.length; i += 3) {
+      batches.push(getResultPage(group, entries.slice(i, i + 3), signal))
+    }
+    return (await Promise.all(batches)).flat()
+  }
+  // During a rolling update an older server can still return full results.
+  if (entries.every((item): item is PelicanResult => 'html' in item)) {
+    return entries
+  }
+  const { data } = await api.get<ResponseData<PelicanResult[]>>(
+    '/api/iq-test/page',
+    {
+      params: { group, ids: entries.map((entry) => entry.id).join(',') },
+      signal,
+    }
+  )
   if (!data.success) throw new Error(data.message)
   return data.data
 }

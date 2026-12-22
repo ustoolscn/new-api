@@ -16,22 +16,25 @@ import (
 )
 
 type GroupRoute struct {
-	Name              string `gorm:"primaryKey;size:64"`
-	SampleRevision    string `gorm:"size:40"`
-	Revision          string `gorm:"size:40"`
-	Config            string `gorm:"type:text"`
-	NextProbe         int64
+	Name           string `gorm:"primaryKey;size:64"`
+	SampleRevision string `gorm:"size:40"`
+	Revision       string `gorm:"size:40"`
+	Config         string `gorm:"type:text"`
+	NextProbe      int64
+	// Retain the old cooldown columns for rollback.
 	NextAlert         int64
 	NextFallbackAlert int64  `gorm:"default:0"`
-	NextBalanceAlert  int64  `gorm:"default:0"` // Legacy group cooldown, retained for rollback.
+	NextBalanceAlert  int64  `gorm:"default:0"`
 	NextIQ            int64  `gorm:"default:0"`
 	Decisions         string `gorm:"type:text"`
 	RecoveryState     string `gorm:"type:text" json:"-"`
+	OpenOutages       string `gorm:"type:text" json:"-"`
 	DecisionSince     string `gorm:"type:text"`
 	DecisionVersion   int64  `gorm:"default:0"`
 }
 
 type RouteRule struct {
+	probeConfigured bool
 	Image           bool     `json:"image"`
 	BalanceSource   string   `json:"balance_source"`
 	BalanceCurrency string   `json:"balance_currency,omitempty"`
@@ -65,40 +68,46 @@ type RoutePolicy struct {
 	StrategyDefault  bool          `json:"strategy_is_default,omitempty"`
 	Presets          []RoutePreset `json:"presets,omitempty"`
 	ActivePreset     string        `json:"active_preset,omitempty"`
-	HoldMinutes     int           `json:"hold_minutes"`
-	RecoveryProbes  int           `json:"recovery_probes"`
-	ProbeMinimum    int           `json:"probe_minimum"`
-	SlowWindow      int           `json:"slow_window"`
-	SlowMS          int           `json:"slow_ms"`
-	SlowPercent     float64       `json:"slow_percent"`
-	SlowMinimum     int           `json:"slow_minimum"`
-	DisableSlow     bool          `json:"disable_slow"`
-	Ranking         string        `json:"ranking"` // First criterion for readers of the single-field format.
-	CostBandPercent float64       `json:"cost_band_percent"`
-	RankOrder       []string      `json:"rank_order,omitempty"`
-	RequireLatestIQ *bool         `json:"require_latest_iq"`
-	IQMinimum       int           `json:"iq_minimum"`
-	IQSuccess       float64       `json:"iq_success"`
-	ImageLatency    int           `json:"image_latency"`
-	Parallel        bool          `json:"parallel"`
-	ParallelLimit   int           `json:"parallel_limit"`
-	IQ              bool          `json:"iq"`
-	IQInterval      int           `json:"iq_interval"`
-	Question        string        `json:"question"`
-	Keywords        string        `json:"keywords"`
-	Enabled         bool          `json:"enabled"`
-	Auto            bool          `json:"auto"`
-	Email           bool          `json:"email"`
-	Interval        int           `json:"interval"`
-	Window          int           `json:"window"`
-	Minimum         int           `json:"minimum"`
-	Success         float64       `json:"success"`
-	Latency         int           `json:"latency"`
-	Rules           []RouteRule   `json:"rules"`
+	HoldMinutes      int           `json:"hold_minutes"`
+	RecoveryProbes   int           `json:"recovery_probes"`
+	ProbeMinimum     int           `json:"probe_minimum"`
+	SlowWindow       int           `json:"slow_window"`
+	SlowMS           int           `json:"slow_ms"`
+	SlowPercent      float64       `json:"slow_percent"`
+	SlowMinimum      int           `json:"slow_minimum"`
+	DisableSlow      bool          `json:"disable_slow"`
+	Ranking          string        `json:"ranking"` // First criterion for readers of the single-field format.
+	CostBandPercent  float64       `json:"cost_band_percent"`
+	RankOrder        []string      `json:"rank_order,omitempty"`
+	RequireLatestIQ  *bool         `json:"require_latest_iq"`
+	IQMinimum        int           `json:"iq_minimum"`
+	IQSuccess        float64       `json:"iq_success"`
+	ImageLatency     int           `json:"image_latency"`
+	Parallel         bool          `json:"parallel"`
+	ParallelLimit    int           `json:"parallel_limit"`
+	IQ               bool          `json:"iq"`
+	IQInterval       int           `json:"iq_interval"`
+	Question         string        `json:"question"`
+	Keywords         string        `json:"keywords"`
+	Enabled          bool          `json:"enabled"`
+	Auto             bool          `json:"auto"`
+	Email            bool          `json:"email"`
+	Interval         int           `json:"interval"`
+	Window           int           `json:"window"`
+	Minimum          int           `json:"minimum"`
+	Success          float64       `json:"success"` // Legacy mixed-rate policy, retained for rollback.
+	ShortMinimum     int           `json:"short_minimum"`
+	ShortSuccess     float64       `json:"short_success"`
+	LongDays         int           `json:"long_days"`
+	LongMinimum      int           `json:"long_minimum"`
+	LongSuccess      float64       `json:"long_success"`
+	Latency          int           `json:"latency"`
+	Rules            []RouteRule   `json:"rules"`
 }
 
 type RouteMember struct {
 	RouteBalanceConfig
+	autoDisabled    bool
 	Cost            *float64 `json:"cost"`
 	ID              int      `json:"id"`
 	Name            string   `json:"name"`
@@ -151,9 +160,60 @@ func RouteMembers(group string) ([]RouteMember, error) {
 			m.Priority = int(c.GetPriority())
 			m.Weight = c.GetWeight()
 			m.Enabled = m.Enabled && c.Status == common.ChannelStatusEnabled
+			m.autoDisabled = c.Status == common.ChannelStatusAutoDisabled
 		} else {
 			m.Enabled = false
 		}
+	}
+	return members, nil
+}
+
+// Abilities determine membership. Saved rules override the channel's defaults,
+// including explicit zeroes, but never keep a removed binding in the snapshot.
+func (p *RoutePolicy) bindMembers(members []RouteMember) {
+	saved := make(map[int]RouteRule, len(p.Rules))
+	for _, rule := range p.Rules {
+		saved[rule.ID] = rule
+	}
+	p.Rules = make([]RouteRule, 0, len(members))
+	for _, member := range members {
+		rule, ok := saved[member.ID]
+		if !ok {
+			rule = RouteRule{ID: member.ID, Priority: member.Priority, Weight: member.Weight}
+		}
+		p.Rules = append(p.Rules, rule)
+	}
+}
+
+// Read all configured groups in one query per refresh, not per group or
+// model. Include disabled bindings for health display and recovery. The
+// serving selector still takes only enabled abilities as candidates.
+func routeBindings(rows []GroupRoute) (map[string][]RouteMember, error) {
+	members := make(map[string][]RouteMember)
+	var names []string
+	for _, row := range rows {
+		if row.Config != "" {
+			names = append(names, row.Name)
+		}
+	}
+	if len(names) == 0 {
+		return members, nil
+	}
+	var bindings []struct {
+		RouteGroup           string
+		ID, Priority, Weight int
+	}
+	groupCol := DB.Statement.Quote("abilities.group")
+	err := DB.Table("abilities").
+		Select("DISTINCT "+groupCol+" AS route_group, abilities.channel_id AS id, channels.priority, channels.weight").
+		Joins("JOIN channels ON channels.id = abilities.channel_id").
+		Where(groupCol+" IN ?", names).
+		Order("route_group, abilities.channel_id").Scan(&bindings).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range bindings {
+		members[b.RouteGroup] = append(members[b.RouteGroup], RouteMember{ID: b.ID, Priority: b.Priority, Weight: b.Weight})
 	}
 	return members, nil
 }
@@ -169,6 +229,9 @@ func LoadGroupPolicyVersion(group string) (RoutePolicy, string, error) {
 }
 
 func validateRouteThresholds(p RoutePolicy) error {
+	if err := p.validateChannelRates(); err != nil {
+		return err
+	}
 	if !(p.CostBandPercent >= 0 && p.CostBandPercent <= 100) {
 		return errors.New("invalid cost band percentage")
 	}
@@ -369,7 +432,7 @@ func saveGroupPolicyInternal(group string, p RoutePolicy, expected *string, oper
 		if r.BalanceCurrency != "" && r.BalanceCurrency != "USD" && r.BalanceCurrency != "CNY" {
 			return errors.New("balance currency must be USD or CNY")
 		}
-		if !validBalanceSource(r.BalanceSource) || r.BalanceFloor < 0 || r.BalanceFloor > 1e12 {
+		if !ValidBalanceSource(r.BalanceSource) || r.BalanceFloor < 0 || r.BalanceFloor > 1e12 {
 			return errors.New("invalid balance source or threshold")
 		}
 		if r.Cost != nil && (*r.Cost < 0 || *r.Cost > 1000000) {
@@ -402,7 +465,7 @@ func saveGroupPolicyInternal(group string, p RoutePolicy, expected *string, oper
 	if p.Enabled && p.Interval > 0 {
 		row.NextProbe = time.Now().Unix() + int64(p.Interval*60)
 	}
-	// Preserve running schedules, the previous selection and alert cooldown across edits.
+	// Preserve running schedules and the previous selection across edits.
 	columns := []string{"config", "revision", "sample_revision"}
 	if !old.Enabled || !p.Enabled || old.Interval != p.Interval {
 		columns = append(columns, "next_probe")
@@ -412,6 +475,9 @@ func saveGroupPolicyInternal(group string, p RoutePolicy, expected *string, oper
 	}
 	if !old.Enabled || !old.Auto || !p.Auto || !p.Enabled {
 		columns = append(columns, "decisions", "decision_version", "decision_since", "recovery_state")
+	}
+	if !old.Enabled || !p.Enabled {
+		columns = append(columns, "open_outages")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
 		// A strategy can change between loading its canonical settings and saving.
@@ -514,7 +580,23 @@ type RouteDelta struct {
 	IQVerdict                                  string `gorm:"size:12"`
 }
 
+// IQ observations are channel-scoped. Only an active strategy may gate routing on them.
+type RouteIQHealth struct {
+	IQLatestBad bool         `json:"iq_latest_bad"`
+	IQHistory   []RouteCheck `json:"iq_history,omitempty"`
+	IQCount     int          `json:"iq_count"`
+	IQPassed    int          `json:"iq_passed"`
+	IQRate      float64      `json:"iq_rate"`
+	IQBad       bool         `json:"iq_bad"`
+	IQWindow    int          `json:"iq_window"`
+	IQMinimum   int          `json:"iq_minimum"`
+	IQSuccess   float64      `json:"iq_success"`
+	IQAt        int64        `json:"iq_at"`
+	IQVerdict   string       `json:"iq_verdict"`
+}
+
 type RouteHealth struct {
+	RouteIQHealth
 	// A dashboard read may have a newer poll than the routing snapshot.
 	balanceApplied, badBeforeBalance, readyBeforeBalance bool
 	ChannelUsers                                         int64 `json:"channel_users"`
@@ -522,59 +604,64 @@ type RouteHealth struct {
 	// to existing clients but their ratio is not the per-request P10.
 	CacheP10 *RouteCacheUsage `json:"cache_p10,omitempty"`
 
-	BalanceRaw       *float64       `json:"balance_raw,omitempty"`
-	CacheHitRate     *float64       `json:"cache_hit_rate"`
-	CacheIgnored     int64          `json:"cache_ignored"`
-	CacheSamples     int64          `json:"cache_samples"`
-	InputTokens      int64          `json:"input_tokens"`
-	CacheReadTokens  int64          `json:"cache_read_tokens"`
-	LastUserAt       int64          `json:"last_user_at,omitempty"`
-	BalanceSeconds   *float64       `json:"balance_seconds"`
-	LatencyBad       bool           `json:"latency_bad"`
-	LatencyLimit     int            `json:"latency_limit"`
-	SuccessLimit     float64        `json:"success_limit"`
-	SlowLimit        float64        `json:"slow_limit"`
-	Recovered        bool           `json:"recovered"`
-	PendingModels    map[string]int `json:"pending_models,omitempty"`
-	RecoveryPending  bool           `json:"recovery_pending"`
-	RecoveryRequired int            `json:"recovery_required"`
-	RecoveryCount    int            `json:"recovery_count"`
-	SlowCount        int64          `json:"slow_count"`
-	SlowTimed        int64          `json:"slow_timed"`
-	SlowRate         float64        `json:"slow_rate"`
-	SlowWindow       int            `json:"slow_window"`
-	SlowMS           int            `json:"slow_ms"`
-	SlowBad          bool           `json:"slow_bad"`
-	IQLatestBad      bool           `json:"iq_latest_bad"`
-	Enough           bool           `json:"enough"`
-	History          []RouteCheck   `json:"history,omitempty"`
-	HistoryMinutes   int            `json:"history_minutes,omitempty"`
-	Passed           int64          `json:"passed"`
-	IQHistory        []RouteCheck   `json:"iq_history,omitempty"`
-	IQCount          int            `json:"iq_count"`
-	IQPassed         int            `json:"iq_passed"`
-	IQRate           float64        `json:"iq_rate"`
-	IQBad            bool           `json:"iq_bad"`
-	IQWindow         int            `json:"iq_window"`
-	IQMinimum        int            `json:"iq_minimum"`
-	IQSuccess        float64        `json:"iq_success"`
-	TotalMS          *int64         `json:"total_ms"`
-	Balance          *float64       `json:"balance"`
-	BalanceAt        int64          `json:"balance_at"`
-	BalanceUnit      string         `json:"balance_unit"`
-	BalanceLow       bool           `json:"balance_low"`
-	RateBad          bool           `json:"rate_bad"`
-	IQAt             int64          `json:"iq_at"`
-	IQVerdict        string         `json:"iq_verdict"`
-	Users            int64          `json:"users"`
-	Probes           int64          `json:"probes"`
-	Rate             float64        `json:"rate"`
-	TTFTSamples      int            `json:"ttft_samples"`
-	TTFT             *int64         `json:"ttft"`
-	LastProbe        int64          `json:"last_probe"`
-	ProbeOK          bool           `json:"probe_ok"`
-	Bad              bool           `json:"bad"`
-	Ready            bool           `json:"ready"`
+	BalanceRaw       *float64     `json:"balance_raw,omitempty"`
+	CacheHitRate     *float64     `json:"cache_hit_rate"`
+	CacheIgnored     int64        `json:"cache_ignored"`
+	CacheSamples     int64        `json:"cache_samples"`
+	InputTokens      int64        `json:"input_tokens"`
+	CacheReadTokens  int64        `json:"cache_read_tokens"`
+	LastUserAt       int64        `json:"last_user_at,omitempty"`
+	BalanceSeconds   *float64     `json:"balance_seconds"`
+	LatencyBad       bool         `json:"latency_bad"`
+	LatencyLimit     int          `json:"latency_limit"`
+	SuccessLimit     float64      `json:"success_limit"`
+	SlowLimit        float64      `json:"slow_limit"`
+	Recovered        bool         `json:"recovered"`
+	RecoveryPending  bool         `json:"recovery_pending"`
+	RecoveryRequired int          `json:"recovery_required"`
+	RecoveryCount    int          `json:"recovery_count"`
+	SlowCount        int64        `json:"slow_count"`
+	SlowTimed        int64        `json:"slow_timed"`
+	SlowRate         float64      `json:"slow_rate"`
+	SlowWindow       int          `json:"slow_window"`
+	SlowMS           int          `json:"slow_ms"`
+	SlowBad          bool         `json:"slow_bad"`
+	Enough           bool         `json:"enough"`
+	History          []RouteCheck `json:"history,omitempty"`
+	HistoryMinutes   int          `json:"history_minutes,omitempty"`
+	Passed           int64        `json:"passed"`
+	TotalMS          *int64       `json:"total_ms"`
+	Balance          *float64     `json:"balance"`
+	BalanceAt        int64        `json:"balance_at"`
+	BalanceUnit      string       `json:"balance_unit"`
+	BalanceLow       bool         `json:"balance_low"`
+	RateBad          bool         `json:"rate_bad"`
+	ShortBad         bool         `json:"short_bad"`
+	RatePassed       int64        `json:"rate_passed"`
+	RateTotal        int64        `json:"rate_total"`
+	RateProbes       int64        `json:"rate_probes"`
+	RateProbePassed  int64        `json:"rate_probe_passed"`
+	RateMinimum      int          `json:"rate_minimum"`
+	RateWindow       int          `json:"rate_window"`
+	LongBad          bool         `json:"long_bad"`
+	LongPassed       int64        `json:"long_passed"`
+	LongTotal        int64        `json:"long_total"`
+	LongProbes       int64        `json:"long_probes"`
+	LongProbePassed  int64        `json:"long_probe_passed"`
+	LongRate         float64      `json:"long_rate"`
+	LongMinimum      int          `json:"long_minimum"`
+	LongDays         int          `json:"long_days"`
+	LongLimit        float64      `json:"long_limit"`
+	ProbePassed      int64        `json:"probe_passed"`
+	Users            int64        `json:"users"`
+	Probes           int64        `json:"probes"`
+	Rate             float64      `json:"rate"`
+	TTFTSamples      int          `json:"ttft_samples"`
+	TTFT             *int64       `json:"ttft"`
+	LastProbe        int64        `json:"last_probe"`
+	ProbeOK          bool         `json:"probe_ok"`
+	Bad              bool         `json:"bad"`
+	Ready            bool         `json:"ready"`
 }
 
 func (d *RouteDelta) add(s RouteDelta) {
@@ -590,8 +677,10 @@ func (d *RouteDelta) add(s RouteDelta) {
 }
 
 type routeTotals struct {
-	models               map[string]*routeTotals
-	probesOnly           *routeTotals
+	rates                *routeChannelRates
+	otherProbeRates      routeRateCounts
+	probePassed          int64
+	modelUse             map[string]int64
 	localRequests        int64
 	timings              []int64
 	cacheIgnored         int64
@@ -607,6 +696,9 @@ type routeTotals struct {
 
 func (d *routeTotals) merge(row RouteDelta) {
 	d.add(row)
+	if row.Probes > 0 {
+		d.probePassed += min(row.Probes, row.Passed)
+	}
 	for _, sample := range row.samples {
 		if !row.Image && sample.TTFT != nil && *sample.TTFT >= 0 {
 			d.timings = append(d.timings, *sample.TTFT)
@@ -627,7 +719,26 @@ func (d *routeTotals) merge(row RouteDelta) {
 	}
 }
 
+// Use the original millisecond readings whenever the batch contains them.
+// Only older rows without individual timings need the histogram fallback.
+func (d *routeTotals) addSlowSamples(row RouteDelta, limit int) {
+	var measured int64
+	for _, sample := range row.samples {
+		if sample.TTFT != nil && *sample.TTFT >= 0 {
+			measured++
+			if *sample.TTFT > int64(limit) {
+				d.slowCount++
+			}
+		}
+	}
+	d.slowTimed += max(measured, row.Timed)
+	if row.Timed > measured && row.Bin > availability.BinIndex(int64(limit))+1 {
+		d.slowCount += row.Timed - measured
+	}
+}
+
 func (p RoutePolicy) thresholds() RoutePolicy {
+	p.defaultChannelRates()
 	p.syncRankOrder()
 	if p.HoldMinutes == 0 {
 		p.HoldMinutes = 10
@@ -658,9 +769,7 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 	h := RouteHealth{LastUserAt: d.lastUserAt, Passed: d.Passed, History: d.history, ChannelUsers: d.Requests, Users: d.localRequests, Probes: d.Probes, LastProbe: d.LastProbe, ProbeOK: d.ProbeOK}
 	d.applyCacheP10(&h)
 	total := d.Requests + d.Probes
-	if rate := availability.Percentage(total, d.Passed); rate != nil {
-		h.Rate = *rate
-	}
+	h.ProbePassed = d.probePassed
 	h.TTFTSamples = len(d.timings)
 	if h.TTFTSamples > 0 {
 		slices.Sort(d.timings)
@@ -673,6 +782,7 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 		h.TTFT = availability.MedianTTFT(d.histogram, d.Timed)
 	}
 	p = p.thresholds()
+	d.applyChannelRates(&h, p)
 	enough := total >= int64(p.Minimum) || (p.ProbeMinimum > 0 && d.Probes >= int64(p.ProbeMinimum))
 	h.Enough = enough
 	if !p.DisableSlow && p.SlowWindow > 0 {
@@ -683,41 +793,23 @@ func (d routeTotals) health(p RoutePolicy, now int64) RouteHealth {
 			h.SlowBad = d.slowCount >= int64(p.SlowMinimum) && float64(d.slowCount)*100 >= float64(d.slowTimed)*p.SlowPercent
 		}
 	}
-	h.RateBad = enough && h.Rate < p.Success
-	if h.RateBad && p.Auto && d.lastFailure > 0 && p.Interval > 0 {
-		// Distinct successful checks after the last failure, never concurrent duplicates.
-		slices.Sort(d.probeTimes)
-		var last int64
-		interval := int64(p.Interval) * 60
-		for _, at := range d.probeTimes {
-			if at <= d.lastFailure || at-last < interval/2 {
-				continue
-			}
-			if at-last > 2*interval {
-				h.RecoveryCount = 0
-			}
-			h.RecoveryCount++
-			last = at
-		}
-		h.Recovered = h.RecoveryCount >= p.RecoveryProbes && last > 0 && max(last, d.LastStream) >= now-2*interval
-	}
-	h.LatencyLimit, h.SuccessLimit, h.SlowLimit = p.Latency, p.Success, p.SlowPercent
+	h.LatencyLimit, h.SlowLimit = p.Latency, p.SlowPercent
 	// Count real and probe timings together. Untimed attempts only affect availability.
 	latencyEnough := h.TTFTSamples == 0 || h.TTFTSamples >= min(3, p.Minimum)
 	h.LatencyBad = enough && latencyEnough && h.TTFT != nil && *h.TTFT > int64(p.Latency)
-	h.Bad = h.SlowBad || (h.RateBad && !h.Recovered) || h.LatencyBad
+	h.Bad = h.SlowBad || h.RateBad || h.LatencyBad
 	recent := now - int64(p.Interval*120)
 	h.Ready = enough && latencyEnough && !h.Bad && h.TTFT != nil && ((h.ProbeOK && h.LastProbe >= recent) || (d.LastStream > h.LastProbe && d.LastStream >= recent))
 	return h
 }
 
 type RouteState struct {
-	recovery    map[int]*routeRecovery
-	modelHealth map[int]map[string]RouteHealth
-	costBands   map[int]float64
-	preferred   map[string][]int
-	since       map[string]int64
-	GroupRatio  float64
+	recovery   map[int]*routeRecovery
+	modelUse   map[int]map[string]int64
+	costBands  map[int]float64
+	preferred  map[string][]int
+	since      map[string]int64
+	GroupRatio float64
 	GroupRoute
 	Policy    RoutePolicy
 	Rules     map[int]RouteRule
@@ -894,6 +986,10 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 		return nil, err
 	}
 	table := routeTable{}
+	bindings, err := routeBindings(rows)
+	if err != nil {
+		return nil, err
+	}
 	settings, err := readRouteSettings(DB, rows)
 	if err != nil {
 		return nil, err
@@ -926,10 +1022,11 @@ func refreshRoutesAt(now int64) ([]*RouteState, error) {
 		if useLibrary {
 			applyRouteStrategy(&p, resolveGroupStrategy(p, strategies, defaultStrategy))
 		}
-		settings.apply(p)
 		if !p.Enabled {
 			continue
 		}
+		p.bindMembers(bindings[row.Name])
+		settings.apply(p)
 		s, err := evaluateRouteWithBalances(row, p, now, balances)
 		if err != nil {
 			return nil, err
@@ -1037,24 +1134,34 @@ func (s *RouteState) rankCandidates(items []Ability, serving bool) (map[int]int,
 			measured = measured || known
 		}
 	}
-	// Keep manual priority tiers and weights when no replacement qualifies.
-	// Missing data during warm-up must not trigger an all-failed alert.
-	if len(healthy) == 0 {
-		return levels, allBad
-	}
-	// A published choice or an unexpired hold pins the entire first tier.
-	// Still order the rest by the configured keys for retries.
-	var held []int
+	// A lack of fresh timings can prevent promotion. On its own it must
+	// never evict an established tier. A binding change or a positive
+	// health failure still breaks the hold immediately.
+	var held, incumbents []int
 	name := items[0].Model
 	ids, since := s.preferred[name], s.since[name]
-	if len(ids) > 0 && ((serving && s.DecisionVersion > 0) || (since > 0 && s.refreshed-since < int64(s.Policy.HoldMinutes)*60)) {
-		held = ids
+	if len(ids) > 0 {
+		eligible, unconfirmed, active := true, false, since > 0
 		for _, id := range ids {
-			if _, present := levels[id]; !present || !s.Health[id].Ready || s.Health[id].Bad {
-				held = nil
+			h := s.Health[id]
+			if _, present := levels[id]; !present || h.Bad {
+				eligible = false
 				break
 			}
+			unconfirmed = unconfirmed || !h.Ready
+			active = active || h.LastUserAt > 0
 		}
+		if eligible && ((serving && s.DecisionVersion > 0) || (since > 0 && s.refreshed-since < int64(s.Policy.HoldMinutes)*60) || (unconfirmed && active)) {
+			held = ids
+		} else if eligible && active {
+			incumbents = ids
+		}
+	}
+	if len(healthy) == 0 {
+		for _, id := range held {
+			levels[id] = top + 1
+		}
+		return levels, allBad
 	}
 	// Preserve existing manual tiers on legacy policies without a usable
 	// primary metric. Explicit orders always continue to their next key.
@@ -1083,6 +1190,9 @@ func (s *RouteState) rankCandidates(items []Ability, serving bool) (map[int]int,
 	}
 	if len(held) == 0 {
 		held = healthy[:limit]
+		if len(incumbents) > 0 {
+			held = s.keepSparseIncumbents(order, levels, incumbents, held)
+		}
 	}
 	rank := top + 1
 	for i := len(healthy) - 1; i >= 0; i-- {
@@ -1199,19 +1309,24 @@ func loadTimedRouteTotals(groups routeScopes, policy RoutePolicy, now int64) (ma
 		}
 		slotIndex := (now - d.Stamp) / width
 		for _, scope := range groups[d.ChannelID] {
-			if !scope.includes(d.Revision, d.ProbeModel, d.Probes, d.Image) {
-				continue
-			}
 			key := routeKey{image: d.Image, revision: scope.group, id: d.ChannelID}
 			t := totals[key]
-			t.merge(d)
-			if !d.Image && len(policy.Rules) > 0 {
-				t.collectModels(d, scope, policy, cutoff)
+			if !scope.includes(d.Revision, d.ProbeModel, d.Probes, d.Image) {
+				// A different probe target still tested this channel. Include its
+				// outcome in both rates without treating it as a timing, IQ result
+				// or recovery confirmation for the current target.
+				t.otherProbeRates.add(routeRateCounts{Total: d.Probes, Passed: d.Passed, Probes: d.Probes, ProbePassed: d.Passed})
+				totals[key] = t
+				continue
 			}
+			t.merge(d)
 			if d.Revision == scope.users {
 				t.localRequests += d.Requests
 				if d.Requests > 0 {
 					t.lastUserAt = max(t.lastUserAt, d.Stamp)
+					if policy.Email {
+						t.recordModelUse(d)
+					}
 				}
 			}
 			if d.Requests+d.Probes > d.Passed || (d.Probes > 0 && d.Bin == 0) {
@@ -1227,10 +1342,7 @@ func loadTimedRouteTotals(groups routeScopes, policy RoutePolicy, now int64) (ma
 				t.probeTimes = append(t.probeTimes, d.LastProbe)
 			}
 			if !d.Image && d.Stamp > cutoff {
-				t.slowTimed += d.Timed
-				if d.Bin > availability.BinIndex(int64(policy.SlowMS))+1 {
-					t.slowCount += d.Timed
-				}
+				t.addSlowSamples(d, policy.SlowMS)
 			}
 			if t.history == nil {
 				t.history = make([]RouteCheck, routeHistorySize)
@@ -1273,14 +1385,25 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 			return nil, err
 		}
 	}
-	totals, err := loadTimedRouteTotals(policyScopes(row, p.Rules), p, now)
+	scopes := policyScopes(row, p.Rules)
+	totals, err := loadTimedRouteTotals(scopes, p, now)
+	if err != nil {
+		return nil, err
+	}
+	longRates, err := loadLongRouteRates(DB, scopes.ids(), p, now)
 	if err != nil {
 		return nil, err
 	}
 	var all, images routeTotals
 	for _, r := range p.Rules {
 		s.Rules[r.ID] = r
-		total := totals[routeKey{image: r.Image, revision: row.Name, id: r.ID}]
+		key := routeKey{image: r.Image, revision: row.Name, id: r.ID}
+		total := totals[key]
+		other := totals[routeKey{image: !r.Image, revision: row.Name, id: r.ID}]
+		short := total.windowCounts()
+		short.add(other.windowCounts())
+		total.rates = &routeChannelRates{Short: short, Long: longRates[r.ID]}
+		totals[key] = total
 		cfg, agg := p, &all
 		cfg.Interval = s.channelProbeInterval(r.ID)
 		if r.Image {
@@ -1299,6 +1422,7 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 		if r.Image {
 			h.TotalMS, h.TTFT = h.TTFT, nil
 		}
+		s.keepModelUse(r.ID, total, other)
 		s.Health[r.ID] = h
 	}
 	if err := s.applyProbeHistory(now); err != nil {
@@ -1308,7 +1432,6 @@ func evaluateRouteWithBalances(row GroupRoute, p RoutePolicy, now int64, balance
 	if err := s.loadRecovery(); err != nil {
 		return nil, err
 	}
-	s.buildModelHealth(totals, now)
 	s.applyRecovery(totals, now)
 	text := all.health(p, now)
 	imagePolicy := p

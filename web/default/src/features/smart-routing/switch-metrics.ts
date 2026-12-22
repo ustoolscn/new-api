@@ -34,7 +34,28 @@ export type SwitchRecord = {
 
 // Old history stores a single formatted string, ordered by channel ID.
 // Match by ID, never by position. Unrecognized formats remain in the raw record.
+function rateSnapshot(match: RegExpMatchArray | null) {
+  if (!match) return undefined
+  const total = Number(match[2])
+  return {
+    fraction: `${match[1]}/${match[2]}`,
+    rate: total > 0 ? ((100 * Number(match[1])) / total).toFixed(2) : undefined,
+    window: Number(match[3]),
+    threshold: Number(match[4]),
+    minimum: Number(match[5]),
+    enough: total >= Number(match[5]),
+  }
+}
+
 function parseMetrics(text: string) {
+  const short = rateSnapshot(
+    text.match(
+      /\b(?:combined|real) (\d+)\/(\d+) (\d+)min >=([\d.]+)% min (\d+)/
+    )
+  )
+  const long = rateSnapshot(
+    text.match(/\blong (\d+)\/(\d+) (\d+)d >=([\d.]+)% min (\d+)/)
+  )
   const request = text.match(
     /\b(request|histogram) (P\d+) (?:\((\d+) requests?\) )?(\d+)ms/
   )
@@ -42,7 +63,12 @@ function parseMetrics(text: string) {
   const iq = text.match(/\bIQ (\d+\/\d+) ([\d.]+)% \/ ([\d.]+)% (\S+)/)
   const balance = text.match(/ · ([\d.e+-]+) ([A-Z]+) \/ ([\d.e+-]+)/)
   return {
-    rate: text.match(/^#\d+ ([\d.]+)%/)?.[1],
+    rate: short?.rate ?? text.match(/^#\d+ ([\d.]+)%/)?.[1],
+    short,
+    long,
+    includesProbes: /\bcombined \d+\//.test(text),
+    probes: text.match(/\bprobes (\d+\/\d+)/)?.[1],
+    longProbes: text.match(/\blong_probes (\d+\/\d+)/)?.[1],
     latency: request?.[4],
     percentile: request?.[2],
     bucket: request?.[1] === 'histogram',
@@ -104,7 +130,7 @@ export function switchRows(
 export type SwitchRow = ReturnType<typeof switchRows>[number]
 
 export function seconds(ms?: string) {
-  return ms == null ? '—' : Number((Number(ms) / 1000).toFixed(3)) + ' s'
+  return ms == null ? '—' : `${Number((Number(ms) / 1000).toFixed(3))} s`
 }
 
 export function intervalText(totalSeconds: number, locale?: string) {
@@ -138,31 +164,30 @@ export function switchValue(reason: string, row: SwitchRow) {
   if (!m) return ''
   switch (reason) {
     case 'slow':
-      return m.slow ? m.slow.fraction + ' · ' + Number(m.slow.rate) + '%' : ''
+      return m.slow ? `${m.slow.fraction} · ${Number(m.slow.rate)}%` : ''
     case 'latency':
     case 'prefer_latency':
-      return m.latency
-        ? seconds(m.latency)
-        : m.duration
-          ? seconds(m.duration)
-          : ''
+      if (m.latency) return seconds(m.latency)
+      return m.duration ? seconds(m.duration) : ''
     case 'duration':
       return m.duration ? seconds(m.duration) : ''
     case 'cost':
-      return m.cost ? '×' + m.cost : ''
+      return m.cost ? `×${m.cost}` : ''
     case 'rate':
     case 'prefer_success':
-      return m.rate ? Number(m.rate) + '%' : ''
+      return m.rate ? `${Number(m.rate)}%` : ''
+    case 'long_rate':
+      return m.long?.rate ? `${Number(m.long.rate)}%` : ''
     case 'iq':
     case 'iq_latest':
       return m.iq?.fraction ?? ''
     case 'balance':
       return m.balance
-        ? Number(m.balance.value).toFixed(2) + ' ' + m.balance.unit
+        ? `${Number(m.balance.value).toFixed(2)} ${m.balance.unit}`
         : ''
     case 'cache_low':
     case 'prefer_cache':
-      return m.cache ? m.cache + '%' : ''
+      return m.cache ? `${m.cache}%` : ''
     default:
       return ''
   }

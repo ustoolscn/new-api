@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Route } from 'lucide-react'
+import { Brain, Route } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
@@ -30,13 +30,27 @@ import { cn } from '@/lib/utils'
 
 interface ModelBadgeProps {
   modelName: string
-  actualModel?: string
+  upstreamModel?: string
   className?: string
 }
 
 interface ModelProvider {
   icon: string
   label: string
+}
+
+export function ReasoningLevelBadge({ level }: { level: string }) {
+  const { t } = useTranslation()
+  return (
+    <span
+      className='inline-flex h-5 max-w-28 min-w-0 shrink-0 items-center gap-1 rounded-md bg-violet-500/10 px-1.5 text-xs font-medium text-violet-700 dark:text-violet-300'
+      title={`${t('Reasoning level')} · ${level}`}
+    >
+      <Brain className='size-3.5 shrink-0' aria-hidden />
+      <span className='sr-only'>{t('Reasoning level')} </span>
+      <bdi className='truncate'>{level}</bdi>
+    </span>
+  )
 }
 
 function resolveModelProvider(modelName: string): ModelProvider | null {
@@ -132,12 +146,12 @@ function ModelBadgeContent(props: ModelBadgeProps) {
       showDot={!provider}
       autoColor={provider ? undefined : props.modelName}
       className={cn(
-        'border-border/60 bg-muted/30 h-6 max-w-none gap-1.5 rounded-md border px-2 [font-family:var(--font-body)]',
+        'border-border/60 bg-muted/30 h-6 gap-1.5 rounded-md border px-2 [font-family:var(--font-body)]',
         provider && 'text-foreground',
         props.className
       )}
     >
-      <span className='flex max-w-none items-center gap-1.5'>
+      <span className='flex min-w-0 items-center gap-1.5'>
         {provider && (
           <span
             className='flex h-[18px] w-[18px] shrink-0 items-center justify-center'
@@ -147,7 +161,7 @@ function ModelBadgeContent(props: ModelBadgeProps) {
             {getLobeIcon(provider.icon, 18)}
           </span>
         )}
-        <span className='whitespace-nowrap'>{props.modelName}</span>
+        <span className='truncate'>{props.modelName}</span>
       </span>
     </StatusBadge>
   )
@@ -156,7 +170,7 @@ function ModelBadgeContent(props: ModelBadgeProps) {
 export function ModelBadge(props: ModelBadgeProps) {
   const { t } = useTranslation()
 
-  if (!props.actualModel) {
+  if (!props.upstreamModel) {
     return <ModelBadgeContent {...props} />
   }
 
@@ -164,7 +178,10 @@ export function ModelBadge(props: ModelBadgeProps) {
     <Popover>
       <PopoverTrigger
         render={
-          <button type='button' className='inline-flex items-center gap-1' />
+          <button
+            type='button'
+            className='inline-flex max-w-full min-w-0 items-center gap-1'
+          />
         }
       >
         <ModelBadgeContent {...props} />
@@ -174,18 +191,18 @@ export function ModelBadge(props: ModelBadgeProps) {
         <div className='space-y-2'>
           <div className='flex items-start justify-between gap-3'>
             <span className='text-muted-foreground text-xs'>
-              {t('Request Model:')}
+              {t('Request Model')}
             </span>
-            <span className='truncate font-mono text-xs font-medium'>
+            <span className='min-w-0 text-end font-mono text-xs font-medium break-all'>
               {props.modelName}
             </span>
           </div>
           <div className='flex items-start justify-between gap-3'>
             <span className='text-muted-foreground text-xs'>
-              {t('Actual Model:')}
+              {t('Upstream Request Model')}
             </span>
-            <span className='truncate font-mono text-xs font-medium'>
-              {props.actualModel}
+            <span className='min-w-0 text-end font-mono text-xs font-medium break-all'>
+              {props.upstreamModel}
             </span>
           </div>
         </div>

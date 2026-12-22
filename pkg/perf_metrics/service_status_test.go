@@ -144,10 +144,12 @@ func groupRoutingFixture(t *testing.T) string {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.GroupRoute{}, &model.RouteChannelSettings{}, &model.RouteDelta{}))
+	require.NoError(t, db.AutoMigrate(&model.GroupRoute{}, &model.RouteChannelSettings{}, &model.RouteDelta{}, &model.Channel{}, &model.Ability{}))
 	previous := model.DB
 	model.DB = db
 	group := t.Name()
+	require.NoError(t, db.Create(&model.Channel{Id: 7, Status: common.ChannelStatusEnabled}).Error)
+	require.NoError(t, db.Create(&model.Ability{ChannelId: 7, Group: group, Model: "chat", Enabled: true}).Error)
 	t.Cleanup(func() {
 		db.Where("name = ?", group).Delete(&model.GroupRoute{})
 		_, _ = model.RefreshRoutes()
@@ -175,7 +177,7 @@ func TestRoutingMedianAndPublicRequestP75(t *testing.T) {
 		ms int64
 		ok bool
 	}{{0, true}, {101, false}, {30000, true}} {
-		info.FirstResponseTime = start.Add(time.Duration(sample.ms)*time.Millisecond + time.Microsecond)
+		info.FirstResponseTime = start.Add(time.Duration(sample.ms) * time.Millisecond)
 		RecordRelaySample(info, Sample{Success: sample.ok})
 	}
 	_, err := model.RefreshRoutes()
@@ -211,6 +213,23 @@ func TestRoutingMedianAndPublicRequestP75(t *testing.T) {
 	require.NoError(t, err)
 	mixed := model.CurrentRoute(group).Health[7]
 	assert.Equal(t, 80.0, mixed.Rate)
+	assert.EqualValues(t, 5, mixed.RateTotal)
+	assert.EqualValues(t, 4, mixed.RatePassed)
+	assert.EqualValues(t, 4, mixed.Users)
+	assert.EqualValues(t, 5, mixed.LongTotal)
+	assert.EqualValues(t, 4, mixed.LongPassed)
+	// Public status still describes the four user requests only.
+	after := newServiceStatusAccumulator(1)
+	hotBuckets.Range(func(k, v any) bool {
+		if k.(bucketKey).group == group {
+			after.add(0, v.(*atomicBucket).snapshot())
+		}
+		return true
+	})
+	public := serviceStatusMetric(group, after, []ServiceStatusPeriod{{BucketStart: 123}}, common.PublicDisplaySettings{Multiplier: 1}, "group")
+	require.NotNil(t, public.SuccessRate)
+	assert.Equal(t, 75.0, *public.SuccessRate)
+	assert.EqualValues(t, 1, mixed.ProbePassed)
 	require.NotNil(t, mixed.TTFT)
 	// Timed probe (450ms) is included in routing P50 alongside {0, 101, 30000} => median (101+450)/2 = 275.
 	assert.Equal(t, int64(275), *mixed.TTFT)

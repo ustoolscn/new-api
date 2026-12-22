@@ -144,13 +144,10 @@ func channelGroupFilterCondition() string {
 	return `(',' || ` + commonGroupCol + ` || ',') LIKE ? ESCAPE '!'`
 }
 
+var channelGroupLikeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
 func channelGroupFilterPattern(group string) string {
-	group = strings.NewReplacer(
-		"!", "!!",
-		"%", "!%",
-		"_", "!_",
-	).Replace(group)
-	return "%," + group + ",%"
+	return "%," + channelGroupLikeEscaper.Replace(group) + ",%"
 }
 
 func ApplyChannelGroupFilter(query *gorm.DB, group string) *gorm.DB {
@@ -297,11 +294,14 @@ func (channel *Channel) GetGroups() []string {
 	if channel.Group == "" {
 		return []string{}
 	}
-	groups := strings.Split(strings.Trim(channel.Group, ","), ",")
-	for i, group := range groups {
-		groups[i] = strings.TrimSpace(group)
+	groups := strings.Split(channel.Group, ",")
+	out := groups[:0]
+	for _, group := range groups {
+		if group = strings.TrimSpace(group); group != "" {
+			out = append(out, group)
+		}
 	}
-	return groups
+	return out
 }
 
 func (channel *Channel) GetOtherInfo() map[string]interface{} {
@@ -397,8 +397,8 @@ func SearchChannels(keyword string, group string, model string, idSort bool, sor
 	baseQuery := DB.Model(&Channel{}).Omit("key")
 
 	// 构造WHERE子句
-	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-	args := []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
+	whereClause := "(id = ? OR name LIKE ? OR tag LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
+	args := []any{common.String2Int(keyword), "%" + keyword + "%", "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
 	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
 
 	// 执行查询
@@ -903,12 +903,18 @@ func GetPaginatedChannelTags(query *gorm.DB, offset int, limit int) ([]*string, 
 	var tags []*string
 	err := query.
 		Select("DISTINCT tag").
-		Where("tag is not null AND tag != ''").
+		Where("tag IS NOT NULL AND TRIM(tag) != ''").
 		Order(clause.OrderByColumn{Column: clause.Column{Name: "tag"}}).
 		Offset(offset).
 		Limit(limit).
 		Find(&tags).Error
 	return tags, err
+}
+
+func HasUntaggedChannels(query *gorm.DB) (bool, error) {
+	var count int64
+	err := query.Where("tag IS NULL OR TRIM(tag) = ''").Count(&count).Error
+	return count > 0, err
 }
 
 func SearchTags(keyword string, group string, model string, idSort bool) ([]*string, error) {
@@ -935,8 +941,8 @@ func SearchTags(keyword string, group string, model string, idSort bool) ([]*str
 	baseQuery := DB.Model(&Channel{}).Omit("key")
 
 	// 构造WHERE子句
-	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-	args := []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
+	whereClause := "(id = ? OR name LIKE ? OR tag LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
+	args := []any{common.String2Int(keyword), "%" + keyword + "%", "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
 	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
 
 	subQuery := baseQuery.
@@ -1110,7 +1116,7 @@ func CountAllTags() (int64, error) {
 
 func CountChannelTags(query *gorm.DB) (int64, error) {
 	var total int64
-	err := query.Where("tag is not null AND tag != ''").Distinct("tag").Count(&total).Error
+	err := query.Where("tag IS NOT NULL AND TRIM(tag) != ''").Distinct("tag").Count(&total).Error
 	return total, err
 }
 

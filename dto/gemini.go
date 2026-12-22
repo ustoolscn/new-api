@@ -455,6 +455,7 @@ type GeminiChatPromptFeedback struct {
 }
 
 type GeminiChatResponse struct {
+	ModelVersion     string                    `json:"-"` // Upstream metadata only, never synthesize it during conversion.
 	Candidates       []GeminiChatCandidate     `json:"candidates"`
 	PromptFeedback   *GeminiChatPromptFeedback `json:"promptFeedback,omitempty"`
 	UsageMetadata    GeminiUsageMetadata       `json:"usageMetadata"`
@@ -469,6 +470,7 @@ type GeminiChatResponse struct {
 // is silently dropped during unmarshal.
 func (r *GeminiChatResponse) UnmarshalJSON(data []byte) error {
 	var aux struct {
+		ModelVersion   any                       `json:"modelVersion"`
 		Candidates     []GeminiChatCandidate     `json:"candidates"`
 		PromptFeedback *GeminiChatPromptFeedback `json:"promptFeedback,omitempty"`
 		UsageMetadata  *GeminiUsageMetadata      `json:"usageMetadata"`
@@ -476,6 +478,7 @@ func (r *GeminiChatResponse) UnmarshalJSON(data []byte) error {
 	if err := common.Unmarshal(data, &aux); err != nil {
 		return err
 	}
+	r.ModelVersion, _ = aux.ModelVersion.(string)
 	r.Candidates = aux.Candidates
 	r.PromptFeedback = aux.PromptFeedback
 	r.HasUsageMetadata = aux.UsageMetadata != nil

@@ -53,6 +53,43 @@ test('slow burst is distinct from median, parallel changes and unknown formats a
   )
 })
 
+test('historical channel rates retain both denominators and ignore probe totals', () => {
+  const [old, replacement] = switchRows({
+    previous: '#404 A',
+    selected: '#364 B',
+    detail:
+      'GPT · #364 real 0/0 10min >=70% min 10 long 0/0 7d >=90% min 100 probes 10/10 · #404 real 318/325 10min >=70% min 10 long 890/1000 7d >=90% min 100 probes 9/10 request P50 (200 requests) 725ms',
+  })
+  assert.equal(switchValue('rate', old), '97.85%')
+  assert.equal(switchValue('long_rate', old), '89%')
+  assert.equal(old.metrics?.short?.window, 10)
+  assert.equal(old.metrics?.short?.threshold, 70)
+  assert.equal(old.metrics?.long?.minimum, 100)
+  assert.equal(old.metrics?.probes, '9/10')
+  assert.equal(old.metrics?.includesProbes, false)
+  assert.equal(old.metrics?.longProbes, undefined)
+  assert.equal(old.metrics?.latency, '725')
+  assert.equal(switchValue('rate', replacement), '')
+  assert.equal(replacement.metrics?.long?.enough, false)
+})
+
+test('combined success rates use the stored fractions without adding probes twice', () => {
+  const [old, replacement] = switchRows({
+    previous: '#404 A',
+    selected: '#364 B',
+    detail:
+      'GPT · #364 combined 10/10 10min >=50% min 10 long 100/100 7d >=95% min 100 probes 10/10 long_probes 100/100 · #404 combined 327/335 10min >=50% min 10 long 921/940 7d >=95% min 100 probes 9/10 long_probes 310/315',
+  })
+  assert.equal(switchValue('rate', old), '97.61%')
+  assert.equal(switchValue('long_rate', old), '97.98%')
+  assert.equal(old.metrics?.includesProbes, true)
+  assert.equal(old.metrics?.probes, '9/10')
+  assert.equal(old.metrics?.longProbes, '310/315')
+  assert.equal(old.metrics?.short?.threshold, 50)
+  assert.equal(switchValue('rate', replacement), '100%')
+  assert.equal(replacement.metrics?.long?.enough, true)
+})
+
 test('intervalText handles non-BCP47 i18next codes like zhCN and zhTW without throwing', () => {
   for (const locale of [
     'zhCN',

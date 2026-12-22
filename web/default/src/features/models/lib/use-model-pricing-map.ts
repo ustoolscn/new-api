@@ -9,7 +9,6 @@ License, or (at your option) any later version.
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 
-import { updateSystemOption } from '@/features/system-settings/api'
 import {
   getOptionValue,
   useSystemOptions,
@@ -19,6 +18,7 @@ import { safeJsonParse } from '@/features/system-settings/utils/json-parser'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { applyModelPrices } from '../api'
 import type { OpenRouterCatalogModel } from '../types'
 
 export type ModelPricingMode =
@@ -452,14 +452,14 @@ export function buildOpenRouterBillingFormula(
   const baseCr = scale(item.cache_read_per_million)
   const baseCc = scale(item.cache_write_per_million)
 
-  const sortedOverrides = [
-    ...(item.pricing_tiers ?? []).filter(
+  const sortedOverrides = (item.pricing_tiers ?? [])
+    .filter(
       (t) =>
         Number.isFinite(t.min_prompt_tokens) &&
         t.min_prompt_tokens > 0 &&
         (t.prompt_per_million != null || t.completion_per_million != null)
-    ),
-  ].sort((a, b) => a.min_prompt_tokens - b.min_prompt_tokens)
+    )
+    .sort((a, b) => a.min_prompt_tokens - b.min_prompt_tokens)
 
   if (sortedOverrides.length === 0) {
     return buildTokenFormula({
@@ -534,7 +534,7 @@ export function buildResolutionPerCallFormula(opts: {
     Number.isFinite(opts.defaultPriceUsd) &&
     opts.defaultPriceUsd >= 0
       ? opts.defaultPriceUsd
-      : validRows[validRows.length - 1]?.priceUsd ?? 0.04
+      : validRows.at(-1)?.priceUsd ?? 0.04
 
   if (validRows.length === 0) {
     return buildFlatFormula(fallback)
@@ -703,18 +703,10 @@ export function buildVideoSecondsFormula(opts: {
     return `tier("${name}", usd(${terms.join(' + ')}))`
   }
 
-  if (validRows.length === 0) {
-    return makeTier('video', 0.1)
-  }
-  if (validRows.length === 1) {
-    return makeTier(validRows[0].resolution.trim(), validRows[0].pricePerSecond)
-  }
-
-  // Chain ternary checks by resolution, last row acts as fallback default
-  let expr = makeTier(
-    validRows[validRows.length - 1].resolution.trim(),
-    validRows[validRows.length - 1].pricePerSecond
-  )
+  // The last resolution is the fallback for the ternary chain.
+  const fallback = validRows.at(-1)
+  if (!fallback) return makeTier('video', 0.1)
+  let expr = makeTier(fallback.resolution.trim(), fallback.pricePerSecond)
   for (let i = validRows.length - 2; i >= 0; i--) {
     const res = validRows[i].resolution.trim()
     expr = `res == "${res}" ? ${makeTier(res, validRows[i].pricePerSecond)} : ${expr}`
@@ -817,7 +809,7 @@ export function summarizeBillingFormula(expr: string): FormulaSummary {
   }
 
   // 3. Multi-tier formula (ternary `?`)
-  const tierCalls = Array.from(baseBody.matchAll(/tier\(\s*"([^"]+)"/g))
+  const tierCalls = [...baseBody.matchAll(/tier\(\s*"([^"]+)"/g)]
   if (tierCalls.length > 1 || baseBody.includes('?')) {
     const firstP = baseBody.match(/\bp\s*\*\s*([0-9.]+)/)
     const firstC = baseBody.match(/\bc\s*\*\s*([0-9.]+)/)
@@ -970,163 +962,33 @@ export function useModelPricingMap() {
     [pricingByModel]
   )
 
-  const saveModelPricing = useCallback(
-    async (modelName: string, payload: ModelPricingSavePayload) => {
-      const name = modelName.trim()
-      if (!name || !canManagePricing) return
-
-      const nextPrice = { ...maps.modelPrice }
-      const nextModelRatio = { ...maps.modelRatio }
-      const nextCompletion = { ...maps.completionRatio }
-      const nextCache = { ...maps.cacheRatio }
-      const nextCreateCache = { ...maps.createCacheRatio }
-      const nextBillingMode = { ...maps.billingMode }
-      const nextBillingExpr = { ...maps.billingExpr }
-      const nextVideoPrice = { ...maps.videoPrice }
-
-      const changedKeys = new Set<keyof typeof pricingDefaults>()
-
-      const clearLegacyFields = () => {
-        if (Object.hasOwn(nextPrice, name)) {
-          delete nextPrice[name]
-          changedKeys.add('ModelPrice')
-        }
-        if (Object.hasOwn(nextModelRatio, name)) {
-          delete nextModelRatio[name]
-          changedKeys.add('ModelRatio')
-        }
-        if (Object.hasOwn(nextCompletion, name)) {
-          delete nextCompletion[name]
-          changedKeys.add('CompletionRatio')
-        }
-        if (Object.hasOwn(nextCache, name)) {
-          delete nextCache[name]
-          changedKeys.add('CacheRatio')
-        }
-        if (Object.hasOwn(nextCreateCache, name)) {
-          delete nextCreateCache[name]
-          changedKeys.add('CreateCacheRatio')
-        }
-        if (Object.hasOwn(nextVideoPrice, name)) {
-          delete nextVideoPrice[name]
-          changedKeys.add('billing_setting.video_price')
-        }
-      }
-
-      if (payload.mode === 'unset') {
-        clearLegacyFields()
-        if (Object.hasOwn(nextBillingMode, name)) {
-          delete nextBillingMode[name]
-          changedKeys.add('billing_setting.billing_mode')
-        }
-        if (Object.hasOwn(nextBillingExpr, name)) {
-          delete nextBillingExpr[name]
-          changedKeys.add('billing_setting.billing_expr')
-        }
-      } else {
-        const expr = payload.billingExpr.trim()
-        if (!expr) return
-        clearLegacyFields()
-        nextBillingMode[name] = 'tiered_expr'
-        nextBillingExpr[name] = expr
-        changedKeys.add('billing_setting.billing_mode')
-        changedKeys.add('billing_setting.billing_expr')
-      }
-
-      const serializedByKey: Record<keyof typeof pricingDefaults, string> = {
-        ModelPrice: JSON.stringify(nextPrice, null, 2),
-        ModelRatio: JSON.stringify(nextModelRatio, null, 2),
-        CompletionRatio: JSON.stringify(nextCompletion, null, 2),
-        CacheRatio: JSON.stringify(nextCache, null, 2),
-        CreateCacheRatio: JSON.stringify(nextCreateCache, null, 2),
-        'billing_setting.billing_mode': JSON.stringify(
-          nextBillingMode,
-          null,
-          2
-        ),
-        'billing_setting.billing_expr': JSON.stringify(
-          nextBillingExpr,
-          null,
-          2
-        ),
-        'billing_setting.video_price': JSON.stringify(nextVideoPrice, null, 2),
-      }
-
-      for (const key of changedKeys) {
-        await updateSystemOption({ key, value: serializedByKey[key] })
-      }
-      if (changedKeys.size > 0) {
-        await queryClient.invalidateQueries({ queryKey: ['system-options'] })
-      }
+  const persistPrices = useCallback(
+    async (items: Parameters<typeof applyModelPrices>[0], fillEmpty: boolean) => {
+      if (!canManagePricing || !items.length) return 0
+      const count = await applyModelPrices(items, fillEmpty)
+      await queryClient.invalidateQueries({ queryKey: ['system-options'] })
+      return count
     },
-    [canManagePricing, maps, queryClient]
+    [canManagePricing, queryClient]
+  )
+
+  const saveModelPricing = useCallback(
+    (modelName: string, payload: ModelPricingSavePayload, fillEmpty = false) =>
+      persistPrices(
+        [
+          payload.mode === 'unset'
+            ? { modelName, unset: true }
+            : { modelName, billingExpr: payload.billingExpr },
+        ],
+        fillEmpty
+      ),
+    [persistPrices]
   )
 
   const applyBillingFormulas = useCallback(
-    async (items: Array<{ modelName: string; billingExpr: string }>) => {
-      if (!canManagePricing || items.length === 0) return
-      const nextPrice = { ...maps.modelPrice }
-      const nextModelRatio = { ...maps.modelRatio }
-      const nextCompletion = { ...maps.completionRatio }
-      const nextCache = { ...maps.cacheRatio }
-      const nextCreateCache = { ...maps.createCacheRatio }
-      const nextBillingMode = { ...maps.billingMode }
-      const nextBillingExpr = { ...maps.billingExpr }
-      const nextVideoPrice = { ...maps.videoPrice }
-      const changedKeys = new Set<keyof typeof pricingDefaults>()
-
-      for (const item of items) {
-        const name = item.modelName.trim()
-        const expr = item.billingExpr.trim()
-        if (!name || !expr) continue
-        if (Object.hasOwn(nextPrice, name)) {
-          delete nextPrice[name]
-          changedKeys.add('ModelPrice')
-        }
-        if (Object.hasOwn(nextModelRatio, name)) {
-          delete nextModelRatio[name]
-          changedKeys.add('ModelRatio')
-        }
-        if (Object.hasOwn(nextCompletion, name)) {
-          delete nextCompletion[name]
-          changedKeys.add('CompletionRatio')
-        }
-        if (Object.hasOwn(nextCache, name)) {
-          delete nextCache[name]
-          changedKeys.add('CacheRatio')
-        }
-        if (Object.hasOwn(nextCreateCache, name)) {
-          delete nextCreateCache[name]
-          changedKeys.add('CreateCacheRatio')
-        }
-        if (Object.hasOwn(nextVideoPrice, name)) {
-          delete nextVideoPrice[name]
-          changedKeys.add('billing_setting.video_price')
-        }
-        nextBillingMode[name] = 'tiered_expr'
-        nextBillingExpr[name] = expr
-        changedKeys.add('billing_setting.billing_mode')
-        changedKeys.add('billing_setting.billing_expr')
-      }
-
-      const serializedByKey: Record<keyof typeof pricingDefaults, string> = {
-        ModelPrice: JSON.stringify(nextPrice, null, 2),
-        ModelRatio: JSON.stringify(nextModelRatio, null, 2),
-        CompletionRatio: JSON.stringify(nextCompletion, null, 2),
-        CacheRatio: JSON.stringify(nextCache, null, 2),
-        CreateCacheRatio: JSON.stringify(nextCreateCache, null, 2),
-        'billing_setting.billing_mode': JSON.stringify(nextBillingMode, null, 2),
-        'billing_setting.billing_expr': JSON.stringify(nextBillingExpr, null, 2),
-        'billing_setting.video_price': JSON.stringify(nextVideoPrice, null, 2),
-      }
-      for (const key of changedKeys) {
-        await updateSystemOption({ key, value: serializedByKey[key] })
-      }
-      if (changedKeys.size > 0) {
-        await queryClient.invalidateQueries({ queryKey: ['system-options'] })
-      }
-    },
-    [canManagePricing, maps, queryClient]
+    (items: Array<{ modelName: string; billingExpr: string }>, fillEmpty = true) =>
+      persistPrices(items, fillEmpty),
+    [persistPrices]
   )
 
   const applyOpenRouterPrices = useCallback(

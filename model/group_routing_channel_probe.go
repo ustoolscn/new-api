@@ -166,7 +166,7 @@ func LoadChannelProbeSchedules(states []*RouteState) ([]RouteChannelSettings, er
 			continue
 		}
 		for _, r := range s.Policy.Rules {
-			if _, exists := byID[r.ID]; exists {
+			if _, exists := byID[r.ID]; exists || r.probeConfigured {
 				continue
 			}
 			probeModel := strings.TrimSpace(r.Model)
@@ -373,10 +373,12 @@ func ChannelProbeTarget(channelID int, probeModel string, intervalMinutes int, a
 		return nil, "", nil
 	}
 
-	usedGroup := ""
-	if groups := ch.GetGroups(); len(groups) > 0 {
-		usedGroup = groups[0]
+	groups := ch.GetGroups()
+	if len(groups) == 0 {
+		// Removing the final group parks the channel until it is reassigned.
+		return nil, "", nil
 	}
+	usedGroup := groups[0]
 
 	target := &RouteProbe{Channel: ch, original: *ch, keyIndex: -1}
 	if ch.Status == common.ChannelStatusEnabled || !ch.ChannelInfo.IsMultiKey {
@@ -505,7 +507,7 @@ func reenableChannelByProbe(id int, target *RouteProbe, probeModel string, now i
 			return err
 		}
 		before := target.original
-		if c.Status != before.Status || c.Key != before.Key || c.Type != before.Type ||
+		if len(c.GetGroups()) == 0 || c.Status != before.Status || c.Key != before.Key || c.Type != before.Type ||
 			c.GetBaseURL() != before.GetBaseURL() || c.GetModelMapping() != before.GetModelMapping() ||
 			c.Group != before.Group || c.Models != before.Models || c.OtherInfo != before.OtherInfo ||
 			!reflect.DeepEqual(c.ChannelInfo, before.ChannelInfo) {

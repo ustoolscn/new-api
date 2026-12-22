@@ -9,7 +9,7 @@ import (
 )
 
 func SensitiveWordsError(words []string) error {
-	return fmt.Errorf("sensitive words detected: %s (命中敏感词“%s”，请求已拦截)",
+	return fmt.Errorf("sensitive words detected: %s (命中敏感词“%s”，请求已拦截。"+blockedConversationHint+")",
 		strings.Join(words, ", "), strings.Join(words, "”、“"))
 }
 

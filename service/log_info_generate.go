@@ -79,12 +79,14 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	other["model_price"] = modelPrice
 	other["user_group_ratio"] = userGroupRatio
 	other["frt"] = float64(relayInfo.FirstResponseTime.UnixMilli() - relayInfo.StartTime.UnixMilli())
-	if relayInfo.ReasoningEffort != "" {
-		other["reasoning_effort"] = relayInfo.ReasoningEffort
+	if effort := strings.TrimSpace(relayInfo.LogReasoningEffort()); effort != "" && len(effort) <= 64 {
+		other["reasoning_effort"] = effort
 	}
+	publicModel := relayInfo.OriginModelName
 	if relayInfo.IsModelMapped {
+		publicModel = relayInfo.UpstreamModelName
 		other["is_model_mapped"] = true
-		other["upstream_model_name"] = relayInfo.UpstreamModelName
+		other["upstream_model_name"] = publicModel
 	}
 
 	isSystemPromptOverwritten := common.GetContextKeyBool(ctx, constant.ContextKeySystemPromptOverride)
@@ -93,6 +95,18 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	}
 
 	adminInfo := make(map[string]interface{})
+	if relayInfo.ResponseModelName != "" {
+		adminInfo["response_model_name"] = relayInfo.ResponseModelName
+		// The final request can differ from the public mapping after conversion
+		// or a channel parameter override. Keep that extra detail admin-only.
+		expected := relayInfo.UpstreamModelName
+		if relayInfo.OutboundModelName != "" {
+			expected = relayInfo.OutboundModelName
+		}
+		if expected != "" && expected != publicModel {
+			adminInfo["upstream_model_name"] = expected
+		}
+	}
 	if relayInfo.UsageAdjustment != nil {
 		adminInfo["usage_adjustment"] = relayInfo.UsageAdjustment
 	}

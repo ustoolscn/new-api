@@ -101,12 +101,19 @@ async function compressImageToDataUrl(file: File): Promise<string> {
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image()
-      el.onload = () => resolve(el)
-      el.onerror = () => reject(new Error('Failed to decode image'))
+      el.addEventListener('load', () => resolve(el), { once: true })
+      el.addEventListener(
+        'error',
+        () => reject(new Error('Failed to decode image')),
+        { once: true }
+      )
       el.src = objectUrl
     })
     const maxEdge = 1600
-    const scale = Math.min(1, maxEdge / Math.max(img.width || 1, img.height || 1))
+    const scale = Math.min(
+      1,
+      maxEdge / Math.max(img.width || 1, img.height || 1)
+    )
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(img.width * scale))
     canvas.height = Math.max(1, Math.round(img.height * scale))
@@ -243,12 +250,7 @@ function extractVideoTaskFromPayload(
       : raw
 
   const taskId = String(
-    inner.id ||
-      inner.task_id ||
-      raw.id ||
-      raw.task_id ||
-      fallbackTaskId ||
-      ''
+    inner.id || inner.task_id || raw.id || raw.task_id || fallbackTaskId || ''
   ).trim()
 
   const status = normalizeVideoStatus(
@@ -285,12 +287,20 @@ function extractVideoTaskFromPayload(
   }
 
   let errorMsg = ''
-  const rawErr = inner.error ?? raw.error ?? inner.fail_reason ?? raw.fail_reason
+  const rawErr =
+    inner.error ?? raw.error ?? inner.fail_reason ?? raw.fail_reason
   if (typeof rawErr === 'string' && rawErr.trim()) {
     errorMsg = rawErr.trim()
   } else if (rawErr && typeof rawErr === 'object') {
     const errObj = rawErr as Record<string, unknown>
     errorMsg = String(errObj.message || errObj.code || '').trim()
+  }
+
+  let seconds: number | undefined
+  if (typeof inner.seconds === 'number') {
+    seconds = inner.seconds
+  } else if (typeof inner.seconds === 'string' && Number(inner.seconds) > 0) {
+    seconds = Number(inner.seconds)
   }
 
   return {
@@ -299,12 +309,7 @@ function extractVideoTaskFromPayload(
     progress,
     videoUrl: videoUrl || undefined,
     error: errorMsg || undefined,
-    seconds:
-      typeof inner.seconds === 'number'
-        ? inner.seconds
-        : typeof inner.seconds === 'string' && Number(inner.seconds) > 0
-          ? Number(inner.seconds)
-          : undefined,
+    seconds,
     size: typeof inner.size === 'string' ? inner.size : undefined,
   }
 }
@@ -419,8 +424,15 @@ export async function runPlaygroundWebSearch(
     query: body.data?.query || query,
     provider: body.data?.provider || 'web',
     results: items
-      .filter((r): r is { title?: string; url: string; snippet?: string; domain?: string } =>
-        Boolean(r?.url)
+      .filter(
+        (
+          r
+        ): r is {
+          title?: string
+          url: string
+          snippet?: string
+          domain?: string
+        } => Boolean(r?.url)
       )
       .map((r) => ({
         title: r.title || r.url,
@@ -472,7 +484,7 @@ export async function getPlaygroundModelCapabilities(): Promise<
  */
 export async function getUserModels(group: string): Promise<ModelOption[]> {
   const res = await api.get(API_ENDPOINTS.USER_MODELS, {
-    params: { group },
+    params: { group, include_types: true },
   })
   const { data } = res
 
@@ -483,6 +495,7 @@ export async function getUserModels(group: string): Promise<ModelOption[]> {
   return data.data.map((model: string) => ({
     label: model,
     value: model,
+    modelType: data.model_types?.[model],
   }))
 }
 
@@ -549,7 +562,9 @@ function normalizeServerConversation(
   }
 }
 
-export async function listPlaygroundConversations(): Promise<ChatConversation[]> {
+export async function listPlaygroundConversations(): Promise<
+  ChatConversation[]
+> {
   const res = await api.get(API_ENDPOINTS.CONVERSATIONS, {
     skipErrorHandler: true,
     skipBusinessError: true,

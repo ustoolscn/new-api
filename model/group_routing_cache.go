@@ -30,6 +30,15 @@ func (d *routeTotals) addCache(input, read int64) {
 }
 
 func (d *routeTotals) combineTraffic(other *routeTotals) {
+	d.probePassed += other.probePassed
+	d.otherProbeRates.add(other.otherProbeRates)
+	if other.rates != nil {
+		if d.rates == nil {
+			d.rates = &routeChannelRates{}
+		}
+		d.rates.Short.add(other.rates.Short)
+		d.rates.Long.add(other.rates.Long)
+	}
 	d.localRequests += other.localRequests
 	d.cacheIgnored += other.cacheIgnored
 	d.add(other.RouteDelta)

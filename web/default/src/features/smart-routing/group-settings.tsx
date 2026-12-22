@@ -48,10 +48,12 @@ import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import { Input } from '@/components/ui/input'
 import { ChannelProbeConfigDialog } from '@/features/channels/components/dialogs/channel-probe-config-dialog'
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { BalanceReading, type Health } from './balance-reading'
 import { CacheRate } from './cache-rate'
-import { alarm, ProbeHistory } from './probe-history'
+import { alarm, ChannelRateSources, ProbeHistory } from './probe-history'
 import { RouteUsageButton } from './route-usage'
 import { schema, strategyDefaults, type Policy } from './strategy'
 import { StrategyFields, StrategyTabs, selectClass } from './strategy-fields'
@@ -149,31 +151,48 @@ export function GroupSettings({
 
 function Metrics({ health: h, minutes }: { health?: Health; minutes: number }) {
   const { t } = useTranslation()
-  if (!h || (!h.channel_users && !h.probes)) {
+  if (!h || (!h.channel_users && !h.probes && !h.rate_total && !h.long_total)) {
     return <span className='text-muted-foreground'>{t('No data')}</span>
+  }
+  let ttftLabel = h.ttft == null ? 'TTFT' : t('Bucketed TTFT median')
+  if (h.ttft_samples) {
+    ttftLabel = `TTFT P50 · ${t('Requests')} ${h.ttft_samples}`
   }
   return (
     <div className='flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums'>
-      <span>
-        {t('Requests')} {h.users} · {t('Channel requests')} {h.channel_users}
-      </span>
-      <span>
-        {t('Probes')} {h.probes}
-      </span>
+      <ChannelRateSources health={h} />
       <CacheRate inline health={h} minutes={minutes} />
       <span>
-        {t('Success rate')}{' '}
-        <strong className={h.rate_bad ? alarm : undefined}>
-          {h.rate.toFixed(2)}%
+        {h.rate_total == null
+          ? t('Success rate (including probes)')
+          : t('Short-term success rate')}{' '}
+        <strong className={(h.short_bad ?? h.rate_bad) ? alarm : undefined}>
+          {h.rate_total === 0 ? '—' : `${h.rate.toFixed(2)}%`}
         </strong>
+        {!!h.rate_total && ` · ${h.rate_passed}/${h.rate_total}`}
       </span>
+      {!!h.long_days && (
+        <span>
+          {t('Long-term success rate')}{' '}
+          {t('{{days}} days', { days: h.long_days })}{' '}
+          <strong className={h.long_bad ? alarm : undefined}>
+            {h.long_total ? `${h.long_rate?.toFixed(2)}%` : '—'}
+          </strong>
+          {!!h.long_total && ` · ${h.long_passed}/${h.long_total}`}
+          {!!h.long_probes && (
+            <>
+              {' '}
+              ·{' '}
+              {t('Including probes {{fraction}}', {
+                fraction: `${h.long_probe_passed}/${h.long_probes}`,
+              })}
+            </>
+          )}
+        </span>
+      )}
       {(h.ttft != null || h.total_ms == null) && (
         <span>
-          {h.ttft_samples
-            ? `TTFT P50 · ${t('Requests')} ${h.ttft_samples}`
-            : h.ttft == null
-              ? 'TTFT'
-              : t('Bucketed TTFT median')}{' '}
+          {ttftLabel}{' '}
           <strong className={h.latency_bad ? alarm : undefined}>
             {h.ttft !== null ? `${Math.round(h.ttft)} ms` : '—'}
           </strong>
@@ -226,14 +245,16 @@ function RouteEditor({
     name: string
   } | null>(null)
   const library = useRouteStrategies()
-  const form = useForm<Policy>({
-    resolver: zodResolver(schema),
-    defaultValues: {
+  // Preserve the initial editable revision while live health snapshots refresh.
+  const [defaultValues] = useState(() => {
+    const rules = new Map(policy.rules?.map((rule) => [rule.id, rule]))
+    return {
       ...policy,
       ...strategyDefaults(policy),
-      rules: channels.map((c) => channelDefaults(c, policy)),
-    },
+      rules: channels.map((c) => channelDefaults(c, rules.get(c.id))),
+    }
   })
+  const form = useForm<Policy>({ resolver: zodResolver(schema), defaultValues })
   const {
     register,
     formState: { isSubmitting },
@@ -260,12 +281,23 @@ function RouteEditor({
     setStrategyRevision(item.revision)
     form.reset({ ...form.getValues(), ...item.settings })
   }
+  const needsAlertEmail = useAuthStore(
+    (s) => s.auth.user?.role === ROLE.SUPER_ADMIN && s.auth.user.email === ''
+  )
   const toggles = [
     ['enabled', t('Enabled')],
     ['auto', t('Automatic failover')],
-    ['email', t('Email root administrator')],
+    [
+      'email',
+      t(
+        'Email the root administrator on failover or loss of all healthy channels'
+      ),
+    ],
   ] as const
-  const models = [...new Set(channels.flatMap((c) => c.models ?? []))].sort()
+  const [models] = useState(() =>
+    [...new Set(channels.flatMap((c) => c.models ?? []))].sort()
+  )
+  const activeChannel = channels[channelIndex]
   const preview = Object.entries(levels ?? {}).sort((a, b) => b[1] - a[1])
   const save = form.handleSubmit(
     async (p) => {
@@ -319,7 +351,11 @@ function RouteEditor({
           void save(e)
         }}
       >
-        <StrategyTabs tab={tab} setTab={setTab} channelCount={channels.length} />
+        <StrategyTabs
+          tab={tab}
+          setTab={setTab}
+          channelCount={channels.length}
+        />
         <StrategyFields
           form={form}
           tab={tab}
@@ -380,11 +416,27 @@ function RouteEditor({
         >
           <div className='flex flex-wrap gap-4'>
             {toggles.map(([key, label]) => (
-              <label key={key} className='flex items-center gap-2'>
-                <input type='checkbox' {...register(key)} />
-                {label}
-              </label>
+              <div key={key} className='flex items-center gap-1.5'>
+                <label className='flex items-center gap-2'>
+                  <input type='checkbox' {...register(key)} />
+                  {label}
+                </label>
+                {key === 'email' && (
+                  <FieldHelpTooltip>
+                    {t(
+                      'Only alert for a channel serving this model in this group. Send a message when a health issue causes a switch, or once per outage when no healthy channel remains.'
+                    )}
+                  </FieldHelpTooltip>
+                )}
+              </div>
             ))}
+            {needsAlertEmail && (
+              <Link to='/profile' className='text-primary underline'>
+                {t(
+                  'Bind an email address to your account to receive routing alerts.'
+                )}
+              </Link>
+            )}
           </div>
         </StrategyFields>
         <div hidden={tab !== 'preview'} className='space-y-4'>
@@ -445,21 +497,22 @@ function RouteEditor({
               </button>
             ))}
           </div>
-          {channels.map(
-            (c, i) =>
-              i === channelIndex && (
-                <ChannelFields
-                  group={group}
-                  key={c.id}
-                  c={snapshot.channels.find((item) => item.id === c.id) ?? c}
-                  i={i}
-                  register={register}
-                  snapshot={snapshot}
-                  onOpenProbeConfig={(ch) =>
-                    setProbeDialogChannel({ id: ch.id, name: ch.name })
-                  }
-                />
-              )
+          {activeChannel && (
+            <ChannelFields
+              group={group}
+              key={activeChannel.id}
+              c={
+                snapshot.channels.find(
+                  (item) => item.id === activeChannel.id
+                ) ?? activeChannel
+              }
+              i={channelIndex}
+              register={register}
+              snapshot={snapshot}
+              onOpenProbeConfig={(ch) =>
+                setProbeDialogChannel({ id: ch.id, name: ch.name })
+              }
+            />
           )}
           {channels.length === 0 && <p>{t('No data')}</p>}
         </div>
@@ -491,8 +544,8 @@ function RouteEditor({
   )
 }
 
-function channelDefaults(c: Member, policy: Policy) {
-  const rule = policy.rules?.find((r) => r.id === c.id)
+function channelDefaults(c: Member, rule?: Policy['rules'][number]) {
+  const savedModel = rule && c.models?.includes(rule.model) ? rule.model : ''
   return {
     id: c.id,
     cost: rule?.cost ?? c.cost ?? null,
@@ -502,12 +555,7 @@ function channelDefaults(c: Member, policy: Policy) {
     balance_floor: rule?.balance_floor ?? c.balance_floor ?? 0,
     priority: rule?.priority ?? c.priority,
     weight: rule?.weight ?? c.weight,
-    model:
-      c.probe_configured && c.probe_model
-        ? c.probe_model
-        : rule && c.models.includes(rule.model)
-          ? rule.model
-          : '',
+    model: c.probe_configured && c.probe_model ? c.probe_model : savedModel,
   }
 }
 
@@ -564,7 +612,9 @@ function ChannelFields({
           <span className='flex h-4 items-center gap-1'>
             {t('Priority')}
             <FieldHelpTooltip>
-              {t('Higher priority wins. Equal priorities share traffic by weight.')}
+              {t(
+                'Higher priority wins. Equal priorities share traffic by weight.'
+              )}
             </FieldHelpTooltip>
           </span>
           <Input
@@ -657,7 +707,7 @@ function ChannelFields({
             </div>
             {iqEnabled ? (
               <>
-                <div className='font-medium tabular-nums text-emerald-600 dark:text-emerald-400'>
+                <div className='font-medium text-emerald-600 tabular-nums dark:text-emerald-400'>
                   {t('Enabled')} · {iqInterval} {t('minutes')}
                 </div>
                 {iqQuestion && (
@@ -816,9 +866,15 @@ function ChannelForm({
 }) {
   const { t } = useTranslation()
   const [initial] = useState(snapshot)
-  const form = useForm<Policy>({
-    defaultValues: { rules: [channelDefaults(c, initial.policy)] },
-  })
+  const [defaultValues] = useState(() => ({
+    rules: [
+      channelDefaults(
+        c,
+        initial.policy.rules?.find((rule) => rule.id === c.id)
+      ),
+    ],
+  }))
+  const form = useForm<Policy>({ defaultValues })
   const save = form.handleSubmit(async ({ rules }) => {
     try {
       const { data } = await api.put(

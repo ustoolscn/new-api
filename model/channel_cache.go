@@ -54,8 +54,11 @@ func InitChannelCache() {
 		if channel.Status != common.ChannelStatusEnabled {
 			continue // skip disabled channels
 		}
-		groups := strings.Split(channel.Group, ",")
-		for _, group := range groups {
+		for _, group := range channel.GetGroups() {
+			if newGroup2model2channels[group] == nil {
+				// A concurrent group deletion may commit between the two reads.
+				continue
+			}
 			models := strings.Split(channel.Models, ",")
 			for _, model := range models {
 				if _, ok := newGroup2model2channels[group][model]; !ok {

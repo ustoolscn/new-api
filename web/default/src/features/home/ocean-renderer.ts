@@ -232,6 +232,12 @@ export async function mountOcean(
   function draw(now: number) {
     frame = 0
     if (document.hidden) return
+    // Keep scroll and breach motion responsive. The settled sea only needs 30 fps.
+    const idle = whale.finished && Math.abs(target - progress) < 0.001
+    if (!reduced.matches && last && now - last < (idle ? 32 : 15)) {
+      frame = requestAnimationFrame(draw)
+      return
+    }
     const dt = last ? Math.min(0.08, Math.max(0, (now - last) / 1000)) : 0
     last = now
     const still = reduced.matches
@@ -272,8 +278,8 @@ export async function mountOcean(
     height = canvas.clientHeight || 1
     const scale = Math.min(
       devicePixelRatio,
-      1.5,
-      Math.sqrt(1850000 / (width * height))
+      1.25,
+      Math.sqrt(1280000 / (width * height))
     )
     renderer.setSize(
       Math.round(width * scale),

@@ -96,6 +96,26 @@ test('changing one criterion preserves the others and never mutates a stored str
   )
 })
 
+test('legacy windows survive the change to independent channel success thresholds', () => {
+  const p = strategyDefaults({ window: 30, success: 95 })
+  assert.equal(p.window, 30)
+  assert.equal(p.short_success, 70)
+  assert.equal(p.short_minimum, 10)
+  assert.equal(p.long_days, 7)
+  assert.equal(p.long_success, 90)
+  assert.equal(p.long_minimum, 100)
+  assert.ok(strategy.safeParse(p).success)
+  assert.ok(!sameStrategy(p, { ...p, short_success: 68 }))
+  for (const bad of [
+    { long_days: 8 },
+    { short_success: 91 },
+    { long_minimum: 0 },
+    { short_minimum: 1.5 },
+  ]) {
+    assert.equal(strategy.safeParse({ ...p, ...bad }).success, false)
+  }
+})
+
 test('balanced defaults keep explicit zero and reject invalid bands', () => {
   const existing = strategyDefaults({ cost_band_percent: 0 })
   assert.equal(existing.cost_band_percent, 0)

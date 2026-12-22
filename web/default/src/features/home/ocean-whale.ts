@@ -139,6 +139,9 @@ export function createWhale(
   }
 
   return {
+    get finished() {
+      return player.finished
+    },
     mesh,
     uniforms,
     preload,

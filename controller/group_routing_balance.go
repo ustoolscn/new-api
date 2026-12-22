@@ -18,30 +18,26 @@ import (
 var balanceSlots = make(chan struct{}, 8)
 var errBalanceUnavailable = errors.New("upstream balance unavailable")
 
-// Both poll and low-balance alert are shared by every binding.
+// Expose only a stable category and HTTP status. Upstream response bodies,
+// request URLs and transport errors can contain credentials.
+type balanceReadError struct {
+	reason string
+	status int
+}
+
+func (e *balanceReadError) Error() string { return errBalanceUnavailable.Error() }
+func (e *balanceReadError) Unwrap() error { return errBalanceUnavailable }
+
+// Poll each channel once across bindings. Balances inform routing and the
+// dashboard, but a low balance or a short lifetime never sends mail.
 func scheduleRouteBalances(states []*model.RouteState, now int64) {
 	seen := map[int]bool{}
-	var allIDs []int
-	for _, s := range states {
-		for _, r := range s.Policy.Rules {
-			allIDs = append(allIDs, r.ID)
+	poll := func(id int, source string, checkedAt int64) {
+		if source == "" || seen[id] {
+			return
 		}
-		for _, ids := range s.CurrentPreferred() {
-			allIDs = append(allIDs, ids...)
-		}
-	}
-	standaloneChannels, err := model.LoadChannelBalanceSchedules()
-	if err != nil {
-		common.SysError("load channel balance schedules: " + err.Error())
-	}
-	for _, sc := range standaloneChannels {
-		allIDs = append(allIDs, sc.ChannelID)
-	}
-	metas := loadRouteChannelMetaMap(allIDs)
-
-	var lowItems []routeBalanceAlertItem
-	pollChannel := func(ruleCopy model.RouteRule, balanceAt int64) {
-		if now-balanceAt < model.RouteBalanceInterval {
+		seen[id] = true
+		if now-checkedAt < model.RouteBalanceInterval {
 			return
 		}
 		select {
@@ -49,7 +45,7 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 		default:
 			return
 		}
-		claimed, err := model.ClaimRouteBalance(ruleCopy.ID, ruleCopy.BalanceSource, now)
+		claimed, err := model.ClaimRouteBalance(id, source, now)
 		if err != nil {
 			common.SysError(err.Error())
 		}
@@ -57,8 +53,6 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 			<-balanceSlots
 			return
 		}
-		channelName := metas[ruleCopy.ID].Name
-		groupsSnapshot, takeoverSnapshot := buildChannelTakeoverSummary(ruleCopy.ID, states, metas)
 		go func() {
 			defer func() {
 				<-balanceSlots
@@ -68,118 +62,24 @@ func scheduleRouteBalances(states []*model.RouteState, now int64) {
 			}()
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			amount, unit, err := channelRouteBalance(ctx, ruleCopy.ID, ruleCopy.BalanceSource)
-			if seconds, saveErr := model.StoreBalanceEstimate(ruleCopy.ID, ruleCopy.BalanceSource, now, amount, unit, err == nil); saveErr != nil {
-				common.SysError(saveErr.Error())
-			} else if seconds != nil {
-				minutes := *seconds / 60
-				displayUnit := unit
-				if strings.EqualFold(ruleCopy.BalanceCurrency, "CNY") {
-					displayUnit = "CNY"
-				}
-				sendBalanceAlertItems([]routeBalanceAlertItem{{
-					ChannelID:        ruleCopy.ID,
-					ChannelName:      channelName,
-					BalanceUSD:       ruleCopy.BalanceUSD(amount),
-					RawAmount:        amount,
-					RawUnit:          displayUnit,
-					FloorUSD:         ruleCopy.BalanceFloor,
-					EstimatedMinutes: &minutes,
-					Source:           ruleCopy.BalanceSource,
-					Groups:           groupsSnapshot,
-					RouteTakeover:    takeoverSnapshot,
-					Kind:             "lifetime",
-				}})
+			amount, unit, err := channelRouteBalance(ctx, id, source)
+			if err := model.StoreRouteBalance(id, source, now, amount, unit, err == nil); err != nil {
+				common.SysError(err.Error())
 			}
 		}()
 	}
-
 	for _, s := range states {
 		for _, r := range s.Policy.Rules {
-			if r.BalanceSource == "" {
-				continue
-			}
-			if seen[r.ID] {
-				continue
-			}
-			seen[r.ID] = true
-			h := s.Health[r.ID]
-			if h.BalanceLow && h.Balance != nil {
-				claimed, err := model.ClaimLowBalanceAlert(r.ID, r.BalanceSource, h.BalanceAt, now)
-				if err != nil {
-					common.SysError(err.Error())
-				} else if claimed {
-					groups, takeover := buildChannelTakeoverSummary(r.ID, states, metas)
-					rawAmt := *h.Balance
-					rawUnit := h.BalanceUnit
-					if strings.EqualFold(r.BalanceCurrency, "CNY") && strings.EqualFold(rawUnit, "USD") {
-						rawAmt = *h.Balance * 7
-						rawUnit = "CNY"
-					}
-					var estMin *float64
-					if h.BalanceSeconds != nil {
-						m := *h.BalanceSeconds / 60
-						estMin = &m
-					}
-					lowItems = append(lowItems, routeBalanceAlertItem{
-						ChannelID:        r.ID,
-						ChannelName:      metas[r.ID].Name,
-						BalanceUSD:       *h.Balance,
-						RawAmount:        rawAmt,
-						RawUnit:          rawUnit,
-						FloorUSD:         r.BalanceFloor,
-						EstimatedMinutes: estMin,
-						Source:           r.BalanceSource,
-						Groups:           groups,
-						RouteTakeover:    takeover,
-						Kind:             "floor",
-					})
-				}
-			}
-			pollChannel(r, h.BalanceAt)
+			poll(r.ID, r.BalanceSource, s.Health[r.ID].BalanceAt)
 		}
 	}
-	for _, sc := range standaloneChannels {
-		if sc.BalanceSource == "" || seen[sc.ChannelID] {
-			continue
-		}
-		seen[sc.ChannelID] = true
-		pollChannel(model.RouteRule{
-			ID:              sc.ChannelID,
-			BalanceSource:   sc.BalanceSource,
-			BalanceCurrency: sc.BalanceCurrency,
-			BalanceFloor:    sc.BalanceFloor,
-		}, 0)
-	}
-	if len(lowItems) > 0 {
-		go sendBalanceAlertItems(lowItems)
-	}
-}
-
-func sendBalanceAlertItems(items []routeBalanceAlertItem) {
-	if len(items) == 0 {
+	channels, err := model.LoadChannelBalanceSchedules()
+	if err != nil {
+		common.SysError("load channel balance schedules: " + err.Error())
 		return
 	}
-	root := model.GetRootUser()
-	if root == nil || root.Email == "" {
-		common.SysError("route balance: missing root email")
-		return
-	}
-	subject, body := buildBalanceAlertEmail(items)
-	if err := common.SendEmail(subject, root.Email, body); err != nil {
-		common.SysError("route balance email: " + err.Error())
-	}
-}
-
-func sendBalanceAlert(lines []string) {
-	root := model.GetRootUser()
-	if root == nil || root.Email == "" {
-		common.SysError("route balance: missing root email")
-		return
-	}
-	body := common.WrapPlainEmailHTML("渠道余额预警", strings.Join(lines, "\n"), common.EmailSeverityWarning)
-	if err := common.SendEmail("【渠道余额预警】", root.Email, body); err != nil {
-		common.SysError("route balance email: " + err.Error())
+	for _, c := range channels {
+		poll(c.ChannelID, c.BalanceSource, 0)
 	}
 }
 
@@ -191,11 +91,11 @@ func channelRouteBalance(ctx context.Context, id int, source string) (float64, s
 	base := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(ch.GetBaseURL()), "/"), "/v1")
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return 0, "", errBalanceUnavailable
+		return 0, "", &balanceReadError{reason: "endpoint"}
 	}
 	if source == "apikeyfan" {
 		if u.Host != "api.apikey.fan" {
-			return 0, "", errBalanceUnavailable
+			return 0, "", &balanceReadError{reason: "endpoint"}
 		}
 		base = "https://api.apikey.fan"
 	}
@@ -221,7 +121,7 @@ func channelRouteBalance(ctx context.Context, id int, source string) (float64, s
 	minAmount, unit := 0.0, ""
 	for _, key := range keys {
 		if strings.TrimSpace(key) == "" {
-			return 0, "", errBalanceUnavailable
+			return 0, "", &balanceReadError{reason: "key"}
 		}
 		amount, currency, err := readRouteBalance(ctx, &client, source, base, key)
 		if err != nil {
@@ -235,12 +135,12 @@ func channelRouteBalance(ctx context.Context, id int, source string) (float64, s
 			continue
 		}
 		if currency != unit {
-			return 0, "", errBalanceUnavailable
+			return 0, "", &balanceReadError{reason: "currency"}
 		}
 		minAmount = min(minAmount, amount)
 	}
 	if unit == "" {
-		return 0, "", errBalanceUnavailable
+		return 0, "", &balanceReadError{reason: "key"}
 	}
 	return minAmount, unit, nil
 }
@@ -249,7 +149,7 @@ func readRouteBalance(ctx context.Context, client *http.Client, source, base, ke
 	get := func(path string, dst any) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 		if err != nil {
-			return errBalanceUnavailable
+			return &balanceReadError{reason: "endpoint"}
 		}
 		if path != "/api/status" {
 			req.Header.Set("Authorization", "Bearer "+key)
@@ -257,15 +157,18 @@ func readRouteBalance(ctx context.Context, client *http.Client, source, base, ke
 		req.Header.Set("Accept", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			return errBalanceUnavailable
+			if errors.Is(err, context.DeadlineExceeded) {
+				return &balanceReadError{reason: "timeout"}
+			}
+			return &balanceReadError{reason: "network"}
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return errBalanceUnavailable
+			return &balanceReadError{reason: "http", status: resp.StatusCode}
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
 		if err != nil || len(body) > 1<<20 || common.Unmarshal(body, dst) != nil {
-			return errBalanceUnavailable
+			return &balanceReadError{reason: "format"}
 		}
 		return nil
 	}
@@ -287,7 +190,10 @@ func readRouteBalance(ctx context.Context, client *http.Client, source, base, ke
 				Rate float64 `json:"quota_per_unit"`
 			} `json:"data"`
 		}
-		if get("/api/usage/token/", &token) != nil || !token.Code || token.Data.Object != "token_usage" {
+		if err := get("/api/usage/token/", &token); err != nil {
+			return 0, "", err
+		}
+		if !token.Code || token.Data.Object != "token_usage" {
 			return 0, "", errBalanceUnavailable
 		}
 		remaining := token.Data.Remaining
@@ -297,7 +203,13 @@ func readRouteBalance(ctx context.Context, client *http.Client, source, base, ke
 		if user := token.Data.User.Remaining; user != nil && (remaining == nil || *user < *remaining) {
 			remaining = user
 		}
-		if remaining == nil || get("/api/status", &status) != nil || status.Data.Rate <= 0 {
+		if remaining == nil {
+			return 0, "", errBalanceUnavailable
+		}
+		if err := get("/api/status", &status); err != nil {
+			return 0, "", err
+		}
+		if status.Data.Rate <= 0 {
 			return 0, "", errBalanceUnavailable
 		}
 		amount := *remaining / status.Data.Rate
@@ -312,10 +224,16 @@ func readRouteBalance(ctx context.Context, client *http.Client, source, base, ke
 		var usage struct {
 			Total *float64 `json:"total_usage"`
 		}
-		if get("/v1/dashboard/billing/subscription", &sub) != nil || sub.Limit == nil || get("/v1/dashboard/billing/usage", &usage) != nil || usage.Total == nil || *usage.Total < 0 {
+		if err := get("/v1/dashboard/billing/subscription", &sub); err != nil {
+			return 0, "", err
+		}
+		if sub.Limit == nil || *sub.Limit == 100000000 {
 			return 0, "", errBalanceUnavailable
 		}
-		if *sub.Limit == 100000000 {
+		if err := get("/v1/dashboard/billing/usage", &usage); err != nil {
+			return 0, "", err
+		}
+		if usage.Total == nil || *usage.Total < 0 {
 			return 0, "", errBalanceUnavailable
 		}
 		amount := *sub.Limit - *usage.Total/100
@@ -335,18 +253,21 @@ func readRouteBalance(ctx context.Context, client *http.Client, source, base, ke
 			} `json:"quota"`
 			Unit string `json:"unit"`
 		}
-		if get("/v1/usage", &resp) != nil {
-			return 0, "", errBalanceUnavailable
-		}
-		resp.Unit = strings.ToUpper(strings.TrimSpace(resp.Unit))
-		if resp.Unit == "RMB" {
-			resp.Unit = "CNY"
-		}
-		if resp.Unit != "" && resp.Unit != "USD" && resp.Unit != "CNY" {
-			return 0, "", errBalanceUnavailable
+		if err := get("/v1/usage", &resp); err != nil {
+			return 0, "", err
 		}
 		if (resp.Valid != nil && !*resp.Valid) || (resp.Active != nil && !*resp.Active) {
-			return 0, "", errBalanceUnavailable
+			return 0, "", &balanceReadError{reason: "inactive"}
+		}
+		resp.Unit = strings.ToUpper(strings.TrimSpace(resp.Unit))
+		switch resp.Unit {
+		case "RMB", "元", "人民币", "人民币元":
+			resp.Unit = "CNY"
+		case "美元", "美金":
+			resp.Unit = "USD"
+		case "", "USD", "CNY":
+		default:
+			return 0, "", &balanceReadError{reason: "currency"}
 		}
 		// Change2Pro already deducts holds and applies both wallet and key caps.
 		if source == "change2pro" {

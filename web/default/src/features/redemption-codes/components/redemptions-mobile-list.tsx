@@ -31,13 +31,15 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatQuota } from '@/lib/format'
+import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
-import { isRedemptionExpired } from '../lib'
+import { REDEMPTION_STATUS } from '../constants'
+import { getRedemptionStatus, maskRedemptionKey } from '../lib'
 import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { RedemptionClaimActions } from './redemption-claims'
+import { RedemptionQuota } from './redemption-quota'
 
 const MOBILE_SKELETON_KEYS = [
   'redemption-mobile-skeleton-1',
@@ -105,19 +107,15 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
     <div className='divide-border overflow-hidden rounded-lg border'>
       {rows.map((row) => {
         const redemption = row.original
-        const expired = isRedemptionExpired(
-          redemption.expired_time,
-          redemption.status
-        )
-        const statusConfig = REDEMPTION_STATUSES[redemption.status]
-        const maskedKey = `${redemption.key.slice(0, 8)}******${redemption.key.slice(-8)}`
+        const statusConfig = getRedemptionStatus(redemption)
+        const maskedKey = maskRedemptionKey(redemption.key)
 
         return (
           <div
             key={row.id}
             className={cn(
               'bg-card space-y-2.5 border-b px-3 py-2.5 last:border-b-0',
-              expired || redemption.status !== REDEMPTION_STATUS.ENABLED
+              statusConfig?.value !== REDEMPTION_STATUS.ENABLED
                 ? DISABLED_ROW_MOBILE
                 : undefined
             )}
@@ -128,23 +126,15 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
                   {redemption.name}
                 </div>
                 <div className='text-muted-foreground text-[11px]'>
-                  {t('Redemption Code')}
+                  {redemption.shared ? t('Shared code') : t('Single-use code')}
                 </div>
               </div>
-              {expired ? (
+              {statusConfig && (
                 <StatusBadge
-                  label={t('Expired')}
-                  variant='warning'
+                  label={t(statusConfig.labelKey)}
+                  variant={statusConfig.variant}
                   copyable={false}
                 />
-              ) : (
-                statusConfig && (
-                  <StatusBadge
-                    label={t(statusConfig.labelKey)}
-                    variant={statusConfig.variant}
-                    copyable={false}
-                  />
-                )
               )}
             </div>
 
@@ -163,9 +153,19 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
 
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Quota')}</span>
-              <span className='font-medium tabular-nums'>
-                {formatQuota(redemption.quota)}
+              <RedemptionQuota code={redemption} />
+            </div>
+            <div className='flex flex-wrap items-center justify-between gap-2 text-xs'>
+              <span className='text-muted-foreground'>
+                {redemption.expired_time
+                  ? `${t('Expires')} ${formatTimestampToDate(
+                      redemption.expired_time
+                    )}`
+                  : t('Never expires')}
               </span>
+              {redemption.shared && (
+                <RedemptionClaimActions code={redemption} />
+              )}
             </div>
           </div>
         )

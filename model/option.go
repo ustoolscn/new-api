@@ -282,7 +282,7 @@ func SyncOptions(frequency int) {
 func UpdateOption(key string, value string) error {
 	value = normalizeFrontendThemeOptionValue(key, value)
 	clientIPSettingChanged := system_setting.IsClientIPSettingKey(key)
-	if clientIPSettingChanged {
+	if clientIPSettingChanged || isPricingOption(key) || key == "GroupRatio" || key == "UserUsableGroups" || key == "AutoGroups" {
 		optionSyncMutex.Lock()
 		defer optionSyncMutex.Unlock()
 	}

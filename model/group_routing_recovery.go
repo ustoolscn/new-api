@@ -249,12 +249,11 @@ func (s *RouteState) RecoverProbes(targets map[int]*RouteProbe) (bool, error) {
 			if err := tx.Model(&Ability{}).Where("channel_id = ?", id).Update("enabled", true).Error; err != nil {
 				return err
 			}
-			h := fresh.ModelHealth(id, rule.Model)
-			elapsed, kind := h.TTFT, "TTFT"
-			if h.TotalMS != nil {
-				elapsed, kind = h.TotalMS, "total"
+			event := RouteSwitch{
+				RouteGroup: s.Name, Stamp: now, Models: rule.Model, Previous: "—",
+				Selected: fmt.Sprintf("#%d %s", id, c.Name), Reason: "reenabled",
+				Detail: fresh.channelHistoryDetail(id, fresh.Health[id]),
 			}
-			event := RouteSwitch{RouteGroup: s.Name, Stamp: now, Models: rule.Model, Previous: "—", Selected: fmt.Sprintf("#%d %s", id, c.Name), Reason: "reenabled", Detail: fmt.Sprintf("%.2f%% · %s %d ms", h.Rate, kind, *elapsed)}
 			if err := tx.Create(&event).Error; err != nil {
 				return err
 			}

@@ -108,6 +108,8 @@ export type UsageBillingPath =
 
 export interface LogOtherData {
   admin_info?: {
+    response_model_name?: string
+    upstream_model_name?: string
     usage_adjustment?: {
       original_quota?: number
       adjusted_quota?: number

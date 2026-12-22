@@ -37,6 +37,9 @@ export const Route = createFileRoute('/_authenticated/smart-routing/')({
     }
   },
   validateSearch: z.object({
+    // Overview selection is read-only. The existing group parameter opens
+    // the settings editor and continues to require routing write access.
+    focus: z.string().optional().catch(undefined),
     group: z.string().optional().catch(undefined),
     tab: z
       .enum(['membership', 'groups', 'history', 'strategies'])

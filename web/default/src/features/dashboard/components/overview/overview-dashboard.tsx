@@ -19,12 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { VChart } from '@visactor/react-vchart'
-import {
-  BarChart3,
-  ChevronRight,
-  Pin,
-} from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { BarChart3, ChevronRight, Pin } from 'lucide-react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { GroupBadge } from '@/components/group-badge'
@@ -32,12 +28,21 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { getUserQuotaDates } from '@/features/dashboard/api'
 import { getPreviewText } from '@/features/dashboard/lib'
-import type { AnnouncementItem, QuotaDataItem } from '@/features/dashboard/types'
+import type {
+  AnnouncementItem,
+  QuotaDataItem,
+} from '@/features/dashboard/types'
 import { getApiKeys } from '@/features/keys/api'
 import type { ApiKey } from '@/features/keys/types'
+import { hasPermission } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import { getAnnouncementColorClass } from '@/lib/colors'
-import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
+import {
+  formatCompactNumber,
+  formatNumber,
+  formatQuota,
+  formatTrafficSize,
+} from '@/lib/format'
 import { computeTimeRange, formatDateTimeObject } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
@@ -58,6 +63,7 @@ interface RecentLogItem {
   created_at: number
   type: number
   model_name?: string
+  username?: string
   token_name?: string
   quota?: number
   prompt_tokens?: number
@@ -110,11 +116,21 @@ function parseLogTelemetry(other?: string): {
   }
 }
 
-export function OverviewDashboard() {
+export function OverviewDashboard({
+  globalView,
+  scopeSwitch,
+}: {
+  globalView: boolean
+  scopeSwitch: ReactNode
+}) {
   const { t } = useTranslation()
   const { customization } = useThemeCustomization()
   const { resolvedTheme, themeReady: chartThemeReady } = useChartTheme()
   const user = useAuthStore((state) => state.auth.user)
+  const canShowLogs = !globalView || hasPermission(user, 'logs', 'read')
+  const scope = globalView ? 'all' : 'self'
+  const setUsageScope = useAuthStore((state) => state.setUsageScope)
+  const openMatchingLogs = () => setUsageScope(scope)
   const { announcements: showAnnouncementsPanel } =
     useDashboardContentVisibility()
   const { items: announcements } = useAnnouncements()
@@ -137,6 +153,8 @@ export function OverviewDashboard() {
       'dashboard',
       'overview',
       'usage',
+      user?.id,
+      scope,
       rangeDays,
       rangeOption.granularity,
     ],
@@ -147,7 +165,7 @@ export function OverviewDashboard() {
           end_timestamp: timeRange.end_timestamp,
           default_time: rangeOption.granularity,
         },
-        false
+        globalView
       )
       return res.success ? (res.data ?? []) : []
     },
@@ -155,7 +173,8 @@ export function OverviewDashboard() {
   })
 
   const apiKeysQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'api-keys'],
+    queryKey: ['dashboard', 'overview', 'api-keys', user?.id],
+    enabled: !globalView,
     queryFn: async () => {
       const result = await getApiKeys({ p: 1, size: 10 })
       return result.success ? (result.data?.items ?? []) : []
@@ -164,13 +183,20 @@ export function OverviewDashboard() {
   })
 
   const recentLogsQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'recent-logs'],
-    queryFn: async () => {
+    queryKey: ['dashboard', 'overview', 'recent-logs', user?.id, scope],
+    enabled: canShowLogs,
+    queryFn: async ({ signal }) => {
       const res = await api.get<{
         success: boolean
         data?: { items?: RecentLogItem[] }
-      }>('/api/log/self', {
-        params: { p: 1, page_size: 8, request_only: true },
+      }>(globalView ? '/api/log/' : '/api/log/self', {
+        signal,
+        params: {
+          p: 1,
+          page_size: 8,
+          request_only: true,
+          include_request_snapshot: false,
+        },
       })
       if (!res.data?.success) return []
       return (res.data.data?.items ?? []).filter(
@@ -197,6 +223,8 @@ export function OverviewDashboard() {
     let quota = 0
     let count = 0
     let tokens = 0
+    let requestBytes = 0
+    let responseBytes = 0
     const modelMap = new Map<
       string,
       { model: string; quota: number; count: number; tokens: number }
@@ -219,6 +247,8 @@ export function OverviewDashboard() {
       quota += q
       count += c
       tokens += tk
+      requestBytes += Number(row.req_bytes) || 0
+      responseBytes += Number(row.resp_bytes) || 0
 
       const modelName = row.model_name || 'unknown'
       const prevModel = modelMap.get(modelName) ?? {
@@ -257,6 +287,8 @@ export function OverviewDashboard() {
       quota,
       count,
       tokens,
+      requestBytes,
+      responseBytes,
       modelCount: modelMap.size,
       topModels,
       series,
@@ -282,7 +314,9 @@ export function OverviewDashboard() {
 
   const dailyBurn = periodStats.quota / rangeDays
   const runwayDays =
-    remainQuota > 0 && dailyBurn > 0 ? Math.floor(remainQuota / dailyBurn) : null
+    remainQuota > 0 && dailyBurn > 0
+      ? Math.floor(remainQuota / dailyBurn)
+      : null
   let runwayText = t('Healthy')
   let runwayTone: 'success' | 'warning' | 'destructive' = 'success'
   if (remainQuota <= 0) {
@@ -459,8 +493,9 @@ export function OverviewDashboard() {
           return (
             <Link
               key={item.model}
-              to='/usage-logs/$section'
-              params={{ section: 'common' }}
+              to={canShowLogs ? '/usage-logs/$section' : '/dashboard/$section'}
+              params={{ section: canShowLogs ? 'common' : 'models' }}
+              onClick={canShowLogs ? openMatchingLogs : undefined}
               className='hover:bg-muted/35 block px-5 py-2.5 transition-colors'
             >
               <div className='flex items-center justify-between gap-3 text-xs'>
@@ -498,6 +533,13 @@ export function OverviewDashboard() {
   }
 
   const renderRecentLogsSection = () => {
+    if (recentLogsQuery.isError) {
+      return (
+        <div className='text-muted-foreground py-8 text-center text-xs'>
+          {t('Failed to load')}
+        </div>
+      )
+    }
     if (recentLogsQuery.isLoading) {
       return (
         <div className='space-y-2 p-4'>
@@ -519,19 +561,23 @@ export function OverviewDashboard() {
         <table className='w-full table-fixed text-xs'>
           <thead>
             <tr className='border-border/60 bg-muted/30 text-muted-foreground border-b text-left'>
-              <th className='w-24 px-5 py-2 font-medium'>{t('Time')}</th>
-              <th className='w-20 px-3 py-2 font-medium'>{t('Status')}</th>
+              <th className='w-20 py-2 pl-4 font-medium sm:w-24 sm:px-5'>
+                {t('Time')}
+              </th>
+              <th className='w-16 px-1 py-2 font-medium sm:w-20 sm:px-3'>
+                {t('Status')}
+              </th>
               <th className='px-3 py-2 font-medium'>{t('Model')}</th>
               <th className='hidden px-3 py-2 font-medium md:table-cell'>
-                {t('API Key')}
+                {globalView ? t('User') : t('API Key')}
               </th>
-              <th className='w-44 px-3 py-2 text-right font-medium'>
+              <th className='hidden w-44 px-3 py-2 text-right font-medium sm:table-cell'>
                 {t('Tokens (In / Out / Cache)')}
               </th>
-              <th className='w-32 px-3 py-2 text-right font-medium'>
+              <th className='hidden w-32 px-3 py-2 text-right font-medium lg:table-cell'>
                 {t('Latency')}
               </th>
-              <th className='w-28 px-5 py-2 text-right font-medium'>
+              <th className='hidden w-28 px-5 py-2 text-right font-medium sm:table-cell'>
                 {t('Cost')}
               </th>
             </tr>
@@ -545,10 +591,10 @@ export function OverviewDashboard() {
                   key={log.id}
                   className='hover:bg-muted/30 transition-colors'
                 >
-                  <td className='text-muted-foreground px-5 py-2.5 font-mono tabular-nums'>
+                  <td className='text-muted-foreground py-2.5 pl-4 font-mono tabular-nums sm:px-5'>
                     {formatTimeClock(log.created_at)}
                   </td>
-                  <td className='px-3 py-2.5'>
+                  <td className='px-1 py-2.5 sm:px-3'>
                     <span
                       className={cn(
                         'inline-flex items-center gap-1.5 font-medium',
@@ -568,11 +614,14 @@ export function OverviewDashboard() {
                   </td>
                   <td className='truncate px-3 py-2.5 font-mono font-medium'>
                     {log.model_name || '-'}
+                    <span className='text-muted-foreground block truncate font-sans font-normal md:hidden'>
+                      {globalView ? log.username : log.token_name}
+                    </span>
                   </td>
                   <td className='text-muted-foreground hidden truncate px-3 py-2.5 md:table-cell'>
-                    {log.token_name || '-'}
+                    {(globalView ? log.username : log.token_name) || '-'}
                   </td>
-                  <td className='px-3 py-2.5 text-right font-mono tabular-nums'>
+                  <td className='hidden px-3 py-2.5 text-right font-mono tabular-nums sm:table-cell'>
                     {isError ? (
                       <span className='text-muted-foreground'>—</span>
                     ) : (
@@ -588,7 +637,7 @@ export function OverviewDashboard() {
                       </span>
                     )}
                   </td>
-                  <td className='text-muted-foreground px-3 py-2.5 text-right font-mono tabular-nums'>
+                  <td className='text-muted-foreground hidden px-3 py-2.5 text-right font-mono tabular-nums lg:table-cell'>
                     {(() => {
                       const useSec = Number(log.use_time) || 0
                       if (useSec > 0) {
@@ -602,7 +651,7 @@ export function OverviewDashboard() {
                       return log.type === 2 ? '<1s' : '—'
                     })()}
                   </td>
-                  <td className='px-5 py-2.5 text-right font-mono font-semibold tabular-nums'>
+                  <td className='hidden px-5 py-2.5 text-right font-mono font-semibold tabular-nums sm:table-cell'>
                     {isError ? (
                       <span className='text-rose-500'>$0</span>
                     ) : (
@@ -622,18 +671,26 @@ export function OverviewDashboard() {
     <div className='flex flex-col gap-4'>
       {/* Minimal command strip — no bloated header */}
       <div className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex flex-wrap items-center gap-2.5'>
-          <span className='bg-emerald-500 size-2 rounded-full' />
-          <span className='text-sm font-semibold'>
-            {user?.display_name || user?.username || t('Workspace')}
+        {globalView ? (
+          <span className='inline-flex items-center gap-2.5 text-sm font-semibold'>
+            <span className='size-2 rounded-full bg-emerald-500' />
+            {t('All users')}
           </span>
-          {user?.group ? <GroupBadge group={user.group} /> : null}
-          <span className='text-muted-foreground hidden text-xs sm:inline'>
-            · {activeKeyCount} {t('active keys')}
-          </span>
-        </div>
+        ) : (
+          <div className='flex flex-wrap items-center gap-2.5'>
+            <span className='size-2 rounded-full bg-emerald-500' />
+            <span className='text-sm font-semibold'>
+              {user?.display_name || user?.username || t('Workspace')}
+            </span>
+            {user?.group ? <GroupBadge group={user.group} /> : null}
+            <span className='text-muted-foreground hidden text-xs sm:inline'>
+              · {activeKeyCount} {t('active keys')}
+            </span>
+          </div>
+        )}
 
         <div className='flex flex-wrap items-center gap-2'>
+          {scopeSwitch}
           <div className='bg-card/80 inline-flex items-center rounded-lg border p-0.5'>
             {RANGE_OPTIONS.map((opt) => (
               <button
@@ -657,44 +714,68 @@ export function OverviewDashboard() {
       {/* Unified Hairline 5-Metric Matrix — one crisp surface, zero floating boxes */}
       <section
         data-hairline-surface=''
-        className='bg-card divide-border/70 grid grid-cols-2 divide-x divide-y overflow-hidden rounded-xl border sm:grid-cols-3 lg:grid-cols-5 lg:divide-y-0'
+        className={cn(
+          'bg-card divide-border/70 grid grid-cols-2 divide-x divide-y overflow-hidden rounded-xl border lg:divide-y-0',
+          canShowLogs ? 'sm:grid-cols-3 lg:grid-cols-5' : 'lg:grid-cols-4'
+        )}
       >
-        {/* 1. Balance */}
-        <div className='flex flex-col justify-between p-4'>
-          <div className='flex items-center justify-between gap-2'>
-            <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
-              {t('Current Balance')}
-            </span>
-            <Link
-              to='/wallet'
-              className='group border-primary/25 bg-primary/10 text-primary hover:bg-primary/16 inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors'
-            >
-              <span>{t('Top up')}</span>
-              <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
-            </Link>
+        {globalView ? (
+          <div className='flex flex-col justify-between p-4'>
+            <div className='text-muted-foreground flex items-center justify-between gap-2 text-[11px]'>
+              <span className='font-medium tracking-wider uppercase'>
+                {t('Total Traffic')}
+              </span>
+              <span className='font-mono'>{rangeOption.label}</span>
+            </div>
+            <div className='text-foreground mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums'>
+              {quotaQuery.isLoading
+                ? '—'
+                : formatTrafficSize(
+                    periodStats.requestBytes + periodStats.responseBytes
+                  )}
+            </div>
+            <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
+              ↑ {formatTrafficSize(periodStats.requestBytes)} · ↓{' '}
+              {formatTrafficSize(periodStats.responseBytes)}
+            </div>
           </div>
-          <div className='mt-2 flex items-baseline gap-2'>
-            <span className='text-foreground font-mono text-2xl font-bold tracking-tight tabular-nums'>
-              {formatQuota(remainQuota)}
-            </span>
-            <span
-              className={cn(
-                'rounded-full px-1.5 py-0.5 text-[10px] font-medium',
-                runwayTone === 'success' &&
-                  'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
-                runwayTone === 'warning' &&
-                  'bg-amber-500/12 text-amber-600 dark:text-amber-400',
-                runwayTone === 'destructive' &&
-                  'bg-rose-500/12 text-rose-600 dark:text-rose-400'
-              )}
-            >
-              {runwayText}
-            </span>
+        ) : (
+          <div className='flex flex-col justify-between p-4'>
+            <div className='flex items-center justify-between gap-2'>
+              <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+                {t('Current Balance')}
+              </span>
+              <Link
+                to='/wallet'
+                className='group border-primary/25 bg-primary/10 text-primary hover:bg-primary/16 inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors'
+              >
+                <span>{t('Top up')}</span>
+                <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+              </Link>
+            </div>
+            <div className='mt-2 flex items-baseline gap-2'>
+              <span className='text-foreground font-mono text-2xl font-bold tracking-tight tabular-nums'>
+                {formatQuota(remainQuota)}
+              </span>
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 text-[10px] font-medium',
+                  runwayTone === 'success' &&
+                    'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+                  runwayTone === 'warning' &&
+                    'bg-amber-500/12 text-amber-600 dark:text-amber-400',
+                  runwayTone === 'destructive' &&
+                    'bg-rose-500/12 text-rose-600 dark:text-rose-400'
+                )}
+              >
+                {runwayText}
+              </span>
+            </div>
+            <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
+              {t('Total Usage')} · {formatQuota(usedQuota)}
+            </div>
           </div>
-          <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
-            {t('Total Usage')}: {formatQuota(usedQuota)}
-          </div>
-        </div>
+        )}
 
         {/* 2. Period Spend */}
         <div className='flex flex-col justify-between p-4'>
@@ -710,7 +791,7 @@ export function OverviewDashboard() {
             {quotaQuery.isLoading ? '—' : formatQuota(periodStats.quota)}
           </div>
           <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
-            {t('Avg/day')}: {formatQuota(Math.round(dailyBurn))}
+            {t('Avg/day')} · {formatQuota(Math.round(dailyBurn))}
           </div>
         </div>
 
@@ -728,7 +809,12 @@ export function OverviewDashboard() {
             {quotaQuery.isLoading ? '—' : formatNumber(periodStats.count)}
           </div>
           <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
-            {t('All-time')}: {formatCompactNumber(totalRequests)}
+            {globalView ? t('Daily avg') : t('All-time')} ·{' '}
+            {formatCompactNumber(
+              globalView
+                ? Math.round(periodStats.count / rangeDays)
+                : totalRequests
+            )}
           </div>
         </div>
 
@@ -753,40 +839,45 @@ export function OverviewDashboard() {
         </div>
 
         {/* 5. Recent TTFT & Errors */}
-        <div className='col-span-2 flex flex-col justify-between p-4 sm:col-span-1'>
-          <div className='flex items-center justify-between'>
-            <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
-              {t('Response Telemetry')}
-            </span>
-            <Link
-              to='/usage-logs/$section'
-              params={{ section: 'common' }}
-              className='group border-border/70 bg-background/70 text-foreground/80 hover:border-primary/35 hover:bg-primary/8 hover:text-primary inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors'
-            >
-              <span>{t('Logs')}</span>
-              <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
-            </Link>
-          </div>
-          <div className='mt-2 flex items-baseline gap-2.5 font-mono tabular-nums'>
-            <span className='text-foreground text-2xl font-bold tracking-tight'>
-              {telemetrySummary.avgFrt > 0
-                ? `${telemetrySummary.avgFrt}ms`
-                : '—'}
-            </span>
-            <span className='text-muted-foreground text-xs'>TTFT</span>
-          </div>
-          <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
-            {telemetrySummary.errors > 0 ? (
-              <span className='text-rose-500'>
-                {telemetrySummary.errors} {t('recent errors')}
+        {canShowLogs && (
+          <div className='col-span-2 flex flex-col justify-between p-4 sm:col-span-1'>
+            <div className='flex items-center justify-between'>
+              <span className='text-muted-foreground text-[11px] font-medium tracking-wider uppercase'>
+                {t('Response Telemetry')}
               </span>
-            ) : (
-              <span className='text-emerald-600 dark:text-emerald-400'>
-                {t('No recent errors')}
+              <Link
+                to='/usage-logs/$section'
+                params={{ section: 'common' }}
+                onClick={openMatchingLogs}
+                className='group border-border/70 bg-background/70 text-foreground/80 hover:border-primary/35 hover:bg-primary/8 hover:text-primary inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors'
+              >
+                <span>{t('Logs')}</span>
+                <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+              </Link>
+            </div>
+            <div className='mt-2 flex items-baseline gap-2.5 font-mono tabular-nums'>
+              <span className='text-foreground text-2xl font-bold tracking-tight'>
+                {telemetrySummary.avgFrt > 0
+                  ? `${telemetrySummary.avgFrt}ms`
+                  : '—'}
               </span>
-            )}
+              <span className='text-muted-foreground text-xs'>TTFT</span>
+            </div>
+            <div className='text-muted-foreground mt-1 text-xs tabular-nums'>
+              {!recentLogs.length && '—'}
+              {recentLogs.length > 0 &&
+                (telemetrySummary.errors > 0 ? (
+                  <span className='text-rose-500'>
+                    {telemetrySummary.errors} {t('recent errors')}
+                  </span>
+                ) : (
+                  <span className='text-emerald-600 dark:text-emerald-400'>
+                    {t('No recent errors')}
+                  </span>
+                ))}
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       {/* Main Workspace Canvas + Side Memo Sticky-Note Announcements */}
@@ -806,7 +897,7 @@ export function OverviewDashboard() {
           >
             {/* Left: Trend Chart */}
             <div className='flex min-w-0 flex-col xl:col-span-7'>
-              <div className='border-border/60 flex h-12 shrink-0 items-center justify-between gap-2 border-b px-5'>
+              <div className='border-border/60 flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-5 py-2'>
                 <div className='flex min-w-0 items-center gap-1.5'>
                   <h2 className='truncate text-sm font-semibold'>
                     {t('Usage Trend')}
@@ -815,7 +906,7 @@ export function OverviewDashboard() {
                     ({rangeOption.label})
                   </span>
                 </div>
-                <div className='flex shrink-0 items-center gap-2'>
+                <div className='flex flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between'>
                   <div className='bg-muted/60 inline-flex rounded-md border p-0.5'>
                     {(
                       [
@@ -871,32 +962,34 @@ export function OverviewDashboard() {
             </div>
           </section>
 
-          {/* Full-width Recent Requests Stream — complete columns visible with zero horizontal scroll */}
-          <section
-            data-hairline-surface=''
-            className='bg-card flex-1 overflow-hidden rounded-xl border'
-          >
-            <div className='border-border/60 flex h-12 shrink-0 items-center justify-between gap-2 border-b px-5'>
-              <div className='flex items-center gap-2'>
-                <h2 className='text-sm font-semibold'>
-                  {t('Recent Activity')}
-                </h2>
-                <span className='text-muted-foreground text-xs'>
-                  {t('Latest API requests and errors')}
-                </span>
+          {canShowLogs && (
+            <section
+              data-hairline-surface=''
+              className='bg-card flex-1 overflow-hidden rounded-xl border'
+            >
+              <div className='border-border/60 flex h-12 shrink-0 items-center justify-between gap-2 border-b px-5'>
+                <div className='flex items-center gap-2'>
+                  <h2 className='text-sm font-semibold'>
+                    {t('Recent Activity')}
+                  </h2>
+                  <span className='text-muted-foreground hidden text-xs sm:inline'>
+                    {t('Latest API requests and errors')}
+                  </span>
+                </div>
+                <Link
+                  to='/usage-logs/$section'
+                  params={{ section: 'common' }}
+                  onClick={openMatchingLogs}
+                  className='group border-primary/25 bg-primary/8 text-primary hover:bg-primary/14 inline-flex shrink-0 items-center gap-0.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors'
+                >
+                  <span>{t('All logs')}</span>
+                  <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
+                </Link>
               </div>
-              <Link
-                to='/usage-logs/$section'
-                params={{ section: 'common' }}
-                className='group border-primary/25 bg-primary/8 text-primary hover:bg-primary/14 inline-flex shrink-0 items-center gap-0.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors'
-              >
-                <span>{t('All logs')}</span>
-                <ChevronRight className='size-3 transition-transform group-hover:translate-x-0.5' />
-              </Link>
-            </div>
 
-            {renderRecentLogsSection()}
-          </section>
+              {renderRecentLogsSection()}
+            </section>
+          )}
         </div>
 
         {/* Right Side Bulletin / Sticky Memo Note Block */}

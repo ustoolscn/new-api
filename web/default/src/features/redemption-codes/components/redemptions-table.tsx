@@ -37,7 +37,7 @@ import {
   REDEMPTION_STATUS,
   getRedemptionStatusOptions,
 } from '../constants'
-import { isRedemptionExpired } from '../lib'
+import { getRedemptionStatus } from '../lib'
 import type { Redemption } from '../types'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useRedemptionsColumns } from './redemptions-columns'
@@ -47,10 +47,7 @@ import { useRedemptions } from './redemptions-provider'
 const route = getRouteApi('/_authenticated/redemption-codes/')
 
 function isDisabledRedemptionRow(redemption: Redemption) {
-  return (
-    redemption.status !== REDEMPTION_STATUS.ENABLED ||
-    isRedemptionExpired(redemption.expired_time, redemption.status)
-  )
+  return getRedemptionStatus(redemption)?.value !== REDEMPTION_STATUS.ENABLED
 }
 
 export function RedemptionsTable() {

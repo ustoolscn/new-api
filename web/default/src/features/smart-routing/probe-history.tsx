@@ -20,7 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Tooltip } from '@base-ui/react/tooltip'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Activity, Brain, TriangleAlert } from 'lucide-react'
-import { useState, useEffect, useId, useLayoutEffect, useRef } from 'react'
+import { useState, useEffect, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -31,6 +31,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
 
 import type { Health } from './group-settings'
 
@@ -117,10 +118,12 @@ function SampleDetails({
   item,
   target,
   expanded,
+  source,
 }: {
   item: Check
   target: Target
   expanded: boolean
+  source?: string
 }) {
   const { t } = useTranslation()
   const [ready, setReady] = useState(expanded)
@@ -130,7 +133,7 @@ function SampleDetails({
     return () => clearTimeout(timer)
   }, [expanded, item.sample])
   const query = useInfiniteQuery({
-    queryKey: ['routing-samples', target, item.from, item.until],
+    queryKey: ['routing-samples', target, item.from, item.until, source],
     enabled: ready && !!item.from && !!item.until,
     initialPageParam: 0,
     staleTime: 15000,
@@ -147,6 +150,7 @@ function SampleDetails({
           samples: true,
           group: target.group,
           channel_id: target.id,
+          channel_history: source,
           from: item.from,
           until: item.until,
           before: pageParam,
@@ -174,7 +178,8 @@ function SampleDetails({
     <div className='space-y-1.5 text-xs tabular-nums'>
       {expanded && (
         <div className='text-muted-foreground'>
-          {t('Details')} {rows.length} / {item.total ?? 1}
+          {t('Details')} {rows.length}
+          {!source && ` / ${item.total ?? 1}`}
         </div>
       )}
       {rows.slice(0, expanded ? rows.length : 1).map((row) => (
@@ -184,9 +189,13 @@ function SampleDetails({
         >
           <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
             {!item.sample && (
-              <b>{new Date(row.at * 1000).toLocaleTimeString()}</b>
+              <b>
+                {source
+                  ? new Date(row.at * 1000).toLocaleString()
+                  : new Date(row.at * 1000).toLocaleTimeString()}
+              </b>
             )}
-            <span>{row.probe ? t('Probes') : t('User')}</span>
+            <span>{row.probe ? t('Probes') : t('Real requests')}</span>
             <span>{row.model}</span>
             <span>{row.stream ? t('Streaming') : t('Non-stream')}</span>
             <strong className={row.ok ? 'text-emerald-600' : alarm}>
@@ -265,7 +274,105 @@ function SampleDetails({
   )
 }
 
-function Strip({
+let stripObserver: ResizeObserver | undefined
+
+export function ChannelHistory({ target }: { target: Target }) {
+  const { t } = useTranslation()
+  const [end, setEnd] = useState(0)
+  const [date, setDate] = useState('')
+  const [source, setSource] = useState('all')
+  const start = end - 7 * 86400
+  const days: { label: string; from: number; until: number }[] = []
+  if (end) {
+    let until = end
+    while (until > start) {
+      const day = new Date(until * 1000)
+      day.setHours(0, 0, 0, 0)
+      const from = Math.max(start, day.getTime() / 1000 - 1)
+      days.push({ label: day.toLocaleDateString(), from, until })
+      until = from
+    }
+  }
+  const interval = days.find((d) => d.label === date) ?? {
+    from: start,
+    until: end,
+  }
+  return (
+    <>
+      <button
+        type='button'
+        className='text-primary cursor-pointer text-xs hover:underline'
+        onClick={() => {
+          setDate('')
+          setSource('all')
+          setEnd(Math.floor(Date.now() / 1000))
+        }}
+      >
+        {t('Channel history (7 days)')}
+      </button>
+      {!!end && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setEnd(0)
+          }}
+        >
+          <DialogContent className='flex max-h-[82dvh] flex-col sm:max-w-2xl'>
+            <DialogTitle>
+              {t('Channel history (7 days)')} · #{target.id}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                'Channel timings and cache measurements are shared across models. Only the current group’s traffic is used for alerts.'
+              )}
+            </DialogDescription>
+            <div className='grid grid-cols-2 gap-3'>
+              <select
+                aria-label={t('Select date')}
+                className='bg-background min-w-0 rounded-md border px-2 py-1.5 text-sm'
+                value={date}
+                onChange={(event) => setDate(event.target.value)}
+              >
+                <option value=''>{t('Last 7 days')}</option>
+                {days.map((d) => (
+                  <option key={d.from} value={d.label}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label={t('Requests and probes')}
+                className='bg-background min-w-0 rounded-md border px-2 py-1.5 text-sm'
+                value={source}
+                onChange={(event) => setSource(event.target.value)}
+              >
+                <option value='all'>{t('All')}</option>
+                <option value='user'>{t('Real requests')}</option>
+                <option value='probe'>{t('Probes')}</option>
+                <option value='iq'>{t('IQ checks')}</option>
+              </select>
+            </div>
+            <div
+              className='min-h-0 overflow-y-auto pe-2'
+              key={`${date}-${source}`}
+            >
+              <SampleDetails
+                item={{ ...interval, at: interval.until }}
+                target={target}
+                expanded
+                source={source}
+              />
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+export function ProbeStrip({
+  compact = false,
+  hideRange = false,
   target,
   label,
   history = [],
@@ -274,10 +381,13 @@ function Strip({
   minutes,
   historyMinutes,
   bad,
+  iq = false,
   minimum,
   threshold,
 }: {
   target: Target
+  compact?: boolean
+  hideRange?: boolean
   label: string
   history?: Check[]
   passed: number
@@ -285,36 +395,36 @@ function Strip({
   minutes: number
   historyMinutes?: number
   bad?: boolean
+  iq?: boolean
   minimum?: number
   threshold?: number
 }) {
   const { t } = useTranslation()
   const strip = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
+  useEffect(() => {
     const el = strip.current
     if (!el) return
-    // Round the shared pitch and gap once in physical pixels at each zoom.
-    const align = () => {
+    // Read the delivered widths together, never force layout between strips.
+    stripObserver ??= new ResizeObserver((entries) => {
       const scale = window.devicePixelRatio || 1
-      const available = el.getBoundingClientRect().width * scale
-      const pitch = Math.floor((available + Math.round(2 * scale)) / 30)
-      const gap = Math.max(1, Math.min(pitch - 1, Math.round(2 * scale)))
-      el.style.gridTemplateColumns =
-        pitch > gap && 30 * pitch - gap <= available + 0.01
+      for (const { target, contentRect } of entries) {
+        if (!(target instanceof HTMLElement)) continue
+        const available = contentRect.width * scale
+        // Leave at least two pixels per result in narrow summary columns.
+        const narrow =
+          target.hasAttribute('data-compact') && contentRect.width < 150
+        const spacing = Math.round((narrow ? 1 : 2) * scale)
+        const pitch = Math.floor((available + spacing) / 30)
+        const gap = Math.max(1, Math.min(pitch - 1, spacing))
+        const aligned = pitch > gap && 30 * pitch - gap <= available + 0.01
+        target.style.gridTemplateColumns = aligned
           ? `repeat(30, ${(pitch - gap) / scale}px)`
           : ''
-      el.style.columnGap = el.style.gridTemplateColumns
-        ? `${gap / scale}px`
-        : '1px'
-    }
-    const observer = new ResizeObserver(align)
-    observer.observe(el)
-    window.addEventListener('resize', align)
-    align()
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', align)
-    }
+        target.style.columnGap = aligned ? `${gap / scale}px` : '1px'
+      }
+    })
+    stripObserver.observe(el)
+    return () => stripObserver?.unobserve(el)
   }, [])
   const [opened, setOpened] = useState<Check & { historical: boolean }>()
   const tooltipId = useId()
@@ -323,14 +433,14 @@ function Strip({
     selected != null && history[selected]?.at ? history[selected] : undefined
   const current =
     hovered ?? (count ? history.find((item) => item.at) : undefined)
-  const range =
-    minimum != null
-      ? t('Last {{count}} checks', { count: 30 })
-      : t('Last {{minutes}} min', { minutes: historyMinutes ?? minutes })
+  const historyLabel = iq ? label : t('Requests and probes')
+  const range = iq
+    ? t('Last {{count}} checks', { count: 30 })
+    : `${historyLabel} · ${t('Last {{minutes}} min', { minutes: historyMinutes ?? minutes })}`
   // IQ bars are individual checks. Availability has one bar per minute
   // whenever the chart spans more time than the policy window.
   const activeSlots = (historyMinutes ?? minutes) > minutes ? minutes : 30
-  const activeBars = minimum != null ? count : activeSlots
+  const activeBars = iq ? count : activeSlots
   const verdict = (item: Check) => {
     if (item.total) {
       return `${item.passed ?? 0}/${item.total}`
@@ -347,94 +457,86 @@ function Strip({
     return t('Failed')
   }
   const time = (at: number) => new Date(at * 1000).toLocaleTimeString()
-  const rate = count ? `${((100 * passed) / count).toFixed(2)}%` : '—'
-  const iconColor =
-    minimum != null
-      ? 'bg-violet-500/10 text-violet-600 dark:text-violet-300'
-      : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-  const Icon = minimum != null ? Brain : Activity
-  return (
-    <div className='relative grid grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 text-xs tabular-nums'>
-      <div className='row-span-2 flex items-center gap-2'>
-        <span
-          className={`grid size-8 place-items-center rounded-full ${bad ? 'text-destructive bg-rose-500/10' : iconColor}`}
-        >
-          <Icon className='size-4' />
-        </span>
-        <div className='min-w-20'>
-          <div className='text-muted-foreground flex flex-wrap items-center gap-x-1'>
-            {label}
-            <span className='text-[11px]'>
-              {t('{{minutes}} min', { minutes })}
-            </span>
-          </div>
-          <strong className={`text-lg tracking-tight ${bad ? alarm : ''}`}>
-            {rate}
-          </strong>
-        </div>
-      </div>
-      <div className='w-[178px] max-w-full min-w-0 space-y-1'>
-        <div className='text-muted-foreground flex flex-wrap justify-between gap-x-1 text-[11px]'>
-          <span>{range}</span>
-          {current && <span>{time(current.at)}</span>}
-        </div>
-        <div
-          ref={strip}
-          role='group'
-          aria-label={`${label} · ${range}`}
-          className='grid h-[14px] w-[178px] max-w-full min-w-0 grid-cols-[repeat(30,minmax(0,1fr))] gap-x-[2px]'
-          onMouseLeave={() => setSelected(undefined)}
-          onBlur={() => setSelected(undefined)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setSelected(undefined)
-          }}
-        >
-          {Array.from({ length: 30 }, (_, i) => {
-            const index = 29 - i
-            const item = history[index]
-            if (!item?.at) {
-              return <span key={i} className='bg-muted min-w-0 rounded-[1px]' />
-            }
-            const percent = item.total
-              ? (100 * (item.passed ?? 0)) / item.total
-              : 0
-            const mixed = percent > 0 && percent < 100
-            const ok = item.verdict === 'pass' || percent === 100
-            const description = [
-              label,
-              new Date(item.at * 1000).toLocaleString(),
-              verdict(item),
-              item.total ? `${percent.toFixed(2)}%` : '',
-              index >= activeBars ? t('Outside the current window') : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')
-            return (
-              <button
-                key={i}
-                type='button'
-                aria-label={description}
-                aria-describedby={
-                  selected === index && !opened ? tooltipId : undefined
-                }
-                onMouseEnter={() => setSelected(index)}
-                onFocus={() => setSelected(index)}
-                onClick={() => {
-                  setOpened({ ...item, historical: index >= activeBars })
-                  setSelected(undefined)
-                }}
-                className={`ring-foreground flex w-full min-w-0 flex-col rounded-[1px] border-0 p-0 ring-offset-1 hover:ring-1 ${ok ? 'bg-emerald-500' : 'bg-rose-500'}`}
-              >
-                {mixed && (
-                  <span
-                    className='block w-full rounded-t-[1px] bg-emerald-500'
-                    style={{ height: `${Math.max(8, Math.min(92, percent))}%` }}
-                  />
-                )}
-              </button>
-            )
-          })}
-        </div>
+  // Keep one keyboard stop per timeline on the overview. Arrow keys traverse
+  // populated entries and Enter opens the existing request/response inspector.
+  const lastPopulated = compact ? history.findIndex((entry) => !!entry?.at) : -1
+  const bars = (
+    <>
+      <div
+        ref={strip}
+        data-compact={compact || undefined}
+        role='group'
+        aria-label={`${label} · ${range}`}
+        className={cn(
+          'grid h-[14px] max-w-full min-w-0 grid-cols-[repeat(30,minmax(0,1fr))] gap-x-[2px]',
+          compact ? 'flex-1 justify-between' : 'w-[178px]'
+        )}
+        onMouseLeave={() => setSelected(undefined)}
+        onBlur={() => setSelected(undefined)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setSelected(undefined)
+          if (
+            !compact ||
+            !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)
+          ) {
+            return
+          }
+          const buttons = [...e.currentTarget.querySelectorAll('button')]
+          const index = buttons.indexOf(e.target as HTMLButtonElement)
+          if (index < 0) return
+          e.preventDefault()
+          let next = index + (e.key === 'ArrowLeft' ? -1 : 1)
+          if (e.key === 'Home') next = 0
+          if (e.key === 'End') next = buttons.length - 1
+          buttons[next]?.focus()
+        }}
+      >
+        {Array.from({ length: 30 }, (_, i) => {
+          const index = 29 - i
+          const item = history[index]
+          if (!item?.at) {
+            return <span key={i} className='bg-muted min-w-0 rounded-[1px]' />
+          }
+          const percent = item.total
+            ? (100 * (item.passed ?? 0)) / item.total
+            : 0
+          const mixed = percent > 0 && percent < 100
+          const ok = item.verdict === 'pass' || percent === 100
+          const description = [
+            historyLabel,
+            new Date(item.at * 1000).toLocaleString(),
+            verdict(item),
+            item.total ? `${percent.toFixed(2)}%` : '',
+            index >= activeBars ? t('Outside the current window') : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+          return (
+            <button
+              key={i}
+              type='button'
+              tabIndex={compact && index !== lastPopulated ? -1 : undefined}
+              aria-label={description}
+              aria-describedby={
+                selected === index && !opened ? tooltipId : undefined
+              }
+              onMouseEnter={() => setSelected(index)}
+              onFocus={() => setSelected(index)}
+              onClick={() => {
+                setOpened({ ...item, historical: index >= activeBars })
+                setSelected(undefined)
+              }}
+              className={`ring-foreground flex w-full min-w-0 flex-col rounded-[1px] border-0 p-0 ring-offset-1 hover:ring-1 ${ok ? 'bg-emerald-500' : 'bg-rose-500'}`}
+            >
+              {mixed && (
+                <span
+                  className='block w-full rounded-t-[1px] bg-emerald-500'
+                  style={{ height: `${Math.max(8, Math.min(92, percent))}%` }}
+                />
+              )}
+            </button>
+          )
+        })}
       </div>
       {hovered && !opened && (
         <Tooltip.Root open disableHoverablePopup>
@@ -449,7 +551,7 @@ function Strip({
                 className='bg-popover text-popover-foreground pointer-events-none w-[min(23rem,calc(100vw-1.5rem))] rounded-xl border p-3 text-xs shadow-lg'
               >
                 <div className='mb-1 font-medium'>
-                  {label} ·{' '}
+                  {historyLabel} ·{' '}
                   <strong
                     className={
                       hovered.verdict && hovered.verdict !== 'pass'
@@ -500,14 +602,64 @@ function Strip({
           </DialogContent>
         </Dialog>
       )}
+    </>
+  )
+  if (compact) {
+    return (
+      <div className='text-muted-foreground flex min-w-0 items-center gap-2 text-[11px] leading-[14px]'>
+        {!hideRange && (
+          <span className='hidden shrink-0 @min-[938px]/channel:inline'>
+            {iq
+              ? range
+              : t('Last {{minutes}} min', {
+                  minutes: historyMinutes ?? minutes,
+                })}
+          </span>
+        )}
+        {bars}
+      </div>
+    )
+  }
+  const rate = count ? `${((100 * passed) / count).toFixed(2)}%` : '—'
+  const iconColor = iq
+    ? 'bg-violet-500/10 text-violet-600 dark:text-violet-300'
+    : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+  const Icon = iq ? Brain : Activity
+  return (
+    <div className='relative grid grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1 text-xs tabular-nums'>
+      <div className='row-span-2 flex items-center gap-2'>
+        <span
+          className={`grid size-8 place-items-center rounded-full ${bad ? 'text-destructive bg-rose-500/10' : iconColor}`}
+        >
+          <Icon className='size-4' />
+        </span>
+        <div className='min-w-20'>
+          <div className='text-muted-foreground flex flex-wrap items-center gap-x-1'>
+            {label}
+            <span className='text-[11px]'>
+              {t('{{minutes}} min', { minutes })}
+            </span>
+          </div>
+          <strong className={`text-lg tracking-tight ${bad ? alarm : ''}`}>
+            {rate}
+          </strong>
+        </div>
+      </div>
+      <div className='w-[178px] max-w-full min-w-0 space-y-1'>
+        <div className='text-muted-foreground flex flex-wrap justify-between gap-x-1 text-[11px]'>
+          <span>{range}</span>
+          {current && <span>{time(current.at)}</span>}
+        </div>
+        {bars}
+      </div>
       <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5'>
         <span
           title={`${minutes} ${t('Minutes')}`}
           className='text-foreground border-r pr-2 font-medium'
         >
-          {passed}/{count}
+          {count ? `${passed}/${count}` : t('No samples in window')}
         </span>
-        {current ? (
+        {iq && current && (
           <span
             className={
               current.verdict === 'pass' ||
@@ -518,23 +670,32 @@ function Strip({
           >
             {verdict(current)}
           </span>
-        ) : (
-          <span className='text-muted-foreground'>
-            {t('No samples in window')}
-          </span>
         )}
-        {bad && !minimum && !!threshold && (
-          <span className={alarm}>&lt; {threshold}%</span>
-        )}
-        {minimum != null && (
+        {!!threshold && (
           <div className={bad ? alarm : 'text-muted-foreground'}>
-            {count < minimum
+            {minimum && count < minimum
               ? `${t('Minimum samples')} ${minimum}`
               : `≥ ${threshold}%`}
           </div>
         )}
       </div>
     </div>
+  )
+}
+
+// New snapshots include probes in both denominators. The previous API
+// supplied a user-only rate_total, and the oldest supplied channel_users.
+export function ChannelRateSources({ health: h }: { health: Health }) {
+  const { t } = useTranslation()
+  const requests =
+    h.rate_total == null ? h.channel_users : h.rate_total - (h.rate_probes ?? 0)
+  const passed = h.rate_probe_passed ?? h.probe_passed
+  return (
+    <span>
+      {t('Group requests')} {h.users} · {t('Channel requests')} {requests} ·{' '}
+      {t('Probes')} {passed != null && `${passed}/`}
+      {h.rate_probes ?? h.probes}
+    </span>
   )
 }
 
@@ -548,40 +709,86 @@ export function ProbeHistory({
   windowMinutes: number
 }) {
   const { t } = useTranslation()
-  if (!h.channel_users && !h.probes && !h.iq_window && !h.history?.length) {
-    return null
+  if (
+    !h.channel_users &&
+    !h.probes &&
+    !h.iq_window &&
+    !h.history?.length &&
+    !h.long_total &&
+    !h.rate_total
+  ) {
+    return <ChannelHistory target={target} />
   }
+  const rateLabel = h.rate_window
+    ? t('Short-term success rate')
+    : t('Success rate')
   return (
     <div className='space-y-2'>
-      <Strip
+      <ProbeStrip
         target={target}
-        label={t('Success rate')}
+        label={
+          h.rate_total == null
+            ? t('Success rate (including probes)')
+            : rateLabel
+        }
         history={h.history}
-        passed={h.passed ?? 0}
-        bad={h.rate_bad}
+        passed={h.rate_passed ?? h.passed ?? 0}
+        bad={h.short_bad ?? h.rate_bad}
+        minimum={h.rate_minimum}
         threshold={h.success_limit}
-        count={h.channel_users + h.probes}
+        count={h.rate_total ?? h.channel_users + h.probes}
         minutes={windowMinutes}
         historyMinutes={h.history_minutes}
       />
+      {!!h.long_days && (
+        <div className='text-muted-foreground flex flex-wrap items-baseline gap-x-2 text-xs tabular-nums'>
+          <span>
+            {t('Long-term success rate')} ·{' '}
+            {t('{{days}} days', { days: h.long_days })}
+          </span>
+          <strong className={h.long_bad ? alarm : 'text-foreground'}>
+            {h.long_total ? `${h.long_rate?.toFixed(2)}%` : '—'}
+          </strong>
+          <span>
+            {h.long_total
+              ? `${h.long_passed}/${h.long_total}`
+              : t('No samples in window')}
+          </span>
+          {!!h.long_probes && (
+            <span>
+              {t('Including probes {{fraction}}', {
+                fraction: `${h.long_probe_passed}/${h.long_probes}`,
+              })}
+            </span>
+          )}
+          {h.long_total != null &&
+          h.long_minimum != null &&
+          h.long_total < h.long_minimum ? (
+            <span>
+              {t('Minimum samples')} {h.long_minimum}
+            </span>
+          ) : (
+            <span>≥ {h.long_limit}%</span>
+          )}
+        </div>
+      )}
       {!!h.iq_window && (
-        <Strip
+        <ProbeStrip
           target={target}
           label={t('IQ checks')}
           history={h.iq_history}
           passed={h.iq_passed}
           count={h.iq_count}
           minutes={h.iq_window}
+          iq
           minimum={h.iq_minimum}
           threshold={h.iq_success}
           bad={h.iq_bad}
         />
       )}
       <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs'>
-        <span>
-          {t('Requests')} {h.users} · {t('Channel requests')} {h.channel_users}{' '}
-          · {t('Probes')} {h.probes}
-        </span>
+        <ChannelRateSources health={h} />
+        <ChannelHistory target={target} />
         {(h.rate_bad || h.recovery_pending) && h.recovery_count != null && (
           <span
             className={
@@ -591,7 +798,7 @@ export function ProbeHistory({
             }
           >
             {t('Consecutive recovery probes')} {h.recovery_count}
-            {!!h.recovery_required && '/' + h.recovery_required}{' '}
+            {!!h.recovery_required && `/${h.recovery_required}`}{' '}
             {h.recovered && t('Passed')}
           </span>
         )}

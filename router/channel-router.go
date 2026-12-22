@@ -58,6 +58,7 @@ var channelPermissionRoutes = []permissionRoute{
 	{method: http.MethodGet, path: "/:id/usage", permission: authz.ChannelRead, handler: controller.GetChannelUsage},
 	{method: http.MethodGet, path: "/:id/probe-settings", permission: authz.ChannelRead, handler: controller.GetChannelProbeSettings},
 	{method: http.MethodPut, path: "/:id/probe-settings", permission: authz.RoutingWrite, handler: controller.SaveChannelProbeSettings},
+	{method: http.MethodPost, path: "/:id/probe-settings/test-balance", permission: authz.ChannelOperate, handler: controller.TestChannelBalanceSource},
 	{method: http.MethodGet, path: "/test", permission: authz.ChannelOperate, handler: controller.TestAllChannels},
 	{method: http.MethodGet, path: "/test/:id", permission: authz.ChannelOperate, handler: controller.TestChannel},
 	{method: http.MethodGet, path: "/update_balance", permission: authz.ChannelOperate, handler: controller.UpdateAllChannelsBalance},

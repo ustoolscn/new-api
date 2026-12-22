@@ -66,7 +66,7 @@ export function DataTableRowActions<TData>({
     }
   }
 
-  const canEdit = isEnabled && !isExpired
+  const canEdit = !isUsed && (redemption.shared || (isEnabled && !isExpired))
   const canToggle = !isUsed && !isExpired
 
   return (

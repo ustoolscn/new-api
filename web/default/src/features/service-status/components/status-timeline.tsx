@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
@@ -42,7 +43,9 @@ function getPointClass(point: ServiceStatusPoint): string {
   return 'bg-rose-500'
 }
 
-export function StatusTimeline(props: StatusTimelineProps) {
+export const StatusTimeline = memo(function StatusTimeline(
+  props: StatusTimelineProps
+) {
   const { t } = useTranslation()
   const endLabel = props.periods.at(-1)?.bucket_label ?? ''
 
@@ -51,7 +54,7 @@ export function StatusTimeline(props: StatusTimelineProps) {
       <div
         className={cn(
           'flex items-stretch',
-          props.compact ? 'h-3.5' : 'h-5',
+          props.compact ? 'h-2 md:h-3.5' : 'h-3.5 sm:h-4',
           props.series.length > 24 ? 'gap-px sm:gap-0.5' : 'gap-0.5 sm:gap-1'
         )}
         role='img'
@@ -69,9 +72,7 @@ export function StatusTimeline(props: StatusTimelineProps) {
               : `${point.cache_hit_rate.toFixed(2)}%`
           const ttftMs = point.p50_ttft_ms ?? point.p75_ttft_ms ?? null
           const ttftLabel =
-            ttftMs == null
-              ? t('No data')
-              : `${ttftMs.toLocaleString()} ms`
+            ttftMs == null ? t('No data') : `${ttftMs.toLocaleString()} ms`
           const detail = [
             period?.bucket_label,
             `${t('Requests')}: ${point.request_count.toLocaleString()}`,
@@ -95,10 +96,12 @@ export function StatusTimeline(props: StatusTimelineProps) {
           )
         })}
       </div>
-      <div className='text-muted-foreground flex justify-between gap-4 text-[11px] tabular-nums'>
-        <span>{props.periods[0]?.bucket_label}</span>
-        <span>{endLabel}</span>
-      </div>
+      {!props.compact && (
+        <div className='text-muted-foreground flex justify-between gap-4 text-[11px] tabular-nums'>
+          <span>{props.periods[0]?.bucket_label}</span>
+          <span>{endLabel}</span>
+        </div>
+      )}
     </div>
   )
-}
+})

@@ -155,9 +155,14 @@ func TestOfficialClaudeResponsesStream(t *testing.T) {
 		}
 		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: " + strings.Join(events, "\n\ndata: ") + "\n\n"))}
 		usage, apiErr := ClaudeResponsesStreamHandler(c, resp, info)
-		require.Nil(t, apiErr)
-		require.NotNil(t, usage)
-		assert.Equal(t, 7, usage.PromptTokens)
+		if fail {
+			require.NotNil(t, apiErr)
+			require.Nil(t, usage)
+		} else {
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.Equal(t, 7, usage.PromptTokens)
+		}
 		assert.Contains(t, recorder.Body.String(), "response.output_text.delta")
 		assert.Contains(t, recorder.Body.String(), "hello")
 		if fail {

@@ -20,6 +20,7 @@ import { api } from '@/lib/api'
 
 import type {
   Redemption,
+  RedemptionClaimsPage,
   ApiResponse,
   GetRedemptionsParams,
   GetRedemptionsResponse,
@@ -62,11 +63,41 @@ export async function getRedemption(
   return res.data
 }
 
+export async function getRedemptionClaims(
+  id: number,
+  page: number
+): Promise<ApiResponse<RedemptionClaimsPage>> {
+  const res = await api.get(
+    `/api/redemption/${id}/claims?p=${page}&page_size=8`
+  )
+  return res.data
+}
+
+export async function restockRedemption(
+  id: number,
+  count: number
+): Promise<ApiResponse<Redemption>> {
+  const res = await api.post(`/api/redemption/${id}/restock`, { count })
+  return res.data
+}
+
+export async function checkRedemptionKey(key: string, signal: AbortSignal) {
+  const res = await api.post<ApiResponse<{ available: boolean }>>(
+    '/api/redemption/check-key',
+    { key },
+    { signal, skipErrorHandler: true, skipBusinessError: true }
+  )
+  return res.data.data?.available ?? null
+}
+
 // Create redemption code(s)
 export async function createRedemption(
   data: RedemptionFormData
 ): Promise<ApiResponse<string[]>> {
-  const res = await api.post('/api/redemption/', data)
+  // Older servers require a positive batch count. Omit it for new modes so
+  // they cannot silently create a random single-use code during a rollout.
+  const payload = data.shared || data.key ? { ...data, count: undefined } : data
+  const res = await api.post('/api/redemption/', payload)
   return res.data
 }
 

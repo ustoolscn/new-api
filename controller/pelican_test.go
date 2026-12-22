@@ -18,7 +18,70 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestPelicanGalleryLoadsOnlyRequestedPublicWorks(t *testing.T) {
+	previous := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previous)) })
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"a":1,"b":1}`))
+	oldDB, oldLog, redis := model.DB, model.LOG_DB, common.RedisEnabled
+	t.Cleanup(func() { model.DB, model.LOG_DB, common.RedisEnabled = oldDB, oldLog, redis })
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+	for id := 1; id <= 24; id++ {
+		group, state := "a", `"a"`
+		switch id {
+		case 23:
+			group, state = "b", `"b"`
+		case 24:
+			state = "" // Legacy public work.
+		}
+		result := fmt.Sprintf(`{"group":"%s","model":"chat","html":"<svg>%d</svg>"}`, group, id)
+		require.NoError(t, db.Create(&model.SystemTask{
+			ID: int64(id), Type: model.SystemTaskTypePelican, TaskID: fmt.Sprint(id),
+			Status: model.SystemTaskStatusSucceeded, State: state, Result: result, UpdatedAt: 100,
+		}).Error)
+	}
+	request := func(path string, handler gin.HandlerFunc) gjson.Result {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, path, nil)
+		handler(c)
+		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		return gjson.Parse(w.Body.String())
+	}
+	index := request("/api/iq-test?view=index", GetPelicanResults).Get("data")
+	require.Len(t, index.Array(), 21)
+	assert.Equal(t, "24", index.Get("0.id").Str)
+	assert.Equal(t, "b", index.Get("1.group").Str)
+	assert.NotContains(t, index.Raw, "html")
+	assert.NotContains(t, index.Raw, "svg")
+	const page = "/api/iq-test/page?group=a&ids="
+	data := request(page+"24,22,21", GetPelicanPage).Get("data")
+	require.Len(t, data.Array(), 3)
+	assert.Equal(t, "<svg>24</svg>", data.Get("0.html").Str)
+	assert.Equal(t, "21", data.Get("2.id").Str)
+	assert.NotContains(t, data.Raw, "<svg>20</svg>")
+	for _, invalid := range []string{"", "1,2,3,4", "-1", "1,abc"} {
+		assert.False(t, request(page+invalid, GetPelicanPage).Get("success").Bool())
+	}
+	require.NoError(t, model.ModeratePelicanResult(22, "hide"))
+	require.NoError(t, model.ModeratePelicanResult(21, "delete"))
+	assert.Empty(t, request(page+"22,21,23", GetPelicanPage).Get("data").Array())
+	assert.Empty(t, request(page+"1", GetPelicanPage).Get("data").Array())
+	// Removing the group hides both current and legacy gallery entries.
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"b":1}`))
+	require.Len(t, request("/api/iq-test?view=index", GetPelicanResults).Get("data").Array(), 1)
+	require.Len(t, request("/api/iq-test", GetPelicanResults).Get("data").Array(), 1)
+	require.Empty(t, request(page+"24,20", GetPelicanPage).Get("data").Array())
+	admin, err := model.AdminPelicanResults(0)
+	require.NoError(t, err)
+	require.NotEmpty(t, admin)
+	require.Equal(t, "a", admin[0].Group)
+}
+
 func TestPelicanScheduleAndPublication(t *testing.T) {
+	previous := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previous)) })
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"drawing":1,"other":1,"second":1}`))
 	oldDB, oldLog, options, cache, redis := model.DB, model.LOG_DB, common.OptionMap, common.MemoryCacheEnabled, common.RedisEnabled
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB, common.OptionMap, common.MemoryCacheEnabled, common.RedisEnabled = oldDB, oldLog, options, cache, redis

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -109,11 +110,160 @@ func TestManualFallbackIsModelScopedAndDoesNotRequireASwitch(t *testing.T) {
 	require.NoError(t, common.UnmarshalJsonStr(s.Decisions, &s.preferred))
 	fallback, err = s.PublishRouteDecisions(now + 10)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"fallback-only"}, fallback, "the alert is independent of a change of channel")
+	assert.Equal(t, []string{"fallback-only"}, fallback, "fallback remains visible even without a change of channel")
 	s.Health[1] = RouteHealth{}
 	assert.False(t, s.decide(items, false).fallback, "an unmeasured channel is not known bad")
 	s.Policy.Auto = false
 	assert.False(t, s.decide(items, false).fallback)
+}
+
+func TestRouteFailoverOnlyOnCommittedServingChange(t *testing.T) {
+	old, col, pending := DB, commonGroupCol, pendingRoutes
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB, commonGroupCol, pendingRoutes = db, "`group`", map[routeKey][]RouteDelta{}
+	t.Cleanup(func() { DB, commonGroupCol, pendingRoutes = old, col, pending })
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteSwitch{}, &RouteDelta{}))
+	for id := 1; id <= 2; id++ {
+		require.NoError(t, db.Create(&Channel{Id: id, Name: "demo", Status: common.ChannelStatusEnabled}).Error)
+	}
+	for _, image := range []bool{false, true} {
+		group := "text"
+		if image {
+			group = "image"
+		}
+		t.Run(group, func(t *testing.T) {
+			preferred := map[string][]int{}
+			stamps := map[string]int64{}
+			start := time.Now().Unix() - 15
+			for _, name := range []string{"live", "idle", "other-group", "new", "stale"} {
+				for id := 1; id <= 2; id++ {
+					require.NoError(t, db.Create(&Ability{Group: group, ChannelId: id, Model: name, Enabled: true}).Error)
+				}
+				if name != "new" {
+					preferred[name], stamps[name] = []int{1}, start
+				}
+			}
+			choices, e := common.Marshal(preferred)
+			require.NoError(t, e)
+			since, e := common.Marshal(stamps)
+			require.NoError(t, e)
+			row := GroupRoute{Name: group, Revision: group, SampleRevision: group, Decisions: string(choices), DecisionSince: string(since), DecisionVersion: 3}
+			require.NoError(t, db.Create(&row).Error)
+			p := RoutePolicy{Enabled: true, Auto: true, Email: true, Minimum: 3, ShortMinimum: 3, Interval: 1, Window: 5, Latency: 10000, Success: 95, RankOrder: []string{"priority"},
+				Rules: []RouteRule{{ID: 1, Model: "probe", Image: image, Priority: 9}, {ID: 2, Model: "probe", Image: image, Priority: 1}}}
+			for i := 0; i < 3; i++ {
+				observeRouteDelta(group, 1, true, false, 0, false, image, RouteSample{Model: "probe"})
+				observeRouteDelta(group, 2, true, true, 500, true, image, RouteSample{Model: "probe"})
+			}
+			for _, name := range []string{"live", "new"} {
+				observeRouteDelta(viewRevision(group), 1, false, false, 0, false, image, RouteSample{Model: name})
+			}
+			observeRouteDelta(viewRevision("another"), 1, false, false, 0, false, image, RouteSample{Model: "other-group"})
+			expired := RouteDelta{Revision: viewRevision(group), ChannelID: 1, Stamp: start - 1, Image: image, Requests: 1,
+				samples: []RouteSample{{At: start - 1, Model: "stale", Image: image}}}
+			expired.encodeSamples()
+			require.NoError(t, db.Create(&expired).Error)
+			require.NoError(t, FlushRoutes())
+			now := time.Now().Unix()
+			s, e := evaluateRoute(row, p, now)
+			require.NoError(t, e)
+			peer := *s
+			require.True(t, s.ModelHealth(1, "live").RateBad)
+			require.True(t, s.ModelHealth(2, "live").Ready)
+			publication, e := s.PublishRouteChanges(now)
+			require.NoError(t, e)
+			require.NotEmpty(t, publication.Switches)
+			require.Equal(t, []RouteAlert{{ChannelID: 1, Channel: "demo", Model: "live", Reason: "rate", Selected: "#2 demo"}}, publication.Alerts)
+			duplicate, e := peer.PublishRouteChanges(now)
+			require.NoError(t, e)
+			assert.Empty(t, duplicate.Alerts, "concurrent publisher lost the decision version")
+			assert.Empty(t, duplicate.Switches)
+			history, e := RouteHistory(group)
+			require.NoError(t, e)
+			require.Len(t, history, len(publication.Switches))
+			require.NoError(t, db.Where("name = ?", group).Take(&row).Error)
+			s, e = evaluateRoute(row, p, now+10)
+			require.NoError(t, e)
+			unchanged, e := s.PublishRouteChanges(now + 10)
+			require.NoError(t, e)
+			assert.Empty(t, unchanged.Alerts, "standby is still failing")
+			assert.Empty(t, unchanged.Switches)
+		})
+	}
+}
+
+func TestRouteFailoverGates(t *testing.T) {
+	old, col := DB, commonGroupCol
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	DB, commonGroupCol = db, "`group`"
+	t.Cleanup(func() { DB, commonGroupCol = old, col })
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &GroupRoute{}, &RouteSwitch{}))
+	for id := 1; id <= 2; id++ {
+		require.NoError(t, db.Create(&Channel{Id: id, Name: "demo", Status: common.ChannelStatusEnabled}).Error)
+	}
+	good := RouteHealth{Ready: true}
+	bad := RouteHealth{Bad: true, RateBad: true}
+	for _, tc := range []struct {
+		name           string
+		from, to       RouteHealth
+		reason, notify string
+	}{
+		{"rate", bad, good, "rate", "rate"},
+		{"slow", RouteHealth{Bad: true, SlowBad: true}, good, "slow", "slow"},
+		{"latency", RouteHealth{Bad: true, LatencyBad: true}, good, "latency", "latency"},
+		{"iq", RouteHealth{Bad: true, RouteIQHealth: RouteIQHealth{IQBad: true}}, good, "iq", "iq"},
+		{"latest", RouteHealth{Bad: true, RouteIQHealth: RouteIQHealth{IQBad: true, IQLatestBad: true}}, good, "iq_latest", "iq_latest"},
+		{"balance", RouteHealth{Bad: true, BalanceLow: true}, good, "balance", "balance"},
+		{"recovery", RouteHealth{Bad: true, RecoveryPending: true}, good, "recovering", ""},
+		{"fallback", bad, bad, "manual_fallback", "rate"},
+		{"no-ready", bad, RouteHealth{}, "rate", ""},
+		{"not-restored", RouteHealth{}, RouteHealth{}, "", ""},
+		{"restore", good, good, "restore", ""},
+		{"disabled-mail", bad, good, "rate", ""},
+		{"manual", bad, good, "", ""},
+		{"manual-outage", bad, bad, "", "rate"},
+		{"unbound", bad, good, "rate", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().Unix()
+			row := GroupRoute{Name: tc.name, Revision: "r", DecisionVersion: 1, Decisions: `{"m":[1]}`, DecisionSince: fmt.Sprintf(`{"m":%d}`, now-10)}
+			require.NoError(t, db.Create(&row).Error)
+			for id := 1; id <= 2; id++ {
+				if id == 1 && tc.name == "unbound" {
+					continue
+				}
+				require.NoError(t, db.Create(&Ability{Group: tc.name, ChannelId: id, Model: "m", Enabled: true}).Error)
+			}
+			from := tc.from
+			from.LastUserAt = now - 1
+			s := &RouteState{GroupRoute: row, refreshed: now, preferred: map[string][]int{"m": {1}}, since: map[string]int64{"m": now - 10},
+				Policy: RoutePolicy{Enabled: true, Auto: tc.name != "manual" && tc.name != "manual-outage", Email: tc.name != "disabled-mail", RankOrder: []string{"priority"}},
+				Rules:  map[int]RouteRule{1: {Priority: 1}, 2: {Priority: 9}}, Health: map[int]RouteHealth{1: from, 2: tc.to},
+				modelUse: map[int]map[string]int64{1: {"m": from.LastUserAt}, 2: {"m": tc.to.LastUserAt}},
+			}
+			publication, e := s.PublishRouteChanges(now)
+			require.NoError(t, e)
+			if tc.reason == "" {
+				require.Empty(t, publication.Switches)
+				var after GroupRoute
+				require.NoError(t, db.Where("name = ?", tc.name).Take(&after).Error)
+				require.Equal(t, row.Decisions, after.Decisions)
+				require.Equal(t, row.DecisionSince, after.DecisionSince)
+			} else {
+				require.Len(t, publication.Switches, 1)
+				assert.Equal(t, tc.reason, publication.Switches[0].Reason)
+			}
+			if tc.notify == "" {
+				assert.Empty(t, publication.Alerts)
+			} else {
+				require.Len(t, publication.Alerts, 1)
+				assert.Equal(t, tc.notify, publication.Alerts[0].Reason)
+				assert.Equal(t, tc.name == "fallback" || tc.name == "manual-outage", publication.Alerts[0].Selected == "")
+			}
+		})
+	}
 }
 
 func TestCostBandIsAnchoredToCheapestHealthyAndBypassesHoldOnFailure(t *testing.T) {
@@ -147,35 +297,39 @@ func TestCostBandIsAnchoredToCheapestHealthyAndBypassesHoldOnFailure(t *testing.
 	require.Nil(t, s.costBands)
 }
 
-func TestRouteMixedModelBatchesAndFailureIsolation(t *testing.T) {
+func TestRouteMixedModelBatchesShareOneDecision(t *testing.T) {
 	now := time.Now().Unix()
 	p := RoutePolicy{Auto: true, Minimum: 3, Latency: 10000, Interval: 1, Window: 5, Success: 95, SlowWindow: 3, SlowMS: 15000, SlowMinimum: 3, SlowPercent: 20, RankOrder: []string{"latency"}}
 	s := RouteState{GroupRoute: GroupRoute{Name: "group"}, refreshed: now, Policy: p, Rules: map[int]RouteRule{1: {}, 2: {}}, Health: map[int]RouteHealth{}}
-	totals := map[routeKey]routeTotals{}
 	for id := 1; id <= 2; id++ {
 		a := routeTotals{}
 		for i := 0; i < 10; i++ {
-			ms := int64(id * 3000)
-			other := int64(1000)
+			ms, other := int64(id*3000), int64(1000)
 			if id == 1 && i < 3 {
 				ms = 16000
 			}
+			d := RouteDelta{Stamp: now, LastStream: now, Requests: 2, Passed: 2, Timed: 2, samples: []RouteSample{{Model: "a", OK: true, TTFT: &ms}, {Model: "b", OK: true, TTFT: &other}}}
 			if id == 2 && i == 0 {
-				other = 0
+				d.samples[1].OK = false
+				d.Passed--
 			}
-			a.collectModels(RouteDelta{Stamp: now, LastStream: now, Requests: 2, samples: []RouteSample{{Model: "a", OK: true, TTFT: &ms}, {Model: "b", OK: other > 0, TTFT: &other}}}, routeScope{}, p, now-180)
+			a.merge(d)
+			a.addSlowSamples(d, p.SlowMS)
 		}
-		totals[routeKey{revision: "group", id: id}] = a
+		s.Health[id] = a.health(p, now)
 	}
-	s.buildModelHealth(totals, now)
-	require.True(t, s.ModelHealth(1, "a").SlowBad)
-	require.EqualValues(t, 3000, *s.ModelHealth(1, "a").TTFT)
-	require.True(t, s.ModelHealth(2, "b").RateBad)
-	for name, want := range map[string]int{"a": 2, "b": 1} {
+	for _, name := range []string{"a", "b", "unseen"} {
+		h := s.ModelHealth(1, name)
+		require.False(t, h.SlowBad, "three slow calls out of twenty do not meet the channel's 20%% limit")
+		require.EqualValues(t, 3, h.SlowCount)
+		require.EqualValues(t, 20, h.SlowTimed)
+		require.EqualValues(t, 2000, *h.TTFT)
+		require.True(t, h.Ready)
+		require.False(t, s.ModelHealth(2, name).RateBad)
+		require.Equal(t, 95.0, s.ModelHealth(2, name).Rate)
 		items := []Ability{{Model: name, ChannelId: 1}, {Model: name, ChannelId: 2}}
-		require.Equal(t, []int{want}, s.decide(items, false).selected)
+		require.Equal(t, []int{1}, s.decide(items, false).selected)
 	}
-	require.False(t, s.ModelHealth(1, "unseen").Ready)
 }
 
 func TestModelDecisionsMergeTimedProbesAndAttempts(t *testing.T) {
@@ -195,11 +349,14 @@ func TestModelDecisionsMergeTimedProbesAndAttempts(t *testing.T) {
 	require.NoError(t, FlushRoutes())
 	s, err := evaluateRoute(row, p, time.Now().Unix())
 	require.NoError(t, err)
-	require.True(t, s.ModelHealth(1, "busy").RateBad)
-	require.Equal(t, 3, s.ModelHealth(1, "busy").TTFTSamples)
+	require.False(t, s.ModelHealth(1, "busy").RateBad, "six requests and three probes are below the minimum of ten")
+	require.Equal(t, 66.67, s.ModelHealth(1, "busy").Rate)
+	require.Equal(t, 66.67, s.ModelHealth(1, "fast").Rate)
+	require.Equal(t, 6, s.ModelHealth(1, "busy").TTFTSamples)
 	require.True(t, s.ModelHealth(1, "fast").Ready)
 	require.Equal(t, 6, s.ModelHealth(1, "fast").TTFTSamples)
 	require.EqualValues(t, 2000, *s.ModelHealth(1, "fast").TTFT)
 	require.True(t, s.ModelHealth(1, "unused").Ready)
-	require.Zero(t, s.ModelHealth(1, "unused").ChannelUsers)
+	require.EqualValues(t, 9, s.ModelHealth(1, "unused").RateTotal)
+	require.Zero(t, s.lastModelUse(1, "unused"))
 }

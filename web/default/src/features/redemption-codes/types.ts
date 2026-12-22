@@ -28,7 +28,12 @@ export const redemptionSchema = z.object({
   name: z.string(),
   key: z.string(),
   status: z.number(), // 1: enabled, 2: disabled, 3: used
+  shared: z.boolean().default(false),
   quota: z.number(),
+  max_quota: z.number().default(0), // 0 for fixed, otherwise quota is the minimum
+  claim_limit: z.number().default(0),
+  claim_count: z.number().default(0),
+  claimed_quota: z.number().default(0),
   created_time: z.number(),
   redeemed_time: z.number(),
   expired_time: z.number(), // 0 for never expires
@@ -36,6 +41,20 @@ export const redemptionSchema = z.object({
 })
 
 export type Redemption = z.infer<typeof redemptionSchema>
+
+export interface RedemptionClaimsPage {
+  items: {
+    id: number
+    user_id: number
+    quota: number
+    redeemed_time: number
+  }[]
+  total: number
+  claim_limit: number
+  claimed_quota: number
+  page: number
+  page_size: number
+}
 
 // ============================================================================
 // API Request/Response Types
@@ -72,8 +91,12 @@ export interface SearchRedemptionsParams {
 
 export interface RedemptionFormData {
   id?: number
+  key?: string
   name: string
+  shared: boolean
+  claim_limit: number
   quota: number
+  max_quota: number
   expired_time: number
   count?: number // Only for create
   status?: number // Only for status update
@@ -83,4 +106,9 @@ export interface RedemptionFormData {
 // Dialog Types
 // ============================================================================
 
-export type RedemptionsDialogType = 'create' | 'update' | 'delete' | 'view'
+export type RedemptionsDialogType =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'claims'
+  | 'restock'

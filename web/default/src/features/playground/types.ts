@@ -284,6 +284,7 @@ export interface ParameterEnabled {
 export interface ModelOption {
   label: string
   value: string
+  modelType?: string
 }
 
 export interface GroupOption {

@@ -41,6 +41,7 @@ func ClaudeResponsesHandler(c *gin.Context, resp *http.Response, info *relaycomm
 	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
 		return nil, types.WithClaudeError(*claudeError, http.StatusInternalServerError)
 	}
+	info.ObserveResponseModel(claudeResponse.Model)
 	maybeMarkClaudeRefusal(c, claudeResponse.StopReason)
 
 	if claudeResponse.Usage != nil {
@@ -95,10 +96,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		Usage:        &dto.Usage{},
 	}
 	var streamErr *types.NewAPIError
-	// streamFailed means a Responses-native terminal error was sent successfully.
-	// In that case the scanner stops without a transport error and the partial
-	// upstream usage remains billable.
-	streamFailed := false
+	var terminal bool
 
 	sendResponsesEvent := func(eventType string, payload kitdto.ResponsesStreamResponse) bool {
 		payload.Type = eventType
@@ -135,7 +133,8 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 				return true
 			}
 		}
-		streamFailed = true
+		c.Set("responses_failure_sent", true)
+		streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 		return true
 	}
 
@@ -144,8 +143,6 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		if err := common.UnmarshalJsonStr(data, &claudeResponse); err != nil {
 			logger.LogError(c, "failed to unmarshal Claude stream event: "+err.Error())
 			if failResponsesStream(err) {
-				// A nil streamErr here is intentional: the protocol-level failure
-				// event was delivered, so only the scanner needs to stop.
 				sr.Stop(streamErr)
 				return
 			}
@@ -163,6 +160,9 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 			return
 		}
 
+		if claudeResponse.Type == "message_stop" || claudeResponse.StopReason != "" || (claudeResponse.Delta != nil && claudeResponse.Delta.StopReason != nil && *claudeResponse.Delta.StopReason != "") {
+			terminal = true
+		}
 		if claudeResponse.StopReason != "" {
 			maybeMarkClaudeRefusal(c, claudeResponse.StopReason)
 		}
@@ -170,7 +170,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 			maybeMarkClaudeRefusal(c, *claudeResponse.Delta.StopReason)
 		}
 		if claudeResponse.Type == "message_start" && claudeResponse.Message != nil {
-			info.UpstreamModelName = claudeResponse.Message.Model
+			info.ObserveResponseModel(claudeResponse.Message.Model)
 		}
 		FormatClaudeResponseInfo(&claudeResponse, nil, claudeInfo)
 		// Host accounting uses the original Claude event.
@@ -220,8 +220,8 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 	if streamErr != nil {
 		return nil, streamErr
 	}
-	if streamFailed {
-		return claudeInfo.Usage, nil
+	if !terminal {
+		return nil, relaycommon.ResponsesInterrupted(c.Request.Context().Err())
 	}
 
 	finalizeClaudeResponsesUsage(c, info, claudeInfo)
@@ -238,7 +238,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 	finalResults, err := relayconvert.FinalizeStreamResponse(c, nil, state)
 	if err != nil {
 		if failResponsesStream(err) {
-			return claudeInfo.Usage, streamErr
+			return nil, streamErr
 		}
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 	}
@@ -258,7 +258,7 @@ func finalizeClaudeResponsesUsage(c *gin.Context, info *relaycommon.RelayInfo, c
 		claudeInfo.Usage = &dto.Usage{}
 	}
 	if (claudeInfo.Usage.CompletionTokens == 0 || !claudeInfo.Done) && !service.HasAdjustedUsage(info) {
-		fallback := service.ResponseText2Usage(c, claudeInfo.ResponseText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+		fallback := service.ResponseText2Usage(c, claudeInfo.ResponseText.String(), claudeInfo.Model, info.GetEstimatePromptTokens())
 		if claudeInfo.Usage.CompletionTokens == 0 ||
 			(!claudeInfo.Done && fallback.CompletionTokens > claudeInfo.Usage.CompletionTokens) {
 			claudeInfo.Usage.CompletionTokens = fallback.CompletionTokens

@@ -95,7 +95,24 @@ func buildChannelStatusEmail(channelId int, channelName string, disabled bool, r
 	return subject, body
 }
 
-// disable & notify
+// Automatic status changes alone do not imply that user traffic moved.
+// Email is sent by the routing publisher. Keep other notification transports.
+func notifyChannelStatus(channelID int, channelName string, status int, reason string) {
+	user := model.GetRootUser()
+	if user == nil || user.Id == 0 {
+		return
+	}
+	settings := user.GetSetting()
+	if settings.NotifyType == "" || settings.NotifyType == dto.NotifyTypeEmail {
+		return
+	}
+	subject, content := buildChannelStatusEmail(channelID, channelName, status == common.ChannelStatusAutoDisabled, reason)
+	data := dto.NewNotify(formatNotifyType(channelID, status), subject, content, nil)
+	if err := NotifyUser(user.Id, user.Email, settings, data); err != nil {
+		common.SysLog(fmt.Sprintf("failed to notify root user: %s", err.Error()))
+	}
+}
+
 func DisableChannel(channelError types.ChannelError, reason string) {
 	common.SysLog(fmt.Sprintf("通道「%s」（#%d）发生错误，准备禁用，原因：%s", channelError.ChannelName, channelError.ChannelId, common.LocalLogPreview(reason)))
 
@@ -109,16 +126,14 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 	if success {
 		wsmanager.CloseChannel(channelError.ChannelId, "channel auto-disabled")
 		wsmanager.ClearChannelCapability(channelError.ChannelId)
-		subject, content := buildChannelStatusEmail(channelError.ChannelId, channelError.ChannelName, true, reason)
-		NotifyRootUser(formatNotifyType(channelError.ChannelId, common.ChannelStatusAutoDisabled), subject, content)
+		notifyChannelStatus(channelError.ChannelId, channelError.ChannelName, common.ChannelStatusAutoDisabled, reason)
 	}
 }
 
 func EnableChannel(channelId int, usingKey string, channelName string) {
 	success := model.UpdateChannelStatus(channelId, usingKey, common.ChannelStatusEnabled, "")
 	if success {
-		subject, content := buildChannelStatusEmail(channelId, channelName, false, "")
-		NotifyRootUser(formatNotifyType(channelId, common.ChannelStatusEnabled), subject, content)
+		notifyChannelStatus(channelId, channelName, common.ChannelStatusEnabled, "")
 	}
 }
 

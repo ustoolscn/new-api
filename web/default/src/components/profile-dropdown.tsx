@@ -50,7 +50,7 @@ export function ProfileDropdown() {
               variant='ghost'
               size='sm'
               aria-label={t('Profile')}
-              className='h-8 max-w-[160px] gap-1.5 rounded-full border border-current/15 px-2.5 text-xs font-medium'
+              className='h-8 max-w-24 gap-1.5 rounded-full border border-current/15 px-2.5 text-xs font-medium min-[30rem]:max-w-[160px]'
             />
           }
         >

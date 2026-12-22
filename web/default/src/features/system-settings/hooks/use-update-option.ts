@@ -33,6 +33,10 @@ export function useUpdateOption() {
       // Always refresh system-options
       queryClient.invalidateQueries({ queryKey: ['system-options'] })
 
+      if (variables.key === 'HomePageContent') {
+        queryClient.removeQueries({ queryKey: ['home-page-content'] })
+      }
+
       // If updating frontend-display-related config, also refresh status
       if (shouldRefreshStatusForOption(variables.key)) {
         queryClient.invalidateQueries({ queryKey: ['status'] })

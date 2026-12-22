@@ -86,11 +86,12 @@ export function SwitchHistory({ group }: { group: string }) {
     reenabled: t('Re-enabled site-wide after successful probe'),
     recovering: t('Awaiting recovery'),
     rate: t('Success rate below threshold'),
+    long_rate: t('Long-term success rate below threshold'),
     duration: t('Image duration above threshold'),
     latency: t('First token above threshold'),
     ranking: t('Cost and health ranking'),
     restore: t('Configured priority restored'),
-    samples: t('Insufficient recent samples'),
+    samples: t('Channel health not recently confirmed'),
   }
 
   const search = model.trim().toLowerCase()
@@ -139,22 +140,26 @@ export function SwitchHistory({ group }: { group: string }) {
           {t('Health issues only')}
         </button>
       </div>
-      {query.isError ? (
-        <p>{t('Failed to load')}</p>
-      ) : !entries ? (
-        <p>{t('Loading')}</p>
-      ) : !entries.length ? (
+      {query.isError && <p>{t('Failed to load')}</p>}
+      {!query.isError && !entries && <p>{t('Loading')}</p>}
+      {!query.isError && entries?.length === 0 && (
         <p className='text-muted-foreground rounded-lg border border-dashed p-8 text-center text-sm'>
           {t('No data')}
         </p>
-      ) : (
+      )}
+      {!query.isError && !!entries?.length && (
         <div>
           {entries.map((e) => (
             <SwitchEntry
               key={e.id}
               event={e}
               search={search}
-              reason={reasons[e.reason] || e.reason}
+              reason={
+                e.reason === 'rate' &&
+                /#\d+ (?:combined|real) \d+\//.test(e.detail)
+                  ? t('Short-term success rate below threshold')
+                  : reasons[e.reason] || e.reason
+              }
             />
           ))}
         </div>
@@ -179,12 +184,11 @@ function ChannelLabel({ name }: { name: string }) {
     <span className='flex min-w-0 items-center gap-2' title={name}>
       <span
         aria-hidden
-        className={
-          'grid size-8 shrink-0 place-items-center rounded-lg text-sm font-bold ' +
+        className={`grid size-8 shrink-0 place-items-center rounded-lg text-sm font-bold ${
           tones[Number(parts?.[1].slice(1) ?? 0) % tones.length]
-        }
+        }`}
       >
-        {Array.from(label)[0]}
+        {[...label][0]}
       </span>
       <span className='min-w-0'>
         <span className='block truncate font-semibold'>{label}</span>
@@ -198,6 +202,7 @@ function ChannelLabel({ name }: { name: string }) {
 function metricIcon(key: string) {
   switch (key) {
     case 'rate':
+    case 'long_rate':
     case 'prefer_success':
       return CircleCheck
     case 'duration':
@@ -248,18 +253,32 @@ function SwitchEntry({
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const Icon = metricIcon(e.reason)
   const hasData = rows.some((row) => row.metrics)
-  const tone = issue
-    ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-    : e.reason === 'cost'
-      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-      : 'bg-blue-500/10 text-blue-700 dark:text-blue-300'
+  let tone = 'bg-blue-500/10 text-blue-700 dark:text-blue-300'
+  if (issue) tone = 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+  else if (e.reason === 'cost') {
+    tone = 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+  }
+  function direction(row: SwitchRow) {
+    if (row.before && row.after) return t('Unchanged')
+    return row.before ? t('Switched from') : t('Switched to')
+  }
+  function textTone(row: SwitchRow, matched: boolean) {
+    if (!matched) return ''
+    if (issue && row.before && !row.after) {
+      return 'text-rose-700 dark:text-rose-300'
+    }
+    return row.after ? 'text-primary' : ''
+  }
+  function barTone(row: SwitchRow, matched: boolean) {
+    if (row.after) return 'bg-teal-500'
+    return matched && issue ? 'bg-rose-500' : 'bg-slate-400'
+  }
   return (
     <article className='@4xl:before:bg-border relative min-w-0 pb-3 text-sm first:before:top-10 last:pb-0 last:before:bottom-[calc(100%-2.5rem)] @4xl:pl-40 @4xl:before:absolute @4xl:before:inset-y-0 @4xl:before:left-[8.25rem] @4xl:before:w-px'>
       <div
-        className={
-          'bg-card overflow-clip rounded-xl border transition-colors ' +
-          (expanded ? 'border-primary/35' : 'hover:border-muted-foreground/40')
-        }
+        className={`bg-card overflow-clip rounded-xl border transition-colors ${
+          expanded ? 'border-primary/35' : 'hover:border-muted-foreground/40'
+        }`}
       >
         <button
           type='button'
@@ -305,9 +324,7 @@ function SwitchEntry({
               className='bg-background ring-background hidden size-6 place-items-center rounded-full ring-4 @4xl:grid'
             >
               <span
-                className={
-                  'grid size-6 place-items-center rounded-full ' + tone
-                }
+                className={`grid size-6 place-items-center rounded-full ${tone}`}
               >
                 {issue ? (
                   <Activity className='size-4' />
@@ -355,10 +372,9 @@ function SwitchEntry({
           <span className='flex flex-wrap items-center gap-2 @4xl:flex-col @4xl:items-start @4xl:gap-1.5'>
             <span
               title={issue ? t('Health issue') : reason}
-              className={
-                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ' +
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
                 tone
-              }
+              }`}
             >
               <Icon className='size-3.5 shrink-0' />
               {reason}
@@ -382,9 +398,7 @@ function SwitchEntry({
           </span>
           <span className='bg-muted text-muted-foreground absolute top-3 right-3 grid size-6 place-items-center rounded-full @4xl:static'>
             <ChevronDown
-              className={
-                'size-4 transition-transform ' + (expanded ? 'rotate-180' : '')
-              }
+              className={`size-4 transition-transform ${expanded ? 'rotate-180' : ''}`}
             />
           </span>
         </button>
@@ -431,11 +445,7 @@ function SwitchEntry({
                             className='p-2 align-top font-medium [overflow-wrap:anywhere] @2xl:px-4'
                           >
                             <span className='text-muted-foreground block text-xs font-normal'>
-                              {row.before && row.after
-                                ? t('Unchanged')
-                                : row.before
-                                  ? t('Switched from')
-                                  : t('Switched to')}
+                              {direction(row)}
                             </span>
                             {row.name}
                           </th>
@@ -464,18 +474,10 @@ function SwitchEntry({
                               {values.map(({ value, note, width }, i) => (
                                 <td
                                   key={rows[i].id}
-                                  className={
-                                    'px-2 py-2 [overflow-wrap:anywhere] @2xl:px-4 ' +
-                                    (match.includes(e.reason)
-                                      ? issue &&
-                                        rows[i].before &&
-                                        !rows[i].after
-                                        ? 'text-rose-700 dark:text-rose-300'
-                                        : rows[i].after
-                                          ? 'text-primary'
-                                          : ''
-                                      : '')
-                                  }
+                                  className={`px-2 py-2 [overflow-wrap:anywhere] @2xl:px-4 ${textTone(
+                                    rows[i],
+                                    match.includes(e.reason)
+                                  )}`}
                                 >
                                   {value || '—'}
                                   {note && (
@@ -489,15 +491,11 @@ function SwitchEntry({
                                       className='bg-muted mt-1.5 block h-1.5 overflow-hidden rounded-full'
                                     >
                                       <span
-                                        className={
-                                          'block h-full rounded-full ' +
-                                          (rows[i].after
-                                            ? 'bg-teal-500'
-                                            : match.includes(e.reason) && issue
-                                              ? 'bg-rose-500'
-                                              : 'bg-slate-400')
-                                        }
-                                        style={{ width: width + '%' }}
+                                        className={`block h-full rounded-full ${barTone(
+                                          rows[i],
+                                          match.includes(e.reason)
+                                        )}`}
+                                        style={{ width: `${width}%` }}
                                       />
                                     </span>
                                   )}
@@ -544,49 +542,91 @@ function comparisonRows(
     const m = row.metrics
     return [
       {
-        label: t('Success rate'),
-        value: m?.rate && Number(m.rate) + '%',
+        label: m?.short
+          ? t('Short-term success rate')
+          : t('Success rate (including probes)'),
+        value: m?.rate && `${Number(m.rate)}%`,
+        note:
+          m?.short &&
+          [
+            t('{{minutes}} min', { minutes: m.short.window }),
+            m.short.fraction,
+            m.includesProbes ? t('Requests and probes') : t('Real requests'),
+            m.short.enough
+              ? `≥${m.short.threshold}%`
+              : `${t('Minimum samples')} ${m.short.minimum}`,
+          ].join(' · '),
         amount: Number(m?.rate),
         match: ['rate', 'prefer_success'],
       },
+      ...(rows.some((r) => r.metrics?.long)
+        ? [
+            {
+              label: t('Long-term success rate'),
+              value: m?.long?.rate && `${Number(m.long.rate)}%`,
+              note:
+                m?.long &&
+                [
+                  t('{{days}} days', { days: m.long.window }),
+                  m.long.fraction,
+                  m.includesProbes && m.longProbes
+                    ? t('Including probes {{fraction}}', {
+                        fraction: m.longProbes,
+                      })
+                    : t('Real requests'),
+                  m.long.enough
+                    ? `≥${m.long.threshold}%`
+                    : `${t('Minimum samples')} ${m.long.minimum}`,
+                ].join(' · '),
+              amount: Number(m?.long?.rate),
+              match: ['long_rate'],
+            },
+            {
+              label: t('Probes'),
+              value: m?.probes,
+              note:
+                m?.short && t('{{minutes}} min', { minutes: m.short.window }),
+              amount: Number.NaN,
+              match: ['probe'],
+            },
+          ]
+        : []),
       {
         label: rows.some((r) => r.metrics?.duration)
           ? t('Total time')
-          : t('First token') + ' ' + (m?.percentile ?? ''),
+          : `${t('First token')} ${m?.percentile ?? ''}`,
         value: seconds(m?.duration ?? m?.latency),
         note: m?.bucket
           ? t('Bucketed TTFT median')
-          : m?.samples && t('Requests') + ' ' + m.samples,
+          : m?.samples && `${t('Requests')} ${m.samples}`,
         amount: Number(m?.duration ?? m?.latency),
         match: ['latency', 'duration', 'prefer_latency'],
       },
       {
         label: t('Cost multiplier'),
-        value: m?.cost && '×' + m.cost,
+        value: m?.cost && `×${m.cost}`,
         amount: Number(m?.cost),
         match: ['cost'],
       },
       {
         label: t('Slow first tokens'),
-        value: m?.slow && m.slow.fraction + ' · ' + Number(m.slow.rate) + '%',
+        value: m?.slow && `${m.slow.fraction} · ${Number(m.slow.rate)}%`,
         note:
           m?.slow &&
-          '>' +
-            seconds(m.slow.ms) +
-            ' · ' +
-            t('Last {{minutes}} min', { minutes: Number(m.slow.minutes) }),
+          `>${seconds(m.slow.ms)} · ${t('Last {{minutes}} min', {
+            minutes: Number(m.slow.minutes),
+          })}`,
         amount: Number(m?.slow?.rate),
         match: ['slow'],
       },
       {
         label: t('IQ checks'),
-        value: m?.iq && m.iq.fraction + ' · ' + Number(m.iq.rate) + '%',
+        value: m?.iq && `${m.iq.fraction} · ${Number(m.iq.rate)}%`,
         note:
           m?.iq &&
-          (m.iq.verdict === 'pass' ? t('Passed') : t('Failed')) +
-            ' · ≥' +
-            Number(m.iq.limit) +
-            '%',
+          `${m.iq.verdict === 'pass' ? t('Passed') : t('Failed')} · ≥${Number(
+            m.iq.limit
+          )}%`,
         amount: Number(m?.iq?.rate),
         match: ['iq', 'iq_latest'],
       },
@@ -594,16 +634,16 @@ function comparisonRows(
         label: t('Balance'),
         value:
           m?.balance &&
-          Number(m.balance.value).toFixed(2) + ' ' + m.balance.unit,
-        note: m?.balance && '≥' + m.balance.floor + ' ' + m.balance.unit,
+          `${Number(m.balance.value).toFixed(2)} ${m.balance.unit}`,
+        note: m?.balance && `≥${m.balance.floor} ${m.balance.unit}`,
         amount: Number(m?.balance?.value),
         match: ['balance'],
       },
       ...(rows.some((r) => r.metrics?.cache)
         ? [
             {
-              label: t('Cache hit rate') + ' P10',
-              value: m?.cache && m.cache + '%',
+              label: `${t('Cache hit rate')} P10`,
+              value: m?.cache && `${m.cache}%`,
               note: '',
               amount: Number(m?.cache),
               match: ['cache_low', 'prefer_cache'],
@@ -613,7 +653,9 @@ function comparisonRows(
     ]
   })
   return cells[0].map(({ label, match }, index) => {
-    const max = ['rate', 'slow', 'iq', 'cache_low'].includes(match[0])
+    const max = ['rate', 'long_rate', 'slow', 'iq', 'cache_low'].includes(
+      match[0]
+    )
       ? 100
       : Math.max(0, ...cells.map((items) => items[index].amount || 0))
     return {

@@ -17,41 +17,37 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { GalleryRow } from '@/features/iq-test'
-import type { PelicanResult } from '@/features/iq-test/api'
+import { GroupIQPreview } from '@/features/iq-test'
+import type { PelicanIndexEntry } from '@/features/iq-test/api'
 import { formatCompactNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { ServiceStatusMetric, ServiceStatusSnapshot } from '../types'
 import { StatusTimeline } from './status-timeline'
 
-const DEFAULT_VISIBLE_ITEMS = 8
-
 type GroupRow = {
   name: string
   metric?: ServiceStatusMetric
-  items: PelicanResult[]
+  items: PelicanIndexEntry[]
 }
 
-export function StatusSection({
+export const StatusSection = memo(function StatusSection({
   snapshot,
   results,
   failed,
 }: {
   snapshot?: ServiceStatusSnapshot
-  results?: PelicanResult[]
+  results?: PelicanIndexEntry[]
   failed: boolean
 }) {
   const { t } = useTranslation()
   const showCacheHitRate = snapshot?.show_cache_hit_rate === true
   const [search, setSearch] = useState('')
-  const [expanded, setExpanded] = useState(false)
   const [previewId, setPreviewId] = useState<string>()
   const normalizedSearch = search.trim().toLowerCase()
   const groups = useMemo(() => {
@@ -67,16 +63,10 @@ export function StatusSection({
     return [...rows.values()].sort(
       (a, b) => Number(!!b.items.length) - Number(!!a.items.length)
     )
-  }, [snapshot, results])
-  const filteredGroups = groups.filter(({ name }) =>
+  }, [snapshot?.groups, results])
+  const visibleGroups = groups.filter(({ name }) =>
     name.toLowerCase().includes(normalizedSearch)
   )
-  const visibleGroups =
-    expanded || normalizedSearch
-      ? filteredGroups
-      : filteredGroups.slice(0, DEFAULT_VISIBLE_ITEMS)
-  const canToggle =
-    !normalizedSearch && filteredGroups.length > DEFAULT_VISIBLE_ITEMS
   // A refresh can remove the selected work while its dialog is open.
   const selectedId =
     previewId &&
@@ -92,151 +82,187 @@ export function StatusSection({
   if (!snapshot) missingMetric = t('Unable to load service status')
   else if (snapshot.groups_truncated) missingMetric = t('No data')
 
+  const hasPreviews = groups.some(({ items }) => items.length > 0)
+  const columns = cn(
+    'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-3 sm:gap-x-3 sm:px-4 lg:gap-x-5',
+    showCacheHitRate
+      ? 'md:grid-cols-[minmax(0,15%)_8%_minmax(0,1fr)_10%_12%_13%_5.25rem]'
+      : 'md:grid-cols-[minmax(0,15%)_9%_minmax(0,1fr)_11%_14%_5.25rem]',
+    !hasPreviews &&
+      (showCacheHitRate
+        ? 'md:grid-cols-[minmax(0,15%)_8%_minmax(0,1fr)_10%_12%_13%]'
+        : 'md:grid-cols-[minmax(0,15%)_9%_minmax(0,1fr)_11%_14%]')
+  )
   return (
-    <section className='space-y-2.5'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
+    <section className='flex flex-col gap-1.5'>
+      <div className='flex items-center justify-between gap-2'>
         <h2 className='text-base font-semibold tracking-tight'>
           {t('Group status')}
         </h2>
         {(groups.length > 1 || search) && (
-          <div className='relative w-40 sm:w-60'>
-            <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
+          <div className='relative w-40 sm:w-56'>
+            <Search className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2' />
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={t('Search groups...')}
-              className='h-8 pl-9 text-sm'
+              className='h-7 pr-2 pl-8 text-xs'
               aria-label={t('Search groups...')}
             />
           </div>
         )}
       </div>
-
       {failed && visibleGroups.length > 0 && (
         <p role='status' className='text-muted-foreground text-xs'>
           {t('Test results')} · {t('Request failed')}
         </p>
       )}
-      <div className='grid grid-cols-1 gap-2.5'>
+      <div
+        data-cinematic-card='panel'
+        className='bg-card divide-border/70 divide-y overflow-hidden rounded-xl border shadow-xs'
+      >
         {visibleGroups.length === 0 ? (
-          <div className='text-muted-foreground col-span-full py-10 text-center text-sm'>
+          <div className='text-muted-foreground py-10 text-center text-sm'>
             {normalizedSearch ? t('No matching results') : emptyGallery}
           </div>
         ) : (
-          visibleGroups.map(({ name, metric, items }) => (
-            <article
-              key={name}
-              data-cinematic-card='panel'
-              className='bg-card min-w-0 overflow-hidden rounded-xl border shadow-xs'
+          <>
+            <div
+              aria-hidden='true'
+              className={cn(
+                columns,
+                'bg-muted/40 text-muted-foreground hidden min-h-8 py-1 text-right text-xs font-medium md:grid'
+              )}
             >
-              <div className='grid grid-cols-[minmax(5rem,1fr)_minmax(0,auto)] items-center gap-2 px-3 py-2 sm:px-4 md:grid-cols-[minmax(8rem,15%)_minmax(0,1fr)_auto] md:gap-5'>
-                <div className={metric ? 'min-w-0' : 'col-span-full min-w-0'}>
-                  <h3 className='truncate text-base font-semibold' title={name}>
-                    {name}
-                  </h3>
-                  <p className='text-muted-foreground text-xs'>
-                    {metric ? (
+              <span className='text-left'>{t('Group')}</span>
+              <span>{t('Requests')}</span>
+              <div className='flex min-w-0 items-center justify-between gap-2 text-[11px] tabular-nums'>
+                <span>{snapshot?.periods[0]?.bucket_label}</span>
+                <span className='hidden truncate lg:block'>
+                  {t('Request success timeline')}
+                </span>
+                <span>{snapshot?.periods.at(-1)?.bucket_label}</span>
+              </div>
+              <span>{t('Success rate')}</span>
+              {showCacheHitRate && <span>{t('Cache hit rate P10')}</span>}
+              <span>{t('P50 first-token response')}</span>
+              {hasPreviews && (
+                <span className='text-center'>{t('IQ Test')}</span>
+              )}
+            </div>
+            {visibleGroups.map(({ name, metric, items }) => {
+              const ttft = metric?.p50_ttft_ms ?? metric?.p75_ttft_ms
+              return (
+                <article
+                  key={name}
+                  className={cn(
+                    columns,
+                    'hover:bg-muted/35 min-h-11 py-[3px] tabular-nums md:py-1'
+                  )}
+                >
+                  <div className='flex min-w-0 flex-col md:contents'>
+                    <div className='flex min-w-0 items-center justify-between gap-2 md:contents'>
+                      <h3
+                        className='min-w-0 truncate text-sm leading-4 font-semibold md:leading-5'
+                        title={name}
+                      >
+                        {name}
+                      </h3>
+                      {metric && (
+                        <div className='text-muted-foreground shrink-0 text-right text-[11px] md:text-sm'>
+                          <span className='md:sr-only'>{t('Requests')} </span>
+                          {formatCompactNumber(metric.request_count)}
+                        </div>
+                      )}
+                    </div>
+                    {metric && snapshot ? (
                       <>
-                        {t('Requests')} ·{' '}
-                        {formatCompactNumber(metric.request_count)}
+                        <div className='order-last mt-0.5 min-w-0 md:order-none md:mt-0'>
+                          <StatusTimeline
+                            periods={snapshot.periods}
+                            series={metric.series}
+                            showCacheHitRate={showCacheHitRate}
+                            compact
+                          />
+                        </div>
+                        <div className='flex flex-wrap items-center gap-x-3 text-right text-[11px] font-medium md:contents md:text-sm'>
+                          <div>
+                            <span className='text-muted-foreground font-normal md:sr-only'>
+                              {t('Success rate')}{' '}
+                            </span>
+                            {metric.success_rate == null
+                              ? t('No data')
+                              : `${metric.success_rate.toFixed(2)}%`}
+                          </div>
+                          {showCacheHitRate && (
+                            <div
+                              title={t(
+                                'Cache read tokens divided by total input tokens'
+                              )}
+                            >
+                              <span className='text-muted-foreground font-normal md:sr-only'>
+                                {t('Cache hit rate P10')}{' '}
+                              </span>
+                              {metric.cache_hit_rate == null
+                                ? t('No data')
+                                : `${metric.cache_hit_rate.toFixed(2)}%`}
+                            </div>
+                          )}
+                          <div title={t('P50 first-token response')}>
+                            <span className='text-muted-foreground font-normal md:hidden'>
+                              P50{' '}
+                            </span>
+                            <span className='sr-only'>
+                              {t('P50 first-token response')}{' '}
+                            </span>
+                            {ttft == null
+                              ? t('No data')
+                              : `${ttft.toLocaleString()} ms`}
+                          </div>
+                        </div>
                       </>
                     ) : (
-                      missingMetric
-                    )}
-                  </p>
-                </div>
-                {metric && (
-                  <div
-                    className={cn(
-                      'flex justify-end gap-2 text-right sm:gap-6 md:col-start-3 md:row-start-1',
-                      showCacheHitRate
-                        ? 'md:min-w-64 max-[365px]:col-span-full max-[365px]:justify-between'
-                        : 'md:min-w-44'
-                    )}
-                  >
-                    <div>
-                      <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
-                        {metric.success_rate == null
-                          ? t('No data')
-                          : `${metric.success_rate.toFixed(2)}%`}
-                      </div>
-                      <div className='text-muted-foreground text-xs'>
-                        {t('Success rate')}
-                      </div>
-                    </div>
-                    {showCacheHitRate && (
-                      <div
-                        title={t(
-                          'Cache read tokens divided by total input tokens'
+                      <span
+                        className={cn(
+                          'text-muted-foreground text-xs',
+                          showCacheHitRate ? 'md:col-span-5' : 'md:col-span-4'
                         )}
                       >
-                        <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
-                          {metric.cache_hit_rate == null
-                            ? t('No data')
-                            : `${metric.cache_hit_rate.toFixed(2)}%`}
-                        </div>
-                        <div className='text-muted-foreground text-xs'>
-                          {t('Cache hit rate P10')}
-                        </div>
-                      </div>
+                        {missingMetric}
+                      </span>
                     )}
-                    <div>
-                      <div className='text-sm font-semibold tabular-nums sm:min-w-16'>
-                        {(metric.p50_ttft_ms ?? metric.p75_ttft_ms) == null
-                          ? t('No data')
-                          : `${(metric.p50_ttft_ms ?? metric.p75_ttft_ms)!.toLocaleString()} ms`}
-                      </div>
-                      <div className='text-muted-foreground text-xs'>
-                        {t('P50 first-token response')}
-                      </div>
-                    </div>
                   </div>
-                )}
-                {metric && snapshot && (
-                  <div className='col-span-full min-w-0 md:col-span-1 md:col-start-2 md:row-start-1'>
-                    <StatusTimeline
-                      periods={snapshot.periods}
-                      series={metric.series}
-                      showCacheHitRate={showCacheHitRate}
-                      compact
+                  {items.length > 0 ? (
+                    <GroupIQPreview
+                      name={name}
+                      items={items}
+                      selectedId={selectedId}
+                      onSelect={setPreviewId}
                     />
-                  </div>
-                )}
-              </div>
-              {items.length > 0 && (
-                <div className='bg-muted/20 border-t px-3 py-2 sm:px-4'>
-                  <GalleryRow
-                    name={name}
-                    items={items}
-                    selectedId={selectedId}
-                    onSelect={setPreviewId}
-                  />
-                </div>
-              )}
-            </article>
-          ))
-        )}
-      </div>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        {snapshot?.groups_truncated && (
-          <p className='text-muted-foreground text-xs'>
-            {t('Showing {{visible}} of {{total}} active items.', {
-              visible: snapshot.groups.length,
-              total: snapshot.groups_total,
+                  ) : (
+                    hasPreviews && (
+                      <span
+                        aria-hidden='true'
+                        className='text-muted-foreground/50 hidden text-center text-sm md:block'
+                      >
+                        —
+                      </span>
+                    )
+                  )}
+                </article>
+              )
             })}
-          </p>
-        )}
-        {canToggle && (
-          <Button
-            type='button'
-            variant='ghost'
-            size='sm'
-            onClick={() => setExpanded((value) => !value)}
-          >
-            {expanded ? t('Collapse') : t('Show all')}
-          </Button>
+          </>
         )}
       </div>
+      {snapshot?.groups_truncated && (
+        <p className='text-muted-foreground text-xs'>
+          {t('Showing {{visible}} of {{total}} active items.', {
+            visible: snapshot.groups.length,
+            total: snapshot.groups_total,
+          })}
+        </p>
+      )}
     </section>
   )
-}
+})

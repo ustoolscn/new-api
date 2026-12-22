@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ColumnDef } from '@tanstack/react-table'
+import type { ColumnDef } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 
 import { MaskedValueDisplay } from '@/components/masked-value-display'
@@ -28,12 +28,17 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { formatQuota, formatTimestampToDate } from '@/lib/format'
+import { formatTimestampToDate } from '@/lib/format'
 
-import { REDEMPTION_FILTER_EXPIRED, REDEMPTION_STATUSES } from '../constants'
-import { isRedemptionExpired, isTimestampExpired } from '../lib'
-import { type Redemption } from '../types'
+import {
+  getRedemptionStatus,
+  isTimestampExpired,
+  maskRedemptionKey,
+} from '../lib'
+import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { RedemptionClaimActions } from './redemption-claims'
+import { RedemptionQuota } from './redemption-quota'
 
 export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
   const { t } = useTranslation()
@@ -77,7 +82,12 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       header: t('Name'),
       meta: { mobileTitle: true },
       cell: ({ row }) => (
-        <span className='font-medium'>{row.getValue('name')}</span>
+        <div className='flex flex-col gap-0.5'>
+          <span className='font-medium'>{row.getValue('name')}</span>
+          <span className='text-muted-foreground text-xs'>
+            {row.original.shared ? t('Shared code') : t('Single-use code')}
+          </span>
+        </div>
       ),
       size: 180,
     },
@@ -86,23 +96,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       header: t('Status'),
       meta: { mobileBadge: true },
       cell: ({ row }) => {
-        const redemption = row.original
-        const statusValue = row.getValue('status') as number
-
-        // Check if expired
-        if (isRedemptionExpired(redemption.expired_time, statusValue)) {
-          return (
-            <StatusBadge
-              label={t('Expired')}
-              variant='warning'
-              copyable={false}
-              className='-ml-1.5'
-            />
-          )
-        }
-
-        const statusConfig = REDEMPTION_STATUSES[statusValue]
-
+        const statusConfig = getRedemptionStatus(row.original)
         if (!statusConfig) {
           return null
         }
@@ -116,20 +110,8 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
           />
         )
       },
-      filterFn: (row, id, value) => {
-        const redemption = row.original
-        const statusValue = row.getValue(id) as number
-
-        // Check if expired status is being filtered
-        if (value.includes(REDEMPTION_FILTER_EXPIRED)) {
-          if (isRedemptionExpired(redemption.expired_time, statusValue)) {
-            return true
-          }
-        }
-
-        // Check regular status
-        return value.includes(String(statusValue))
-      },
+      filterFn: (row, _id, value) =>
+        value.includes(String(getRedemptionStatus(row.original)?.value)),
       size: 120,
     },
     {
@@ -139,7 +121,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       cell: function CodeCell({ row }) {
         const redemption = row.original
         const key = redemption.key
-        const maskedKey = `${key.slice(0, 8)}${'*'.repeat(16)}${key.slice(-8)}`
+        const maskedKey = maskRedemptionKey(key)
 
         return (
           <MaskedValueDisplay
@@ -152,23 +134,59 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
         )
       },
       enableSorting: false,
-      size: 320,
+      size: 180,
     },
     {
       accessorKey: 'quota',
       header: t('Quota'),
+      cell: ({ row }) => <RedemptionQuota code={row.original} />,
+      size: 120,
+    },
+    {
+      accessorKey: 'used_user_id',
+      header: t('Redemption details'),
+      meta: { mobileHidden: true },
       cell: ({ row }) => {
-        const quota = row.getValue('quota') as number
+        const userId = row.getValue('used_user_id') as number
+        const redemption = row.original
+
+        if (redemption.shared) {
+          return <RedemptionClaimActions code={redemption} />
+        }
+
+        if (userId === 0) {
+          return <span className='text-muted-foreground text-sm'>-</span>
+        }
+
         return (
-          <StatusBadge
-            label={formatQuota(quota)}
-            variant='neutral'
-            copyable={false}
-            className='-ml-1.5'
-          />
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <StatusBadge
+                  label={t('User {{id}}', { id: userId })}
+                  variant='neutral'
+                  copyable={false}
+                  className='cursor-help'
+                />
+              }
+            />
+            <TooltipContent>
+              <div className='space-y-1 text-xs'>
+                <div>
+                  {t('User ID:')} {userId}
+                </div>
+                {redemption.redeemed_time > 0 && (
+                  <div>
+                    {t('Redeemed:')}{' '}
+                    {formatTimestampToDate(redemption.redeemed_time)}
+                  </div>
+                )}
+              </div>
+            </TooltipContent>
+          </Tooltip>
         )
       },
-      size: 120,
+      size: 230,
     },
     {
       accessorKey: 'created_time',
@@ -176,7 +194,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       meta: { mobileHidden: true },
       cell: ({ row }) => {
         return (
-          <div className='min-w-[160px] font-mono text-sm'>
+          <div className='text-sm tabular-nums'>
             {formatTimestampToDate(row.getValue('created_time'))}
           </div>
         )
@@ -202,55 +220,13 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
         const isExpired = isTimestampExpired(expiredTime)
         return (
           <div
-            className={`min-w-[160px] font-mono text-sm ${isExpired ? 'text-destructive' : ''}`}
+            className={`text-sm tabular-nums ${isExpired ? 'text-destructive' : ''}`}
           >
             {formatTimestampToDate(expiredTime)}
           </div>
         )
       },
       size: 180,
-    },
-    {
-      accessorKey: 'used_user_id',
-      header: t('Redeemed By'),
-      meta: { mobileHidden: true },
-      cell: ({ row }) => {
-        const userId = row.getValue('used_user_id') as number
-        const redemption = row.original
-
-        if (userId === 0) {
-          return <span className='text-muted-foreground text-sm'>-</span>
-        }
-
-        return (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <StatusBadge
-                  label={t('User {{id}}', { id: userId })}
-                  variant='neutral'
-                  copyable={false}
-                  className='cursor-help'
-                />
-              }
-            ></TooltipTrigger>
-            <TooltipContent>
-              <div className='space-y-1 text-xs'>
-                <div>
-                  {t('User ID:')} {userId}
-                </div>
-                {redemption.redeemed_time > 0 && (
-                  <div>
-                    {t('Redeemed:')}{' '}
-                    {formatTimestampToDate(redemption.redeemed_time)}
-                  </div>
-                )}
-              </div>
-            </TooltipContent>
-          </Tooltip>
-        )
-      },
-      size: 140,
     },
     {
       id: 'actions',

@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/availability"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
 const (
@@ -98,6 +99,10 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 	}
 
 	periods, bucketRanges := serviceStatusPeriods(start, bucketCount, granularity)
+	// The model-group editor is authoritative, including for historical
+	// periods. Old abilities and measurements may outlive a removed group.
+	current := ratio_setting.GetGroupRatioCopy()
+	delete(current, "")
 	rows, err := model.GetPerfMetricStatusSeries(start.Unix(), end.Unix(), bucketRanges)
 	if err != nil {
 		return nil, err
@@ -106,6 +111,9 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 	overall := newServiceStatusAccumulator(bucketCount)
 	groupAccumulators := make(map[string]*serviceStatusAccumulator)
 	for _, row := range rows {
+		if _, ok := current[row.Group]; !ok {
+			continue
+		}
 		for index, bucket := range row.Buckets {
 			value := counters{
 				requestCount:    bucket.RequestCount,
@@ -121,6 +129,9 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 
 	hotBuckets.Range(func(key, value any) bool {
 		bucketKey := key.(bucketKey)
+		if _, ok := current[bucketKey.group]; !ok {
+			return true
+		}
 		index := serviceStatusBucketIndex(bucketKey.bucketTs, bucketRanges)
 		if index < 0 {
 			return true
@@ -139,15 +150,12 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 	groupsTruncated := groupsTotal > serviceStatusMaxGroups
 	groupNames := serviceStatusMetricNames(groups, serviceStatusMaxGroups)
 
-	overallTtft, err := model.GetPerfMetricTtftHistogramOverallSeries(start.Unix(), end.Unix(), bucketRanges)
+	// The overall histogram includes current groups beyond the display cap.
+	groupTtft, err := model.GetPerfMetricTtftHistogramGroupSeries(start.Unix(), end.Unix(), bucketRanges, serviceStatusMetricNames(groups, 0))
 	if err != nil {
 		return nil, err
 	}
-	groupTtft, err := model.GetPerfMetricTtftHistogramGroupSeries(start.Unix(), end.Unix(), bucketRanges, groupNames)
-	if err != nil {
-		return nil, err
-	}
-	addServiceStatusHistogramSeries(overall, overallTtft)
+	addServiceStatusHistogramSeries(overall, groupTtft)
 	addServiceStatusHistogramSeriesByName(groupAccumulators, groupTtft)
 
 	// Combine frequency counts before ranking, including for daily points,
@@ -170,6 +178,9 @@ func QueryServiceStatus(granularity string, requestedEndTimestamp int64) (*Servi
 		}
 	}
 	err = model.WalkPerfMetricDistributions(start.Unix(), end.Unix(), showCache, func(row model.PerfMetricDistribution) error {
+		if _, ok := current[row.GroupName]; !ok {
+			return nil
+		}
 		index := serviceStatusBucketIndex(row.BucketTs, bucketRanges)
 		if index < 0 {
 			return nil

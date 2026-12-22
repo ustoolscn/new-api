@@ -9,7 +9,7 @@ import (
 const (
 	routeHistorySize = 30
 	// Keep the retention limit and dashboard lookback in sync.
-	RouteIQRetentionSeconds = 31 * 3600
+	RouteIQRetentionSeconds = RouteSampleRetentionSeconds
 )
 
 // For windows shorter than 30 minutes, only the dashboard reads the missing
@@ -73,11 +73,18 @@ func (s *RouteState) DisplayHealth() (map[int]RouteHealth, error) {
 		return nil, err
 	}
 	health := maps.Clone(s.Health)
-	var queries []any
 	for id, h := range health {
 		key := routeKey{revision: s.Name, id: id, image: s.Rules[id].Image}
 		h.History = mergeRouteHistory(h.History, earlier[key], s.Policy.Window)
 		h.HistoryMinutes = max(routeHistorySize, s.Policy.Window)
+		health[id] = h
+	}
+	return health, s.extendIQHistory(health)
+}
+
+func (s *RouteState) extendIQHistory(health map[int]RouteHealth) error {
+	var queries []any
+	for id, h := range health {
 		// Any append must allocate its own backing array, even if the
 		// in-window slice happens to have spare capacity.
 		h.IQHistory = slices.Clip(h.IQHistory)
@@ -102,7 +109,7 @@ func (s *RouteState) DisplayHealth() (map[int]RouteHealth, error) {
 		sql := strings.Repeat("SELECT * FROM (?) AS iq_rows UNION ALL ", len(batch))
 		var rows []RouteDelta
 		if err := DB.Raw(strings.TrimSuffix(sql, " UNION ALL ")+" ORDER BY stamp DESC, id DESC", batch...).Scan(&rows).Error; err != nil {
-			return nil, err
+			return err
 		}
 		for _, row := range rows {
 			h := health[row.ChannelID]
@@ -110,5 +117,5 @@ func (s *RouteState) DisplayHealth() (map[int]RouteHealth, error) {
 			health[row.ChannelID] = h
 		}
 	}
-	return health, nil
+	return nil
 }

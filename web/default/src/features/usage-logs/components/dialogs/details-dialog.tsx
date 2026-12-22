@@ -63,6 +63,7 @@ import type { UsageLog } from '../../data/schema'
 import {
   parseLogOther,
   formatTrafficSize,
+  getLogModels,
   getLogTrafficBytes,
   getParamOverrideActionLabel,
   parseAuditLine,
@@ -86,6 +87,7 @@ import {
   type ModerationResult,
   type RequestSnapshot,
 } from '../../types'
+import { ReasoningLevelBadge } from '../model-badge'
 
 // Maps a channel-update changed-field token (as recorded by the backend audit)
 // to its i18n label key for display in the audit details.
@@ -802,6 +804,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const details = props.log.content ?? ''
   const other = parseLogOther(props.log.other)
+  const models = getLogModels(props.log.model_name, other, props.isAdmin)
   const typeConfig = getLogTypeConfig(props.log.type)
 
   const isViolation = isViolationFeeLog(other)
@@ -820,6 +823,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const showAdminIp =
     !!props.log.ip && (showTiming || (props.isAdmin && isTopup))
   const adminInfo = other?.admin_info
+  const wsMode = props.isAdmin ? adminInfo?.responses_ws_mode : undefined
+  let transportLabel = 'WebSocket'
+  if (wsMode === 'passthrough') {
+    transportLabel = t('WebSocket Passthrough')
+  } else if (wsMode === 'http_bridge') {
+    transportLabel = t('WebSocket HTTP Bridge')
+  }
   const requestSnapshot =
     props.isAdmin && adminInfo?.request_snapshot
       ? adminInfo.request_snapshot
@@ -936,12 +946,6 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const useChannel = other?.admin_info?.use_channel
   const channelChain =
     useChannel && useChannel.length > 0 ? useChannel.join(' → ') : undefined
-  let reasoningEffortVariant: StatusBadgeProps['variant'] = 'green'
-  if (other?.reasoning_effort === 'high') {
-    reasoningEffortVariant = 'orange'
-  } else if (other?.reasoning_effort === 'medium') {
-    reasoningEffortVariant = 'yellow'
-  }
 
   const totalTimeMs =
     typeof props.log.use_time === 'number' && props.log.use_time > 0
@@ -1041,7 +1045,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
                   </div>
                   <div className='bg-muted flex h-2 overflow-hidden rounded-full'>
                     <div
-                      className='bg-amber-500/85 h-full'
+                      className='h-full bg-amber-500/85'
                       style={{ width: `${ttftPct}%` }}
                     />
                     <div
@@ -1071,7 +1075,15 @@ export function DetailsDialog(props: DetailsDialogProps) {
             </div>
           )}
 
-          <div className='w-full max-w-full min-w-0 space-y-2.5 overflow-x-hidden py-1 sm:space-y-3'>
+          {renderLogDetails()}
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
+
+  function renderLogDetails() {
+    return (
+      <div className='w-full max-w-full min-w-0 space-y-2.5 overflow-x-hidden py-1 sm:space-y-3'>
         {/* Overview section - key identifiers */}
         <div className='min-w-0 space-y-1'>
           {props.log.request_id && (
@@ -1086,6 +1098,43 @@ export function DetailsDialog(props: DetailsDialogProps) {
               label={t('Upstream Request ID')}
               value={props.log.upstream_request_id}
               mono
+            />
+          )}
+          {(models.upstreamModel || models.responseModel) && (
+            <DetailRow
+              label={t('Request Model')}
+              value={props.log.model_name}
+              mono
+            />
+          )}
+          {models.upstreamModel && (
+            <DetailRow
+              label={t('Upstream Request Model')}
+              value={models.upstreamModel}
+              mono
+            />
+          )}
+          {models.responseModel && (
+            <DetailRow
+              label={t('Response Model')}
+              value={
+                <bdi
+                  className={cn(
+                    models.responseModelMismatch &&
+                      'font-medium text-amber-700 dark:text-amber-400'
+                  )}
+                >
+                  {models.responseModel}
+                </bdi>
+              }
+              mono
+            />
+          )}
+
+          {models.reasoningEffort && (
+            <DetailRow
+              label={t('Reasoning level')}
+              value={<ReasoningLevelBadge level={models.reasoningEffort} />}
             />
           )}
 
@@ -1144,15 +1193,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
                   <span className='inline-flex items-center rounded border border-violet-500/25 bg-violet-500/12 px-1.5 py-px font-mono text-[11px] leading-tight font-semibold text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300'>
                     WS
                   </span>
-                  <span>
-                    {props.isAdmin &&
-                    adminInfo?.responses_ws_mode === 'passthrough'
-                      ? t('WebSocket Passthrough')
-                      : props.isAdmin &&
-                          adminInfo?.responses_ws_mode === 'http_bridge'
-                        ? t('WebSocket HTTP Bridge')
-                        : 'WebSocket'}
-                  </span>
+                  <span>{transportLabel}</span>
                 </span>
               }
             />
@@ -1563,21 +1604,6 @@ export function DetailsDialog(props: DetailsDialogProps) {
           </DetailSection>
         )}
 
-        {/* Reasoning effort */}
-        {other?.reasoning_effort && (
-          <DetailRow
-            label={t('Reasoning Effort')}
-            value={
-              <StatusBadge
-                label={other.reasoning_effort}
-                variant={reasoningEffortVariant}
-                size='sm'
-                copyable={false}
-              />
-            }
-          />
-        )}
-
         {/* System prompt override */}
         {other?.is_system_prompt_overwritten && (
           <DetailRow
@@ -1591,22 +1617,6 @@ export function DetailsDialog(props: DetailsDialogProps) {
               />
             }
           />
-        )}
-
-        {/* Model mapping */}
-        {other?.is_model_mapped && other?.upstream_model_name && (
-          <DetailSection label={t('Model Mapping')}>
-            <DetailRow
-              label={t('Request Model')}
-              value={props.log.model_name}
-              mono
-            />
-            <DetailRow
-              label={t('Actual Model')}
-              value={other.upstream_model_name}
-              mono
-            />
-          </DetailSection>
         )}
 
         {/* Token breakdown (for consume/error types with token data) */}
@@ -1803,11 +1813,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
             </div>
           </div>
         )}
-          </div>
-        </div>
-      </SheetContent>
-    </Sheet>
-  )
+      </div>
+    )
+  }
 }
 
 function isDisplayableType(type: number): boolean {

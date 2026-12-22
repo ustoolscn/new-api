@@ -31,9 +31,10 @@ func OaiChatToResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	if err := common.Unmarshal(body, &chatResp); err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	if oaiError := chatResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	if apiErr := relaycommon.UpstreamBodyError(chatResp.GetOpenAIError()); apiErr != nil {
+		return nil, apiErr
 	}
+	info.ObserveResponseModel(chatResp.Model)
 
 	if responseID := helper.GetResponseID(c); responseID != "" {
 		chatResp.Id = responseID
@@ -88,19 +89,11 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return true
 	}
 
+	var outcome relaycommon.ChatStreamOutcome
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if streamErr != nil {
 			sr.Stop(streamErr)
 			return
-		}
-
-		var errorResp dto.OpenAITextResponse
-		if err := common.UnmarshalJsonStr(data, &errorResp); err == nil {
-			if oaiError := errorResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-				streamErr = types.WithOpenAIError(*oaiError, resp.StatusCode)
-				sr.Stop(streamErr)
-				return
-			}
 		}
 
 		var chunk dto.ChatCompletionsStreamResponse
@@ -110,6 +103,12 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return
 		}
 
+		outcome.Observe(&chunk, data)
+		if outcome.Err != nil {
+			sr.Stop(outcome.Err)
+			return
+		}
+		info.ObserveResponseModel(chunk.Model)
 		results, err := relayconvert.ConvertStreamResponseChunk(c, info, state, &chunk)
 		if err != nil {
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
@@ -129,9 +128,11 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			}
 		}
 	})
-
 	if streamErr != nil {
 		return nil, streamErr
+	}
+	if err := outcome.Check(c.Request.Context(), info.StreamStatus); err != nil {
+		return nil, err
 	}
 
 	usage := state.Usage()

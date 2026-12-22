@@ -26,19 +26,9 @@ import {
   Network,
   RadioTower,
   RefreshCw,
-  Settings2,
   Sliders,
-  TrendingDown,
-  TrendingUp,
 } from 'lucide-react'
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -57,10 +47,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import type { ChannelRow } from '@/features/smart-routing/channel-overview'
 import {
   ChannelEditor,
   GroupSettings,
-  type Health,
 } from '@/features/smart-routing/group-settings'
 import { RouteUsageProvider } from '@/features/smart-routing/route-usage'
 import { StrategyLibrary } from '@/features/smart-routing/strategy-library'
@@ -79,76 +69,14 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { isTagAggregateRow, parseGroupsList } from '../lib'
 import type { Channel } from '../types'
-import { formatRouteAmount } from './channel-routing-cells'
+import { ChannelGroupShortcut } from './channel-group-links'
+import {
+  ChannelRoutingContext,
+  useChannelRouting,
+  type ChannelRoutingContextValue,
+  type ChannelPanelType,
+} from './channel-routing-context'
 import { ChannelProbeConfigDialog } from './dialogs/channel-probe-config-dialog'
-
-export type SmartRouteRow = {
-  traffic_at?: number
-  preferred_models?: string[]
-  fallback_models?: string[]
-  today_cost?: number | null
-  today_billed?: number | null
-  today_profit?: number | null
-  balance_floor: number
-  minimum?: number
-  probe_minimum?: number
-  auto: boolean
-  strategy_id?: number
-  strategy_name?: string
-  group: string
-  group_ratio: number
-  id: number
-  name: string
-  enabled: boolean
-  managed: boolean
-  priority: number
-  weight: number
-  cost: number | null
-  balance_source: string
-  window_end: number
-  window: number
-  health: Health
-}
-
-export type ChannelPanelType = 'group-ratios' | 'strategies' | 'history'
-
-export type GroupRoutingSummary = {
-  group: string
-  groupRatio: number
-  totalChannels: number
-  healthyCount: number
-  auto: boolean
-  managed: boolean
-  badCount: number
-  requests: number
-  todayBilled: number | null
-  todayCost: number | null
-  todayProfit: number | null
-  fallbackModels: string[]
-  strategyName?: string
-}
-
-type ChannelRoutingContextValue = {
-  canViewRouting: boolean
-  canEditRouting: boolean
-  canEditGroupRatios: boolean
-  isFetchingRouting: boolean
-  rows: SmartRouteRow[]
-  byChannelId: Map<number, SmartRouteRow[]>
-  byChannelGroup: Map<string, SmartRouteRow>
-  groupSummaryMap: Map<string, GroupRoutingSummary>
-  groupSummaries: GroupRoutingSummary[]
-  totalWarnings: number
-  openChannelEditor: (target: { id: number; group: string; name: string }) => void
-  openChannelProbeConfig: (target: { id: number; name: string }) => void
-  openGroupSettings: (group: string) => void
-  openPanel: (panel: ChannelPanelType | undefined, historyGroup?: string) => void
-  refetchRouting: () => void
-}
-
-const ChannelRoutingContext = createContext<ChannelRoutingContextValue | null>(
-  null
-)
 
 const channelsRoute = getRouteApi('/_authenticated/channels/')
 
@@ -369,7 +297,7 @@ export function ChannelRoutingProvider({ children }: { children: ReactNode }) {
         const { data } = await api.get<{
           success: boolean
           message?: string
-          data?: SmartRouteRow[]
+          data?: ChannelRow[]
         }>('/api/channel/group-routing', { params: { overview: true } })
         if (!data.success || !Array.isArray(data.data)) return []
         return data.data
@@ -379,88 +307,26 @@ export function ChannelRoutingProvider({ children }: { children: ReactNode }) {
     },
   })
 
-  const rows = useMemo(() => routingQuery.data ?? [], [routingQuery.data])
+  const rows = useMemo(
+    () => (canViewRouting ? (routingQuery.data ?? []) : []),
+    [canViewRouting, routingQuery.data]
+  )
 
-  const { byChannelId, byChannelGroup, groupSummaryMap, groupSummaries, totalWarnings } =
-    useMemo(() => {
-      const channelMap = new Map<number, SmartRouteRow[]>()
-      const channelGroupMap = new Map<string, SmartRouteRow>()
-      const groupMap = new Map<string, GroupRoutingSummary>()
-      const fallbackMap = new Map<string, Set<string>>()
-      let warnings = 0
+  const { byChannelId, groupNames, totalWarnings } = useMemo(() => {
+    const byChannelId = new Map<number, ChannelRow[]>()
+    const groups = new Set<string>()
+    let totalWarnings = 0
 
-      for (const row of rows) {
-        const list = channelMap.get(row.id) ?? []
-        list.push(row)
-        channelMap.set(row.id, list)
-        channelGroupMap.set(`${row.id}::${row.group}`, row)
+    for (const row of rows) {
+      const list = byChannelId.get(row.id) ?? []
+      list.push(row)
+      byChannelId.set(row.id, list)
+      groups.add(row.group)
+      if (row.health?.bad || row.health?.pending_models) totalWarnings += 1
+    }
 
-        const isBad = Boolean(row.health?.bad || row.health?.pending_models)
-        if (isBad) warnings += 1
-
-        if (row.fallback_models?.length) {
-          const set = fallbackMap.get(row.group) ?? new Set<string>()
-          for (const model of row.fallback_models) set.add(model)
-          fallbackMap.set(row.group, set)
-        }
-
-        const existing = groupMap.get(row.group) ?? {
-          group: row.group,
-          groupRatio: row.group_ratio || 1,
-          totalChannels: 0,
-          healthyCount: 0,
-          auto: false,
-          managed: false,
-          badCount: 0,
-          requests: 0,
-          todayBilled: null,
-          todayCost: null,
-          todayProfit: null,
-          fallbackModels: [],
-          strategyName: row.strategy_name,
-        }
-        existing.totalChannels += 1
-        if (row.enabled && row.health?.ready && !isBad) {
-          existing.healthyCount += 1
-        }
-        if (row.auto) existing.auto = true
-        if (row.managed) existing.managed = true
-        if (isBad) existing.badCount += 1
-        existing.requests += row.health?.users ?? 0
-        if (row.today_billed != null) {
-          existing.todayBilled = (existing.todayBilled ?? 0) + row.today_billed
-        }
-        if (row.today_cost != null) {
-          existing.todayCost = (existing.todayCost ?? 0) + row.today_cost
-        }
-        if (row.today_profit != null) {
-          existing.todayProfit = (existing.todayProfit ?? 0) + row.today_profit
-        }
-        if (!existing.strategyName && row.strategy_name) {
-          existing.strategyName = row.strategy_name
-        }
-        groupMap.set(row.group, existing)
-      }
-
-      for (const [groupName, summary] of groupMap.entries()) {
-        summary.fallbackModels = [...(fallbackMap.get(groupName) ?? [])]
-      }
-
-      const summaries = [...groupMap.values()].sort(
-        (a, b) =>
-          b.requests - a.requests ||
-          Number(b.auto) - Number(a.auto) ||
-          a.group.localeCompare(b.group)
-      )
-
-      return {
-        byChannelId: channelMap,
-        byChannelGroup: channelGroupMap,
-        groupSummaryMap: groupMap,
-        groupSummaries: summaries,
-        totalWarnings: warnings,
-      }
-    }, [rows])
+    return { byChannelId, groupNames: [...groups], totalWarnings }
+  }, [rows])
 
   const openPanel = useCallback(
     (panel: ChannelPanelType | undefined, groupForHistory?: string) => {
@@ -516,9 +382,7 @@ export function ChannelRoutingProvider({ children }: { children: ReactNode }) {
       isFetchingRouting: routingQuery.isFetching,
       rows,
       byChannelId,
-      byChannelGroup,
-      groupSummaryMap,
-      groupSummaries,
+      groupNames,
       totalWarnings,
       openChannelEditor: setEditingChannel,
       openChannelProbeConfig: setProbeConfigChannel,
@@ -533,9 +397,7 @@ export function ChannelRoutingProvider({ children }: { children: ReactNode }) {
       routingQuery.isFetching,
       rows,
       byChannelId,
-      byChannelGroup,
-      groupSummaryMap,
-      groupSummaries,
+      groupNames,
       totalWarnings,
       openGroupSettings,
       openPanel,
@@ -690,10 +552,6 @@ export function ChannelRoutingProvider({ children }: { children: ReactNode }) {
   )
 }
 
-export function useChannelRouting() {
-  return useContext(ChannelRoutingContext)
-}
-
 /**
  * Compact inline smart-routing health + policy cell rendered inside every row
  * of the unified Channels table. Clicking edits that channel's routing rule
@@ -788,7 +646,7 @@ export function ChannelRoutingCell({ channel }: { channel: Channel }) {
           <span className={cn('size-1.5 shrink-0 rounded-full', dotClass)} />
           <span className='shrink-0'>{modeLabel}</span>
           {ratePct ? (
-            <span className='font-mono text-[10px] opacity-85 tabular-nums'>
+            <span className='font-mono text-[10px] tabular-nums opacity-85'>
               {ratePct}
             </span>
           ) : null}
@@ -825,13 +683,11 @@ export function ChannelRoutingCell({ channel }: { channel: Channel }) {
 
 /**
  * Unified top control strip inside Channels page combining live channel health,
- * smart-routing group quick switcher, and in-place drawers for Group Ratios,
+ * a shortcut to the routing overview, and in-place drawers for Group Ratios,
  * Strategy Library, and Switch History.
  */
 export function ChannelUnifiedHeaderBar({
   channelSummary,
-  activeGroupFilter,
-  onSelectGroupFilter,
 }: {
   channelSummary: {
     total: number
@@ -839,8 +695,6 @@ export function ChannelUnifiedHeaderBar({
     disabledCount: number
     avgLatency: number
   }
-  activeGroupFilter: string
-  onSelectGroupFilter: (group: string) => void
 }) {
   const { t } = useTranslation()
   const routing = useChannelRouting()
@@ -850,12 +704,13 @@ export function ChannelUnifiedHeaderBar({
       data-hairline-surface=''
       className='border-border/70 bg-card/70 divide-border/60 flex shrink-0 flex-col divide-y overflow-hidden rounded-xl border'
     >
-      {/* Row 1: Compact live metrics + unified in-place drawer actions */}
       <div className='flex flex-wrap items-center justify-between gap-3 px-4 py-2.5'>
         <div className='flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs'>
           <div className='flex items-center gap-2'>
             <RadioTower className='size-3.5 text-emerald-500' />
-            <span className='text-muted-foreground'>{t('Active Channels')}</span>
+            <span className='text-muted-foreground'>
+              {t('Active Channels')}
+            </span>
             <span className='font-mono font-semibold tabular-nums'>
               {channelSummary.enabledCount}
               <span className='text-muted-foreground font-normal'>
@@ -874,7 +729,9 @@ export function ChannelUnifiedHeaderBar({
 
           <div className='flex items-center gap-1.5'>
             <Activity className='text-primary size-3.5' />
-            <span className='text-muted-foreground'>{t('Average latency')}</span>
+            <span className='text-muted-foreground'>
+              {t('Average latency')}
+            </span>
             <span className='font-mono font-semibold tabular-nums'>
               {channelSummary.avgLatency > 0
                 ? `${channelSummary.avgLatency} ms`
@@ -894,6 +751,7 @@ export function ChannelUnifiedHeaderBar({
         </div>
 
         <div className='flex flex-wrap items-center gap-1.5'>
+          <ChannelGroupShortcut />
           {routing?.canEditGroupRatios ? (
             <Button
               type='button'
@@ -949,235 +807,6 @@ export function ChannelUnifiedHeaderBar({
           ) : null}
         </div>
       </div>
-
-      {/* Row 2: Live Group Smart Routing Quick Control Bar */}
-      {routing?.canViewRouting && routing.groupSummaries.length > 0 ? (
-        <div className='bg-muted/20 flex flex-wrap items-center gap-1.5 px-4 py-2'>
-          <span className='text-muted-foreground mr-1 inline-flex items-center gap-1 text-[11px] font-medium'>
-            <Network className='text-primary size-3' />
-            {t('Smart routing')}:
-          </span>
-          <button
-            type='button'
-            onClick={() => onSelectGroupFilter('')}
-            className={cn(
-              'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
-              !activeGroupFilter
-                ? 'border-primary/40 bg-primary/10 text-primary'
-                : 'border-border/70 bg-background/70 text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {t('All Groups')}
-          </button>
-          {routing.groupSummaries.map((item) => {
-            const isSelected = activeGroupFilter === item.group
-            const dotClass =
-              item.badCount > 0
-                ? 'bg-rose-500'
-                : item.auto
-                  ? 'bg-emerald-500'
-                  : 'bg-sky-500'
-
-            return (
-              <div
-                key={item.group}
-                className={cn(
-                  'inline-flex items-center overflow-hidden rounded-md border text-[11px] transition-colors',
-                  isSelected
-                    ? 'border-primary/45 bg-primary/10 text-primary'
-                    : 'border-border/70 bg-background/80 text-foreground'
-                )}
-              >
-                <button
-                  type='button'
-                  onClick={() =>
-                    onSelectGroupFilter(isSelected ? '' : item.group)
-                  }
-                  className='hover:bg-muted/50 inline-flex items-center gap-1.5 px-2 py-0.5 font-medium'
-                >
-                  <span className={cn('size-1.5 rounded-full', dotClass)} />
-                  <span>{item.group}</span>
-                  <span className='text-muted-foreground font-mono text-[10px]'>
-                    {item.auto ? t('Auto') : t('Monitored')}
-                  </span>
-                </button>
-                {routing.canEditRouting ? (
-                  <button
-                    type='button'
-                    title={`${t('Smart routing')} · ${item.group}`}
-                    aria-label={`${t('Smart routing')} ${item.group}`}
-                    onClick={() => routing.openGroupSettings(item.group)}
-                    className='border-border/60 text-muted-foreground hover:bg-primary/10 hover:text-primary border-l px-1.5 py-0.5 transition-colors'
-                  >
-                    <Settings2 className='size-3' />
-                  </button>
-                ) : null}
-              </div>
-            )
-          })}
-        </div>
-      ) : null}
-      {/* Row 3: Focused Group Routing & Profit Summary Banner (visible when a specific group is selected) */}
-      {routing?.canViewRouting && activeGroupFilter ? (
-        <ActiveGroupRoutingBanner
-          group={activeGroupFilter}
-          summary={routing.groupSummaryMap.get(activeGroupFilter)}
-          canEdit={routing.canEditRouting}
-          onConfigure={() => routing.openGroupSettings(activeGroupFilter)}
-          onViewHistory={() => routing.openPanel('history', activeGroupFilter)}
-          onClearFocus={() => onSelectGroupFilter('')}
-        />
-      ) : null}
     </section>
-  )
-}
-
-function ActiveGroupRoutingBanner({
-  group,
-  summary,
-  canEdit,
-  onConfigure,
-  onViewHistory,
-  onClearFocus,
-}: {
-  group: string
-  summary?: GroupRoutingSummary
-  canEdit: boolean
-  onConfigure: () => void
-  onViewHistory: () => void
-  onClearFocus: () => void
-}) {
-  const { t } = useTranslation()
-  const profit = summary?.todayProfit ?? null
-  const isNegative = profit != null && profit < 0
-
-  return (
-    <div className='bg-primary/[0.04] flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs'>
-      <div className='flex flex-wrap items-center gap-x-4 gap-y-1.5'>
-        <div className='flex items-center gap-2'>
-          <Badge variant='default' className='font-mono text-[11px]'>
-            {group}
-          </Badge>
-          {summary ? (
-            <>
-              <span className='text-muted-foreground font-mono text-[11px]'>
-                ×{summary.groupRatio}
-              </span>
-              <span
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium',
-                  summary.badCount > 0
-                    ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                    : summary.auto
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      : 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                )}
-              >
-                {summary.auto ? t('Auto') : t('Monitored')}
-              </span>
-              {summary.strategyName ? (
-                <span className='text-muted-foreground'>
-                  {t('Strategy')}:{' '}
-                  <strong className='text-foreground font-medium'>
-                    {summary.strategyName}
-                  </strong>
-                </span>
-              ) : null}
-            </>
-          ) : (
-            <span className='text-muted-foreground'>{t('Unmanaged')}</span>
-          )}
-        </div>
-
-        {summary ? (
-          <div className='flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums'>
-            <span className='text-muted-foreground'>
-              {t('Group traffic')}:{' '}
-              <strong className='text-foreground font-mono'>
-                {summary.requests}
-              </strong>
-            </span>
-            {summary.todayBilled != null ? (
-              <span className='text-muted-foreground'>
-                {t('Billed')}:{' '}
-                <strong className='text-foreground font-mono'>
-                  {formatRouteAmount(summary.todayBilled)}
-                </strong>
-              </span>
-            ) : null}
-            {summary.todayCost != null ? (
-              <span className='text-muted-foreground'>
-                {t('Cost')}:{' '}
-                <strong className='text-foreground font-mono'>
-                  {formatRouteAmount(summary.todayCost)}
-                </strong>
-              </span>
-            ) : null}
-            {profit != null ? (
-              <span className='inline-flex items-center gap-1'>
-                <span className='text-muted-foreground'>
-                  {t('Today profit')}:
-                </span>
-                <strong
-                  className={cn(
-                    'inline-flex items-center gap-0.5 font-mono font-semibold',
-                    isNegative
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-emerald-600 dark:text-emerald-400'
-                  )}
-                >
-                  {isNegative ? (
-                    <TrendingDown className='size-3.5' />
-                  ) : (
-                    <TrendingUp className='size-3.5' />
-                  )}
-                  {formatRouteAmount(profit, true)}
-                </strong>
-              </span>
-            ) : null}
-            {summary.fallbackModels.length > 0 ? (
-              <span className='inline-flex items-center gap-1 text-amber-700 dark:text-amber-300'>
-                <AlertTriangle className='size-3.5' />
-                {t('Fallback active')}: {summary.fallbackModels.length}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
-      <div className='flex flex-wrap items-center gap-1.5'>
-        {canEdit ? (
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            className='h-7 gap-1.5 px-2.5 text-xs'
-            onClick={onConfigure}
-          >
-            <Settings2 className='size-3.5' />
-            <span>{t('Group routing settings')}</span>
-          </Button>
-        ) : null}
-        <Button
-          type='button'
-          size='sm'
-          variant='ghost'
-          className='h-7 gap-1.5 px-2 text-xs'
-          onClick={onViewHistory}
-        >
-          <History className='size-3.5' />
-          <span>{t('Group history')}</span>
-        </Button>
-        <Button
-          type='button'
-          size='sm'
-          variant='ghost'
-          className='text-muted-foreground h-7 px-2 text-xs'
-          onClick={onClearFocus}
-        >
-          {t('Back to all channels')}
-        </Button>
-      </div>
-    </div>
   )
 }

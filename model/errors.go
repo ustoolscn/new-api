@@ -27,7 +27,13 @@ var (
 )
 
 // Redemption errors
-var ErrRedeemFailed = errors.New("redeem.failed")
+var (
+	ErrRedeemFailed             = errors.New("redeem.failed")
+	ErrRedemptionAlreadyClaimed = errors.New("redemption.already_claimed")
+	ErrRedemptionExhausted      = errors.New("redemption.exhausted")
+	ErrRedemptionInvalidLimit   = errors.New("redemption.invalid_limit")
+	ErrRedemptionKeyTaken       = errors.New("redemption.key_taken")
+)
 
 // 2FA errors
 var ErrTwoFANotEnabled = errors.New("2fa not enabled")

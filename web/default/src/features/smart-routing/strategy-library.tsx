@@ -325,7 +325,14 @@ function LibraryEditor({
                   .join(' → ')}
               </span>
               <span className='text-muted-foreground flex flex-wrap gap-1.5 text-xs tabular-nums'>
-                <span>≥ {p.settings.success}%</span>
+                <span>
+                  {t('{{days}} days', { days: p.settings.long_days })} ≥{' '}
+                  {p.settings.long_success}%
+                </span>
+                <span>
+                  · {t('{{minutes}} min', { minutes: p.settings.window })} ≥{' '}
+                  {p.settings.short_success}%
+                </span>
                 {p.settings.rank_order[0] === 'cost' &&
                   p.settings.cost_band_percent > 0 && (
                     <span>

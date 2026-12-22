@@ -30,6 +30,7 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	p, err := LoadGroupPolicy(group)
 	require.NoError(t, err)
 	p.Enabled, p.Auto, p.Minimum = true, true, 2
+	p.ShortMinimum = 2
 	p.Rules = []RouteRule{{ID: 1, Priority: 10, Weight: 100, Model: name}, {ID: 2, Priority: 10, Model: name}, {ID: 3, Priority: 1, Weight: 10, Model: name}, {ID: 4, Priority: 1, Weight: 10, Model: name}}
 	require.Error(t, SaveGroupPolicy("other", p))
 	require.NoError(t, SaveGroupPolicy(group, p))
@@ -56,6 +57,7 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	s.Observe(1, false, true, 8000, true)
 	s.Observe(1, true, true, 2000, true)
 	s.Observe(2, false, false, 0, false)
+	s.Observe(2, false, false, 0, false)
 	s.Observe(2, true, true, 100, true)
 	s.Observe(3, true, true, 200, true)
 	s.Observe(4, false, true, 100, true)
@@ -65,7 +67,8 @@ func TestGroupRoutingFailoverAndRecovery(t *testing.T) {
 	s = CurrentRoute(group)
 	require.NotNil(t, s.Health[1].TTFT)
 	assert.Equal(t, int64(8000), *s.Health[1].TTFT)
-	assert.Equal(t, float64(50), s.Health[2].Rate)
+	assert.Equal(t, 33.33, s.Health[2].Rate)
+	assert.EqualValues(t, 3, s.Health[2].RateTotal)
 	assert.True(t, s.Health[1].Bad)
 	assert.True(t, s.Health[2].Bad)
 	assert.True(t, s.Health[4].Ready)
@@ -259,7 +262,9 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 	require.NoError(t, s.ObserveIQ(3, true, 300, true, "pass"))
 	now = time.Now().Unix()
 	s = refresh(now)
-	assert.Equal(t, float64(100), s.Health[1].Rate)
+	assert.Equal(t, s.Health[1].Probes, s.Health[1].RateTotal)
+	assert.Equal(t, 100.0, s.Health[1].Rate, "an incorrect answer still completed its upstream call")
+	assert.Equal(t, s.Health[1].Probes, s.Health[1].ProbePassed)
 	assert.True(t, s.Health[1].Bad)
 	assert.True(t, s.Health[2].Ready)
 	recent, err := s.HasRecentIQ(1, now)
@@ -312,6 +317,12 @@ func TestRollingRoutingIQAndHistory(t *testing.T) {
 		s = refresh(now)
 	}
 	require.True(t, s.Health[1].Ready)
+	// An unconfirmed incumbent is not evicted merely because its samples
+	// aged out. Restore ranking when both of the serving channels are fresh.
+	for _, id := range []int{2, 3} {
+		require.NoError(t, db.Create(&RouteDelta{Revision: s.SampleRevision, ChannelID: id, Stamp: now, LastProbe: now, Probes: 1, Passed: 1, ProbeOK: true, Bin: availability.BinIndex(200) + 1, Timed: 1}).Error)
+	}
+	s = refresh(now)
 	require.NoError(t, s.RecordSwitches(now))
 	history, err = RouteHistory(group)
 	require.NoError(t, err)
@@ -385,7 +396,7 @@ func TestIQTransportFailuresDoNotReplaceLatestAnswer(t *testing.T) {
 	require.NoError(t, err)
 	DB = db
 	t.Cleanup(func() { DB = old })
-	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}))
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}, &Ability{}, &RouteChannelSettings{}))
 	g := GroupRoute{Name: "transport-iq", SampleRevision: "transport", Config: `{"rules":[{"id":1,"model":"m"}]}`}
 	require.NoError(t, db.Create(&g).Error)
 	p := RoutePolicy{Window: 10, Interval: 1, Minimum: 1, Success: 20, Latency: 5000, IQ: true, IQInterval: 1, IQMinimum: 1, Keywords: "yes", Rules: []RouteRule{{ID: 1, Model: "m"}}}
@@ -450,6 +461,9 @@ func TestMergedRouteHistory(t *testing.T) {
 	require.Equal(t, int64(2), h.History[4].Passed)
 	require.Equal(t, int64(99), h.History[5].Total, "the left boundary is history only")
 	require.Equal(t, 77.78, h.Rate)
+	require.EqualValues(t, 7, h.RatePassed)
+	require.EqualValues(t, 9, h.RateTotal)
+	require.EqualValues(t, 1, h.ProbePassed)
 	require.Equal(t, int64(7), h.Passed)
 	require.Equal(t, int64(10), *h.TTFT)
 	passive := passiveHealth(totals, "g", 1, now)
@@ -465,11 +479,11 @@ func TestRoutingDisplaySeparatesHistoryFromEligibility(t *testing.T) {
 	require.NoError(t, err)
 	DB = db
 	t.Cleanup(func() { DB = old })
-	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}))
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}, &Ability{}, &RouteChannelSettings{}))
 	now := time.Now().Unix()
 	row := GroupRoute{Name: "display", SampleRevision: "persistent"}
 	require.NoError(t, db.Create(&row).Error)
-	p := RoutePolicy{Window: 10, Minimum: 3, Success: 95, Interval: 1, Latency: 10000, IQ: true, IQInterval: 1, Question: "q", Keywords: "yes",
+	p := RoutePolicy{Window: 10, Minimum: 3, Success: 95, LongMinimum: 234, Interval: 1, Latency: 10000, IQ: true, IQInterval: 1, Question: "q", Keywords: "yes",
 		Rules: []RouteRule{{ID: 1, Model: "m"}, {ID: 2, Model: "m"}, {ID: 3, Image: true}}}
 	seed := RouteState{Policy: p, Rules: map[int]RouteRule{1: p.Rules[0], 2: p.Rules[1]}}
 	for i := 0; i < 32; i++ {
@@ -521,7 +535,13 @@ func TestRoutingDisplaySeparatesHistoryFromEligibility(t *testing.T) {
 	require.Equal(t, 10, h.IQCount)
 	require.Equal(t, 10, h.IQPassed)
 	require.Equal(t, 100.0, h.IQRate)
-	require.Equal(t, 100.0, h.Rate)
+	require.Zero(t, h.ChannelUsers, "IQ checks do not create real user traffic")
+	require.EqualValues(t, 10, h.RateTotal)
+	require.EqualValues(t, 10, h.RatePassed)
+	require.EqualValues(t, 233, h.LongTotal)
+	require.EqualValues(t, 33, h.LongProbes)
+	require.EqualValues(t, 32, h.LongPassed)
+	require.False(t, h.LongBad)
 	require.Equal(t, 30, h.HistoryMinutes)
 	require.True(t, h.Ready)
 	require.False(t, h.Bad)
@@ -744,9 +764,9 @@ func TestBurstFailureRecovery(t *testing.T) {
 	require.True(t, health().Bad, "duplicate probe cannot establish a third cycle")
 	add(20, 0)
 	h := health()
-	require.True(t, h.Ready && h.Recovered && !h.Bad)
+	require.True(t, h.Bad && !h.Recovered && !h.Ready, "four passing probes are insufficient after 200 failures")
 	require.Equal(t, int64(200), h.Users)
-	require.Less(t, h.Rate, 2.0)
+	require.Equal(t, 1.96, h.Rate)
 	p.RecoveryProbes = 4
 	require.True(t, health().Bad)
 	p.RecoveryProbes = 3
@@ -833,7 +853,7 @@ func TestRouteDetailsAndProfits(t *testing.T) {
 	CacheQuotaData = map[string]*QuotaData{}
 	routes.Store(nil)
 	t.Cleanup(func() { DB, CacheQuotaData = old, cache; routes.Store(table) })
-	require.NoError(t, db.AutoMigrate(&GroupRoute{}, &RouteDelta{}, &QuotaData{}))
+	require.NoError(t, db.AutoMigrate(&GroupRoute{}, &RouteDelta{}, &QuotaData{}, &Ability{}, &RouteChannelSettings{}))
 	const group = "detail"
 	require.NoError(t, db.Create(&GroupRoute{Name: group, SampleRevision: "test-detail", Config: `{"rules":[{"id":7,"model":"iq-model"}]}`}).Error)
 	s := RouteState{GroupRoute: GroupRoute{Name: group, SampleRevision: "test-detail"}, Rules: map[int]RouteRule{7: {Model: "iq-model"}}}
@@ -862,6 +882,8 @@ func TestRouteDetailsAndProfits(t *testing.T) {
 		}
 	}
 	_, err = RouteSamples(group, 7, now.Unix()-900, now.Unix(), 0)
+	require.NoError(t, err)
+	_, err = RouteSamples(group, 7, now.Unix()-2881, now.Unix(), 0)
 	require.Error(t, err)
 	for _, g := range []string{group, "other"} {
 		require.NoError(t, db.Create(&QuotaData{CreatedAt: now.Unix(), ChannelID: 7, UseGroup: g, ChannelMargin: ChannelMargin{CostedCount: 1, CostedQuota: 20, CostQuota: 5}}).Error)

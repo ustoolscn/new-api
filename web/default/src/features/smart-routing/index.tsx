@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { getRouteApi, Link, useLocation } from '@tanstack/react-router'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -31,78 +31,40 @@ import {
   RefreshCw,
   Settings2,
   Sparkles,
-  Timer,
-  TrendingUp,
-  Wallet,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { hasPermission } from '@/lib/admin-permissions'
+import { canVisitAdminPage, hasPermission } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
-import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
 import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { CacheRate } from './cache-rate'
-import {
-  ChannelEditor,
-  BalanceReading,
-  GroupSettings,
-  type Health,
-} from './group-settings'
+import type { ChannelRow as Row } from './channel-overview'
+import { ChannelLine } from './ChannelLine'
+import { ChannelEditor, GroupSettings } from './group-settings'
 import {
   AutoGroupConfigDialog,
   MembershipGroupsPanel,
   ModelGroupEditDialog,
-  useGroupConfigOptions,
-  type ModelGroupConfig,
 } from './model-group-dialogs'
-import { alarm, ProbeHistory } from './probe-history'
-import { rankings, resolveRankOrder, type RankKey } from './rankings'
-import { RouteUsageButton, RouteUsageProvider } from './route-usage'
+import { rankings, resolveRankOrder } from './rankings'
+import { RouteUsageProvider } from './route-usage'
 import { StrategyLibrary } from './strategy-library'
 import { SwitchHistory } from './switch-history'
+import {
+  useGroupConfigOptions,
+  type ModelGroupConfig,
+} from './use-group-config-options'
 
-type Row = {
-  traffic_at?: number
-  preferred_models?: string[]
-  fallback_models?: string[]
-  today_cost?: number | null
-  today_billed?: number | null
-  today_profit?: number | null
-  balance_floor: number
-  minimum?: number
-  probe_minimum?: number
-  auto: boolean
-  ranking?: RankKey
-  rank_order?: RankKey[]
-  strategy_id?: number
-  strategy_name?: string
-  strategy_is_default?: boolean
-  active_preset?: string
-  group: string
-  group_ratio: number
-  id: number
-  name: string
-  enabled: boolean
-  managed: boolean
-  priority: number
-  weight: number
-  cost: number | null
-  balance_source: string
-  window_end: number
-  window: number
-  health: Health
-}
-
+const emptyRows: Row[] = []
 const route = getRouteApi('/_authenticated/smart-routing/')
 const samples = (row: Row) => row.health.channel_users + row.health.probes
 const hasResult = (row: Row) =>
@@ -114,23 +76,19 @@ const hasResult = (row: Row) =>
 
 export function SmartRouting() {
   const { t } = useTranslation()
-  const { group, tab: rawTab, strategy } = route.useSearch()
-  const tab: 'overview' | 'membership' | 'strategies' | 'history' =
-    rawTab === 'groups' || rawTab === 'membership'
-      ? 'membership'
-      : rawTab === 'strategies'
-        ? 'strategies'
-        : rawTab === 'history'
-          ? 'history'
-          : 'overview'
+  const { group, tab: rawTab, strategy, focus: filter = '' } = route.useSearch()
+  const channelList = useLocation({
+    select: (location) => location.state.channelList,
+  })
+  const canViewChannels = useAuthStore((s) =>
+    canVisitAdminPage(s.auth.user, '/channels')
+  )
+  const tab = rawTab === 'groups' ? 'membership' : (rawTab ?? 'overview')
 
   const isLibrary = !group && tab === 'strategies'
   const showOverview = !group && tab === 'overview'
   const showHistory = !group && tab === 'history'
 
-  const needsAlertEmail = useAuthStore(
-    (s) => s.auth.user?.role === ROLE.SUPER_ADMIN && s.auth.user.email === ''
-  )
   const canEdit = useAuthStore((s) =>
     hasPermission(s.auth.user, 'routing', 'write')
   )
@@ -139,18 +97,26 @@ export function SmartRouting() {
   const client = useQueryClient()
 
   const [editingChannel, setEditingChannel] = useState<Row>()
-  const [filter, setFilter] = useState('')
   const [search, setSearch] = useState('')
   const [warnings, setWarnings] = useState(false)
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
-    {}
-  )
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<string, boolean>
+  >({})
   const [groupDialogOpen, setGroupDialogOpen] = useState(false)
   const [editingModelGroup, setEditingModelGroup] =
     useState<ModelGroupConfig | null>(null)
   const [autoDialogOpen, setAutoDialogOpen] = useState(false)
 
   const groupConfig = useGroupConfigOptions()
+
+  function setFilter(name: string) {
+    void navigate({
+      search: (prev) => ({ ...prev, focus: name || undefined }),
+      state: true,
+      replace: true,
+      resetScroll: false,
+    })
+  }
 
   const query = useQuery({
     queryKey: ['route-overview'],
@@ -167,7 +133,8 @@ export function SmartRouting() {
     refetchInterval: 15000,
   })
 
-  const rows = showOverview || showHistory ? (query.data ?? []) : []
+  const rows =
+    showOverview || showHistory ? (query.data ?? emptyRows) : emptyRows
 
   const {
     groups,
@@ -210,7 +177,8 @@ export function SmartRouting() {
     const compareGroups = (a: string, b: string) =>
       (usageMap.get(b) ?? 0) - (usageMap.get(a) ?? 0) ||
       Number(activeGroups.has(b)) - Number(activeGroups.has(a)) ||
-      (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b))
+      Number(b === 'default') - Number(a === 'default') ||
+      a.localeCompare(b)
 
     const sortedGroups = [...usageMap.keys()].sort(compareGroups)
 
@@ -246,6 +214,13 @@ export function SmartRouting() {
     }
   }, [groupConfig.modelGroups, rows])
 
+  // Keep a linked selection visible and clearable while loading, and if the
+  // group has since been removed or has no channels.
+  const filterOptions =
+    filter && !rowsByGroup.has(filter)
+      ? ['', filter, ...groups]
+      : ['', ...groups]
+
   const visibleGroups = useMemo(() => {
     const term = search.trim().toLowerCase()
     const result: Array<{ name: string; list: Row[] }> = []
@@ -272,6 +247,13 @@ export function SmartRouting() {
       if (warnings && filteredRows.length === 0) continue
       if (term && !groupHeaderMatches && filteredRows.length === 0) continue
 
+      filteredRows.sort(
+        (a, b) =>
+          Number(hasResult(b)) - Number(hasResult(a)) ||
+          Number(b.health.bad) - Number(a.health.bad) ||
+          b.priority - a.priority ||
+          a.id - b.id
+      )
       result.push({ name, list: filteredRows })
     }
     return result
@@ -298,7 +280,7 @@ export function SmartRouting() {
   function closeGroupSettings() {
     void client.invalidateQueries({ queryKey: ['route-overview'] })
     void client.invalidateQueries({ queryKey: ['route-strategies'] })
-    void navigate({ search: { group: undefined } })
+    void navigate({ search: { focus: filter || undefined }, state: true })
   }
 
   const openEditModelGroup = (name: string, fallbackRatio?: number) => {
@@ -336,14 +318,27 @@ export function SmartRouting() {
             </FieldHelpTooltip>
           </span>
         </SectionPageLayout.Title>
-        {group ? (
+        {group && (
           <SectionPageLayout.Actions>
             <Button variant='outline' size='sm' onClick={closeGroupSettings}>
               <ArrowLeft />
               {t('Overview')}
             </Button>
           </SectionPageLayout.Actions>
-        ) : null}
+        )}
+        {!group && canViewChannels && channelList && (
+          <SectionPageLayout.Actions>
+            <Link
+              to='/channels'
+              search={channelList}
+              replace
+              className={buttonVariants({ variant: 'outline', size: 'sm' })}
+            >
+              <ArrowLeft data-icon='inline-start' />
+              {t('Channels')}
+            </Link>
+          </SectionPageLayout.Actions>
+        )}
         <SectionPageLayout.Content>
           {group ? (
             <GroupSettings
@@ -357,6 +352,7 @@ export function SmartRouting() {
               onValueChange={(value) =>
                 void navigate({
                   search: {
+                    focus: filter || undefined,
                     tab:
                       value === 'membership' ||
                       value === 'history' ||
@@ -364,6 +360,7 @@ export function SmartRouting() {
                         ? value
                         : undefined,
                   },
+                  state: true,
                   resetScroll: false,
                 })
               }
@@ -435,7 +432,7 @@ export function SmartRouting() {
                     aria-label={t('Filter by group')}
                     className='flex flex-wrap gap-1.5'
                   >
-                    {['', ...groups].map((name) => (
+                    {filterOptions.map((name) => (
                       <button
                         key={name}
                         type='button'
@@ -614,7 +611,7 @@ export function SmartRouting() {
                   aria-label={t('Filter by group')}
                   className='flex flex-wrap gap-1.5'
                 >
-                  {['', ...groups].map((name) => (
+                  {filterOptions.map((name) => (
                     <button
                       key={name}
                       type='button'
@@ -660,11 +657,9 @@ export function SmartRouting() {
                   const warnCount = list.filter(
                     (r) => r.health.bad || r.health.pending_models
                   ).length
-                  const strategyLabel = first
-                    ? first.strategy_is_default
-                      ? t('Default strategy')
-                      : first.strategy_name || first.active_preset
-                    : ''
+                  const strategyLabel = first?.strategy_is_default
+                    ? t('Default strategy')
+                    : first?.strategy_name || first?.active_preset
 
                   return (
                     <section
@@ -732,9 +727,9 @@ export function SmartRouting() {
                                   .map((key) => t(rankings[key]))
                                   .join(' → ')}
                               </span>
-                            ) : strategyLabel ? (
-                              <span>{strategyLabel}</span>
-                            ) : null}
+                            ) : (
+                              strategyLabel
+                            )}
                           </span>
                         )}
 
@@ -777,7 +772,13 @@ export function SmartRouting() {
                               variant='outline'
                               className='h-7 gap-1 px-2.5 text-xs'
                               onClick={() =>
-                                void navigate({ search: { group: name } })
+                                void navigate({
+                                  search: {
+                                    group: name,
+                                    focus: filter || undefined,
+                                  },
+                                  state: true,
+                                })
                               }
                             >
                               <Settings2 className='size-3.5' />
@@ -850,16 +851,6 @@ export function SmartRouting() {
                                     {[...(fallbacks.get(name) ?? [])]
                                       .sort()
                                       .join(', ')}
-                                    {needsAlertEmail && (
-                                      <Link
-                                        to='/profile'
-                                        className='mt-1 block underline underline-offset-2'
-                                      >
-                                        {t(
-                                          'Bind an email address to your account to receive routing alerts.'
-                                        )}
-                                      </Link>
-                                    )}
                                   </span>
                                 </div>
                               ) : (
@@ -875,23 +866,13 @@ export function SmartRouting() {
                                   </div>
                                 )
                               )}
-                              {[...list]
-                                .sort(
-                                  (a, b) =>
-                                    Number(hasResult(b)) -
-                                      Number(hasResult(a)) ||
-                                    Number(b.health.bad) -
-                                      Number(a.health.bad) ||
-                                    b.priority - a.priority ||
-                                    a.id - b.id
-                                )
-                                .map((r) => (
-                                  <ChannelLine
-                                    key={r.id}
-                                    row={r}
-                                    edit={() => setEditingChannel(r)}
-                                  />
-                                ))}
+                              {list.map((r) => (
+                                <ChannelLine
+                                  key={r.id}
+                                  row={r}
+                                  edit={setEditingChannel}
+                                />
+                              ))}
                             </>
                           )}
                         </div>
@@ -946,220 +927,5 @@ export function SmartRouting() {
         </>
       )}
     </RouteUsageProvider>
-  )
-}
-
-function ChannelLine({ row: r, edit }: { row: Row; edit: () => void }) {
-  const { t } = useTranslation()
-  const h = r.health
-  const canEdit = useAuthStore((s) =>
-    hasPermission(s.auth.user, 'routing', 'write')
-  )
-  const amount = (v: number | null | undefined) =>
-    v == null
-      ? '—'
-      : `${formatQuotaWithCurrency(Math.abs(v), { digitsLarge: 2, digitsSmall: 4, abbreviate: false })}${getCurrencyLabel() === 'Tokens' ? ' Tokens' : ''}`
-  const profit = r.today_profit
-  const negative = profit != null && profit < 0
-  const balanceBg = r.balance_source
-    ? 'bg-sky-500/10 text-sky-800 dark:text-sky-300'
-    : 'bg-muted/50 text-muted-foreground'
-  let statusBg = 'bg-muted'
-  let status = r.managed ? t('Enabled') : t('Passive only')
-  let color = 'text-muted-foreground'
-  if (!r.enabled) {
-    status = t('Disabled')
-  } else if (h.recovery_pending) {
-    statusBg = 'bg-amber-500/10'
-    status =
-      t('Awaiting recovery') +
-      ' ' +
-      h.recovery_count +
-      '/' +
-      h.recovery_required
-    color = 'text-amber-800 dark:text-amber-300'
-  } else if (h.bad) {
-    statusBg = 'bg-rose-500/10'
-    status = t('Warning')
-    color = 'text-destructive'
-  } else if (h.ready) {
-    statusBg = 'bg-emerald-500/10'
-    status = t('Healthy')
-    color = 'text-emerald-600 dark:text-emerald-400'
-  }
-  return (
-    <article className='hover:bg-muted/10 grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-3 p-3 tabular-nums sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:gap-4 sm:p-4 xl:grid-cols-[minmax(9rem,1fr)_minmax(20rem,2fr)_minmax(7rem,.7fr)_minmax(15rem,1.5fr)]'>
-      <div className='min-w-0 space-y-2'>
-        <div className='flex flex-wrap items-center gap-2'>
-          <strong className='break-all'>{r.name}</strong>
-          <span className='text-muted-foreground text-xs'>#{r.id}</span>
-          {canEdit && (
-            <button
-              type='button'
-              onClick={edit}
-              aria-label={`${r.id} ${t('Edit channel routing')}`}
-              className='text-primary inline-flex cursor-pointer items-center gap-1 text-xs hover:underline'
-            >
-              <Settings2 className='size-3.5' />
-              {t('Edit')}
-            </button>
-          )}
-        </div>
-        <div className='flex flex-wrap items-center gap-1.5'>
-          {r.traffic_at && (
-            <span className='inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-2 py-1 text-xs font-semibold text-white'>
-              <Radio className='size-3.5' />
-              {t('User traffic')}{' '}
-              {new Date(r.traffic_at * 1000).toLocaleTimeString()}
-            </span>
-          )}
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-bold ${color} ${statusBg}`}
-          >
-            <i className='size-1.5 rounded-full bg-current' />
-            {status}
-          </span>
-        </div>
-        {h.pending_models && (
-          <details className='text-xs text-amber-800 dark:text-amber-300'>
-            <summary className='cursor-pointer font-medium'>
-              {t('Awaiting recovery')} · {t('Models')}{' '}
-              {Object.keys(h.pending_models).length}
-            </summary>
-            <div className='mt-1 flex flex-wrap gap-1'>
-              {Object.entries(h.pending_models).map(([name, n]) => (
-                <span
-                  key={name}
-                  className='rounded bg-amber-500/10 px-1.5 py-1 break-all'
-                >
-                  {name} · {n}/{h.recovery_required}
-                </span>
-              ))}
-            </div>
-          </details>
-        )}
-        {r.preferred_models?.length ? (
-          <details className='text-xs'>
-            <summary className='text-primary cursor-pointer font-medium'>
-              {t('First choice for models')} · {r.preferred_models.length}
-            </summary>
-            <div className='mt-1 flex flex-wrap gap-1'>
-              {r.preferred_models.map((model) => (
-                <span
-                  key={model}
-                  className='bg-muted rounded px-1 py-0.5 break-all'
-                >
-                  {model}
-                </span>
-              ))}
-            </div>
-          </details>
-        ) : null}
-        <div className='text-muted-foreground flex flex-wrap gap-x-3 text-xs'>
-          <span>
-            {t('Priority')} {r.priority}
-          </span>
-          <span>
-            {t('Weight')} {r.weight}
-          </span>
-        </div>
-      </div>
-      <div className='col-span-2 min-w-0 sm:col-span-1 sm:row-start-2 xl:row-auto'>
-        <ProbeHistory
-          target={{ group: r.group, id: r.id }}
-          health={h}
-          windowMinutes={r.window}
-        />
-        {r.managed &&
-          h.enough === false &&
-          !!r.minimum &&
-          !!r.probe_minimum && (
-            <div className='mt-1 text-xs text-amber-700 dark:text-amber-400'>
-              {t('Insufficient samples')} · {t('Total')} {samples(r)}/
-              {r.minimum} {t('or')} {t('Probes')} {h.probes}/{r.probe_minimum}
-            </div>
-          )}
-        {!samples(r) && !h.iq_window && !h.history?.length && (
-          <span className='text-muted-foreground text-sm'>{t('No data')}</span>
-        )}
-      </div>
-      <div className='text-muted-foreground col-span-2 flex flex-wrap gap-x-4 gap-y-2 text-xs sm:col-span-1 sm:col-start-2 sm:row-start-2 sm:place-self-center xl:col-auto xl:row-auto xl:flex-col xl:place-self-auto xl:border-l xl:pl-4'>
-        <div>
-          <div className='flex items-center gap-1'>
-            <Timer className='size-3.5' />
-            {h.total_ms != null
-              ? t('Median image time')
-              : h.ttft_samples
-                ? `TTFT P50 · ${t('Requests')} ${h.ttft_samples}`
-                : h.ttft == null
-                  ? 'TTFT'
-                  : t('Bucketed TTFT median')}
-          </div>
-          <strong
-            className={`block text-lg ${h.latency_bad ? alarm : 'text-foreground'}`}
-          >
-            {(h.total_ms ?? h.ttft) != null
-              ? `${h.total_ms ?? h.ttft} ms`
-              : '—'}
-          </strong>
-          {h.latency_bad && (
-            <span className={alarm}>&gt; {h.latency_limit} ms</span>
-          )}
-        </div>
-        <div>
-          <CacheRate health={h} minutes={r.window} />
-        </div>
-        <div>
-          {t('Cost multiplier')}
-          <strong className='text-foreground block text-lg'>
-            {r.cost != null ? `×${r.cost}` : '—'}
-          </strong>
-        </div>
-      </div>
-      <div className='col-start-2 row-start-1 grid min-w-0 gap-1.5 xl:col-auto xl:row-auto xl:grid-cols-2'>
-        <div
-          className={`min-w-0 space-y-1.5 rounded-xl p-2.5 break-words ${h.balance_low ? 'text-destructive bg-rose-500/10' : balanceBg}`}
-        >
-          <div className='flex items-center gap-2 text-xs font-medium'>
-            <Wallet className='size-4' />
-            {t('Balance')}
-          </div>
-          <div className='text-lg font-bold tracking-tight sm:text-xl [&_small]:text-xs [&_small]:font-normal [&_small]:tracking-normal [&>span]:font-bold'>
-            {r.balance_source ? <BalanceReading health={h} /> : '—'}
-          </div>
-          {h.balance_low && (
-            <strong className='text-xs font-bold'>
-              {r.balance_floor > 0 ? ' < ' : ' ≤ '}
-              {r.balance_floor} USD
-            </strong>
-          )}
-        </div>
-        <div
-          className={`min-w-0 space-y-1.5 rounded-xl p-2.5 break-words ${negative ? 'bg-red-500/10 text-red-700 dark:text-red-400' : 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'}`}
-        >
-          <div className='flex items-center gap-1 text-xs font-medium'>
-            <TrendingUp className='size-4 shrink-0' />
-            {t('Estimated gross profit')}
-          </div>
-          <div className='text-lg font-bold tracking-tight sm:text-xl'>
-            {profit == null
-              ? '—'
-              : `${negative ? '−' : ''}${formatQuotaWithCurrency(Math.abs(profit), { digitsLarge: 2, digitsSmall: 4, abbreviate: false })}${getCurrencyLabel() === 'Tokens' ? ' Tokens' : ''}`}
-          </div>
-          <div className='text-xs'>
-            {t('Today')} · {r.group}
-            <div className='text-foreground/80 mt-1'>
-              {t('Estimated cost')} {amount(r.today_cost)}
-            </div>
-            <div className='text-foreground/80'>
-              {t('Billed usage')} {amount(r.today_billed)}
-            </div>
-          </div>
-        </div>
-        <div className='xl:col-span-2'>
-          <RouteUsageButton channel={r} />
-        </div>
-      </div>
-    </article>
   )
 }

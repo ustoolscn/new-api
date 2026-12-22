@@ -32,6 +32,54 @@ func GetChannelProbeSettings(c *gin.Context) {
 	common.ApiSuccess(c, snapshot)
 }
 
+// TestChannelBalanceSource uses the proposed source and currency, but only
+// the channel's stored endpoint and credentials. Never claim a poll, update
+// a routing snapshot, send alerts or save settings during a preview.
+func TestChannelBalanceSource(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id, err := strconv.Atoi(c.Param("id"))
+	var req struct {
+		Source   string `json:"balance_source"`
+		Currency string `json:"balance_currency"`
+	}
+	if err != nil || id <= 0 || c.ShouldBindJSON(&req) != nil ||
+		req.Source == "" || !model.ValidBalanceSource(req.Source) ||
+		(req.Currency != "USD" && req.Currency != "CNY") {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid balance test settings"})
+		return
+	}
+	select {
+	case balanceSlots <- struct{}{}:
+		defer func() { <-balanceSlots }()
+	default:
+		common.ApiSuccess(c, gin.H{"available": false, "reason": "busy"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	defer cancel()
+	amount, unit, err := channelRouteBalance(ctx, id, req.Source)
+	if err != nil {
+		result := gin.H{"available": false, "reason": "unavailable"}
+		var failure *balanceReadError
+		if errors.As(err, &failure) {
+			result["reason"] = failure.reason
+			if failure.status != 0 {
+				result["http_status"] = failure.status
+			}
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			result["reason"] = "timeout"
+		}
+		common.ApiSuccess(c, result)
+		return
+	}
+	rule := model.RouteRule{BalanceSource: req.Source, BalanceCurrency: req.Currency}
+	common.ApiSuccess(c, gin.H{
+		"available": true, "unit": unit, "amount": amount,
+		"currency": req.Currency, "amount_usd": rule.BalanceUSD(amount),
+	})
+}
+
 func SaveChannelProbeSettings(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {

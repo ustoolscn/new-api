@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type Table } from '@tanstack/react-table'
+import type { Table } from '@tanstack/react-table'
 import { X } from 'lucide-react'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
@@ -54,9 +54,10 @@ export function DataTableBulkActions<TData>({
   children,
 }: DataTableBulkActionsProps<TData>): React.ReactNode | null {
   const { t } = useTranslation()
+  // A selectable child can be nested under a non-selectable tag header.
   const selectedRows = table.options.manualFiltering
-    ? table.getSelectedRowModel().rows
-    : table.getFilteredSelectedRowModel().rows
+    ? table.getSelectedRowModel().flatRows
+    : table.getFilteredSelectedRowModel().flatRows
   const selectedCount = selectedRows.length
   const toolbarRef = useRef<HTMLDivElement>(null)
   const buttonsRef = useRef<NodeListOf<HTMLButtonElement> | null>(null)
@@ -84,12 +85,12 @@ export function DataTableBulkActions<TData>({
   }
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
-    const buttons = buttonsRef.current
-    if (!buttons) return
+    if (!buttonsRef.current) return
+    const buttons = [...buttonsRef.current]
 
-    const currentIndex = Array.from(buttons).findIndex(
-      (button) => button === document.activeElement
-    )
+    const focused = document.activeElement
+    const currentIndex =
+      focused instanceof HTMLButtonElement ? buttons.indexOf(focused) : -1
 
     switch (event.key) {
       case 'ArrowRight': {
@@ -111,7 +112,7 @@ export function DataTableBulkActions<TData>({
         break
       case 'End':
         event.preventDefault()
-        buttons[buttons.length - 1]?.focus()
+        buttons.at(-1)?.focus()
         break
       case 'Escape': {
         // Check if the Escape key came from a dropdown trigger or content

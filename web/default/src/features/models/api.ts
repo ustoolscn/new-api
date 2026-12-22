@@ -685,3 +685,29 @@ export async function checkClusterNameAvailability(name: string): Promise<{
   })
   return res.data
 }
+
+export async function applyModelPrices(
+  items: Array<{ modelName: string; billingExpr?: string; unset?: boolean }>,
+  fillEmpty: boolean
+) {
+  const { data } = await api.put<{
+    success: boolean
+    message: string
+    data: number
+  }>('/api/option/model-pricing', { items, fillEmpty })
+  if (!data.success) throw new Error(data.message)
+  return data.data
+}
+
+export async function updateOpenRouterMetadata(
+  patch: Partial<Model> & Pick<Model, 'id' | 'model_name'>,
+  overwrite: boolean
+) {
+  const { data } = await api.put<{
+    success: boolean
+    message: string
+    data: boolean
+  }>('/api/models/openrouter/metadata', patch, { params: { overwrite } })
+  if (!data.success) throw new Error(data.message)
+  return data.data
+}

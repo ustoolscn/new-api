@@ -2,12 +2,142 @@ package model
 
 import (
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestNewChannelJoinsLiveGroupsWithoutSavingPolicy(t *testing.T) {
+	db := setupStrategyTestDB(t)
+	oldCosts, oldMonitored := channelCosts.Load(), monitoredChannels.Load()
+	t.Cleanup(func() {
+		channelCosts.Store(oldCosts)
+		monitoredChannels.Store(oldMonitored)
+	})
+	priority, weight := int64(17), uint(8)
+	original := Channel{Id: 1, Name: "original", Group: "managed", Models: "chat", Status: common.ChannelStatusEnabled, Priority: &priority, Weight: &weight}
+	require.NoError(t, original.Insert())
+	strategy, err := SaveRouteStrategy(RouteStrategy{
+		Name: "IQ gate", Settings: RoutePolicy{Ranking: "cost", Window: 5, Minimum: 1, Success: 90, Latency: 5000, IQ: true, IQMinimum: 2, IQSuccess: 80},
+	})
+	require.NoError(t, err)
+	require.NoError(t, SaveGroupPolicyPreservingChannels("managed", RoutePolicy{
+		Enabled: true, Auto: true, StrategyID: strategy.ID,
+		Rules: []RouteRule{{ID: 1, Priority: 0, Weight: 0}},
+	}, nil, false))
+	var before GroupRoute
+	require.NoError(t, db.First(&before).Error)
+	_, err = RefreshRoutes()
+	require.NoError(t, err)
+	require.Len(t, CurrentRoute("managed").Rules, 1)
+
+	ch := Channel{Id: 405, Name: "added", Group: "managed,passive", Models: "chat,code", Status: common.ChannelStatusEnabled, Priority: &priority, Weight: &weight}
+	require.NoError(t, ch.Insert())
+	cost := 0.4
+	req := ChannelProbeUpdateRequest{Cost: &cost, ProbeModel: "chat", ProbeInterval: 3, IQEnabled: true, IQInterval: 1, IQQuestion: "6 * 7?", IQKeywords: "42"}
+	require.NoError(t, SaveChannelProbeSettings(ch.Id, req, true))
+	// Include an earlier answer outside the decision window for the history strip.
+	now := time.Now().Unix()
+	require.NoError(t, db.Create(&RouteDelta{
+		ChannelID: ch.Id, Stamp: now - 900, IQAt: now - 900, IQVerdict: "pass", IQKey: ChannelIQKey(req.IQQuestion, req.IQKeywords, req.ProbeModel),
+	}).Error)
+	for _, verdict := range []string{"pass", "fail"} {
+		require.NoError(t, ObserveChannelIQ(ch.Id, req.ProbeModel, req.IQQuestion, req.IQKeywords, true, 90, true, verdict))
+	}
+	states, err := RefreshRoutes()
+	require.NoError(t, err)
+	require.Len(t, states, 1)
+	s := CurrentRoute("managed")
+	require.NotNil(t, s)
+	require.Nil(t, CurrentRoute("passive"))
+	require.Len(t, s.Policy.Rules, 2)
+	require.Zero(t, s.Rules[1].Priority)
+	require.Zero(t, s.Rules[1].Weight)
+	require.Equal(t, 17, s.Rules[ch.Id].Priority)
+	require.Equal(t, 8, s.Rules[ch.Id].Weight)
+	require.Equal(t, req.Cost, s.Rules[ch.Id].Cost)
+	require.True(t, s.Rules[ch.Id].IQEnabled)
+	require.True(t, s.ModelHealth(ch.Id, "code").IQBad)
+	require.False(t, s.ModelHealth(ch.Id, "chat").Ready)
+	schedules, err := LoadChannelProbeSchedules(states)
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	require.Equal(t, ch.Id, schedules[0].ChannelID)
+
+	rows, err := RouteOverview()
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	for _, row := range rows {
+		if row.ID != ch.Id {
+			continue
+		}
+		managed := row.Group == "managed"
+		require.Equal(t, managed, row.Managed)
+		require.Equal(t, managed, row.Auto)
+		require.Equal(t, managed, row.Health.IQBad)
+		require.Equal(t, 2, row.Health.IQCount)
+		require.Equal(t, 1, row.Health.IQPassed)
+		require.Equal(t, "fail", row.Health.IQVerdict)
+		require.Len(t, row.Health.IQHistory, 3)
+		require.Equal(t, "pass", row.Health.IQHistory[2].Verdict)
+		samples, err := RouteSamples(row.Group, ch.Id, now-60, time.Now().Unix(), 0)
+		require.NoError(t, err)
+		require.Len(t, samples.Items, 2)
+	}
+	p, _, members, err := RouteEditor("passive")
+	require.NoError(t, err)
+	require.False(t, p.Enabled)
+	h, err := PassiveRouteHealth("passive", p.Window, members)
+	require.NoError(t, err)
+	require.Len(t, h[ch.Id].IQHistory, 3)
+	require.False(t, h[ch.Id].Bad)
+	unbound, err := RouteSamples("unrelated", ch.Id, now-60, time.Now().Unix(), 0)
+	require.NoError(t, err)
+	require.Empty(t, unbound.Items)
+
+	p, rev, members, err := RouteEditor("managed")
+	require.NoError(t, err)
+	require.Len(t, members, 2)
+	require.Equal(t, s.Policy.Rules, p.Rules)
+	var after GroupRoute
+	require.NoError(t, db.First(&after).Error)
+	require.Equal(t, before, after, "membership refresh must not write group configuration or reset samples")
+	require.NoError(t, SaveGroupRulePreservingChannel("managed", RouteRule{ID: ch.Id, Priority: 42, Weight: 2}, rev, false))
+	_, err = RefreshRoutes()
+	require.NoError(t, err)
+	require.Equal(t, 42, CurrentRoute("managed").Rules[ch.Id].Priority)
+	require.Equal(t, 2, CurrentRoute("managed").Health[ch.Id].IQCount)
+
+	ch.Group = "passive"
+	require.NoError(t, ch.UpdateAbilities(nil))
+	_, err = RefreshRoutes()
+	require.NoError(t, err)
+	require.NotContains(t, CurrentRoute("managed").Rules, ch.Id)
+	require.NotContains(t, CurrentRoute("managed").Health, ch.Id)
+}
+
+func TestJoinedChannelKeepsDisabledSchedules(t *testing.T) {
+	db := setupStrategyTestDB(t)
+	ch := Channel{Id: 5, Group: "legacy", Models: "chat", Status: common.ChannelStatusEnabled}
+	require.NoError(t, ch.Insert())
+	require.NoError(t, db.Create(&RouteChannelSettings{ChannelID: ch.Id, ProbeConfigured: true, ProbeModel: "chat"}).Error)
+	p := RoutePolicy{Enabled: true, Auto: true, Interval: 1, IQ: true, Question: "old", Keywords: "old"}
+	members, err := RouteMembers(ch.Group)
+	require.NoError(t, err)
+	p.bindMembers(members)
+	settings, err := readRouteSettings(db, nil)
+	require.NoError(t, err)
+	settings.apply(p)
+	require.Len(t, p.Rules, 1)
+	s := &RouteState{Policy: p, Rules: map[int]RouteRule{ch.Id: p.Rules[0]}}
+	require.False(t, s.channelIQConfigured(ch.Id))
+	schedules, err := LoadChannelProbeSchedules([]*RouteState{s})
+	require.NoError(t, err)
+	require.Empty(t, schedules)
+}
 
 func TestChannelProbeSettingsUnifiedAcrossGroups(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:channel_probe_unified?mode=memory&cache=shared"), &gorm.Config{})

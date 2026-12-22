@@ -136,6 +136,12 @@ func (st *responsesWSCallState) setHTTPTurnCancel(cancel context.CancelFunc) {
 	}
 }
 
+func (st *responsesWSCallState) cancelRequested() bool {
+	st.cancelMu.Lock()
+	defer st.cancelMu.Unlock()
+	return st.httpCancelled
+}
+
 func (st *responsesWSCallState) cancelHTTPTurn() bool {
 	st.cancelMu.Lock()
 	st.httpCancelled = true
@@ -1079,21 +1085,43 @@ func (s *responsesWSSession) streamPassthroughTurn(
 	defer idle.Stop()
 
 	accepted := false
-	started := false
-	failed := false
-	var responseID string
 	var pendingControl []byte
 	var sentControl []byte
 
-	settle := func() {
-		if usage.CompletionTokens == 0 && responseTextBuilder.Len() > 0 {
-			usage.CompletionTokens = service.CountTextToken(responseTextBuilder.String(), info.UpstreamModelName)
-			common.SetContextKey(c, appconstant.ContextKeyLocalCountTokens, true)
+	// After accepting a turn we cannot replay it. Return the error to the billing
+	// owner for refund, and account for this attempt outside the early retry loop.
+	fail := func(apiErr *types.NewAPIError) passthroughTurnResult {
+		if s.ctx.Err() != nil || state.cancelRequested() || errors.Is(apiErr, context.Canceled) {
+			if info.Billing != nil {
+				info.Billing.Refund(c)
+			}
+			if s.ctx.Err() == nil {
+				s.emitBridgeCancelledEvent(state, info.OriginModelName)
+			}
+			return passthroughTurnResult{}
 		}
-		if usage.PromptTokens == 0 && (usage.CompletionTokens != 0 || (started && !failed)) {
-			usage.PromptTokens = info.GetEstimatePromptTokens()
-			if usage.PromptTokens > 0 {
+		info.LastError = apiErr
+		if service.IsUpstreamAvailabilityError(apiErr) {
+			perfmetrics.RecordFailedAttempt(info, info.ChannelId)
+			perfmetrics.RecordFinalFailure(info)
+		}
+		if ch, err := model.CacheGetChannel(info.ChannelId); err == nil {
+			s.notifyChannelError(c, ch, info, apiErr)
+		}
+		return passthroughTurnResult{apiErr: apiErr}
+	}
+
+	settle := func(cancelled bool) {
+		if !cancelled && !service.HasAdjustedUsage(info) {
+			if usage.CompletionTokens == 0 && responseTextBuilder.Len() > 0 {
+				usage.CompletionTokens = service.CountTextToken(responseTextBuilder.String(), info.UpstreamModelName)
 				common.SetContextKey(c, appconstant.ContextKeyLocalCountTokens, true)
+			}
+			if usage.PromptTokens == 0 && (usage.CompletionTokens != 0 || c.GetBool("image_generation_call")) {
+				usage.PromptTokens = info.GetEstimatePromptTokens()
+				if usage.PromptTokens > 0 {
+					common.SetContextKey(c, appconstant.ContextKeyLocalCountTokens, true)
+				}
 			}
 		}
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
@@ -1105,10 +1133,10 @@ func (s *responsesWSSession) streamPassthroughTurn(
 		case incoming := <-state.inbox:
 			idle.Reset(timeout)
 			if incoming.err != nil {
+				if s.ctx.Err() != nil || state.cancelRequested() {
+					return fail(relaycommon.ResponsesInterrupted(context.Canceled))
+				}
 				if !accepted {
-					if s.ctx.Err() != nil {
-						return passthroughTurnResult{}
-					}
 					var detachedErr *passthroughDetachedError
 					if errors.As(incoming.err, &detachedErr) && detachedErr.fromChannelClose {
 						return passthroughTurnResult{
@@ -1133,8 +1161,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 				}
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, incoming.err)
 				state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream connection closed"
-				settle()
-				return passthroughTurnResult{}
+				return fail(relaycommon.ResponsesInterrupted(nil))
 			}
 
 			var event struct {
@@ -1158,15 +1185,6 @@ func (s *responsesWSSession) streamPassthroughTurn(
 					if rejection.ResponseID != "" && rejection.ResponseID == s.lastResponseID {
 						continue
 					}
-					if accepted {
-						info.SetFirstResponseTime()
-						failed = true
-						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
-						s.lastResponseID = responseID
-						state.terminal = &incoming
-						settle()
-						return passthroughTurnResult{}
-					}
 					errObj := rejection.Error
 					if errObj == nil {
 						errObj = &types.OpenAIError{
@@ -1178,7 +1196,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 					prevMissing := isPreviousResponseNotFoundError(errObj)
 					canFallback := !prevMissing && isEarlyPassthroughFallbackErrorEvent(status, errObj)
 					if status < 400 || status > 599 {
-						if canFallback {
+						if canFallback || (accepted && errObj.Type != "invalid_request_error") {
 							status = http.StatusServiceUnavailable
 						} else {
 							status = http.StatusBadRequest
@@ -1194,6 +1212,13 @@ func (s *responsesWSSession) streamPassthroughTurn(
 						apiErr = types.WithOpenAIError(*errObj, status)
 					} else {
 						apiErr = types.WithOpenAIError(*errObj, status, types.ErrOptionWithSkipRetry())
+					}
+					if accepted {
+						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, apiErr)
+						if rejection.Error == nil && rejection.Status == 0 {
+							_, _, apiErr = relaycommon.ResponsesStreamOutcome(&event.ResponsesStreamResponse, string(incoming.body))
+						}
+						return fail(apiErr)
 					}
 					reason := errObj.Message
 					if reason == "" {
@@ -1216,10 +1241,11 @@ func (s *responsesWSSession) streamPassthroughTurn(
 						service.RecordChannelAffinity(c, s.lockedChannelID)
 					}
 					accepted = true
-					started = true
-					if event.Response != nil && event.Response.ID != "" {
-						responseID = event.Response.ID
-					}
+				}
+				terminal, cancelled, apiErr := relaycommon.ResponsesOutcome(event.Type, event.Response)
+				if apiErr != nil {
+					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, apiErr)
+					return fail(apiErr)
 				}
 
 				if shadowCollector != nil {
@@ -1227,11 +1253,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 				}
 				observeResponsesStreamEventForUsage(c, info, &event.ResponsesStreamResponse, incoming.body, usage, &responseTextBuilder)
 
-				switch event.Type {
-				case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled":
-					if event.Type == "response.failed" {
-						failed = true
-					}
+				if terminal {
 					if event.Response != nil && event.Response.ID != "" {
 						s.lastResponseID = event.Response.ID
 					}
@@ -1254,7 +1276,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 					}
 					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 					state.terminal = &incoming
-					settle()
+					settle(cancelled)
 					return passthroughTurnResult{}
 				}
 			} else {
@@ -1264,8 +1286,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 			if err := s.writeClient(incoming.kind, incoming.body); err != nil {
 				s.shutdown(websocket.CloseInternalServerErr, "")
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, err)
-				settle()
-				return passthroughTurnResult{}
+				return fail(relaycommon.ResponsesInterrupted(context.Canceled))
 			}
 			if accepted && pendingControl != nil {
 				if err := s.writeTarget(websocket.TextMessage, pendingControl); err != nil {
@@ -1300,16 +1321,11 @@ func (s *responsesWSSession) streamPassthroughTurn(
 			}
 			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
 			state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream response timed out"
-			settle()
-			return passthroughTurnResult{}
+			return fail(relaycommon.ResponsesInterrupted(nil))
 
 		case <-s.ctx.Done():
-			if !accepted {
-				return passthroughTurnResult{}
-			}
 			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, s.ctx.Err())
-			settle()
-			return passthroughTurnResult{}
+			return fail(relaycommon.ResponsesInterrupted(context.Canceled))
 		}
 	}
 }
@@ -1591,7 +1607,7 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 		collector.ObserveEvent(eventJSON)
 		eventType := strings.TrimSpace(gjson.GetBytes(eventJSON, "type").String())
 		switch eventType {
-		case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled":
+		case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled", "error", "response.error":
 			terminalEvent = bytes.Clone(eventJSON)
 			sawTerminalEvent = true
 			return nil
@@ -1617,7 +1633,10 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 
 	resp, doErr := adaptor.DoRequest(subCtx, info, requestBody)
 	if doErr != nil {
-		if turnCtx.Err() != nil && state.httpCancelled {
+		if turnCtx.Err() != nil && state.cancelRequested() {
+			if info.Billing != nil {
+				info.Billing.Refund(c)
+			}
 			s.emitBridgeCancelledEvent(state, info.OriginModelName)
 			return true, nil
 		}
@@ -1656,26 +1675,28 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 		respErr = types.NewError(flushErr, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 	}
 
-	if writeFailed {
-		state.closeCode = websocket.CloseInternalServerErr
-		if usageDto, ok := usageAny.(*dto.Usage); ok && usageDto != nil {
-			s.consumeTurnQuota(c, state, info, usageDto)
+	if writeFailed || (respErr != nil && (state.cancelRequested() || errors.Is(respErr, context.Canceled))) {
+		if info.Billing != nil {
+			info.Billing.Refund(c)
+		}
+		if writeFailed {
+			state.closeCode = websocket.CloseInternalServerErr
+		} else {
+			s.emitBridgeCancelledEvent(state, info.OriginModelName)
 		}
 		return true, nil
 	}
-
 	if respErr != nil {
-		if turnCtx.Err() != nil && state.httpCancelled {
-			if usageDto, ok := usageAny.(*dto.Usage); ok && usageDto != nil {
-				s.consumeTurnQuota(c, state, info, usageDto)
-			}
-			s.emitBridgeCancelledEvent(state, info.OriginModelName)
-			return true, nil
-		}
 		service.ResetStatusCode(respErr, statusCodeMappingStr)
 		return wroteAnyEvent || sawTerminalEvent, respErr
 	}
 
+	if !sawTerminalEvent {
+		return wroteAnyEvent, relaycommon.ResponsesInterrupted(turnCtx.Err())
+	}
+	if common.GetContextKeyBool(subCtx, appconstant.ContextKeyLocalCountTokens) {
+		common.SetContextKey(c, appconstant.ContextKeyLocalCountTokens, true)
+	}
 	// Copy image generation metadata set on subCtx back to c for billing.
 	for _, key := range []string{"image_generation_call", "image_generation_call_quality", "image_generation_call_size"} {
 		if val, exists := subCtx.Get(key); exists {
@@ -1683,24 +1704,25 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 		}
 	}
 
-	// Commit incremental history BEFORE emitting the terminal frame to the client.
-	if sawTerminalEvent {
+	eventType := strings.TrimSpace(gjson.GetBytes(terminalEvent, "type").String())
+	if eventType == "response.failed" || eventType == "error" || eventType == "response.error" || gjson.GetBytes(terminalEvent, "response.status").String() == "failed" {
+		_, _, failure := relaycommon.ResponsesOutcome("response.failed", nil)
+		return true, failure
+	}
+	if eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete" {
+		// Commit incremental history before emitting the terminal frame.
 		respID := collector.ResponseID()
 		if respID == "" {
 			respID = "resp_bridge_" + common.GetUUID()
 		}
-		eventType := strings.TrimSpace(gjson.GetBytes(terminalEvent, "type").String())
-		if eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete" {
-			s.bridge.CommitTurn(respID, prepared, collector.Items())
-			s.lastResponseID = respID
-		}
-		state.terminal = &responsesWSMessage{kind: websocket.TextMessage, body: terminalEvent}
+		s.bridge.CommitTurn(respID, prepared, collector.Items())
+		s.lastResponseID = respID
 	}
-
+	state.terminal = &responsesWSMessage{kind: websocket.TextMessage, body: terminalEvent}
 	if usageDto, ok := usageAny.(*dto.Usage); ok && usageDto != nil {
 		s.consumeTurnQuota(c, state, info, usageDto)
 	}
-	return wroteAnyEvent || sawTerminalEvent, nil
+	return true, nil
 }
 
 func (s *responsesWSSession) emitBridgeCancelledEvent(state *responsesWSCallState, modelName string) {
@@ -2518,6 +2540,7 @@ func observeResponsesStreamEventForUsage(
 	if streamResp == nil || usage == nil {
 		return
 	}
+	info.ObserveResponsesEvent(streamResp)
 	switch streamResp.Type {
 	case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled":
 		if streamResp.Response != nil {

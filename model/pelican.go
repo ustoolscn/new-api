@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"gorm.io/gorm"
 )
 
@@ -151,15 +152,42 @@ func pelicanWorks(rows []SystemTask) []PelicanResult {
 	return works
 }
 
-func RecentPelicanResults() ([]PelicanResult, error) {
+const (
+	pelicanGroupLimit = 20
+	PelicanPageSize   = 3
+)
+
+// State already contains the public group. Only pre-upgrade rows need
+// their result decoded to find it when building the lightweight index.
+func recentPelicanRows(group *string, withHTML bool, current map[string]float64) ([]SystemTask, error) {
 	var groups []string
-	if err := pelicanResults().Where("state <> ? AND state <> ?", hiddenPelicanState, "").Distinct("state").Pluck("state", &groups).Error; err != nil {
+	if group != nil {
+		if _, ok := current[*group]; !ok || *group == "" {
+			return nil, nil
+		}
+		state, err := marshalSystemTaskJSON(*group)
+		if err != nil {
+			return nil, err
+		}
+		groups = []string{state}
+	} else if err := pelicanResults().Where("state <> ? AND state <> ?", hiddenPelicanState, "").Distinct("state").Pluck("state", &groups).Error; err != nil {
 		return nil, err
 	}
+	fields := []string{"id", "updated_at", "state"}
+	if withHTML {
+		fields = append(fields, "result")
+	}
 	rows := []SystemTask{}
-	for _, group := range groups {
+	for _, state := range groups {
+		var name string
+		if common.UnmarshalJsonStr(state, &name) != nil || name == "" {
+			continue
+		}
+		if _, ok := current[name]; !ok {
+			continue
+		}
 		var batch []SystemTask
-		if err := pelicanResults().Select("id", "updated_at", "result").Where("state = ?", group).Order("updated_at DESC, id DESC").Limit(20).Find(&batch).Error; err != nil {
+		if err := pelicanResults().Select(fields).Where("state = ?", state).Order("updated_at DESC, id DESC").Limit(pelicanGroupLimit).Find(&batch).Error; err != nil {
 			return nil, err
 		}
 		rows = append(rows, batch...)
@@ -175,9 +203,88 @@ func RecentPelicanResults() ([]PelicanResult, error) {
 		}
 		return cmp.Compare(b.ID, a.ID)
 	})
+	return rows, nil
+}
+
+func RecentPelicanResults() ([]PelicanResult, error) {
+	current := ratio_setting.GetGroupRatioCopy()
+	rows, err := recentPelicanRows(nil, true, current)
+	if err != nil {
+		return nil, err
+	}
 	works := pelicanWorks(rows)
 	counts := map[string]int{}
-	return slices.DeleteFunc(works, func(w PelicanResult) bool { counts[w.Group]++; return counts[w.Group] > 20 }), nil
+	return slices.DeleteFunc(works, func(w PelicanResult) bool {
+		if _, ok := current[w.Group]; !ok || w.Group == "" {
+			return true
+		}
+		counts[w.Group]++
+		return counts[w.Group] > pelicanGroupLimit
+	}), nil
+}
+
+type PelicanIndexEntry struct {
+	ID       int64  `json:"id,string"`
+	Group    string `json:"group"`
+	TestedAt int64  `json:"tested_at"`
+}
+
+func RecentPelicanIndex(group *string) ([]PelicanIndexEntry, error) {
+	current := ratio_setting.GetGroupRatioCopy()
+	rows, err := recentPelicanRows(group, false, current)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]PelicanIndexEntry, 0, len(rows))
+	counts := map[string]int{}
+	for _, row := range rows {
+		entry := PelicanIndexEntry{ID: row.ID, TestedAt: row.UpdatedAt}
+		if row.State == "" {
+			var work PelicanResult
+			if common.UnmarshalJsonStr(row.Result, &work) != nil || work.HTML == "" {
+				continue
+			}
+			entry.Group = work.Group
+		} else if common.UnmarshalJsonStr(row.State, &entry.Group) != nil {
+			continue
+		}
+		if _, ok := current[entry.Group]; !ok || entry.Group == "" || (group != nil && entry.Group != *group) || counts[entry.Group] >= pelicanGroupLimit {
+			continue
+		}
+		counts[entry.Group]++
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+// IDs keep page turns stable when a newer test completes. Never let a
+// caller retrieve a task outside the current public gallery by guessing IDs.
+func PelicanPage(group string, ids []int64) ([]PelicanResult, error) {
+	if len(ids) == 0 || len(ids) > PelicanPageSize {
+		return nil, errors.New("invalid gallery page size")
+	}
+	index, err := RecentPelicanIndex(&group)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]int64, 0, len(ids))
+	for _, entry := range index {
+		if slices.Contains(ids, entry.ID) {
+			visible = append(visible, entry.ID)
+		}
+	}
+	if len(visible) == 0 {
+		return []PelicanResult{}, nil
+	}
+	// Moderation may have hidden or removed a result since the index read.
+	var rows []SystemTask
+	err = pelicanResults().Select("id", "updated_at", "result").
+		Where("id IN ? AND (state <> ? OR state IS NULL)", visible, hiddenPelicanState).
+		Order("updated_at DESC, id DESC").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(pelicanWorks(rows), func(w PelicanResult) bool { return w.Group != group }), nil
 }
 
 func AdminPelicanResults(before int64) ([]PelicanResult, error) {

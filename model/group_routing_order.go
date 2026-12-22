@@ -2,7 +2,6 @@ package model
 
 import (
 	"cmp"
-	"maps"
 	"math"
 	"slices"
 )
@@ -84,6 +83,9 @@ func (s *RouteState) rankValue(key string, id, priority int) (float64, bool) {
 			return *cost, true
 		}
 	case "success":
+		if h.RateMinimum > 0 && h.RateTotal < int64(h.RateMinimum) {
+			return 0, false
+		}
 		return -h.Rate, true
 	case "latency":
 		if h.TotalMS != nil {
@@ -94,6 +96,37 @@ func (s *RouteState) rankValue(key string, id, priority int) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// Timings can confirm readiness before there are enough samples to rank
+// success. After the hold expires, a missing rate alone must not displace
+// a serving channel. Keep the normal ordering for new candidates and any
+// decision made by an earlier key, such as cost. Do not mutate the sorted
+// slice, which also supplies the remaining retry tiers.
+func (s *RouteState) keepSparseIncumbents(order []string, levels map[int]int, previous, selected []int) []int {
+	if !slices.Contains(order, "success") || slices.Equal(previous, selected) {
+		return selected
+	}
+	changed := false
+	for _, id := range previous {
+		if _, measured := s.rankValue("success", id, 0); measured || slices.Contains(selected, id) {
+			continue
+		}
+		for i := len(selected) - 1; i >= 0; i-- {
+			if slices.Contains(previous, selected[i]) {
+				continue
+			}
+			if _, key := s.compareRoute(order, levels, selected[i], id); key == "success" {
+				if !changed {
+					selected = slices.Clone(selected)
+					changed = true
+				}
+				selected[i] = id
+				break
+			}
+		}
+	}
+	return selected
 }
 
 // Return the deciding key as well as the order, so history and selection
@@ -124,19 +157,10 @@ func (s *RouteState) forCandidates(items []Ability) *RouteState {
 	if s.Policy.rankOrder()[0] != "cost" {
 		band = 0
 	}
-	if len(s.modelHealth) == 0 && band == 0 {
+	if band == 0 {
 		return s
 	}
 	v := *s
-	if len(s.modelHealth) > 0 {
-		v.Health = maps.Clone(s.Health)
-		for _, a := range items {
-			v.Health[a.ChannelId] = s.ModelHealth(a.ChannelId, a.Model)
-		}
-	}
-	if band == 0 {
-		return &v
-	}
 	ids := make([]int, 0, len(items))
 	for _, a := range items {
 		id := a.ChannelId

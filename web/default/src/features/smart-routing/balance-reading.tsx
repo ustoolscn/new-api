@@ -19,6 +19,23 @@ export type Health = {
   latency_bad: boolean
   latency_limit: number
   success_limit: number
+  rate_total?: number
+  rate_passed?: number
+  rate_probes?: number
+  rate_probe_passed?: number
+  rate_minimum?: number
+  rate_window?: number
+  short_bad?: boolean
+  long_total?: number
+  long_passed?: number
+  long_probes?: number
+  long_probe_passed?: number
+  long_minimum?: number
+  long_rate?: number
+  long_bad?: boolean
+  long_limit?: number
+  long_days?: number
+  probe_passed?: number
   slow_limit: number
   slow_count: number
   slow_timed: number
@@ -62,6 +79,31 @@ export type Health = {
   ready: boolean
   last_probe: number
   probe_ok: boolean
+}
+
+export function BalanceSummary({ health: h }: { health?: Health }) {
+  const { t } = useTranslation()
+  if (!h) return <>—</>
+  if (h.balance == null) return <>{t('Unknown')}</>
+  if (h.balance_unit === 'unlimited') return <>{t('Unlimited')}</>
+  if (h.balance_unit !== 'USD') {
+    return (
+      <>
+        {h.balance.toLocaleString(undefined, { maximumFractionDigits: 6 })}{' '}
+        {h.balance_unit === 'upstream' ? t('Upstream units') : h.balance_unit}
+      </>
+    )
+  }
+  const small = Math.abs(h.balance) < 0.01
+  return (
+    <>
+      $
+      {h.balance.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: small ? 6 : 2,
+      })}
+    </>
+  )
 }
 
 export function BalanceReading({ health: h }: { health?: Health }) {

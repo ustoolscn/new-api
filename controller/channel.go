@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -120,32 +121,61 @@ func GetAllChannels(c *gin.Context) {
 	var total int64
 
 	if enableTagMode {
-		tags, err := model.GetPaginatedChannelTags(buildChannelListQuery(groupFilter, statusFilter, typeFilter), pageInfo.GetStartIdx(), pageInfo.GetPageSize())
-		if err != nil {
-			common.SysError("failed to get paginated tags: " + err.Error())
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取标签失败，请稍后重试"})
-			return
-		}
-		total, err = model.CountChannelTags(buildChannelListQuery(groupFilter, statusFilter, typeFilter))
+		namedTagTotal, err := model.CountChannelTags(buildChannelListQuery(groupFilter, statusFilter, typeFilter))
 		if err != nil {
 			common.SysError("failed to count tags: " + err.Error())
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取标签数量失败，请稍后重试"})
 			return
 		}
-		for _, tag := range tags {
-			if tag == nil || *tag == "" {
-				continue
-			}
-			var tagChannels []*model.Channel
-			err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter).Where("tag = ?", *tag)).
-				Omit("key").
-				Find(&tagChannels).Error
+		hasUntagged, err := model.HasUntaggedChannels(buildChannelListQuery(groupFilter, statusFilter, typeFilter))
+		if err != nil {
+			common.SysError("failed to check untagged channels: " + err.Error())
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取未标签渠道失败，请稍后重试"})
+			return
+		}
+
+		total = namedTagTotal
+		if hasUntagged {
+			total++
+		}
+
+		startIdx := pageInfo.GetStartIdx()
+		pageSize := pageInfo.GetPageSize()
+		if int64(startIdx) < namedTagTotal {
+			tags, err := model.GetPaginatedChannelTags(buildChannelListQuery(groupFilter, statusFilter, typeFilter), startIdx, pageSize)
 			if err != nil {
-				common.SysError("failed to get channels by tag: " + err.Error())
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取标签渠道失败，请稍后重试"})
+				common.SysError("failed to get paginated tags: " + err.Error())
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取标签失败，请稍后重试"})
 				return
 			}
-			channelData = append(channelData, tagChannels...)
+			for _, tag := range tags {
+				if tag == nil || strings.TrimSpace(*tag) == "" {
+					continue
+				}
+				var tagChannels []*model.Channel
+				err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter).Where("tag = ?", *tag)).
+					Omit("key").
+					Find(&tagChannels).Error
+				if err != nil {
+					common.SysError("failed to get channels by tag: " + err.Error())
+					c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取标签渠道失败，请稍后重试"})
+					return
+				}
+				channelData = append(channelData, tagChannels...)
+			}
+		}
+
+		if hasUntagged && int64(startIdx) <= namedTagTotal && namedTagTotal < int64(startIdx+pageSize) {
+			var untaggedChannels []*model.Channel
+			err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter).Where("tag IS NULL OR TRIM(tag) = ''")).
+				Omit("key").
+				Find(&untaggedChannels).Error
+			if err != nil {
+				common.SysError("failed to get untagged channels: " + err.Error())
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取未标签渠道失败，请稍后重试"})
+				return
+			}
+			channelData = append(channelData, untaggedChannels...)
 		}
 	} else {
 		if err := buildChannelListQuery(groupFilter, statusFilter, typeFilter).Count(&total).Error; err != nil {
@@ -282,42 +312,13 @@ func SearchChannels(c *gin.Context) {
 	idSort, _ := strconv.ParseBool(c.Query("id_sort"))
 	sortOptions := model.NewChannelSortOptions(c.Query("sort_by"), c.Query("sort_order"), idSort)
 	enableTagMode, _ := strconv.ParseBool(c.Query("tag_mode"))
-	channelData := make([]*model.Channel, 0)
-	if enableTagMode {
-		tags, err := model.SearchTags(keyword, group, modelKeyword, idSort)
-		if err != nil {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": err.Error(),
-			})
-			return
-		}
-		for _, tag := range tags {
-			if tag != nil && *tag != "" {
-				var tagChannels []*model.Channel
-				err := sortOptions.Apply(buildChannelListQuery(group, -1, -1).Where("tag = ?", *tag)).
-					Omit("key").
-					Find(&tagChannels).Error
-				if err != nil {
-					c.JSON(http.StatusOK, gin.H{
-						"success": false,
-						"message": err.Error(),
-					})
-					return
-				}
-				channelData = append(channelData, tagChannels...)
-			}
-		}
-	} else {
-		channels, err := model.SearchChannels(keyword, group, modelKeyword, idSort, sortOptions)
-		if err != nil {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": err.Error(),
-			})
-			return
-		}
-		channelData = channels
+	channelData, err := model.SearchChannels(keyword, group, modelKeyword, idSort, sortOptions)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": err.Error(),
+		})
+		return
 	}
 
 	if statusFilter == common.ChannelStatusEnabled || statusFilter == 0 {
@@ -367,17 +368,54 @@ func SearchChannels(c *gin.Context) {
 		pageSize = 20
 	}
 
-	total := len(channelData)
-	startIdx := (page - 1) * pageSize
-	if startIdx > total {
-		startIdx = total
-	}
-	endIdx := startIdx + pageSize
-	if endIdx > total {
-		endIdx = total
-	}
+	var total int
+	var pagedData []*model.Channel
+	if enableTagMode {
+		grouped := make(map[string][]*model.Channel)
+		namedKeys := make([]string, 0)
+		hasUntagged := false
+		for _, ch := range channelData {
+			tagKey := strings.TrimSpace(ch.GetTag())
+			if _, exists := grouped[tagKey]; !exists {
+				if tagKey == "" {
+					hasUntagged = true
+				} else {
+					namedKeys = append(namedKeys, tagKey)
+				}
+			}
+			grouped[tagKey] = append(grouped[tagKey], ch)
+		}
+		slices.Sort(namedKeys)
+		orderedKeys := namedKeys
+		if hasUntagged {
+			orderedKeys = append(orderedKeys, "")
+		}
 
-	pagedData := channelData[startIdx:endIdx]
+		total = len(orderedKeys)
+		startIdx := (page - 1) * pageSize
+		if startIdx > total {
+			startIdx = total
+		}
+		endIdx := startIdx + pageSize
+		if endIdx > total {
+			endIdx = total
+		}
+		pagedData = make([]*model.Channel, 0)
+		for _, key := range orderedKeys[startIdx:endIdx] {
+			pagedData = append(pagedData, grouped[key]...)
+		}
+	} else {
+		total = len(channelData)
+		startIdx := (page - 1) * pageSize
+		if startIdx > total {
+			startIdx = total
+		}
+		endIdx := startIdx + pageSize
+		if endIdx > total {
+			endIdx = total
+		}
+		pagedData = channelData[startIdx:endIdx]
+	}
 
 	for _, datum := range pagedData {
 		clearChannelInfo(datum)

@@ -1,6 +1,7 @@
 package common
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -106,6 +108,8 @@ type RelayInfo struct {
 	UsePrice               bool
 	RelayMode              int
 	OriginModelName        string
+	OutboundModelName      string `json:"-"` // Final request rewrite, for admin comparisons only.
+	ResponseModelName      string `json:"-"` // Upstream-reported identity for admin logs only.
 	RequestURLPath         string
 	RequestHeaders         map[string]string
 	ShouldIncludeUsage     bool
@@ -665,11 +669,96 @@ func (info *RelayInfo) GetEstimatePromptTokens() int {
 	return info.estimatePromptTokens
 }
 
-// BeginAttempt keeps the end-to-end clock intact while resetting the channel clock.
+// BeginAttempt keeps the end-to-end clock intact and resets per-attempt measurements.
 func (info *RelayInfo) BeginAttempt() {
 	info.AttemptStart = time.Now()
 	info.FirstResponseTime = info.StartTime.Add(-time.Second)
 	info.isFirstResponse = true
+	info.OutboundModelName = ""
+	info.ResponseModelName = ""
+	info.ReasoningEffort = ""
+}
+
+// LogReasoningEffort prefers the adaptor's effective level. Pass-through
+// requests can skip conversion, so also read the explicit request field.
+func (info *RelayInfo) LogReasoningEffort() string {
+	if effort := strings.TrimSpace(info.ReasoningEffort); effort != "" {
+		return effort
+	}
+	switch req := info.Request.(type) {
+	case *dto.GeneralOpenAIRequest:
+		if req != nil {
+			if effort := strings.TrimSpace(req.ReasoningEffort); effort != "" {
+				return effort
+			}
+			if effort := gjson.GetBytes(req.Reasoning, "effort"); effort.Type == gjson.String {
+				return effort.Str
+			}
+		}
+	case *dto.OpenAIResponsesRequest:
+		if req != nil && req.Reasoning != nil {
+			return req.Reasoning.Effort
+		}
+	case *dto.OpenAIResponsesCompactionRequest:
+		if req != nil && req.Reasoning != nil {
+			return req.Reasoning.Effort
+		}
+	case *dto.ClaudeRequest:
+		if req != nil && len(req.OutputConfig) > 0 {
+			return req.GetEfforts()
+		}
+	case *dto.GeminiChatRequest:
+		if req != nil && req.GenerationConfig.ThinkingConfig != nil {
+			return req.GenerationConfig.ThinkingConfig.ThinkingLevel
+		}
+	}
+	return ""
+}
+
+func logModelName(model string) string {
+	model = strings.TrimSpace(model)
+	if model == "" || len(model) > 512 || strings.IndexFunc(model, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return strings.Clone(model)
+}
+
+// ObserveOutboundModel records request rewrites without changing the model
+// used for routing, provider URLs, token estimation or billing.
+func (info *RelayInfo) ObserveOutboundModel(model string) {
+	if info != nil {
+		info.OutboundModelName = logModelName(model)
+	}
+}
+
+// ObserveResponseModel keeps the last explicit model from this upstream attempt.
+// A stream may report it only at the start, or refine it in the final event.
+// Never substitute the requested model or a value synthesized by a converter.
+func (info *RelayInfo) ObserveResponseModel(model string) {
+	if info == nil || model == "" || model == info.ResponseModelName {
+		return
+	}
+	if name := logModelName(model); name != "" {
+		info.ResponseModelName = name
+	}
+}
+
+// ObserveResponsesEvent handles both initial and terminal Responses events.
+func (info *RelayInfo) ObserveResponsesEvent(event *dto.ResponsesStreamResponse) {
+	if event != nil && event.Response != nil {
+		info.ObserveResponseModel(event.Response.Model)
+	}
+}
+
+// ObserveJSONResponseModel is for upstream payloads whose usage DTO omits
+// model. Read only the top-level string, never assistant content or tool input.
+func (info *RelayInfo) ObserveJSONResponseModel(data []byte) {
+	if !bytes.Contains(data, []byte(`"model"`)) {
+		return
+	}
+	if model := gjson.GetBytes(data, "model"); model.Type == gjson.String {
+		info.ObserveResponseModel(model.Str)
+	}
 }
 
 func (info *RelayInfo) SetFirstResponseTime() {
@@ -681,14 +770,24 @@ func (info *RelayInfo) SetFirstResponseTime() {
 
 // StreamTTFT measures elapsed time from the original request start, including retries.
 func (info *RelayInfo) StreamTTFT() (int64, bool) {
-	if !info.IsStream || !info.HasSendResponse() {
+	return info.StreamTTFTSince(info.StartTime)
+}
+
+// StreamTTFTSince also supports the channel's attempt clock. A first response
+// can share a clock tick with the start. BeginAttempt marks missing data earlier.
+func (info *RelayInfo) StreamTTFTSince(start time.Time) (int64, bool) {
+	if !info.IsStream || !info.hasResponseSince(start) {
 		return 0, false
 	}
-	return info.FirstResponseTime.Sub(info.StartTime).Milliseconds(), true
+	return info.FirstResponseTime.Sub(start).Milliseconds(), true
+}
+
+func (info *RelayInfo) hasResponseSince(start time.Time) bool {
+	return !start.IsZero() && !info.FirstResponseTime.IsZero() && !info.FirstResponseTime.Before(start)
 }
 
 func (info *RelayInfo) HasSendResponse() bool {
-	return info.FirstResponseTime.After(info.StartTime)
+	return info.hasResponseSince(info.StartTime)
 }
 
 type TaskRelayInfo struct {

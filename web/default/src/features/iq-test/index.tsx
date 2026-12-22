@@ -16,7 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Expand,
@@ -29,10 +31,20 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import dayjs from '@/lib/dayjs'
 
-import type { PelicanResult } from './api'
+import {
+  getResultPage,
+  type PelicanIndexEntry,
+  type PelicanResult,
+} from './api'
 import { escapeSvgScriptText } from './svg-script'
 import { useVisiblePreview } from './use-visible-preview'
 
@@ -114,10 +126,12 @@ function ArtworkFrame({ html, title }: { html: string; title: string }) {
 export const Illustration = memo(function Illustration({
   result,
   controls = false,
+  compact = false,
   suspended = false,
 }: {
   result: PelicanResult
   controls?: boolean
+  compact?: boolean
   suspended?: boolean
 }) {
   const { t } = useTranslation()
@@ -142,14 +156,14 @@ export const Illustration = memo(function Illustration({
     const element = container.current
     if (!element || !visible) return
     const observer = new ResizeObserver(([{ contentRect }]) => {
-      // Cover the thumbnail, but contain the entire work in detailed views.
-      const fit = controls ? Math.min : Math.max
+      // Keep the entire work visible in tiny thumbnails and detail views.
+      const fit = controls || compact ? Math.min : Math.max
       const scale = fit(contentRect.width / width, contentRect.height / height)
       element.style.setProperty('--preview-scale', String(scale))
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [controls, width, height, visible])
+  }, [controls, compact, width, height, visible])
 
   return (
     <>
@@ -179,11 +193,11 @@ export const Illustration = memo(function Illustration({
         )}
         {animated && !playing && (
           <div className='absolute inset-0 grid place-items-center bg-slate-100 text-slate-600'>
-            <Play aria-label={t('Play animation')} />
+            <Play size={compact ? 14 : 24} aria-label={t('Play animation')} />
           </div>
         )}
       </div>
-      {!controls && !animated && (
+      {!controls && !compact && !animated && (
         <span className='absolute top-1 left-1 rounded bg-slate-950/70 px-1 text-[10px] text-white'>
           {t('Static image')}
         </span>
@@ -240,132 +254,235 @@ export function Caption({ result }: { result: PelicanResult }) {
   )
 }
 
-export function GalleryRow({
+const historyPageSize = 5
+
+export const GroupIQPreview = memo(function GroupIQPreview({
   name,
   items,
   selectedId,
   onSelect,
 }: {
   name: string
-  items: PelicanResult[]
+  items: PelicanIndexEntry[]
   selectedId?: string
   onSelect: (id: string | undefined) => void
 }) {
   const { t } = useTranslation()
-  const track = useRef<HTMLDivElement>(null)
-  const [edges, setEdges] = useState({ start: true, end: true })
+  const container = useRef<HTMLDivElement>(null)
+  const visible = useVisiblePreview(container, !selectedId)
+  const [open, setOpen] = useState(false)
+  const [historyPage, setHistoryPage] = useState(0)
   const index = items.findIndex((item) => item.id === selectedId)
-  const selected = items[index]
-  useEffect(() => {
-    const el = track.current
-    if (!el) return
-    const update = () => {
-      const start = el.scrollLeft < 2
-      const end = el.scrollWidth - el.clientWidth - el.scrollLeft < 2
-      setEdges((prev) =>
-        prev.start === start && prev.end === end ? prev : { start, end }
+  const pages = Math.ceil(items.length / historyPageSize)
+  const page =
+    index >= 0
+      ? Math.floor(index / historyPageSize)
+      : Math.min(historyPage, pages - 1)
+  const start = page * historyPageSize
+  const entries = items.slice(start, start + historyPageSize)
+  const latest = items[0]
+  const current = useQuery({
+    queryKey: ['iq-test', 'latest', name, latest.id],
+    queryFn: ({ signal }) => getResultPage(name, [latest], signal),
+    enabled: visible || open || index === 0,
+    staleTime: 60_000,
+    gcTime: 60_000,
+    retry: 1,
+  })
+  // The first item is already playing in the row. Reuse its response and
+  // never fetch earlier works until the visitor opens the history.
+  const older = page === 0 ? entries.slice(1) : entries
+  const history = useQuery({
+    queryKey: ['iq-test', 'history', name, older.map((item) => item.id)],
+    queryFn: ({ signal }) => getResultPage(name, older, signal),
+    enabled: older.length > 0 && (open || index >= 0),
+    staleTime: 60_000,
+    gcTime: 60_000,
+    retry: 1,
+  })
+  const newest = current.data?.[0]
+  const selected =
+    index === 0 ? newest : history.data?.find((item) => item.id === selectedId)
+  function step(delta: number) {
+    if (index < 0) return
+    onSelect(items[(index + delta + items.length) % items.length].id)
+  }
+  function placeholderFor(query: typeof current) {
+    if (query.isError) {
+      return (
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={() => void query.refetch()}
+        >
+          {t('Retry')}
+        </Button>
       )
     }
-    const observer = new ResizeObserver(update)
-    observer.observe(el)
-    el.addEventListener('scroll', update, { passive: true })
-    return () => {
-      observer.disconnect()
-      el.removeEventListener('scroll', update)
-    }
-  }, [items.length])
-  function slide(direction: number) {
-    const el = track.current
-    if (!el || el.children.length < 2) return
-    const stride =
-      el.children[1].getBoundingClientRect().left -
-      el.children[0].getBoundingClientRect().left
-    if (stride <= 0) return
-    const count = Math.max(1, Math.floor(el.clientWidth / stride))
-    // Finish each page before the next click, without starting intermediate frames.
-    el.scrollBy({ left: direction * count * stride, behavior: 'instant' })
-  }
-  function step(delta: number) {
-    if (selected) {
-      onSelect(items[(index + delta + items.length) % items.length].id)
-    }
+    return query.isPending ? t('Loading...') : t('No test results yet')
   }
   return (
-    <section className='relative min-w-0' aria-label={t('Test results')}>
-      <div
-        ref={track}
-        className='flex min-w-0 snap-x snap-mandatory [scrollbar-width:none] gap-2 overflow-x-auto overscroll-x-contain'
+    <div ref={container} className='flex items-center justify-end'>
+      <Popover
+        open={open && !selectedId}
+        onOpenChange={(next) => {
+          if (next) setHistoryPage(0)
+          setOpen(next)
+        }}
       >
-        {items.map((result) => (
-          <button
-            key={result.id ?? result.tested_at}
-            type='button'
-            className='group bg-card w-[196px] shrink-0 snap-start overflow-hidden rounded-lg border text-left transition hover:border-teal-500/60 focus-visible:ring-2 focus-visible:ring-inset sm:w-[226px]'
-            onClick={() => onSelect(result.id)}
-          >
-            <div className='relative overflow-hidden bg-white'>
-              <Illustration result={result} suspended={!!selectedId} />
-              <span className='absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-slate-950/70 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100'>
-                <Expand size={12} />
+        <PopoverTrigger
+          type='button'
+          openOnHover
+          delay={140}
+          closeDelay={160}
+          aria-label={`${name} · ${t('IQ Test')} · ${t('Test results')}`}
+          className='group/iq focus-visible:ring-ring flex min-h-10 cursor-pointer items-center gap-1 rounded-md focus-visible:ring-2 focus-visible:outline-none'
+        >
+          <div className='bg-muted ring-border group-hover/iq:ring-primary/60 relative aspect-video w-14 overflow-hidden rounded-md ring-1 sm:w-16'>
+            {newest ? (
+              <Illustration
+                key={newest.id}
+                result={newest}
+                compact
+                suspended={!!selectedId}
+              />
+            ) : (
+              <span className='text-muted-foreground grid size-full place-items-center text-xs'>
+                {current.isPending ? '…' : '—'}
               </span>
-            </div>
-            <div className='flex items-center gap-1.5 px-2 py-1.5 leading-4'>
-              <div
-                className='min-w-0 flex-1 truncate text-[11px] font-medium'
-                title={result.model}
+            )}
+          </div>
+          <ChevronDown
+            aria-hidden='true'
+            className='text-muted-foreground size-3.5 transition-transform group-aria-expanded/iq:rotate-180'
+          />
+        </PopoverTrigger>
+        <PopoverContent
+          side='bottom'
+          align='end'
+          sideOffset={4}
+          collisionPadding={10}
+          className='max-h-(--available-height) w-[20rem] max-w-[calc(100vw-1.25rem)] gap-0 overflow-hidden rounded-xl p-0'
+        >
+          <div className='flex shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5'>
+            <PopoverTitle className='truncate text-sm font-semibold'>
+              {name}
+            </PopoverTitle>
+            <span className='text-muted-foreground shrink-0 text-xs'>
+              {t('IQ Test')}
+            </span>
+          </div>
+          <ol
+            className='min-h-0 divide-y overflow-y-auto overscroll-contain'
+            aria-label={t('Test results')}
+          >
+            {entries.map((entry) => {
+              const isLatest = entry.id === latest.id
+              const result = isLatest
+                ? newest
+                : history.data?.find((item) => item.id === entry.id)
+              if (!result) {
+                return (
+                  <li
+                    key={entry.id}
+                    className='text-muted-foreground flex h-[2.9rem] items-center justify-center gap-2 text-xs'
+                  >
+                    {placeholderFor(isLatest ? current : history)}
+                  </li>
+                )
+              }
+              const time = dayjs.unix(result.tested_at)
+              return (
+                <li key={entry.id}>
+                  <button
+                    type='button'
+                    className='group/work hover:bg-accent focus-visible:bg-accent flex w-full cursor-pointer items-center gap-2.5 px-3 py-1 text-left focus-visible:outline-none'
+                    onClick={() => {
+                      setOpen(false)
+                      onSelect(result.id)
+                    }}
+                  >
+                    <div className='bg-muted relative aspect-video w-[4.25rem] shrink-0 overflow-hidden rounded-md'>
+                      <Illustration
+                        result={result}
+                        compact
+                        suspended={!open || !!selectedId}
+                      />
+                    </div>
+                    <div className='flex min-w-0 flex-1 flex-col gap-1'>
+                      <span
+                        className='truncate text-xs font-semibold'
+                        title={result.model}
+                      >
+                        {result.model}
+                      </span>
+                      <span className='text-muted-foreground flex items-center gap-2 text-[11px] tabular-nums'>
+                        <time
+                          dateTime={time.toISOString()}
+                          title={time.format('YYYY-MM-DD HH:mm:ss')}
+                          className='shrink-0'
+                        >
+                          {time.format('MM-DD HH:mm')}
+                        </time>
+                        {result.reasoning_effort && (
+                          <span
+                            className='text-primary truncate'
+                            title={t('Reasoning level')}
+                          >
+                            {result.reasoning_effort === 'default'
+                              ? t('Default')
+                              : result.reasoning_effort}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <Expand
+                      aria-label={t('View details')}
+                      className='text-muted-foreground group-hover/work:text-foreground size-3.5 shrink-0'
+                    />
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+          {pages > 1 && (
+            <div className='flex shrink-0 items-center justify-between gap-2 border-t px-2 py-0.5'>
+              <Button
+                type='button'
+                size='icon-sm'
+                variant='ghost'
+                disabled={page === 0}
+                aria-label={t('Previous page')}
+                onClick={() => setHistoryPage(page - 1)}
               >
-                {result.model}
-              </div>
-              <div className='text-muted-foreground flex shrink-0 items-center gap-1.5 text-[10px] tabular-nums'>
-                <span
-                  className='max-w-14 truncate font-medium text-teal-700 dark:text-teal-300'
-                  title={t('Reasoning level')}
-                >
-                  {result.reasoning_effort === 'default'
-                    ? t('Default')
-                    : result.reasoning_effort || t('Not recorded')}
-                </span>
-                <time
-                  title={dayjs
-                    .unix(result.tested_at)
-                    .format('YYYY-MM-DD HH:mm:ss')}
-                >
-                  <span className='hidden sm:inline'>
-                    {dayjs.unix(result.tested_at).format('MM-DD')}{' '}
-                  </span>
-                  {dayjs.unix(result.tested_at).format('HH:mm')}
-                </time>
-              </div>
+                <ChevronLeft />
+              </Button>
+              <span
+                className='text-muted-foreground text-xs tabular-nums'
+                aria-live='polite'
+              >
+                {page + 1} / {pages}
+              </span>
+              <Button
+                type='button'
+                size='icon-sm'
+                variant='ghost'
+                disabled={page + 1 === pages}
+                aria-label={t('Next page')}
+                onClick={() => setHistoryPage(page + 1)}
+              >
+                <ChevronRight />
+              </Button>
             </div>
-          </button>
-        ))}
-      </div>
-      {!edges.start && (
-        <Button
-          aria-label={t('Previous')}
-          className='absolute inset-y-0 left-1 my-auto rounded-full shadow-md active:not-aria-[haspopup]:translate-y-0'
-          size='icon-sm'
-          variant='outline'
-          onClick={() => slide(-1)}
-        >
-          <ChevronLeft />
-        </Button>
-      )}
-      {!edges.end && (
-        <Button
-          aria-label={t('Next')}
-          className='absolute inset-y-0 right-1 my-auto rounded-full shadow-md active:not-aria-[haspopup]:translate-y-0'
-          size='icon-sm'
-          variant='outline'
-          onClick={() => slide(1)}
-        >
-          <ChevronRight />
-        </Button>
-      )}
+          )}
+        </PopoverContent>
+      </Popover>
       <Dialog
-        open={!!selected}
+        open={index >= 0}
         onOpenChange={(open) => {
-          if (!open) onSelect(undefined)
+          if (!open && index >= 0) {
+            onSelect(undefined)
+          }
         }}
       >
         <DialogContent
@@ -376,39 +493,41 @@ export function GalleryRow({
           }}
         >
           <DialogTitle className='truncate pr-9'>{name}</DialogTitle>
-          {selected && (
-            <>
-              <div className='w-full overflow-hidden rounded-xl border'>
-                <Illustration key={selected.id} result={selected} controls />
-              </div>
-              <div className='flex items-center justify-between gap-1 max-sm:flex-col max-sm:[&>div:first-child]:w-full'>
-                <Caption result={selected} />
-                {items.length > 1 && (
-                  <div className='flex shrink-0 items-center gap-1.5 text-xs tabular-nums'>
-                    <Button
-                      size='icon-sm'
-                      variant='outline'
-                      aria-label={t('Previous')}
-                      onClick={() => step(-1)}
-                    >
-                      <ChevronLeft />
-                    </Button>
-                    {index + 1} / {items.length}
-                    <Button
-                      size='icon-sm'
-                      variant='outline'
-                      aria-label={t('Next')}
-                      onClick={() => step(1)}
-                    >
-                      <ChevronRight />
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </>
+          {selected ? (
+            <div className='w-full overflow-hidden rounded-xl border'>
+              <Illustration key={selected.id} result={selected} controls />
+            </div>
+          ) : (
+            <div className='bg-muted text-muted-foreground grid aspect-video max-h-[65dvh] place-items-center rounded-xl text-xs'>
+              {placeholderFor(index === 0 ? current : history)}
+            </div>
           )}
+          <div className='flex items-center justify-between gap-1 max-sm:flex-col max-sm:[&>div:first-child]:w-full'>
+            {selected ? <Caption result={selected} /> : <div />}
+            {items.length > 1 && (
+              <div className='flex shrink-0 items-center gap-1.5 text-xs tabular-nums'>
+                <Button
+                  size='icon-sm'
+                  variant='outline'
+                  aria-label={t('Previous')}
+                  onClick={() => step(-1)}
+                >
+                  <ChevronLeft />
+                </Button>
+                {index + 1} / {items.length}
+                <Button
+                  size='icon-sm'
+                  variant='outline'
+                  aria-label={t('Next')}
+                  onClick={() => step(1)}
+                >
+                  <ChevronRight />
+                </Button>
+              </div>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
-    </section>
+    </div>
   )
-}
+})

@@ -65,6 +65,7 @@ export function ServiceStatus() {
   const gallery = useQuery({
     queryKey: ['iq-test'],
     queryFn: getResults,
+    staleTime: 60000,
     refetchInterval: 60000,
     retry: 1,
   })
@@ -106,11 +107,11 @@ export function ServiceStatus() {
 
   return (
     <PublicLayout showMainContainer={false}>
-      <main className='pt-[4.25rem]'>
-        <PageTransition className='mx-auto w-full max-w-[1440px] space-y-3 px-4 pb-10 sm:px-6 lg:px-8'>
+      <main className='pt-[3.875rem]'>
+        <PageTransition className='mx-auto w-full max-w-[1440px] space-y-2 px-2.5 pb-6 sm:px-6 lg:px-8'>
           <header
             data-hairline-surface=''
-            className='border-border/70 bg-card/65 relative isolate overflow-hidden rounded-xl border px-4 py-3 lg:flex lg:items-center lg:justify-between lg:gap-4'
+            className='border-border/70 bg-card/65 relative isolate grid grid-cols-[minmax(0,1fr)_auto] items-center gap-y-1 overflow-hidden rounded-xl border px-3 py-1.5 sm:block sm:px-4 lg:flex lg:items-center lg:justify-between lg:gap-4'
           >
             {!isBulls && (
               <div className='absolute inset-0 -z-10 hidden sm:block sm:max-lg:bottom-10 lg:right-[30rem] lg:[mask-image:linear-gradient(to_left,transparent,black_5rem)] lg:max-xl:hidden'>
@@ -121,13 +122,13 @@ export function ServiceStatus() {
               <h1 className='text-foreground text-lg font-semibold tracking-tight sm:text-xl'>
                 {t('Service Status')}
               </h1>
-              <p className='text-muted-foreground truncate text-xs sm:text-sm'>
+              <p className='text-muted-foreground hidden truncate text-xs sm:block sm:text-sm'>
                 {t(
                   'Service health based on request success rates and first-token response.'
                 )}
               </p>
             </div>
-            <div className='lg:bg-background/65 mt-2 flex flex-wrap items-center justify-between gap-1.5 lg:mt-0 lg:shrink-0 lg:gap-4 lg:rounded-xl lg:p-1.5'>
+            <div className='lg:bg-background/65 contents flex-wrap items-center justify-between gap-1.5 sm:mt-1 sm:flex lg:mt-0 lg:shrink-0 lg:gap-4 lg:rounded-xl lg:p-1'>
               <div className='bg-muted inline-flex w-fit rounded-lg p-0.5'>
                 {(['hour', 'day'] as const).map((value) => (
                   <Button
@@ -146,7 +147,7 @@ export function ServiceStatus() {
                 ))}
               </div>
 
-              <div className='flex items-center gap-0.5 sm:gap-2'>
+              <div className='col-span-full flex items-center justify-between gap-0.5 sm:gap-2'>
                 <Button
                   type='button'
                   variant='outline'
@@ -259,11 +260,11 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
       data-cinematic-card='panel'
       data-cinematic-status-banner={health}
       className={cn(
-        'space-y-2 overflow-hidden rounded-xl border px-3 py-2.5 sm:px-4',
+        'space-y-1.5 overflow-hidden rounded-xl border px-3 py-2 sm:px-4',
         currentStatus.panelClassName
       )}
     >
-      <div className='grid items-center gap-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
+      <div className='grid items-center gap-1.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
         <div className='flex items-center gap-2.5'>
           <StatusIcon
             className={cn('size-5 shrink-0', currentStatus.className)}
@@ -280,7 +281,7 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
             'grid grid-cols-2 gap-y-2 lg:border-l',
             props.snapshot.show_cache_hit_rate
               ? 'sm:grid-cols-5 sm:divide-x'
-              : 'min-[380px]:grid-cols-[1fr_1fr_1.4fr_1fr] min-[380px]:divide-x'
+              : 'min-[335px]:grid-cols-[1fr_1fr_1.4fr_1fr] min-[335px]:divide-x'
           )}
         >
           <StatusSummaryMetric
@@ -331,8 +332,10 @@ function ServiceStatusContent(props: { snapshot: ServiceStatusSnapshot }) {
 
 function StatusSummaryMetric(props: { label: string; value: string }) {
   return (
-    <div className='flex flex-col-reverse justify-end px-1 min-[380px]:text-center sm:px-3'>
-      <dt className='text-muted-foreground text-xs'>{props.label}</dt>
+    <div className='flex flex-col-reverse justify-end px-1 min-[335px]:text-center sm:px-3'>
+      <dt className='text-muted-foreground text-[11px] sm:text-xs'>
+        {props.label}
+      </dt>
       <dd className='text-sm font-semibold tabular-nums sm:text-lg'>
         {props.value}
       </dd>
@@ -342,11 +345,11 @@ function StatusSummaryMetric(props: { label: string; value: string }) {
 
 function ServiceStatusLoading() {
   return (
-    <div className='space-y-3'>
-      <Skeleton className='h-52 rounded-xl lg:h-28' />
-      <div className='grid gap-2.5'>
-        {Array.from({ length: 4 }, (_, index) => (
-          <Skeleton key={index} className='h-44 rounded-xl' />
+    <div className='space-y-2'>
+      <Skeleton className='h-36 rounded-xl lg:h-24' />
+      <div className='grid gap-1'>
+        {Array.from({ length: 8 }, (_, index) => (
+          <Skeleton key={index} className='h-14 rounded-lg md:h-11' />
         ))}
       </div>
     </div>

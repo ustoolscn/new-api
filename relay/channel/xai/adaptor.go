@@ -328,7 +328,7 @@ func (a *Adaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycom
 			usage, err = openai.OaiResponsesHandler(c, info, resp)
 		}
 	case constant.RelayModeResponsesCompact:
-		usage, err = openai.OaiResponsesCompactionHandler(c, resp)
+		usage, err = openai.OaiResponsesCompactionHandler(c, info, resp)
 	default:
 		if info.IsStream {
 			usage, err = xAIStreamHandler(c, info, resp)

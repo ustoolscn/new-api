@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/availability"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,6 +81,9 @@ func TestConcurrentDrainKeepsSamplesWhole(t *testing.T) {
 }
 
 func TestStatusPercentilesSurviveFlushAndCombineWithHotRequests(t *testing.T) {
+	previous := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previous)) })
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"primary":1}`))
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&model.PerfMetric{}, &model.PerfMetricTtftBin{}, &model.PerfMetricDistribution{}))
@@ -111,11 +115,25 @@ func TestStatusPercentilesSurviveFlushAndCombineWithHotRequests(t *testing.T) {
 	Flush()
 	add(1521, 91)
 	add(1522, 92)
+	// Archived measurements and unflushed traffic must never bring back
+	// a removed group, even when it dwarfs the visible group's traffic.
+	removed := bucketKey{model: "m", group: "retired", bucketTs: ts}
+	obsolete := &atomicBucket{}
+	obsolete.add(Sample{Success: false, HasTtft: true, TtftMs: 42000})
+	hotBuckets.Store(removed, obsolete)
+	t.Cleanup(func() { hotBuckets.Delete(removed) })
+	require.NoError(t, model.FlushPerfMetric(&model.PerfMetric{
+		ModelName: "m", Group: "retired", BucketTs: ts, RequestCount: 500, SuccessCount: 0, TtftCount: 500,
+	}, []model.PerfMetricTtftBin{{ModelName: "m", Group: "retired", BucketTs: ts, BinIndex: availability.BinIndex(42000), SampleCount: 500}},
+		model.PerfMetricDistribution{Timings: frequencies{42000: 500}.encode(), CacheRates: frequencies{5000: 500}.encode()}))
 	check := func(granularity string, show bool) {
 		settings.ShowCacheHitRate = show
 		result, err := QueryServiceStatus(granularity, 0)
 		require.NoError(t, err)
 		require.Len(t, result.Groups, 1)
+		require.Equal(t, "primary", result.Groups[0].Name)
+		require.Equal(t, 1, result.GroupsTotal)
+		require.Equal(t, result.Groups[0].RequestCount, result.Overall.RequestCount)
 		for _, m := range []ServiceStatusMetric{result.Overall, result.Groups[0]} {
 			require.EqualValues(t, 1519, *m.P75TtftMs)
 			if show {

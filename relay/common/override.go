@@ -193,6 +193,9 @@ func ApplyParamOverrideWithRelayInfo(jsonData []byte, info *RelayInfo) ([]byte, 
 	}
 	syncRuntimeHeaderOverrideFromContext(info, overrideCtx)
 	if info != nil {
+		if model := gjson.GetBytes(result, "model"); model.Type == gjson.String {
+			info.ObserveOutboundModel(model.Str)
+		}
 		if recorder != nil {
 			info.ParamOverrideAudit = recorder.lines
 		} else {

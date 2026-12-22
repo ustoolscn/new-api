@@ -121,6 +121,7 @@ func ollamaStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			return usage, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 		}
 		if chunk.Model != "" {
+			info.ObserveResponseModel(chunk.Model)
 			model = chunk.Model
 		}
 		created = toUnix(chunk.CreatedAt)
@@ -235,6 +236,7 @@ func ollamaChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 			}
 			continue
 		}
+		info.ObserveResponseModel(ck.Model)
 		parsedAny = true
 		lastChunk = ck
 		if ck.Message != nil && len(ck.Message.Thinking) > 0 {
@@ -267,6 +269,7 @@ func ollamaChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 		if err := common.Unmarshal(body, &single); err != nil {
 			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 		}
+		info.ObserveResponseModel(single.Model)
 		lastChunk = single
 		if single.Message != nil {
 			if len(single.Message.Thinking) > 0 {

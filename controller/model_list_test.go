@@ -276,6 +276,48 @@ func TestGetUserModelsFiltersByRequestedGroup(t *testing.T) {
 	require.Empty(t, decodeUserModelsResponse(t, vipRecorder))
 }
 
+func TestGetUserModelsIncludesTypesOnlyForAllowedModels(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	t.Cleanup(model.InvalidatePricingCache)
+	require.NoError(t, db.Create(&model.User{Id: 1102, Username: "chat-model-types", Group: "default", Status: common.UserStatusEnabled}).Error)
+	require.NoError(t, db.Create(&model.Channel{Id: 1, Group: "default", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Models: "chat,alias,sora,hidden"}).Error)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "default", Model: "chat", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "alias", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "sora", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "hidden", ChannelId: 1, Enabled: false},
+		{Group: "private", Model: "secret", ChannelId: 1, Enabled: true},
+	}).Error)
+	require.NoError(t, db.Create(&model.Model{ModelName: "alias", ModelType: model.ModelTypeImage, Status: 1}).Error)
+	model.InvalidatePricingCache()
+	for _, tc := range []struct {
+		query string
+		types map[string]string
+	}{
+		{"group=default", nil},
+		{"group=default&include_types=true", map[string]string{"chat": "llm", "alias": "image", "sora": "video"}},
+		{"group=private&include_types=true", map[string]string{}},
+	} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?"+tc.query, nil)
+		ctx.Set("id", 1102)
+		GetUserModels(ctx)
+		var body struct {
+			userModelsResponse
+			Types map[string]string `json:"model_types"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
+		require.True(t, body.Success)
+		assert.Equal(t, tc.types, body.Types)
+		if strings.HasPrefix(tc.query, "group=private") {
+			assert.Empty(t, body.Data)
+		} else {
+			assert.ElementsMatch(t, []string{"chat", "alias", "sora"}, body.Data)
+		}
+	}
+}
+
 func TestListModelsIncludesTieredBillingModel(t *testing.T) {
 	withSelfUseModeDisabled(t)
 	withTieredBillingConfig(t, map[string]string{

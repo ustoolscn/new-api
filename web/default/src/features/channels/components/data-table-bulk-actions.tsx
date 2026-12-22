@@ -17,16 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { type Table } from '@tanstack/react-table'
-import { Power, PowerOff, Tag, Trash2 } from 'lucide-react'
+import { Power, PowerOff, Tag, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
-import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Separator } from '@/components/ui/separator'
 import {
   Tooltip,
   TooltipContent,
@@ -46,15 +47,13 @@ import {
   handleBatchEnable,
   handleBatchSetTag,
 } from '../lib'
-import type { Channel } from '../types'
 
-interface DataTableBulkActionsProps<TData> {
-  table: Table<TData>
+interface ChannelsBulkActionsProps {
+  selectedIds: number[]
+  onClearSelection: () => void
 }
 
-export function DataTableBulkActions<TData>({
-  table,
-}: DataTableBulkActionsProps<TData>) {
+export function DataTableBulkActions(props: ChannelsBulkActionsProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [showTagDialog, setShowTagDialog] = useState(false)
@@ -67,159 +66,174 @@ export function DataTableBulkActions<TData>({
     ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
   )
 
-  const selectedRows = table.getFilteredSelectedRowModel().rows
-  const selectedIds = selectedRows.reduce<number[]>((ids, row) => {
-    const id = (row.original as Channel).id
+  const selectedIds = props.selectedIds
+  const selectedCount = selectedIds.length
 
-    if (typeof id === 'number') {
-      ids.push(id)
-    }
-
-    return ids
-  }, [])
-
-  const handleClearSelection = () => {
-    table.resetRowSelection()
+  if (selectedCount === 0) {
+    return null
   }
 
   const handleEnableAll = () => {
-    handleBatchEnable(selectedIds, queryClient, handleClearSelection)
+    void handleBatchEnable(selectedIds, queryClient, props.onClearSelection)
   }
 
   const handleDisableAll = () => {
-    handleBatchDisable(selectedIds, queryClient, handleClearSelection)
+    void handleBatchDisable(selectedIds, queryClient, props.onClearSelection)
   }
 
   const handleDeleteAll = () => {
     if (!canEditSensitive) return
-    handleBatchDelete(selectedIds, queryClient, () => {
+    void handleBatchDelete(selectedIds, queryClient, () => {
       setShowDeleteConfirm(false)
-      handleClearSelection()
+      props.onClearSelection()
     })
   }
 
   const handleSetTag = () => {
-    handleBatchSetTag(selectedIds, tagValue || null, queryClient, () => {
-      setShowTagDialog(false)
-      setTagValue('')
-      handleClearSelection()
-    })
+    void handleBatchSetTag(
+      selectedIds,
+      tagValue.trim() || null,
+      queryClient,
+      () => {
+        setShowTagDialog(false)
+        setTagValue('')
+        props.onClearSelection()
+      }
+    )
   }
 
-  return (
-    <>
-      <BulkActionsToolbar table={table} entityName='channel'>
+  const toolbarNode = (
+    <div
+      role='toolbar'
+      aria-label={t('Batch Operations')}
+      className={cn(
+        'fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-xl',
+        'transition-all duration-200 ease-out'
+      )}
+    >
+      <div className='bg-background/95 supports-[backdrop-filter]:bg-background/85 flex items-center gap-x-2 rounded-xl border p-2 shadow-xl backdrop-blur-lg'>
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
+                type='button'
                 variant='outline'
-                size='icon'
+                size='icon-sm'
+                onClick={props.onClearSelection}
+                aria-label={t('Clear selection')}
+              />
+            }
+          >
+            <X className='size-4' />
+          </TooltipTrigger>
+          <TooltipContent>{t('Clear selection')}</TooltipContent>
+        </Tooltip>
+
+        <Separator className='h-5' orientation='vertical' aria-hidden='true' />
+
+        <div className='flex items-center gap-x-1.5 text-sm whitespace-nowrap'>
+          <Badge variant='default' className='min-w-7 rounded-lg tabular-nums'>
+            {selectedCount}
+          </Badge>
+          <span className='text-muted-foreground hidden sm:inline'>
+            {t('selected')}
+          </span>
+        </div>
+
+        <Separator className='h-5' orientation='vertical' aria-hidden='true' />
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type='button'
+                variant='outline'
+                size='icon-sm'
                 onClick={handleEnableAll}
-                className='size-8'
                 aria-label={t('Enable selected channels')}
-                title={t('Enable selected channels')}
               />
             }
           >
-            <Power />
-            <span className='sr-only'>{t('Enable selected channels')}</span>
+            <Power className='size-4' />
           </TooltipTrigger>
-          <TooltipContent>
-            <p>{t('Enable selected channels')}</p>
-          </TooltipContent>
+          <TooltipContent>{t('Enable selected channels')}</TooltipContent>
         </Tooltip>
 
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
+                type='button'
                 variant='outline'
-                size='icon'
+                size='icon-sm'
                 onClick={handleDisableAll}
-                className='size-8'
                 aria-label={t('Disable selected channels')}
-                title={t('Disable selected channels')}
               />
             }
           >
-            <PowerOff />
-            <span className='sr-only'>{t('Disable selected channels')}</span>
+            <PowerOff className='size-4' />
           </TooltipTrigger>
-          <TooltipContent>
-            <p>{t('Disable selected channels')}</p>
-          </TooltipContent>
+          <TooltipContent>{t('Disable selected channels')}</TooltipContent>
         </Tooltip>
 
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
+                type='button'
                 variant='outline'
-                size='icon'
+                size='icon-sm'
                 onClick={() => setShowTagDialog(true)}
-                className='size-8'
                 aria-label={t('Set tag for selected channels')}
-                title={t('Set tag for selected channels')}
               />
             }
           >
-            <Tag />
-            <span className='sr-only'>
-              {t('Set tag for selected channels')}
-            </span>
+            <Tag className='size-4' />
           </TooltipTrigger>
-          <TooltipContent>
-            <p>{t('Set tag for selected channels')}</p>
-          </TooltipContent>
+          <TooltipContent>{t('Set tag for selected channels')}</TooltipContent>
         </Tooltip>
 
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
+                type='button'
                 variant='destructive'
-                size='icon'
+                size='icon-sm'
                 onClick={() => {
                   if (!canEditSensitive) return
                   setShowDeleteConfirm(true)
                 }}
-                aria-disabled={!canEditSensitive}
-                className={cn(
-                  'size-8',
-                  !canEditSensitive && 'cursor-not-allowed opacity-50'
-                )}
+                disabled={!canEditSensitive}
                 aria-label={t('Delete selected channels')}
-                title={
-                  canEditSensitive
-                    ? t('Delete selected channels')
-                    : t('No permission to perform this action')
-                }
               />
             }
           >
-            <Trash2 />
-            <span className='sr-only'>{t('Delete selected channels')}</span>
+            <Trash2 className='size-4' />
           </TooltipTrigger>
           <TooltipContent>
-            <p>
-              {canEditSensitive
-                ? t('Delete selected channels')
-                : t('No permission to perform this action')}
-            </p>
+            {canEditSensitive
+              ? t('Delete selected channels')
+              : t('No permission to perform this action')}
           </TooltipContent>
         </Tooltip>
-      </BulkActionsToolbar>
+      </div>
+    </div>
+  )
 
-      {/* Set Tag Dialog */}
+  return (
+    <>
+      {typeof document === 'undefined'
+        ? toolbarNode
+        : createPortal(toolbarNode, document.body)}
+
       <Dialog
         open={showTagDialog}
         onOpenChange={setShowTagDialog}
         title={t('Set Tag')}
         description={
           <>
-            {t('Set a tag for')}
-            {selectedIds.length}{' '}
+            {t('Set a tag for')} {selectedIds.length}{' '}
             {t('selected channel(s). Leave empty to remove tag.')}
           </>
         }
@@ -228,6 +242,7 @@ export function DataTableBulkActions<TData>({
         footer={
           <>
             <Button
+              type='button'
               variant='outline'
               onClick={() => {
                 setShowTagDialog(false)
@@ -236,32 +251,36 @@ export function DataTableBulkActions<TData>({
             >
               {t('Cancel')}
             </Button>
-            <Button onClick={handleSetTag}>{t('Set Tag')}</Button>
+            <Button type='button' onClick={handleSetTag}>
+              {t('Set Tag')}
+            </Button>
           </>
         }
       >
-        <div className='grid gap-4 py-4'>
-          <div className='grid gap-2'>
-            <Label htmlFor='tag'>{t('Tag')}</Label>
-            <Input
-              id='tag'
-              placeholder={t('Enter tag name (optional)')}
-              value={tagValue}
-              onChange={(e) => setTagValue(e.target.value)}
-            />
-          </div>
+        <div className='grid gap-2 py-2'>
+          <Label htmlFor='bulk-tag-input'>{t('Tag')}</Label>
+          <Input
+            id='bulk-tag-input'
+            placeholder={t('Enter tag name (optional)')}
+            value={tagValue}
+            onChange={(e) => setTagValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                handleSetTag()
+              }
+            }}
+          />
         </div>
       </Dialog>
 
-      {/* Delete Confirmation Dialog */}
       <Dialog
         open={showDeleteConfirm}
         onOpenChange={setShowDeleteConfirm}
         title={t('Delete Channels?')}
         description={
           <>
-            {t('Are you sure you want to delete')}
-            {selectedIds.length}{' '}
+            {t('Are you sure you want to delete')} {selectedIds.length}{' '}
             {t('channel(s)? This action cannot be undone.')}
           </>
         }
@@ -269,12 +288,14 @@ export function DataTableBulkActions<TData>({
         footer={
           <>
             <Button
+              type='button'
               variant='outline'
               onClick={() => setShowDeleteConfirm(false)}
             >
               {t('Cancel')}
             </Button>
             <Button
+              type='button'
               variant='destructive'
               onClick={handleDeleteAll}
               disabled={!canEditSensitive}

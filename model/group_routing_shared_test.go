@@ -159,11 +159,12 @@ func TestSharedChannelBalanceAcrossActiveAndPassiveGroups(t *testing.T) {
 		require.Equal(t, now, r.Health.BalanceAt)
 		require.Equal(t, cost, *r.Cost)
 	}
-	for _, want := range []bool{true, false} {
-		ok, e := ClaimLowBalanceAlert(42, "billing", now, now)
-		require.NoError(t, e)
-		require.Equal(t, want, ok)
-	}
+	// A delayed poll from an expired lease must not overwrite the balance.
+	require.NoError(t, StoreRouteBalance(42, "billing", now-RouteBalanceInterval, 0, "USD", true))
+	var stored RouteBalance
+	require.NoError(t, db.Where("channel_id = ?", 42).Take(&stored).Error)
+	require.Equal(t, now, stored.CheckedAt)
+	require.Equal(t, 70.0, stored.Amount)
 	b, stale, err := LoadGroupPolicyVersion("b")
 	require.NoError(t, err)
 	rule := RouteRule{ID: 42, Cost: &cost, BalanceSource: "billing", BalanceCurrency: "USD", BalanceFloor: 8}

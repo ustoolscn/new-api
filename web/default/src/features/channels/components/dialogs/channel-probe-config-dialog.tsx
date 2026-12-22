@@ -52,8 +52,10 @@ import {
   type Health,
 } from '@/features/smart-routing/balance-reading'
 import { getGroups } from '@/features/users/api'
+import { hasPermission } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   IQ_QUESTION_BANK_QUERY_KEY,
@@ -112,6 +114,101 @@ type IQTestResponse = {
   error?: string
 }
 
+type BalanceTestResult =
+  | {
+      available: true
+      unit: string
+      amount: number
+      currency: string
+      amount_usd: number
+    }
+  | { available: false; reason: string; http_status?: number }
+
+function BalanceTestFeedback({ result }: { result: BalanceTestResult }) {
+  const { t } = useTranslation()
+  if (result.available) {
+    const format = (value: number) =>
+      value.toLocaleString(undefined, { maximumFractionDigits: 6 })
+    return (
+      <div
+        role='status'
+        className='flex flex-wrap items-center gap-1.5 text-xs text-emerald-700 tabular-nums dark:text-emerald-400'
+      >
+        <CheckCircle2 className='size-3.5' />
+        <span>{t('Test balance')}</span>
+        {result.unit === 'unlimited' ? (
+          <strong>{t('Unlimited')}</strong>
+        ) : (
+          <>
+            <strong>
+              {format(result.amount)}{' '}
+              {result.unit === 'CNY' ? 'CNY' : result.currency}
+            </strong>
+            {result.currency !== 'USD' && (
+              <span>≈ {format(result.amount_usd)} USD</span>
+            )}
+            {result.unit === 'CNY' && result.currency !== 'CNY' && (
+              <span className='text-amber-700 dark:text-amber-400'>
+                {t('The upstream reports CNY. Check the selected currency.')}
+              </span>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+  let message = t('No balance returned. Check the selected balance source.')
+  switch (result.reason) {
+    case 'http':
+      message =
+        result.http_status === 401 || result.http_status === 403
+          ? t(
+              'Access denied (HTTP {{status}}). Check the API key and its permissions.',
+              { status: result.http_status }
+            )
+          : t('Balance endpoint returned HTTP {{status}}.', {
+              status: result.http_status,
+            })
+      break
+    case 'endpoint':
+      message = t('This balance source does not support the channel URL.')
+      break
+    case 'currency':
+      message = t('Unsupported or inconsistent balance currency.')
+      break
+    case 'inactive':
+    case 'key':
+      message = t('No active API key for this channel.')
+      break
+    case 'timeout':
+      message = t('The balance request timed out.')
+      break
+    case 'network':
+      message = t('Connection failed')
+      break
+    case 'format':
+      message = t('The response does not match this balance source.')
+      break
+    case 'busy':
+      message = t('Balance checks are busy. Try again shortly.')
+      break
+    case 'request':
+      message = t('Request failed')
+      break
+  }
+  return (
+    <div
+      role='alert'
+      className='text-destructive flex items-center gap-1.5 text-xs'
+    >
+      <XCircle className='size-3.5 shrink-0' />
+      <span>
+        {t('Test failed')} · {message}
+      </span>
+    </div>
+  )
+}
+
 const BALANCE_SOURCES = [
   { value: '', labelKey: 'Disabled' },
   { value: 'newapi', labelKey: 'New API · Token' },
@@ -159,6 +256,37 @@ export function ChannelProbeConfigDialog({
   const [balanceSource, setBalanceSource] = useState('')
   const [balanceCurrency, setBalanceCurrency] = useState('USD')
   const [balanceFloorText, setBalanceFloorText] = useState('0')
+
+  const canTestBalance = useAuthStore((s) =>
+    hasPermission(s.auth.user, 'channel', 'operate')
+  )
+  const {
+    mutate: testBalance,
+    reset: clearBalanceTest,
+    data: balanceTest,
+    isPending: testingBalance,
+    isError: balanceTestFailed,
+  } = useMutation({
+    mutationFn: async () => {
+      const { data } = await api.post<{
+        success: boolean
+        data?: BalanceTestResult
+      }>(
+        `/api/channel/${channelId}/probe-settings/test-balance`,
+        { balance_source: balanceSource, balance_currency: balanceCurrency },
+        { skipBusinessError: true, skipErrorHandler: true }
+      )
+      if (!data.success || !data.data) throw new Error(t('Request failed'))
+      return data.data
+    },
+    retry: false,
+  })
+
+  // Detach the previous mutation, including an in-flight response, whenever
+  // the preview would refer to a different channel or draft.
+  useEffect(() => {
+    clearBalanceTest()
+  }, [open, channelId, balanceSource, balanceCurrency, clearBalanceTest])
 
   // Question bank & inline live test state
   const [bankDialogOpen, setBankDialogOpen] = useState(false)
@@ -240,7 +368,9 @@ export function ChannelProbeConfigDialog({
     setProbeIntervalText(String(d.probe_interval ?? 0))
     setAutoRecover(Boolean(d.auto_recover))
     setIqEnabled(Boolean(d.iq_enabled))
-    setIqIntervalText(String(d.iq_interval && d.iq_interval > 0 ? d.iq_interval : 15))
+    setIqIntervalText(
+      String(d.iq_interval && d.iq_interval > 0 ? d.iq_interval : 15)
+    )
     setIqQuestion(d.iq_question || '')
     setIqKeywords(d.iq_keywords || '')
     setCostText(d.cost != null ? String(d.cost) : '')
@@ -272,11 +402,9 @@ export function ChannelProbeConfigDialog({
 
   const selectableTestModels = useMemo(() => {
     const base =
-      testTargetMode === 'channel'
-        ? (query.data?.models ?? [])
-        : (allModelsQuery.data?.length
-            ? allModelsQuery.data
-            : (query.data?.models ?? []))
+      testTargetMode === 'group' && allModelsQuery.data?.length
+        ? allModelsQuery.data
+        : (query.data?.models ?? [])
     const set = new Set<string>(base)
     if (testModel) set.add(testModel)
     return [...set]
@@ -296,7 +424,9 @@ export function ChannelProbeConfigDialog({
       const q = iqQuestion.trim()
       const kw = iqKeywords.trim()
       if (!q || !kw) {
-        throw new Error(t('Enter both question and keywords before saving to bank'))
+        throw new Error(
+          t('Enter both question and keywords before saving to bank')
+        )
       }
       const nextItem: IQQuestionItem = {
         id: `custom_${Date.now()}`,
@@ -407,7 +537,10 @@ export function ChannelProbeConfigDialog({
         throw new Error(t('IQ interval must be between 1 and 1440 minutes'))
       }
       if (iqEnabled && !probeImage) {
-        if (!iqQuestion.trim() || !iqKeywords.split(/[,，\n]/).some((w) => w.trim())) {
+        if (
+          !iqQuestion.trim() ||
+          !iqKeywords.split(/[,，\n]/).some((w) => w.trim())
+        ) {
           throw new Error(t('Enter a question and at least one keyword.'))
         }
       }
@@ -470,11 +603,11 @@ export function ChannelProbeConfigDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className='sm:max-w-[720px]'>
           <DialogHeader>
-            <DialogTitle className='flex items-center gap-2'>
+            <DialogTitle className='flex flex-wrap items-center gap-x-2 gap-y-1 pr-7'>
               <span>{t('Channel Probe, IQ & Cost Settings')}</span>
               {channelId ? (
-                <span className='text-muted-foreground font-mono text-sm font-normal'>
-                  · #{channelId} {snapshot?.name || channelName || ''}
+                <span className='text-muted-foreground order-last w-full truncate font-mono text-sm font-normal sm:order-none sm:w-auto sm:max-w-[48%]'>
+                  #{channelId} {snapshot?.name || channelName || ''}
                 </span>
               ) : null}
               <FieldHelpTooltip>
@@ -485,16 +618,18 @@ export function ChannelProbeConfigDialog({
             </DialogTitle>
           </DialogHeader>
 
-          {query.isLoading ? (
+          {query.isLoading && (
             <div className='text-muted-foreground flex items-center justify-center gap-2 py-10 text-sm'>
               <Loader2 className='size-4 animate-spin' />
               <span>{t('Loading')}</span>
             </div>
-          ) : query.isError ? (
+          )}
+          {query.isError && (
             <div className='text-destructive py-8 text-center text-sm'>
               {(query.error as Error)?.message || t('Failed to load')}
             </div>
-          ) : snapshot ? (
+          )}
+          {query.isSuccess && snapshot && (
             <div className='max-h-[72vh] space-y-3 overflow-y-auto pr-1'>
               {/* 0. Shared health readout */}
               <div className='border-border/70 bg-muted/25 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs'>
@@ -536,7 +671,7 @@ export function ChannelProbeConfigDialog({
                   {health ? <BalanceReading health={health} /> : null}
                 </div>
 
-                <div className='grid grid-cols-2 gap-3 sm:grid-cols-4'>
+                <div className='grid grid-cols-3 gap-3 sm:grid-cols-[1fr_1.8fr_0.8fr_1fr]'>
                   <div className='space-y-1'>
                     <Label className='text-xs'>{t('Cost multiplier')}</Label>
                     <Input
@@ -549,32 +684,53 @@ export function ChannelProbeConfigDialog({
                       className='h-8 font-mono text-xs tabular-nums'
                     />
                   </div>
-                  <div className='space-y-1'>
+                  <div className='order-first col-span-full min-w-0 space-y-1 sm:order-none sm:col-span-1'>
                     <Label className='text-xs'>{t('Balance source')}</Label>
-                    <Select
-                      value={balanceSource}
-                      onValueChange={(v) => setBalanceSource(v ?? '')}
-                    >
-                      <SelectTrigger className='h-8 w-full text-xs'>
-                        <SelectValue>
-                          {t(
-                            BALANCE_SOURCES.find(
-                              (s) => s.value === balanceSource
-                            )?.labelKey ?? 'Disabled'
+                    <div className='flex items-center gap-1.5'>
+                      <Select
+                        value={balanceSource}
+                        onValueChange={(v) => setBalanceSource(v ?? '')}
+                      >
+                        <SelectTrigger className='h-8 min-w-0 flex-1 text-xs'>
+                          <SelectValue>
+                            {t(
+                              BALANCE_SOURCES.find(
+                                (s) => s.value === balanceSource
+                              )?.labelKey ?? 'Disabled'
+                            )}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent alignItemWithTrigger={false}>
+                          {BALANCE_SOURCES.map((src) => (
+                            <SelectItem
+                              key={src.value || 'none'}
+                              value={src.value}
+                            >
+                              {t(src.labelKey)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {canTestBalance && (
+                        <Button
+                          type='button'
+                          size='sm'
+                          variant='outline'
+                          className='h-8 shrink-0 px-2 text-xs'
+                          disabled={
+                            !channelId || !balanceSource || testingBalance
+                          }
+                          aria-label={t('Test balance')}
+                          aria-busy={testingBalance}
+                          onClick={() => testBalance()}
+                        >
+                          {testingBalance && (
+                            <Loader2 className='size-3.5 animate-spin' />
                           )}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent alignItemWithTrigger={false}>
-                        {BALANCE_SOURCES.map((src) => (
-                          <SelectItem
-                            key={src.value || 'none'}
-                            value={src.value}
-                          >
-                            {t(src.labelKey)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                          {t('Test')}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   <div className='space-y-1'>
                     <Label className='text-xs'>{t('Currency')}</Label>
@@ -595,7 +751,9 @@ export function ChannelProbeConfigDialog({
                     </Select>
                   </div>
                   <div className='space-y-1'>
-                    <Label className='text-xs'>{t('Low alert (USD)')}</Label>
+                    <Label className='text-xs'>
+                      {t('Balance floor (USD)')}
+                    </Label>
                     <Input
                       type='number'
                       step='any'
@@ -607,6 +765,13 @@ export function ChannelProbeConfigDialog({
                     />
                   </div>
                 </div>
+                {canTestBalance && (balanceTest || balanceTestFailed) && (
+                  <BalanceTestFeedback
+                    result={
+                      balanceTest ?? { available: false, reason: 'request' }
+                    }
+                  />
+                )}
               </div>
 
               {/* 2. Active Health Probe & Custom Interval */}
@@ -691,7 +856,7 @@ export function ChannelProbeConfigDialog({
                         placeholder='0'
                         className='h-8 font-mono text-xs tabular-nums'
                       />
-                      <span className='text-muted-foreground shrink-0 whitespace-nowrap text-xs'>
+                      <span className='text-muted-foreground shrink-0 text-xs whitespace-nowrap'>
                         {t('minutes')}
                       </span>
                     </div>
@@ -840,7 +1005,7 @@ export function ChannelProbeConfigDialog({
                             placeholder='15'
                             className='h-8 font-mono text-xs tabular-nums'
                           />
-                          <span className='text-muted-foreground shrink-0 whitespace-nowrap text-xs'>
+                          <span className='text-muted-foreground shrink-0 text-xs whitespace-nowrap'>
                             {t('minutes')}
                           </span>
                         </div>
@@ -857,7 +1022,9 @@ export function ChannelProbeConfigDialog({
                               variant='ghost'
                               size='sm'
                               className='h-5 gap-1 px-1.5 text-[11px]'
-                              disabled={!iqQuestion.trim() || !iqKeywords.trim()}
+                              disabled={
+                                !iqQuestion.trim() || !iqKeywords.trim()
+                              }
                               onClick={() => setSaveTitleOpen((prev) => !prev)}
                             >
                               <BookmarkPlus className='size-3' />
@@ -1072,18 +1239,10 @@ export function ChannelProbeConfigDialog({
                         </div>
 
                         {testResult && (
-                          <div className='space-y-2 rounded-md border bg-background/90 p-2.5 text-xs'>
+                          <div className='bg-background/90 space-y-2 rounded-md border p-2.5 text-xs'>
                             <div className='flex flex-wrap items-center justify-between gap-2'>
                               <div className='flex flex-wrap items-center gap-2'>
-                                {testResult.error ? (
-                                  <Badge
-                                    variant='destructive'
-                                    className='gap-1 text-[11px]'
-                                  >
-                                    <XCircle className='size-3' />
-                                    {t('Error')}
-                                  </Badge>
-                                ) : testResult.passed ? (
+                                {!testResult.error && testResult.passed ? (
                                   <Badge className='gap-1 border-emerald-500/30 bg-emerald-500/15 text-[11px] text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300'>
                                     <CheckCircle2 className='size-3' />
                                     {t('Passed')}
@@ -1094,7 +1253,9 @@ export function ChannelProbeConfigDialog({
                                     className='gap-1 text-[11px]'
                                   >
                                     <XCircle className='size-3' />
-                                    {t('Failed')}
+                                    {testResult.error
+                                      ? t('Error')
+                                      : t('Failed')}
                                   </Badge>
                                 )}
                                 <span className='text-muted-foreground font-mono text-[11px]'>
@@ -1156,7 +1317,7 @@ export function ChannelProbeConfigDialog({
                             )}
 
                             {testResult.error ? (
-                              <pre className='text-destructive max-h-40 overflow-y-auto rounded bg-rose-500/10 p-2 font-mono text-[11px] whitespace-pre-wrap break-words'>
+                              <pre className='text-destructive max-h-40 overflow-y-auto rounded bg-rose-500/10 p-2 font-mono text-[11px] break-words whitespace-pre-wrap'>
                                 {testResult.error}
                               </pre>
                             ) : (
@@ -1164,7 +1325,7 @@ export function ChannelProbeConfigDialog({
                                 <div className='text-muted-foreground text-[11px] font-medium'>
                                   {t('Full model output')}
                                 </div>
-                                <pre className='bg-muted/35 max-h-48 overflow-y-auto rounded border p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words'>
+                                <pre className='bg-muted/35 max-h-48 overflow-y-auto rounded border p-2.5 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap'>
                                   {testResult.reply || t('(Empty reply)')}
                                 </pre>
                               </div>
@@ -1192,7 +1353,7 @@ export function ChannelProbeConfigDialog({
                 </div>
               ) : null}
             </div>
-          ) : null}
+          )}
 
           <DialogFooter>
             <Button

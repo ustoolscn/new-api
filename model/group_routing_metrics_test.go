@@ -66,7 +66,7 @@ func TestRouteUsesRequestP10AcrossBatchesAndModels(t *testing.T) {
 	require.NoError(t, err)
 	DB, pendingRoutes = db, map[routeKey][]RouteDelta{}
 	t.Cleanup(func() { DB, pendingRoutes = old, pending })
-	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}))
+	require.NoError(t, db.AutoMigrate(&RouteDelta{}, &GroupRoute{}, &Ability{}, &RouteChannelSettings{}))
 	row := GroupRoute{Name: "median", SampleRevision: "stable"}
 	p := RoutePolicy{Auto: true, Window: 10, Interval: 1, Latency: 3000, Minimum: 1, Ranking: "cache",
 		Rules: []RouteRule{{ID: 1, Priority: 2}, {ID: 2, Priority: 1}}}
@@ -263,7 +263,7 @@ func TestRouteRequestRanksWithinOneBatch(t *testing.T) {
 func TestUntimedProbesCannotInflateMedianSampleCount(t *testing.T) {
 	now := time.Now().Unix()
 	p := RoutePolicy{Minimum: 10, ProbeMinimum: 3, Interval: 1, Latency: 10000, Success: 95}
-	a := routeTotals{RouteDelta: RouteDelta{Probes: 5, Passed: 5, LastProbe: now, ProbeOK: true}}
+	a := routeTotals{probePassed: 5, RouteDelta: RouteDelta{Probes: 5, Passed: 5, LastProbe: now, ProbeOK: true}}
 	for n := 1; n <= 3; n++ {
 		a.timings = append(a.timings, 10065)
 		a.Requests++
@@ -275,6 +275,8 @@ func TestUntimedProbesCannotInflateMedianSampleCount(t *testing.T) {
 	}
 	a.timings = a.timings[:1]
 	a.Passed--
+	require.False(t, a.health(p, now).RateBad)
+	p.ShortMinimum, p.ShortSuccess = 8, 90
 	require.True(t, a.health(p, now).RateBad)
 	p.Minimum = 1
 	require.True(t, a.health(p, now).LatencyBad)

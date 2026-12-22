@@ -59,6 +59,8 @@ func TestRouteStrategyLibraryDefaultAndCrud(t *testing.T) {
 	require.Len(t, library.Items, 2)
 	assert.True(t, library.Items[0].IsDefault)
 	assert.Equal(t, []string{"unconfigured"}, library.Items[0].Groups)
+	settings.ShortSuccess, settings.ShortMinimum = 70, 10
+	settings.LongSuccess, settings.LongMinimum, settings.LongDays = 90, 100, 7
 	assert.Equal(t, settings, library.Items[1].Settings)
 	assert.Empty(t, library.Items[1].Groups)
 

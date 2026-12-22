@@ -14,7 +14,7 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -30,15 +30,19 @@ import { cn } from '@/lib/utils'
 
 import {
   createModel,
-  getModel,
   getModels,
   getOpenRouterCatalog,
   getOpenRouterModelDescriptions,
   getVendors,
   translateModelDescriptionsBatch,
-  updateModel,
+  updateOpenRouterMetadata,
 } from '../../api'
 import { modelsQueryKeys, vendorsQueryKeys } from '../../lib'
+import {
+  loadBatchPages,
+  selectedBatchRows,
+  selectedPriceChanges,
+} from '../../lib/openrouter-batch'
 import {
   findMatchingVendorId,
   formatContextLength,
@@ -112,10 +116,14 @@ export function OpenRouterBatchSyncDialog({
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const isZhUI = (i18n.language || '').toLowerCase().startsWith('zh')
-  const isScoped = Boolean(scopedModels && scopedModels.length > 0)
+  const isScoped = scopedModels !== undefined
 
-  const { canManagePricing, configuredModelNames, applyBillingFormulas } =
-    useModelPricingMap()
+  const {
+    canManagePricing,
+    configuredModelNames,
+    applyBillingFormulas,
+    isLoading: loadingPrices,
+  } = useModelPricingMap()
 
   const [fields, setFields] = useState<BatchSyncFieldsState>({
     description: true,
@@ -132,15 +140,15 @@ export function OpenRouterBatchSyncDialog({
   const [multiplierInput, setMultiplierInput] = useState('1')
   const [search, setSearch] = useState('')
   const [onlyPending, setOnlyPending] = useState(defaultOnlyUnset)
-  const [selectedNames, setSelectedNames] = useState<Set<string>>(new Set())
+  const [selection, setSelection] = useState<Set<string> | null>(null)
   const [refreshingCatalog, setRefreshingCatalog] = useState(false)
   const [applying, setApplying] = useState(false)
   const [progressText, setProgressText] = useState('')
-  const prevAutoScopeKeyRef = useRef<string>('')
 
   useEffect(() => {
     if (!open) {
-      prevAutoScopeKeyRef.current = ''
+      setSelection(null)
+      setOverwriteMode('fill_empty')
       return
     }
     setOnlyPending(isScoped ? false : defaultOnlyUnset)
@@ -174,7 +182,7 @@ export function OpenRouterBatchSyncDialog({
     queryKey: ['models', 'batch-sync-all'],
     enabled: open && !isScoped,
     staleTime: 30 * 1000,
-    queryFn: () => getModels({ p: 1, page_size: 2000 }),
+    queryFn: () => loadBatchPages(getModels),
   })
 
   const enabledModelsQuery = useQuery({
@@ -185,10 +193,10 @@ export function OpenRouterBatchSyncDialog({
   })
 
   const vendorsQuery = useQuery({
-    queryKey: vendorsQueryKeys.list(),
+    queryKey: vendorsQueryKeys.list({ batch: true }),
     enabled: open,
     staleTime: 5 * 60 * 1000,
-    queryFn: () => getVendors({ page_size: 1000 }),
+    queryFn: () => loadBatchPages(getVendors),
   })
 
   const catalog = useMemo(
@@ -199,8 +207,8 @@ export function OpenRouterBatchSyncDialog({
     catalogQuery.data?.ai_translate_available
   )
   const vendors = useMemo(
-    () => vendorsQuery.data?.data?.items ?? [],
-    [vendorsQuery.data?.data?.items]
+    () => vendorsQuery.data ?? [],
+    [vendorsQuery.data]
   )
 
   useEffect(() => {
@@ -213,14 +221,14 @@ export function OpenRouterBatchSyncDialog({
     const map = new Map<string, Model>()
     const list = isScoped
       ? (scopedModels ?? [])
-      : (localModelsQuery.data?.data?.items ?? [])
+      : (localModelsQuery.data ?? [])
     for (const m of list) {
       if (m.model_name?.trim()) {
         map.set(m.model_name.trim(), m)
       }
     }
     return map
-  }, [isScoped, scopedModels, localModelsQuery.data?.data?.items])
+  }, [isScoped, scopedModels, localModelsQuery.data])
 
   const targetModelNames = useMemo(() => {
     if (isScoped && scopedModels) {
@@ -248,7 +256,9 @@ export function OpenRouterBatchSyncDialog({
 
       const localModel = localModelByName.get(modelName)
       const matchedVendorId = findMatchingVendorId(vendors, best.provider)
-      const billingExpr = buildOpenRouterBillingFormula(best, multiplier)
+      const billingExpr = fields.pricing && canManagePricing
+        ? buildOpenRouterBillingFormula(best, multiplier)
+        : null
       const tierCount = (best.pricing_tiers?.length ?? 0) + 1
 
       const updDesc =
@@ -370,40 +380,15 @@ export function OpenRouterBatchSyncDialog({
     })
   }, [matchedRows, onlyPending, search])
 
-  const autoSelectScopeKey = useMemo(
-    () =>
-      `${overwriteMode}|${fields.description ? 1 : 0}${fields.vendorIcon ? 1 : 0}${fields.capabilities ? 1 : 0}${fields.tags ? 1 : 0}${fields.endpoints ? 1 : 0}${fields.pricing ? 1 : 0}|${matchedRows.length}`,
-    [overwriteMode, fields, matchedRows.length]
-  )
-
-  // Auto-select rows with pending changes on initial load or when sync field/mode scope changes,
-  // while preserving manual row selections when only price multiplier changes.
-  useEffect(() => {
-    if (!open || matchedRows.length === 0) return
-    if (prevAutoScopeKeyRef.current === autoSelectScopeKey) return
-    prevAutoScopeKeyRef.current = autoSelectScopeKey
-    const next = new Set<string>()
-    for (const row of matchedRows) {
-      if (row.hasAnyChanges) {
-        next.add(row.modelName)
-      }
-    }
-    setSelectedNames(next)
-  }, [open, matchedRows, autoSelectScopeKey])
-
+  // Follow pending rows until the first manual selection. Field and mode
+  // changes can then narrow the plan, but cannot reselect excluded models.
   const anyFieldEnabled = Object.values(fields).some(Boolean)
-
-  const selectedPlans = useMemo(
-    () =>
-      matchedRows.filter(
-        (r) => selectedNames.has(r.modelName) && r.hasAnyChanges
-      ),
-    [matchedRows, selectedNames]
-  )
-
+  const selectedPlans = selectedBatchRows(visibleRows, selection)
+  const selectedNames = new Set(selectedPlans.map((row) => row.modelName))
+  const selectableRows = visibleRows.filter((row) => row.hasAnyChanges)
   const allVisibleSelected =
-    visibleRows.length > 0 &&
-    visibleRows.every((r) => selectedNames.has(r.modelName))
+    selectableRows.length > 0 &&
+    selectableRows.every((row) => selectedNames.has(row.modelName))
 
   const toggleField = (key: OpenRouterSyncFieldKey) => {
     if (key === 'pricing' && !canManagePricing) return
@@ -442,8 +427,8 @@ export function OpenRouterBatchSyncDialog({
   }
 
   const toggleRow = (name: string) => {
-    setSelectedNames((prev) => {
-      const next = new Set(prev)
+    setSelection((prev) => {
+      const next = new Set(prev ?? selectedNames)
       if (next.has(name)) next.delete(name)
       else next.add(name)
       return next
@@ -451,12 +436,12 @@ export function OpenRouterBatchSyncDialog({
   }
 
   const toggleAllVisible = () => {
-    setSelectedNames((prev) => {
-      const next = new Set(prev)
+    setSelection((prev) => {
+      const next = new Set(prev ?? selectedNames)
       if (allVisibleSelected) {
-        for (const r of visibleRows) next.delete(r.modelName)
+        for (const r of selectableRows) next.delete(r.modelName)
       } else {
-        for (const r of visibleRows) next.add(r.modelName)
+        for (const r of selectableRows) next.add(r.modelName)
       }
       return next
     })
@@ -483,7 +468,7 @@ export function OpenRouterBatchSyncDialog({
   }
 
   const handleApply = async () => {
-    if (selectedPlans.length === 0) return
+    if (applying || selectedPlans.length === 0) return
     setApplying(true)
     try {
       // Step 1: Fetch untruncated descriptions if needed
@@ -580,89 +565,38 @@ export function OpenRouterBatchSyncDialog({
             descMap.get(plan.source.id) ??
             (plan.source.description || '').trim()
 
-          if (plan.localModel) {
-            const detailRes = await getModel(plan.localModel.id)
-            const full =
-              detailRes.success && detailRes.data
-                ? detailRes.data
-                : plan.localModel
+          const { updates, source } = plan
+          const patch: Partial<Model> = {}
+          if (updates.description) patch.description = resolvedDesc
+          if (updates.icon) patch.icon = source.icon
+          if (updates.tags) patch.tags = source.tags.join(',')
+          if (updates.vendor) patch.vendor_id = matchedVendorId
+          if (updates.endpoints) patch.endpoints = source.endpoints
+          if (updates.modelType) patch.model_type = source.model_type
+          if (updates.inputModalities) {
+            patch.input_modalities = serializeModalities(source.input_modalities as ModelModality[])
+          }
+          if (updates.outputModalities) {
+            patch.output_modalities = serializeModalities(source.output_modalities as ModelModality[])
+          }
+          if (updates.contextLength) patch.context_length = source.context_length
+          if (updates.maxOutputTokens) patch.max_output_tokens = source.max_completion_tokens
 
-            const payload: Partial<Model> & { id: number } = {
-              id: full.id,
-              model_name: full.model_name,
-              description: plan.updates.description
-                ? resolvedDesc
-                : full.description || '',
-              icon: plan.updates.icon ? plan.source.icon : full.icon || '',
-              tags: plan.updates.tags
-                ? plan.source.tags.join(',')
-                : full.tags || '',
-              vendor_id: plan.updates.vendor
-                ? matchedVendorId
-                : full.vendor_id,
-              endpoints: plan.updates.endpoints
-                ? plan.source.endpoints
-                : full.endpoints || '',
-              model_type: plan.updates.modelType
-                ? plan.source.model_type || ''
-                : full.model_type || '',
-              input_modalities: plan.updates.inputModalities
-                ? serializeModalities(
-                    plan.source.input_modalities as ModelModality[]
-                  )
-                : full.input_modalities || '',
-              output_modalities: plan.updates.outputModalities
-                ? serializeModalities(
-                    plan.source.output_modalities as ModelModality[]
-                  )
-                : full.output_modalities || '',
-              context_length: plan.updates.contextLength
-                ? plan.source.context_length
-                : full.context_length || 0,
-              max_output_tokens: plan.updates.maxOutputTokens
-                ? plan.source.max_completion_tokens
-                : full.max_output_tokens || 0,
-              name_rule: full.name_rule ?? 0,
-              status: full.status ?? 1,
-              sync_official: full.sync_official ?? 0,
-            }
-            const res = await updateModel(payload)
-            if (res.success) metaSucceeded += 1
-            else metaFailed += 1
+          if (plan.localModel) {
+            const changed = await updateOpenRouterMetadata(
+              { ...patch, id: plan.localModel.id, model_name: plan.localModel.model_name },
+              overwriteMode === 'overwrite'
+            )
+            if (changed) metaSucceeded++
           } else {
-            const payload: Partial<Model> = {
+            const res = await createModel({
+              ...patch,
               model_name: plan.modelName,
-              description: plan.updates.description ? resolvedDesc : '',
-              icon: plan.updates.icon ? plan.source.icon : '',
-              tags: plan.updates.tags ? plan.source.tags.join(',') : '',
-              vendor_id: plan.updates.vendor ? matchedVendorId : undefined,
-              endpoints: plan.updates.endpoints ? plan.source.endpoints : '',
-              model_type: plan.updates.modelType
-                ? plan.source.model_type || ''
-                : '',
-              input_modalities: plan.updates.inputModalities
-                ? serializeModalities(
-                    plan.source.input_modalities as ModelModality[]
-                  )
-                : '',
-              output_modalities: plan.updates.outputModalities
-                ? serializeModalities(
-                    plan.source.output_modalities as ModelModality[]
-                  )
-                : '',
-              context_length: plan.updates.contextLength
-                ? plan.source.context_length
-                : 0,
-              max_output_tokens: plan.updates.maxOutputTokens
-                ? plan.source.max_completion_tokens
-                : 0,
-              name_rule: 0,
               status: 1,
               sync_official: 0,
-            }
-            const res = await createModel(payload)
-            if (res.success) metaSucceeded += 1
-            else metaFailed += 1
+            })
+            if (res.success) metaSucceeded++
+            else metaFailed++
           }
         } catch {
           metaFailed += 1
@@ -670,26 +604,26 @@ export function OpenRouterBatchSyncDialog({
       }
 
       // Step 4: Persist pricing changes in one batch
-      const pricePlans = selectedPlans.filter(
-        (p): p is SyncRowPlan & { billingExpr: string } =>
-          p.hasPriceChanges && Boolean(p.billingExpr)
+      const pricePlans = selectedPriceChanges(
+        selectedPlans,
+        fields.pricing && canManagePricing
       )
+      let pricesSaved = 0
       if (pricePlans.length > 0 && canManagePricing) {
         setProgressText(
           t('Syncing pricing formulas ({{count}})...', {
             count: pricePlans.length,
           })
         )
-        await applyBillingFormulas(
-          pricePlans.map((p) => ({
-            modelName: p.modelName,
-            billingExpr: p.billingExpr,
-          }))
+        pricesSaved = await applyBillingFormulas(
+          pricePlans,
+          overwriteMode === 'fill_empty'
         )
       }
 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: modelsQueryKeys.lists() }),
+        queryClient.invalidateQueries({ queryKey: ['models', 'detail'] }),
         queryClient.invalidateQueries({ queryKey: modelsQueryKeys.missing() }),
         queryClient.invalidateQueries({ queryKey: ['models', 'batch-sync-all'] }),
       ])
@@ -700,7 +634,7 @@ export function OpenRouterBatchSyncDialog({
             'Synced {{meta}} metadata and {{price}} prices, {{failed}} failed',
             {
               meta: metaSucceeded,
-              price: pricePlans.length,
+              price: pricesSaved,
               failed: metaFailed,
             }
           )
@@ -710,7 +644,7 @@ export function OpenRouterBatchSyncDialog({
           t('Synced {{count}} models from OpenRouter ({{meta}} metadata, {{price}} prices)', {
             count: selectedPlans.length,
             meta: metaSucceeded,
-            price: pricePlans.length,
+            price: pricesSaved,
           })
         )
       }
@@ -728,7 +662,11 @@ export function OpenRouterBatchSyncDialog({
 
   const isLoading =
     catalogQuery.isLoading ||
+    (fields.pricing && canManagePricing && loadingPrices) ||
+    (fields.vendorIcon && vendorsQuery.isLoading) ||
     (!isScoped && (localModelsQuery.isLoading || enabledModelsQuery.isLoading))
+
+  const modelsFailed = !isScoped && localModelsQuery.isError
 
   const fieldItems: Array<{
     key: OpenRouterSyncFieldKey
@@ -779,7 +717,9 @@ export function OpenRouterBatchSyncDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (!applying) onOpenChange(next)
+      }}
       title={t('Batch Sync from OpenRouter')}
       description={
         isScoped
@@ -793,7 +733,7 @@ export function OpenRouterBatchSyncDialog({
       }
       contentClassName='sm:max-w-4xl'
       contentHeight='auto'
-      bodyClassName='space-y-3.5'
+      bodyClassName={cn('space-y-3.5', applying && 'pointer-events-none opacity-70')}
       footer={
         <div className='flex w-full flex-wrap items-center justify-between gap-2'>
           <div className='text-muted-foreground text-xs'>
@@ -814,7 +754,11 @@ export function OpenRouterBatchSyncDialog({
             <Button
               type='button'
               disabled={
-                applying || !anyFieldEnabled || selectedPlans.length === 0
+                applying ||
+                isLoading ||
+                modelsFailed ||
+                !anyFieldEnabled ||
+                selectedPlans.length === 0
               }
               onClick={() => void handleApply()}
               className='gap-1.5'
@@ -1018,10 +962,10 @@ export function OpenRouterBatchSyncDialog({
             <Checkbox
               checked={allVisibleSelected}
               onCheckedChange={toggleAllVisible}
-              disabled={visibleRows.length === 0}
+              disabled={selectableRows.length === 0}
             />
             <span>
-              {t('Select all ({{count}})', { count: visibleRows.length })}
+              {t('Select all ({{count}})', { count: selectableRows.length })}
             </span>
           </label>
           <div className='text-muted-foreground flex items-center gap-2'>
@@ -1043,6 +987,13 @@ export function OpenRouterBatchSyncDialog({
                 <div className='text-muted-foreground flex items-center justify-center gap-2 py-12 text-sm'>
                   <Loader2 className='size-4 animate-spin' />
                   <span>{t('Loading OpenRouter catalog...')}</span>
+                </div>
+              )
+            }
+            if (modelsFailed) {
+              return (
+                <div className='text-destructive py-12 text-center text-sm'>
+                  {t('Failed to fetch models')}
                 </div>
               )
             }

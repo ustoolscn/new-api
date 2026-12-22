@@ -47,12 +47,14 @@ func TestRouteRecoverySurvivesSamplesExpiringAndReload(t *testing.T) {
 	}
 	add(-118, 20000, "a", false)
 	add(-117, 21000, "a", false)
+	add(-116, 20000, "a", false)
+	add(-115, 21000, "a", false)
 	add(-110, 1200, "probe", true)
 	add(-12, 1500, "b", false)
 	add(-10, 2000, "b", false)
 	s := snapshot(0)
 	require.True(t, s.ModelHealth(1, "a").LatencyBad)
-	require.True(t, s.ModelHealth(1, "b").Ready)
+	require.True(t, s.ModelHealth(1, "b").LatencyBad)
 	require.True(t, s.NeedsRecoveryProbe(1))
 	add(5, 1000, "other", true)
 	s = snapshot(12)
@@ -111,14 +113,12 @@ func TestRouteCombinedMedianExactProbeTimings(t *testing.T) {
 		}
 		d.samples = []RouteSample{{Model: "chat", Probe: i >= 2, OK: true, TTFT: &ms}}
 		totals.merge(d)
-		totals.collectModels(d, routeScope{}, p, now-180)
 	}
 	s := RouteState{Policy: p, Rules: map[int]RouteRule{1: {ID: 1, Model: "probe"}}, Health: map[int]RouteHealth{1: totals.health(p, now)}}
-	s.buildModelHealth(map[routeKey]routeTotals{{id: 1}: totals}, now)
 	for _, h := range []RouteHealth{s.Health[1], s.ModelHealth(1, "chat")} {
 		require.Equal(t, 7, h.TTFTSamples)
 		require.EqualValues(t, 2012, *h.TTFT)
 		require.True(t, h.Ready)
 	}
-	require.Equal(t, 5, s.ModelHealth(1, "other").TTFTSamples)
+	require.Equal(t, 7, s.ModelHealth(1, "other").TTFTSamples)
 }

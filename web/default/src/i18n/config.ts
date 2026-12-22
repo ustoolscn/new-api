@@ -22,28 +22,35 @@ import { initReactI18next } from 'react-i18next'
 
 import { convertDetectedLanguage } from './languages'
 import en from './locales/en.json'
-import fr from './locales/fr.json'
-import ja from './locales/ja.json'
-import ru from './locales/ru.json'
-import vi from './locales/vi.json'
-import zhTW from './locales/zh-TW.json'
 import zhCN from './locales/zh.json'
 
-export const resources = {
-  en,
-  zhCN,
-  fr,
-  ru,
-  ja,
-  vi,
-  zhTW,
-} as const
+const loaders: Record<
+  string,
+  () => Promise<{ default: { translation: Record<string, string> } }>
+> = {
+  fr: () => import('./locales/fr.json'),
+  ja: () => import('./locales/ja.json'),
+  ru: () => import('./locales/ru.json'),
+  vi: () => import('./locales/vi.json'),
+  zhTW: () => import('./locales/zh-TW.json'),
+}
 
 i18n
+  .use<import('i18next').BackendModule>({
+    type: 'backend',
+    init() {},
+    async read(language, namespace) {
+      const load = loaders[language]
+      if (!load || namespace !== 'translation') return {}
+      const { default: locale } = await load()
+      return locale.translation
+    },
+  })
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-    resources,
+    resources: { en, zhCN },
+    partialBundledLanguages: true,
     fallbackLng: 'en',
     supportedLngs: ['en', 'zhCN', 'fr', 'ru', 'ja', 'vi', 'zhTW'],
     load: 'currentOnly',

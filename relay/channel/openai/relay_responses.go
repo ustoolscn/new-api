@@ -32,9 +32,10 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	if oaiError := responsesResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
-		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	if _, _, apiErr := relaycommon.ResponsesOutcome("", &responsesResponse); apiErr != nil {
+		return nil, apiErr
 	}
+	info.ObserveResponseModel(responsesResponse.Model)
 
 	if responsesResponse.HasImageGenerationCall() {
 		c.Set("image_generation_call", true)
@@ -82,7 +83,8 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	var usage = &dto.Usage{CacheReadUnavailable: true}
 	var responseTextBuilder strings.Builder
-	var started, failed bool
+	var terminal, cancelled bool
+	var streamErr *types.NewAPIError
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		var streamResponse dto.ResponsesStreamResponse
@@ -91,12 +93,16 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			sr.Error(err)
 			return
 		}
+		info.ObserveResponsesEvent(&streamResponse)
+		terminal, cancelled, streamErr = relaycommon.ResponsesStreamOutcome(&streamResponse, data)
+		if streamErr != nil {
+			sr.Stop(streamErr)
+			return
+		}
 		sendResponsesStreamData(c, streamResponse, data)
-		started = started || strings.HasPrefix(streamResponse.Type, "response.")
-		failed = failed || streamResponse.Type == "error" || streamResponse.Type == "response.error" ||
-			streamResponse.Type == "response.failed" ||
-			(streamResponse.Response != nil && common.JsonRawMessageToString(streamResponse.Response.Status) == "failed")
-
+		if terminal {
+			sr.Done()
+		}
 		switch streamResponse.Type {
 		case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled":
 			if streamResponse.Response != nil {
@@ -144,14 +150,19 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		}
 	})
 
-	if !service.HasAdjustedUsage(info) {
+	if streamErr != nil {
+		return nil, streamErr
+	}
+	if !terminal {
+		return nil, relaycommon.ResponsesInterrupted(c.Request.Context().Err())
+	}
+	if !cancelled && !service.HasAdjustedUsage(info) {
 		estimated := false
 		if usage.CompletionTokens == 0 && responseTextBuilder.Len() > 0 {
 			usage.CompletionTokens = service.CountTextToken(responseTextBuilder.String(), info.UpstreamModelName)
 			estimated = usage.CompletionTokens > 0
 		}
-		// An interrupted stream can incur input usage before emitting any output.
-		if usage.PromptTokens == 0 && (usage.CompletionTokens != 0 || (started && !failed)) {
+		if usage.PromptTokens == 0 && (usage.CompletionTokens != 0 || c.GetBool("image_generation_call")) {
 			usage.PromptTokens = info.GetEstimatePromptTokens()
 			estimated = estimated || usage.PromptTokens > 0
 		}

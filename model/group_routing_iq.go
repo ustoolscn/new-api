@@ -97,7 +97,7 @@ func (s *RouteState) channelIQMeta(id int) (configured bool, interval int, key s
 		return false, 0, ""
 	}
 	// Legacy fallback when rules have not been hydrated from RouteChannelSettings.
-	if s.Policy.IQ && (strings.TrimSpace(s.Policy.Question) != "" || strings.TrimSpace(s.Policy.Keywords) != "") {
+	if !rule.probeConfigured && s.Policy.IQ && (strings.TrimSpace(s.Policy.Question) != "" || strings.TrimSpace(s.Policy.Keywords) != "") {
 		iv := s.Policy.IQInterval
 		if iv <= 0 {
 			iv = 5

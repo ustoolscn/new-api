@@ -885,38 +885,36 @@ func GetUserModels(c *gin.Context) {
 	}
 	groups := service.GetUserUsableGroups(user.Group)
 	group := c.Query("group")
-	if group != "" {
-		if _, ok := groups[group]; !ok {
-			c.JSON(http.StatusOK, gin.H{
-				"success": true,
-				"message": "",
-				"data":    []string{},
-			})
-			return
-		}
-
-		c.JSON(http.StatusOK, gin.H{
-			"success": true,
-			"message": "",
-			"data":    model.GetGroupEnabledModels(group),
-		})
-		return
-	}
-
 	var models []string
-	for group := range groups {
-		for _, g := range model.GetGroupEnabledModels(group) {
-			if !common.StringsContains(models, g) {
-				models = append(models, g)
+	if group != "" {
+		if _, ok := groups[group]; ok {
+			models = model.GetGroupEnabledModels(group)
+		} else {
+			models = []string{}
+		}
+	} else {
+		for group := range groups {
+			for _, name := range model.GetGroupEnabledModels(group) {
+				if !common.StringsContains(models, name) {
+					models = append(models, name)
+				}
 			}
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    models,
-	})
-	return
+	response := gin.H{"success": true, "message": "", "data": models}
+	if c.Query("include_types") == "true" {
+		// Chat is available even when the pricing page is disabled. Only
+		// expose types for the models this user can access in this group.
+		types := make(map[string]string, len(models))
+		if len(models) > 0 {
+			model.GetPricing() // Populate the shared capabilities cache on cold start.
+			for _, name := range models {
+				types[name] = model.GetModelCapabilities(name).ModelType
+			}
+		}
+		response["model_types"] = types
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func UpdateUser(c *gin.Context) {
@@ -1637,9 +1635,19 @@ func TopUp(c *gin.Context) {
 	}
 	quota, err := model.Redeem(req.Key, id)
 	if err != nil {
-		// 不向用户暴露兑换失败的细分原因，避免攻击者根据错误类型判断兑换码状态。
+		// Only report shared-code exhaustion and the caller's own receipt.
+		if errors.Is(err, model.ErrRedemptionAlreadyClaimed) {
+			common.ApiErrorI18n(c, i18n.MsgRedemptionAlreadyClaimed)
+			return
+		}
+		if errors.Is(err, model.ErrRedemptionExhausted) {
+			common.ApiErrorI18n(c, i18n.MsgRedemptionExhausted)
+			return
+		}
+		// Keep the delay for failed guesses, without shuffling contenders for the last claim.
+		common.RandomSleep()
 		common.ApiErrorI18n(c, i18n.MsgRedeemFailed)
-		logger.LogError(c, fmt.Sprintf("failed to redeem key %s for user %d: %s", req.Key, id, err.Error()))
+		logger.LogError(c, fmt.Sprintf("failed to redeem code for user %d: %s", id, err.Error()))
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{

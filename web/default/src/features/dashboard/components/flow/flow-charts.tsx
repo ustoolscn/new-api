@@ -97,6 +97,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { FlowNodeFilterControl } from './flow-node-filter'
 
 interface FlowChartsProps {
+  globalView: boolean
   filters?: DashboardFilters
   // When false, sensitive node labels are masked in the rendered Sankey.
   sensitiveVisible?: boolean
@@ -261,8 +262,8 @@ export function FlowCharts(props: FlowChartsProps) {
   const { resolvedTheme, themeReady } = useChartTheme()
   const chartInstanceRef = useRef<IVChart | null>(null)
   const user = useAuthStore((state) => state.auth.user)
-  const isRoot = Boolean(user?.role && user.role >= ROLE.SUPER_ADMIN)
-  const isAdmin = hasPermission(user, 'dashboard', 'read')
+  const isAdmin = props.globalView && hasPermission(user, 'dashboard', 'read')
+  const isRoot = isAdmin && user?.role === ROLE.SUPER_ADMIN
   let flowRole: FlowRole = 'user'
   if (isRoot) {
     flowRole = 'root'
@@ -339,7 +340,7 @@ export function FlowCharts(props: FlowChartsProps) {
     isError,
     isLoading,
   } = useQuery({
-    queryKey: ['dashboard', 'flow', flowQueryParams, flowRole],
+    queryKey: ['dashboard', 'flow', user?.id, flowQueryParams, flowRole],
     queryFn: () => getFlowQuotaDates(flowQueryParams, isAdmin),
     select: (res) =>
       requireSuccessfulFlowRows(res, t('Please try again later.')),

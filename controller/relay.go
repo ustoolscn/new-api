@@ -91,6 +91,23 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError != nil {
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
+			if c.GetBool("responses_failure_sent") {
+				return
+			}
+			if c.GetBool("event_stream_headers_set") && (relayFormat == types.RelayFormatOpenAIResponses || relayFormat == types.RelayFormatOpenAI) {
+				if c.Writer.Written() {
+					// SSE headers are committed. Emit one protocol error instead of appending HTTP JSON.
+					if relayFormat == types.RelayFormatOpenAIResponses {
+						body, _ := common.Marshal(gin.H{"type": "error", "error": newAPIError.ToOpenAIError()})
+						_ = helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "error"}, string(body))
+					} else {
+						_ = helper.ObjectData(c, gin.H{"error": newAPIError.ToOpenAIError()})
+					}
+					return
+				}
+				c.Writer.Header().Del("Content-Type")
+				c.Writer.Header().Del("Transfer-Encoding")
+			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
 				helper.WssError(c, ws, newAPIError.ToOpenAIError())

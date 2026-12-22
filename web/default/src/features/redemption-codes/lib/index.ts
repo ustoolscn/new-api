@@ -19,13 +19,19 @@ For commercial licensing, please contact support@quantumnous.com
 // ============================================================================
 // Utility Functions
 // ============================================================================
-export { isRedemptionExpired, isTimestampExpired } from './utils'
+export {
+  getRedemptionStatus,
+  maskRedemptionKey,
+  isRedemptionExpired,
+  isTimestampExpired,
+} from './utils'
 
 // ============================================================================
 // Form Utilities
 // ============================================================================
 export {
   getRedemptionFormSchema,
+  CUSTOM_REDEMPTION_KEY,
   type RedemptionFormValues,
   REDEMPTION_FORM_DEFAULT_VALUES,
   transformFormDataToPayload,
