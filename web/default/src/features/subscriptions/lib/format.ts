@@ -184,8 +184,9 @@ export function formatRelativeReset(windowEnd: number, t: TFunction): string {
 export function getEffectiveBillingOptions(
   plan: Partial<SubscriptionPlan>
 ): SubscriptionBillingOption[] {
-  const opts = (plan.billing_options || []).filter((o) => o.enabled !== false)
-  if (opts.length > 0) return opts
+  if (plan.billing_options?.length) {
+    return plan.billing_options.filter((o) => o.enabled !== false)
+  }
   return [
     {
       key: 'default',

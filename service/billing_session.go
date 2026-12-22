@@ -56,22 +56,13 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	}
 	defer s.releaseLimitsLocked()
 
-	effectivePre := s.preConsumedQuota
-	// If an auto-group retry moved the request to a different group, re-verify subscription scope.
-	if hf, ok := s.funding.(*HybridFunding); ok && !s.fundingSettled {
-		refundedSub, err := hf.RebindGroupBeforeSettle(s.relayInfo.UsingGroup)
-		if err != nil {
-			return err
-		}
-		if refundedSub > 0 {
-			effectivePre -= int(refundedSub)
-		}
-	}
-
-	delta := actualQuota - effectivePre
-	// 1) 调整资金来源（仅在尚未提交时执行，防止重复调用）
 	if !s.fundingSettled {
-		if err := s.funding.Settle(delta); err != nil {
+		// Some transports only report the final group at settlement.
+		if hf, ok := s.funding.(*HybridFunding); ok && hf.groupChanged(s.relayInfo.UsingGroup) {
+			if err := hf.rebind(s.relayInfo.UsingGroup, actualQuota, true); err != nil {
+				return err
+			}
+		} else if err := s.funding.Settle(actualQuota - s.preConsumedQuota); err != nil {
 			return err
 		}
 		s.fundingSettled = true
@@ -170,6 +161,33 @@ func (s *BillingSession) GetPreConsumedQuota() int {
 	return s.preConsumedQuota
 }
 
+// RebindGroup rechecks funding and admission before sending a cross-group retry.
+func (s *BillingSession) RebindGroup() *types.NewAPIError {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hf, ok := s.funding.(*HybridFunding)
+	if !ok || s.fundingSettled || s.refunded || !hf.groupChanged(s.relayInfo.UsingGroup) {
+		return nil
+	}
+	if err := hf.rebind(s.relayInfo.UsingGroup, s.preConsumedQuota, false); err != nil {
+		return billingFundingError(err)
+	}
+	s.syncRelayInfo()
+	return nil
+}
+
+func billingFundingError(err error) *types.NewAPIError {
+	var apiErr *types.NewAPIError
+	if errors.As(err, &apiErr) {
+		return apiErr
+	}
+	if errors.Is(err, ErrInsufficientHybridQuota) || errors.Is(err, model.ErrSubscriptionWalletInsufficient) ||
+		strings.Contains(err.Error(), "no active subscription") || strings.Contains(err.Error(), "subscription quota insufficient") {
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+	}
+	return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+}
+
 func (s *BillingSession) Reserve(targetQuota int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,10 +205,7 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 	case *HybridFunding:
 		subAdded, walletAdded, err := funding.ReserveExtra(delta)
 		if err != nil {
-			if errors.Is(err, ErrInsufficientHybridQuota) {
-				return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
-			}
-			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+			return billingFundingError(err)
 		}
 		if err := s.reserveToken(delta); err != nil {
 			funding.RollbackExtra(subAdded, walletAdded)
@@ -272,12 +287,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 			}
 			s.tokenConsumed = 0
 		}
-		if errors.Is(err, ErrInsufficientHybridQuota) ||
-			strings.Contains(err.Error(), "no active subscription") ||
-			strings.Contains(err.Error(), "subscription quota insufficient") {
-			return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
-		}
-		return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		return billingFundingError(err)
 	}
 
 	s.preConsumedQuota = effectiveQuota
@@ -479,36 +489,26 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		modelType = model.GetModelCapabilities(relayInfo.OriginModelName).ModelType
 	}
 
-	// Enforce optional plan-level concurrency / RPM limits if matched subscriptions configure them.
-	matchedSubs, _, matchErr := model.FindMatchingActiveSubscriptions(relayInfo.UserId, relayInfo.UsingGroup, relayInfo.OriginModelName, modelType)
-	if matchErr != nil {
-		return nil, types.NewError(matchErr, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+	// Keep an out-of-scope wallet reservation eligible for a later group
+	// retry. The locked cascade determines which plans actually contribute.
+	funding := &HybridFunding{
+		requestId:  relayInfo.RequestId,
+		userId:     relayInfo.UserId,
+		usingGroup: relayInfo.UsingGroup,
+		modelName:  relayInfo.OriginModelName,
+		modelType:  modelType,
+		limits:     subscriptionLimits{requestID: relayInfo.RequestId},
 	}
-	releaseLimits, limitErr := AcquireSubscriptionRateLimits(relayInfo.RequestId, matchedSubs)
-	if limitErr != nil {
-		return nil, limitErr
-	}
-
-	// If no subscription matches this group/model, skip subscription DB lock and bill wallet directly.
-	if len(matchedSubs) == 0 {
-		releaseLimits()
-		relayInfo.WalletFallbackReason = "scope_mismatch"
-		return tryWalletOnly()
-	}
-
 	session := &BillingSession{
 		relayInfo:        relayInfo,
-		releaseRateLimit: releaseLimits,
-		funding: &HybridFunding{
-			requestId:  relayInfo.RequestId,
-			userId:     relayInfo.UserId,
-			usingGroup: relayInfo.UsingGroup,
-			modelName:  relayInfo.OriginModelName,
-			modelType:  modelType,
-		},
+		funding:          funding,
+		releaseRateLimit: funding.limits.rollback,
 	}
-	if apiErr := session.preConsume(c, preConsumedQuota); apiErr != nil {
+	// Paid requests can round to zero. Reserve the smallest unit so that
+	// an exhausted subscription cannot bypass the wallet balance check.
+	if apiErr := session.preConsume(c, max(1, preConsumedQuota)); apiErr != nil {
 		return nil, apiErr
 	}
+	session.releaseRateLimit = funding.limits.release
 	return session, nil
 }

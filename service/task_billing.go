@@ -115,6 +115,8 @@ func resolveTokenKey(ctx context.Context, tokenId int, taskID string) string {
 func BindTaskFunding(task *model.Task, info *relaycommon.RelayInfo) {
 	p := &task.PrivateData
 	p.BillingSource = info.BillingSource
+	p.SubscriptionSplits = nil
+	p.SubscriptionPaidQuota = 0
 	p.SubscriptionId = info.SubscriptionId
 	p.SubscriptionUsageCycle = info.SubscriptionUsageCycle
 	if info.SubscriptionId > 0 {
@@ -152,44 +154,13 @@ func taskIsSubscription(task *model.Task) bool {
 // taskAdjustFunding 调整任务的资金来源（钱包、订阅或混合），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
 	p := &task.PrivateData
-	// Multi-subscription or hybrid refund/reduction: reduce wallet overage first, then reverse subscription splits LIFO.
-	if delta < 0 && len(p.SubscriptionSplits) > 0 {
-		if task.Quota <= 0 || delta < -task.Quota {
-			return fmt.Errorf("missing or invalid task payment split for user %d", task.UserId)
+	if len(p.SubscriptionSplits) > 0 || (delta > 0 && taskIsSubscription(task)) {
+		name := taskModelName(task)
+		modelType := ""
+		if delta > 0 && name != "" {
+			modelType = model.GetModelCapabilities(name).ModelType
 		}
-		var totalPlanPaid int64
-		for _, sp := range p.SubscriptionSplits {
-			if sp.PaidQuota > 0 {
-				totalPlanPaid += sp.PaidQuota
-			}
-		}
-		plan := min(totalPlanPaid, int64(task.Quota))
-		walletPaid := task.Quota - int(plan)
-		walletRefund := min(-delta, walletPaid)
-		planRefund := int64(-delta - walletRefund)
-		if planRefund > 0 {
-			refundSplits := make([]model.TaskSubscriptionSplit, 0, len(p.SubscriptionSplits))
-			rem := planRefund
-			for i := len(p.SubscriptionSplits) - 1; i >= 0 && rem > 0; i-- {
-				sp := p.SubscriptionSplits[i]
-				if sp.PaidQuota <= 0 {
-					continue
-				}
-				give := min(rem, sp.PaidQuota)
-				refundSplits = append(refundSplits, model.TaskSubscriptionSplit{
-					UserSubscriptionId: sp.UserSubscriptionId,
-					UsageCycle:         sp.UsageCycle,
-					PaidQuota:          give,
-					WindowCycles:       sp.WindowCycles,
-				})
-				rem -= give
-			}
-			return model.RefundSubscriptionTaskSplits(task.UserId, refundSplits, walletRefund)
-		}
-		if walletRefund > 0 {
-			return model.IncreaseUserQuota(task.UserId, walletRefund, false)
-		}
-		return nil
+		return model.AdjustSubscriptionTaskFunding(task, delta, name, modelType)
 	}
 	if taskIsSubscription(task) {
 		return model.PostSubscriptionTaskDelta(task.PrivateData.SubscriptionId, int64(delta), task.PrivateData.SubscriptionUsageCycle)
@@ -344,9 +315,13 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	// 调整令牌额度
 	taskAdjustTokenQuota(ctx, task, quotaDelta)
 
-	task.Quota = actualQuota
-	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, fmt.Sprintf("差额结算回写 quota 失败 task %s: %s", task.TaskID, err.Error()))
+	// Split-funded tasks have already committed the final quota and breakdown
+	// in the same transaction as the affected subscriptions and wallet.
+	if task.Quota != actualQuota {
+		task.Quota = actualQuota
+		if err := task.UpdateQuota(); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("差额结算回写 quota 失败 task %s: %s", task.TaskID, err.Error()))
+		}
 	}
 
 	var logType int

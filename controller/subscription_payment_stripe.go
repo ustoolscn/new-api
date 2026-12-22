@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,9 +45,6 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 	}
 	stripePriceId := strings.TrimSpace(option.StripePriceId)
 	if stripePriceId == "" {
-		stripePriceId = strings.TrimSpace(plan.StripePriceId)
-	}
-	if stripePriceId == "" {
 		common.ApiErrorMsg(c, "该套餐周期未配置 StripePriceId")
 		return
 	}
@@ -70,20 +68,8 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		return
 	}
 
-	if err := model.CheckUserPlanPurchaseLimitsTx(model.DB, userId, plan, model.GetDBTimestamp()); err != nil {
-		common.ApiErrorMsg(c, err.Error())
-		return
-	}
-
 	reference := fmt.Sprintf("sub-stripe-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
 	referenceId := "sub_ref_" + common.Sha1([]byte(reference))
-
-	payLink, err := genStripeSubscriptionLink(referenceId, user.StripeCustomer, user.Email, stripePriceId)
-	if err != nil {
-		logger.LogError(c.Request.Context(), fmt.Sprintf("Stripe 订阅支付链接创建失败 trade_no=%s plan_id=%d error=%q", referenceId, plan.Id, err.Error()))
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "拉起支付失败"})
-		return
-	}
 
 	order := &model.SubscriptionOrder{
 		UserId:             userId,
@@ -97,11 +83,18 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		TradeNo:            referenceId,
 		PaymentMethod:      model.PaymentMethodStripe,
 		PaymentProvider:    model.PaymentProviderStripe,
-		CreateTime:         time.Now().Unix(),
 		Status:             common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "创建订单失败"})
+	if err := order.ReserveCheckout(plan); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+
+	payLink, err := genStripeSubscriptionLink(order, user.StripeCustomer, user.Email, stripePriceId)
+	if err != nil {
+		_ = model.ExpireSubscriptionOrder(referenceId, model.PaymentProviderStripe)
+		logger.LogError(c.Request.Context(), fmt.Sprintf("Stripe 订阅支付链接创建失败 trade_no=%s plan_id=%d error=%q", referenceId, plan.Id, err.Error()))
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "拉起支付失败"})
 		return
 	}
 
@@ -113,11 +106,11 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 	})
 }
 
-func genStripeSubscriptionLink(referenceId string, customerId string, email string, priceId string) (string, error) {
+func genStripeSubscriptionLink(order *model.SubscriptionOrder, customerId string, email string, priceId string) (string, error) {
 	stripe.Key = setting.StripeApiSecret
 
 	params := &stripe.CheckoutSessionParams{
-		ClientReferenceID: stripe.String(referenceId),
+		ClientReferenceID: stripe.String(order.TradeNo),
 		SuccessURL:        stripe.String(paymentReturnPath("/console/topup")),
 		CancelURL:         stripe.String(paymentReturnPath("/console/topup")),
 		LineItems: []*stripe.CheckoutSessionLineItemParams{
@@ -140,6 +133,12 @@ func genStripeSubscriptionLink(referenceId string, customerId string, email stri
 
 	result, err := session.New(params)
 	if err != nil {
+		return "", err
+	}
+	if result.URL == "" {
+		return "", fmt.Errorf("Stripe 未返回收银台链接")
+	}
+	if err := order.CheckStripeAmount(strconv.FormatInt(result.AmountTotal, 10), string(result.Currency)); err != nil {
 		return "", err
 	}
 	return result.URL, nil

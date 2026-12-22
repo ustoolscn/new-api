@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -53,10 +54,6 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
-	if err := model.CheckUserPlanPurchaseLimitsTx(model.DB, userId, plan, model.GetDBTimestamp()); err != nil {
-		common.ApiErrorMsg(c, err.Error())
-		return
-	}
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/return")
@@ -100,11 +97,10 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		TradeNo:            tradeNo,
 		PaymentMethod:      req.PaymentMethod,
 		PaymentProvider:    model.PaymentProviderEpay,
-		CreateTime:         time.Now().Unix(),
 		Status:             common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
-		common.ApiErrorMsg(c, "创建订单失败")
+	if err := order.ReserveCheckout(plan); err != nil {
+		common.ApiErrorMsg(c, err.Error())
 		return
 	}
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
@@ -170,7 +166,7 @@ func SubscriptionEpayNotify(c *gin.Context) {
 	defer UnlockOrder(verifyInfo.ServiceTradeNo)
 
 	if err := model.CompleteEpaySubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), verifyInfo.Type,
-		verifyInfo.Money, model.EpayMerchantID(client.BaseUrl.String(), client.Config.PartnerID), verifyInfo.TradeNo); err != nil {
+		verifyInfo.Money, model.EpayMerchantID(client.BaseUrl.String(), client.Config.PartnerID), verifyInfo.TradeNo); err != nil && !errors.Is(err, model.ErrSubscriptionPaymentReview) {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
@@ -221,6 +217,10 @@ func SubscriptionEpayReturn(c *gin.Context) {
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
 		if err := model.CompleteEpaySubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), verifyInfo.Type,
 			verifyInfo.Money, model.EpayMerchantID(client.BaseUrl.String(), client.Config.PartnerID), verifyInfo.TradeNo); err != nil {
+			if errors.Is(err, model.ErrSubscriptionPaymentReview) {
+				c.Redirect(http.StatusFound, paymentReturnPath("/console/topup?pay=pending"))
+				return
+			}
 			c.Redirect(http.StatusFound, paymentReturnPath("/console/topup?pay=fail"))
 			return
 		}

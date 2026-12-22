@@ -43,7 +43,9 @@ func buildSubscriptionPlansResponse() (gin.H, error) {
 	}
 	result := make([]SubscriptionPlanDTO, 0, len(plans))
 	for _, p := range plans {
-		p.Hydrate()
+		if _, err := p.ResolveBillingOption(""); err != nil {
+			continue
+		}
 		p.BillingOptions = p.EffectiveBillingOptions()
 		p.QuotaWindows = p.EffectiveQuotaWindows()
 		result = append(result, SubscriptionPlanDTO{

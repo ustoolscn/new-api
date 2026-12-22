@@ -228,7 +228,7 @@ export function UserSubscriptionsDialog(props: Props) {
   }, [props.open, props.user?.id, loadData])
 
   const handleCreate = async () => {
-    if (!props.user?.id || !selectedPlanId) {
+    if (!props.user?.id || !selectedPlanId || !selectedPlanOptions.length) {
       toast.error(t('Please select a subscription plan'))
       return
     }
@@ -365,7 +365,9 @@ export function UserSubscriptionsDialog(props: Props) {
 
               <Button
                 onClick={handleCreate}
-                disabled={creating || !selectedPlanId}
+                disabled={
+                  creating || !selectedPlanId || !selectedPlanOptions.length
+                }
               >
                 <Plus className='mr-1 h-4 w-4' />
                 {t('Add subscription')}

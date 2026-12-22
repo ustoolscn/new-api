@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -31,7 +32,8 @@ type SubscriptionCascadePreConsumeResult struct {
 	RemainingForWallet int64
 	FallbackReason     string // "" / "no_active" / "scope_mismatch" / "window_exhausted"
 	MatchedAnyPlan     bool
-	MatchedSubs        []UserSubscription // Matched active subscriptions (for optional rate-limit checks)
+	MatchedSubs        []UserSubscription
+	contributors       []UserSubscription // Only subscriptions with a positive allocation.
 }
 
 func cascadeRecordRequestID(baseRequestID string, seq int) string {
@@ -93,14 +95,37 @@ func activateDueScheduledForUserTx(tx *gorm.DB, userId int, now int64) (bool, er
 				}
 			}
 		}
-		// Apply legacy upgrade group if configured and not already in that group.
+		// Carry the original group across contiguous renewals, including the
+		// case where activation runs before expiry of the previous term.
 		if upgradeGroup := strings.TrimSpace(sub.UpgradeGroup); upgradeGroup != "" {
-			if currentGroup, err := getUserGroupByIdTx(tx, userId); err == nil && currentGroup != upgradeGroup {
-				if sub.PrevUserGroup == "" {
-					sub.PrevUserGroup = currentGroup
-					_ = tx.Model(sub).Update("prev_user_group", currentGroup).Error
+			currentGroup, err := getUserGroupByIdTx(tx, userId)
+			if err != nil {
+				return activated, err
+			}
+			var previous UserSubscription
+			if err := tx.Select("id", "prev_user_group", "downgrade_group").
+				Where("user_id = ? AND plan_id = ? AND upgrade_group = ? AND end_time = ? AND status IN ?",
+					userId, sub.PlanId, upgradeGroup, sub.StartTime, []string{SubscriptionStatusActive, SubscriptionStatusExpired}).
+				Order("id desc").Limit(1).Find(&previous).Error; err != nil {
+				return activated, err
+			}
+			prev := previous.PrevUserGroup
+			if prev == "" {
+				prev = sub.PrevUserGroup
+			}
+			if currentGroup != upgradeGroup {
+				if previous.Id != 0 && currentGroup != prev && currentGroup != previous.DowngradeGroup {
+					continue // an administrator changed the group during the previous term
 				}
-				_ = tx.Model(&User{}).Where("id = ?", userId).Update("group", upgradeGroup).Error
+				prev = currentGroup
+				if err := tx.Model(&User{}).Where("id = ?", userId).Update("group", upgradeGroup).Error; err != nil {
+					return activated, err
+				}
+			}
+			if prev != "" {
+				if err := tx.Model(sub).Update("prev_user_group", prev).Error; err != nil {
+					return activated, err
+				}
 			}
 		}
 	}
@@ -207,10 +232,92 @@ func loadExistingCascadeAllocationsTx(tx *gorm.DB, requestId string, userId int)
 	return allocs, true, nil
 }
 
+// SubscriptionAdmission runs before commit with the actual contributors.
+// A denial rolls back both usage and request records, so the request can retry.
+type SubscriptionAdmission func([]UserSubscription) error
+
+var ErrSubscriptionWalletInsufficient = errors.New("用户钱包余额不足")
+
+// RebindSubscriptionCascade replaces the original funding when an automatic
+// retry changes group. Reverse prior reservations, recompute the full amount,
+// and move only the net wallet difference, all in the same transaction.
+func RebindSubscriptionCascade(requestID string, userID int, group, name, modelType string, amount, walletPaid int, admit SubscriptionAdmission) (*SubscriptionCascadePreConsumeResult, error) {
+	if requestID == "" || userID <= 0 || amount < 0 || walletPaid < 0 {
+		return nil, errors.New("invalid subscription rebind")
+	}
+	result := &SubscriptionCascadePreConsumeResult{RemainingForWallet: int64(amount)}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var user User
+		if err := lockForUpdate(tx).Select("id", "quota").First(&user, userID).Error; err != nil {
+			return err
+		}
+		var records []SubscriptionPreConsumeRecord
+		if err := lockForUpdate(tx).Where("group_request_id = ? OR request_id = ?", requestID, requestID).
+			Order("seq desc, id desc").Find(&records).Error; err != nil {
+			return err
+		}
+		seq := 0
+		for i := range records {
+			rec := &records[i]
+			if rec.UserId != userID || (rec.Status != "reserved" && rec.Status != "refunded") {
+				return errors.New("subscription pre-consume unavailable")
+			}
+			seq = max(seq, rec.Seq+1)
+			if rec.Status == "refunded" {
+				continue
+			}
+			if err := refundCascadeRecordTx(tx, rec); err != nil {
+				return err
+			}
+		}
+		if err := drainMatchingSubscriptionsTx(tx, userID, group, name, modelType, GetDBTimestampTx(tx), nil, result); err != nil {
+			return err
+		}
+		delta := int(result.RemainingForWallet) - walletPaid
+		// Check funds before dispatch. At settlement the work is already delivered.
+		status := "settled"
+		if admit != nil {
+			status = "reserved"
+			if delta > 0 && user.Quota < delta {
+				return ErrSubscriptionWalletInsufficient
+			}
+		}
+		if err := adjustSubscriptionWalletTx(tx, userID, delta); err != nil {
+			return err
+		}
+		return recordCascadeTx(tx, requestID, userID, seq, status, result, admit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result.RemainingForWallet != int64(walletPaid) {
+		_ = invalidateUserCache(userID)
+	}
+	return result, nil
+}
+
+func refundCascadeRecordTx(tx *gorm.DB, rec *SubscriptionPreConsumeRecord) error {
+	if rec.PreConsumed > 0 {
+		var sub UserSubscription
+		if err := lockForUpdate(tx).Where("user_id = ?", rec.UserId).First(&sub, rec.UserSubscriptionId).Error; err != nil {
+			return err
+		}
+		if err := applySubscriptionRecordDeltaTx(tx, &sub, rec, -rec.PreConsumed, -1); err != nil {
+			return err
+		}
+	}
+	rec.Status = "refunded"
+	return tx.Save(rec).Error
+}
+
 // PreConsumeUserSubscriptionsCascade drains all matching active subscriptions in priority order
 // (partial drain allowed down to 0 across all multi-window constraints) and returns any remainder
 // that must be covered by wallet balance.
 func PreConsumeUserSubscriptionsCascade(requestId string, userId int, usingGroup, modelName, modelType string, amount int64) (*SubscriptionCascadePreConsumeResult, error) {
+	return PreConsumeSubscriptionsWithAdmission(requestId, userId, usingGroup, modelName, modelType, amount, nil)
+}
+
+func PreConsumeSubscriptionsWithAdmission(requestId string, userId int, usingGroup, modelName, modelType string, amount int64, admit SubscriptionAdmission) (*SubscriptionCascadePreConsumeResult, error) {
 	if userId <= 0 {
 		return nil, errors.New("invalid userId")
 	}
@@ -249,157 +356,185 @@ func PreConsumeUserSubscriptionsCascade(requestId string, userId int, usingGroup
 			return actErr
 		}
 
-		// 3. Lock all active subscriptions for the user
-		var subs []UserSubscription
-		if err := lockForUpdate(tx).
-			Where("user_id = ? AND status = ? AND start_time <= ? AND end_time > ?", userId, SubscriptionStatusActive, now, now).
-			Order("end_time asc, id asc").
-			Find(&subs).Error; err != nil {
+		if err := drainMatchingSubscriptionsTx(tx, userId, usingGroup, modelName, modelType, now, nil, result); err != nil {
 			return err
 		}
-		if len(subs) == 0 {
-			result.FallbackReason = "no_active"
-			return nil
-		}
-
-		// 4. Filter by scope (group + model + model_type) and rank by priority
-		matched := filterAndSortMatchingSubscriptions(tx, subs, usingGroup, modelName, modelType)
-		if len(matched) == 0 {
-			result.FallbackReason = "scope_mismatch"
-			return nil
-		}
-		result.MatchedAnyPlan = true
-		result.MatchedSubs = matched
-
-		// 5. Cascade-drain matched subscriptions until need == 0
-		need := amount
-		seq := 0
-		for i := range matched {
-			if need <= 0 {
-				break
-			}
-			sub := matched[i]
-			if sub.refundLocked() {
-				continue
-			}
-			plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
-			if err != nil {
-				return err
-			}
-
-			// Ensure and refresh windows without activating idle rolling_on_use yet
-			windows, err := EnsureSubscriptionWindowsTx(tx, &sub, plan, now, true)
-			if err != nil {
-				return err
-			}
-			if len(windows) > 0 {
-				anyAdvanced := false
-				for j := range windows {
-					if AdvanceWindowIfDue(&windows[j], sub.StartTime, sub.EndTime, now, false) {
-						anyAdvanced = true
-						if err := tx.Save(&windows[j]).Error; err != nil {
-							return err
-						}
-					}
-				}
-				if anyAdvanced {
-					SyncSubscriptionLegacyMirror(&sub, windows)
-				}
-			} else if err := maybeResetUserSubscriptionWithPlanTx(tx, &sub, plan, now); err != nil {
-				return err
-			}
-
-			var avail int64
-			if len(windows) > 0 {
-				avail, _ = ComputeSubscriptionAvailableQuota(windows, need)
-			} else if sub.AmountTotal > 0 {
-				avail = max(int64(0), sub.AmountTotal-sub.AmountUsed)
-			} else {
-				avail = need
-			}
-			if avail <= 0 {
-				continue
-			}
-
-			take := min(need, avail)
-			// Activate any idle rolling_on_use windows now that this subscription is actually used
-			windowCycles := make([]SubscriptionWindowCycleRef, 0, len(windows))
-			for j := range windows {
-				_ = AdvanceWindowIfDue(&windows[j], sub.StartTime, sub.EndTime, now, true)
-				if err := AdjustWindowUsage(&windows[j], take, 1, windows[j].UsageCycle); err != nil {
-					return err
-				}
-				if err := tx.Save(&windows[j]).Error; err != nil {
-					return err
-				}
-				windowCycles = append(windowCycles, SubscriptionWindowCycleRef{
-					WindowKey:  windows[j].WindowKey,
-					UsageCycle: windows[j].UsageCycle,
-				})
-			}
-
-			if len(windows) > 0 {
-				SyncSubscriptionLegacyMirror(&sub, windows)
-				sub.LifetimeUsed = max(sub.AmountUsed, sub.LifetimeUsed+take)
-			} else {
-				if err := sub.adjustUsage(take, sub.UsageCycle); err != nil {
-					return err
-				}
-			}
-			if err := tx.Save(&sub).Error; err != nil {
-				return err
-			}
-
-			recReqID := cascadeRecordRequestID(requestId, seq)
-			record := &SubscriptionPreConsumeRecord{
-				RequestId:          recReqID,
-				GroupRequestId:     requestId,
-				Seq:                seq,
-				UserId:             userId,
-				UserSubscriptionId: sub.Id,
-				PreConsumed:        take,
-				Status:             "reserved",
-				UsageCycle:         sub.UsageCycle,
-				WindowCyclesJSON:   MarshalWindowCycleRefs(windowCycles),
-			}
-			if err := tx.Create(record).Error; err != nil {
-				return err
-			}
-
-			planTitle := ""
-			if plan != nil {
-				planTitle = plan.Title
-			}
-			result.Allocations = append(result.Allocations, SubscriptionAllocation{
-				RecordRequestId:    recReqID,
-				UserSubscriptionId: sub.Id,
-				PlanId:             sub.PlanId,
-				PlanTitle:          planTitle,
-				UsageCycle:         sub.UsageCycle,
-				PreConsumed:        take,
-				Consumed:           take,
-				AmountTotal:        sub.AmountTotal,
-				AmountUsedAfter:    sub.AmountUsed,
-				WindowCycles:       windowCycles,
-			})
-			result.TotalPreConsumed += take
-			need -= take
-			seq++
-		}
-
-		result.RemainingForWallet = need
-		if result.TotalPreConsumed == 0 && result.MatchedAnyPlan {
-			result.FallbackReason = "window_exhausted"
-		}
-		return nil
+		return recordCascadeTx(tx, requestId, userId, 0, "reserved", result, admit)
 	})
 	if err != nil {
 		return nil, err
 	}
 	if activatedScheduled {
-		InvalidateUserSubscriptionGroupCache(userId)
+		refreshActivatedGroup(userId)
 	}
 	return result, nil
+}
+
+func refreshActivatedGroup(userId int) {
+	InvalidateUserSubscriptionGroupCache(userId)
+	if group, err := getUserGroupByIdTx(nil, userId); err == nil && group != "" {
+		_ = UpdateUserGroupCache(userId, group)
+	}
+}
+
+// Drain newly participating subscriptions in priority order. Existing contributors
+// are adjusted separately against their original cycles, without a second request.
+func drainMatchingSubscriptionsTx(tx *gorm.DB, userId int, usingGroup, modelName, modelType string, now int64, excluded map[int]struct{}, result *SubscriptionCascadePreConsumeResult) error {
+	if result.RemainingForWallet <= 0 {
+		return nil
+	}
+	var subs []UserSubscription
+	if err := lockForUpdate(tx).
+		Where("user_id = ? AND status = ? AND start_time <= ? AND end_time > ?", userId, SubscriptionStatusActive, now, now).
+		Order("end_time asc, id asc").
+		Find(&subs).Error; err != nil {
+		return err
+	}
+	if len(subs) == 0 {
+		result.FallbackReason = "no_active"
+		return nil
+	}
+
+	matched := filterAndSortMatchingSubscriptions(tx, subs, usingGroup, modelName, modelType)
+	if len(matched) == 0 {
+		result.FallbackReason = "scope_mismatch"
+		return nil
+	}
+	result.MatchedAnyPlan = true
+	result.MatchedSubs = matched
+
+	need := result.RemainingForWallet
+	for i := range matched {
+		if need <= 0 {
+			break
+		}
+		sub := matched[i]
+		if _, skip := excluded[sub.Id]; skip || sub.refundLocked() {
+			continue
+		}
+		plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
+		if err != nil {
+			return err
+		}
+
+		prevLifetime := max(sub.AmountUsed, sub.LifetimeUsed)
+		// Ensure and refresh windows without activating idle rolling_on_use yet
+		windows, err := EnsureSubscriptionWindowsTx(tx, &sub, plan, now, true)
+		if err != nil {
+			return err
+		}
+		if len(windows) > 0 {
+			anyAdvanced := false
+			for j := range windows {
+				if AdvanceWindowIfDue(&windows[j], sub.StartTime, sub.EndTime, now, false) {
+					anyAdvanced = true
+					if err := tx.Save(&windows[j]).Error; err != nil {
+						return err
+					}
+				}
+			}
+			if anyAdvanced {
+				SyncSubscriptionLegacyMirror(&sub, windows)
+				sub.LifetimeUsed = prevLifetime
+				if err := tx.Save(&sub).Error; err != nil {
+					return err
+				}
+			}
+		} else if err := maybeResetUserSubscriptionWithPlanTx(tx, &sub, plan, now); err != nil {
+			return err
+		}
+
+		var avail int64
+		if len(windows) > 0 {
+			avail, _ = ComputeSubscriptionAvailableQuota(windows, need)
+		} else if sub.AmountTotal > 0 {
+			avail = max(int64(0), sub.AmountTotal-sub.AmountUsed)
+		} else {
+			avail = need
+		}
+		if avail <= 0 {
+			continue
+		}
+
+		take := min(need, avail)
+		// Activate any idle rolling_on_use windows now that this subscription is actually used
+		windowCycles := make([]SubscriptionWindowCycleRef, 0, len(windows))
+		for j := range windows {
+			_ = AdvanceWindowIfDue(&windows[j], sub.StartTime, sub.EndTime, now, true)
+			if err := AdjustWindowUsage(&windows[j], take, 1, windows[j].UsageCycle); err != nil {
+				return err
+			}
+			if err := tx.Save(&windows[j]).Error; err != nil {
+				return err
+			}
+			windowCycles = append(windowCycles, SubscriptionWindowCycleRef{
+				WindowKey:  windows[j].WindowKey,
+				UsageCycle: windows[j].UsageCycle,
+			})
+		}
+
+		if len(windows) > 0 {
+			SyncSubscriptionLegacyMirror(&sub, windows)
+			if prevLifetime > math.MaxInt64-take {
+				return errors.New("subscription usage overflow")
+			}
+			sub.LifetimeUsed = max(sub.AmountUsed, prevLifetime+take)
+		} else {
+			if err := sub.adjustUsage(take, sub.UsageCycle); err != nil {
+				return err
+			}
+		}
+		if err := tx.Save(&sub).Error; err != nil {
+			return err
+		}
+
+		if sub.MaxConcurrency > 0 || sub.RpmLimit > 0 {
+			result.contributors = append(result.contributors, sub)
+		}
+		planTitle := ""
+		if plan != nil {
+			planTitle = plan.Title
+		}
+		result.Allocations = append(result.Allocations, SubscriptionAllocation{
+			UserSubscriptionId: sub.Id,
+			PlanId:             sub.PlanId,
+			PlanTitle:          planTitle,
+			UsageCycle:         sub.UsageCycle,
+			PreConsumed:        take,
+			Consumed:           take,
+			AmountTotal:        sub.AmountTotal,
+			AmountUsedAfter:    sub.AmountUsed,
+			WindowCycles:       windowCycles,
+		})
+		result.TotalPreConsumed += take
+		need -= take
+	}
+
+	result.RemainingForWallet = need
+	if result.TotalPreConsumed == 0 && result.MatchedAnyPlan {
+		result.FallbackReason = "window_exhausted"
+	}
+	return nil
+}
+
+func recordCascadeTx(tx *gorm.DB, requestId string, userId, seq int, status string, result *SubscriptionCascadePreConsumeResult, admit SubscriptionAdmission) error {
+	for i := range result.Allocations {
+		a := &result.Allocations[i]
+		a.RecordRequestId = cascadeRecordRequestID(requestId, seq)
+		record := SubscriptionPreConsumeRecord{
+			RequestId: a.RecordRequestId, GroupRequestId: requestId, Seq: seq, UserId: userId,
+			UserSubscriptionId: a.UserSubscriptionId, PreConsumed: a.Consumed, Status: status,
+			UsageCycle: a.UsageCycle, WindowCyclesJSON: MarshalWindowCycleRefs(a.WindowCycles),
+		}
+		if err := tx.Create(&record).Error; err != nil {
+			return err
+		}
+		seq++
+	}
+	if admit != nil && len(result.contributors) > 0 {
+		return admit(result.contributors)
+	}
+	return nil
 }
 
 // applySubscriptionRecordDeltaTx adjusts a single subscription reservation (and its multi-windows)
@@ -412,6 +547,9 @@ func applySubscriptionRecordDeltaTx(tx *gorm.DB, sub *UserSubscription, record *
 		return errors.New("订阅正在退款或已退款")
 	}
 	prevLifetime := max(sub.LifetimeUsed, sub.AmountUsed)
+	if delta > 0 && prevLifetime > math.MaxInt64-delta {
+		return errors.New("subscription usage overflow")
+	}
 	windowCycles := ParseWindowCycleRefs(record.WindowCyclesJSON)
 	if len(windowCycles) > 0 {
 		cycleMap := make(map[string]int64, len(windowCycles))
@@ -465,6 +603,7 @@ func SettleSubscriptionCascade(requestId string, userId int, usingGroup, modelNa
 	now := GetDBTimestamp()
 	var applied int64
 	var finalAllocs []SubscriptionAllocation
+	var added SubscriptionCascadePreConsumeResult
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var records []SubscriptionPreConsumeRecord
@@ -478,6 +617,12 @@ func SettleSubscriptionCascade(requestId string, userId int, usingGroup, modelNa
 		// Map record index -> locked subscription
 		subsById := make(map[int]*UserSubscription, len(records))
 		for _, rec := range records {
+			if rec.UserId != userId {
+				return errors.New("subscription reservation owner mismatch")
+			}
+			if rec.Status == "refunded" {
+				continue
+			}
 			if _, exists := subsById[rec.UserSubscriptionId]; exists {
 				continue
 			}
@@ -491,7 +636,7 @@ func SettleSubscriptionCascade(requestId string, userId int, usingGroup, modelNa
 		// Verify open state / idempotency
 		allSettled := len(records) > 0
 		for _, rec := range records {
-			if rec.Status != "settled" {
+			if rec.Status != "settled" && rec.Status != "refunded" {
 				allSettled = false
 				break
 			}
@@ -548,134 +693,38 @@ func SettleSubscriptionCascade(requestId string, userId int, usingGroup, modelNa
 				if rec.Seq > maxSeq {
 					maxSeq = rec.Seq
 				}
-				usedSubIds[rec.UserSubscriptionId] = struct{}{}
 				if rec.Status != "reserved" {
 					continue
 				}
+				usedSubIds[rec.UserSubscriptionId] = struct{}{}
 				sub := subsById[rec.UserSubscriptionId]
-				if need > 0 && !sub.refundLocked() && sub.Status == SubscriptionStatusActive && sub.EndTime > now {
-					avail, err := availableQuotaForRecordTx(tx, sub, rec, need)
-					if err != nil {
-						return err
-					}
-					if avail > 0 {
-						take := min(need, avail)
-						if err := applySubscriptionRecordDeltaTx(tx, sub, rec, take, 0); err != nil {
-							return err
-						}
-						rec.PreConsumed += take
-						applied += take
-						need -= take
-					}
+				take, err := increaseSubscriptionRecordTx(tx, sub, rec, need, now)
+				if err != nil {
+					return err
 				}
+				rec.PreConsumed += take
+				applied += take
+				need -= take
 				rec.Status = "settled"
 				if err := tx.Save(rec).Error; err != nil {
 					return err
 				}
 			}
 
-			// Cascade into remaining matching active subscriptions if still need > 0
-			if need > 0 && userId > 0 {
-				var activeSubs []UserSubscription
-				if err := lockForUpdate(tx).
-					Where("user_id = ? AND status = ? AND start_time <= ? AND end_time > ?", userId, SubscriptionStatusActive, now, now).
-					Order("end_time asc, id asc").
-					Find(&activeSubs).Error; err != nil {
-					return err
-				}
-				matched := filterAndSortMatchingSubscriptions(tx, activeSubs, usingGroup, modelName, modelType)
-				seq := maxSeq + 1
-				for i := range matched {
-					if need <= 0 {
-						break
-					}
-					sub := matched[i]
-					if _, already := usedSubIds[sub.Id]; already {
-						continue
-					}
-					if sub.refundLocked() {
-						continue
-					}
-					plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
-					if err != nil {
-						return err
-					}
-					windows, err := EnsureSubscriptionWindowsTx(tx, &sub, plan, now, true)
-					if err != nil {
-						return err
-					}
-					for j := range windows {
-						if AdvanceWindowIfDue(&windows[j], sub.StartTime, sub.EndTime, now, false) {
-							if err := tx.Save(&windows[j]).Error; err != nil {
-								return err
-							}
-						}
-					}
-					var avail int64
-					if len(windows) > 0 {
-						avail, _ = ComputeSubscriptionAvailableQuota(windows, need)
-					} else if sub.AmountTotal > 0 {
-						avail = max(int64(0), sub.AmountTotal-sub.AmountUsed)
-					} else {
-						avail = need
-					}
-					if avail <= 0 {
-						continue
-					}
-					take := min(need, avail)
-					windowCycles := make([]SubscriptionWindowCycleRef, 0, len(windows))
-					for j := range windows {
-						_ = AdvanceWindowIfDue(&windows[j], sub.StartTime, sub.EndTime, now, true)
-						if err := AdjustWindowUsage(&windows[j], take, 1, windows[j].UsageCycle); err != nil {
-							return err
-						}
-						if err := tx.Save(&windows[j]).Error; err != nil {
-							return err
-						}
-						windowCycles = append(windowCycles, SubscriptionWindowCycleRef{
-							WindowKey:  windows[j].WindowKey,
-							UsageCycle: windows[j].UsageCycle,
-						})
-					}
-					if len(windows) > 0 {
-						SyncSubscriptionLegacyMirror(&sub, windows)
-						sub.LifetimeUsed = max(sub.AmountUsed, sub.LifetimeUsed+take)
-					} else {
-						if err := sub.adjustUsage(take, sub.UsageCycle); err != nil {
-							return err
-						}
-					}
-					if err := tx.Save(&sub).Error; err != nil {
-						return err
-					}
-					rec := SubscriptionPreConsumeRecord{
-						RequestId:          cascadeRecordRequestID(requestId, seq),
-						GroupRequestId:     requestId,
-						Seq:                seq,
-						UserId:             userId,
-						UserSubscriptionId: sub.Id,
-						PreConsumed:        take,
-						Status:             "settled",
-						UsageCycle:         sub.UsageCycle,
-						WindowCyclesJSON:   MarshalWindowCycleRefs(windowCycles),
-					}
-					if err := tx.Create(&rec).Error; err != nil {
-						return err
-					}
-					subCopy := sub
-					subsById[sub.Id] = &subCopy
-					records = append(records, rec)
-					applied += take
-					need -= take
-					seq++
-				}
+			added.RemainingForWallet = need
+			if err := drainMatchingSubscriptionsTx(tx, userId, usingGroup, modelName, modelType, now, usedSubIds, &added); err != nil {
+				return err
 			}
+			if err := recordCascadeTx(tx, requestId, userId, maxSeq+1, "settled", &added, nil); err != nil {
+				return err
+			}
+			applied += added.TotalPreConsumed
 		}
 
 		// Build final allocations snapshot
 		finalAllocs = make([]SubscriptionAllocation, 0, len(records))
 		for _, rec := range records {
-			if rec.PreConsumed <= 0 {
+			if rec.Status != "settled" || rec.PreConsumed <= 0 {
 				continue
 			}
 			sub := subsById[rec.UserSubscriptionId]
@@ -706,17 +755,34 @@ func SettleSubscriptionCascade(requestId string, userId int, usingGroup, modelNa
 	if err != nil {
 		return 0, nil, err
 	}
-	return applied, finalAllocs, nil
+	return applied, append(finalAllocs, added.Allocations...), nil
 }
 
-func availableQuotaForRecordTx(tx *gorm.DB, sub *UserSubscription, rec *SubscriptionPreConsumeRecord, need int64) (int64, error) {
+// An existing contributor has already spent one request. Any increase is
+// constrained by every original window and cannot spill into a new cycle.
+func increaseSubscriptionRecordTx(tx *gorm.DB, sub *UserSubscription, rec *SubscriptionPreConsumeRecord, need, now int64) (int64, error) {
+	if need <= 0 || sub.Status != SubscriptionStatusActive || sub.EndTime <= now {
+		return 0, nil
+	}
+	avail, err := availableQuotaForRecordTx(tx, sub, rec, need, now)
+	if err != nil || avail == 0 {
+		return 0, err
+	}
+	take := min(need, avail)
+	if err := applySubscriptionRecordDeltaTx(tx, sub, rec, take, 0); err != nil {
+		return 0, err
+	}
+	return take, nil
+}
+
+func availableQuotaForRecordTx(tx *gorm.DB, sub *UserSubscription, rec *SubscriptionPreConsumeRecord, need, now int64) (int64, error) {
 	windowCycles := ParseWindowCycleRefs(rec.WindowCyclesJSON)
 	if len(windowCycles) == 0 {
-		if sub.AmountTotal <= 0 {
-			return need, nil
-		}
 		if rec.UsageCycle != sub.UsageCycle {
 			return 0, nil
+		}
+		if sub.AmountTotal <= 0 {
+			return need, nil
 		}
 		return max(int64(0), sub.AmountTotal-sub.AmountUsed), nil
 	}
@@ -725,18 +791,21 @@ func availableQuotaForRecordTx(tx *gorm.DB, sub *UserSubscription, rec *Subscrip
 		cycleMap[ref.WindowKey] = ref.UsageCycle
 	}
 	var windows []UserSubscriptionWindow
-	if err := tx.Where("user_subscription_id = ?", sub.Id).Order("sort_order asc, id asc").Find(&windows).Error; err != nil {
+	if err := lockForUpdate(tx).Where("user_subscription_id = ?", sub.Id).Order("sort_order asc, id asc").Find(&windows).Error; err != nil {
 		return 0, err
+	}
+	if len(windows) != len(cycleMap) {
+		return 0, nil
 	}
 	avail := need
 	for i := range windows {
 		w := &windows[i]
 		expectedCycle, ok := cycleMap[w.WindowKey]
 		if !ok {
-			continue
+			return 0, nil
 		}
 		// Never charge a later reset cycle for an old reservation's post-settlement overflow.
-		if expectedCycle != w.UsageCycle {
+		if expectedCycle != w.UsageCycle || (w.WindowEnd > 0 && w.WindowEnd <= now) {
 			return 0, nil
 		}
 		if w.QuotaLimit > 0 {
@@ -755,6 +824,10 @@ func availableQuotaForRecordTx(tx *gorm.DB, sub *UserSubscription, rec *Subscrip
 // ReserveAdditionalSubscriptionCascade adds extra pre-consume quota to an in-flight request,
 // continuing to drain active matching subscriptions before falling back to wallet.
 func ReserveAdditionalSubscriptionCascade(requestId string, userId int, usingGroup, modelName, modelType string, extra int64) (int64, error) {
+	return ReserveAdditionalSubscriptionsWithAdmission(requestId, userId, usingGroup, modelName, modelType, extra, nil)
+}
+
+func ReserveAdditionalSubscriptionsWithAdmission(requestId string, userId int, usingGroup, modelName, modelType string, extra int64, admit SubscriptionAdmission) (int64, error) {
 	if strings.TrimSpace(requestId) == "" || extra <= 0 {
 		return 0, nil
 	}
@@ -776,27 +849,23 @@ func ReserveAdditionalSubscriptionCascade(requestId string, userId int, usingGro
 			if rec.Seq > maxSeq {
 				maxSeq = rec.Seq
 			}
-			usedSubIds[rec.UserSubscriptionId] = struct{}{}
+			if rec.UserId != userId {
+				return errors.New("subscription reservation owner mismatch")
+			}
 			if rec.Status != "reserved" || need <= 0 {
 				continue
 			}
+			usedSubIds[rec.UserSubscriptionId] = struct{}{}
 			var sub UserSubscription
 			if err := lockForUpdate(tx).First(&sub, rec.UserSubscriptionId).Error; err != nil {
 				return err
 			}
-			if sub.refundLocked() || sub.Status != SubscriptionStatusActive || sub.EndTime <= now {
-				continue
-			}
-			avail, err := availableQuotaForRecordTx(tx, &sub, rec, need)
+			take, err := increaseSubscriptionRecordTx(tx, &sub, rec, need, now)
 			if err != nil {
 				return err
 			}
-			if avail <= 0 {
+			if take == 0 {
 				continue
-			}
-			take := min(need, avail)
-			if err := applySubscriptionRecordDeltaTx(tx, &sub, rec, take, 0); err != nil {
-				return err
 			}
 			rec.PreConsumed += take
 			if err := tx.Save(rec).Error; err != nil {
@@ -806,96 +875,12 @@ func ReserveAdditionalSubscriptionCascade(requestId string, userId int, usingGro
 			need -= take
 		}
 
-		if need > 0 && userId > 0 {
-			var activeSubs []UserSubscription
-			if err := lockForUpdate(tx).
-				Where("user_id = ? AND status = ? AND start_time <= ? AND end_time > ?", userId, SubscriptionStatusActive, now, now).
-				Order("end_time asc, id asc").
-				Find(&activeSubs).Error; err != nil {
-				return err
-			}
-			matched := filterAndSortMatchingSubscriptions(tx, activeSubs, usingGroup, modelName, modelType)
-			seq := maxSeq + 1
-			for i := range matched {
-				if need <= 0 {
-					break
-				}
-				sub := matched[i]
-				if _, exists := usedSubIds[sub.Id]; exists || sub.refundLocked() {
-					continue
-				}
-				plan, err := getSubscriptionPlanByIdTx(tx, sub.PlanId)
-				if err != nil {
-					return err
-				}
-				windows, err := EnsureSubscriptionWindowsTx(tx, &sub, plan, now, true)
-				if err != nil {
-					return err
-				}
-				for j := range windows {
-					if AdvanceWindowIfDue(&windows[j], sub.StartTime, sub.EndTime, now, false) {
-						if err := tx.Save(&windows[j]).Error; err != nil {
-							return err
-						}
-					}
-				}
-				var avail int64
-				if len(windows) > 0 {
-					avail, _ = ComputeSubscriptionAvailableQuota(windows, need)
-				} else if sub.AmountTotal > 0 {
-					avail = max(int64(0), sub.AmountTotal-sub.AmountUsed)
-				} else {
-					avail = need
-				}
-				if avail <= 0 {
-					continue
-				}
-				take := min(need, avail)
-				windowCycles := make([]SubscriptionWindowCycleRef, 0, len(windows))
-				for j := range windows {
-					_ = AdvanceWindowIfDue(&windows[j], sub.StartTime, sub.EndTime, now, true)
-					if err := AdjustWindowUsage(&windows[j], take, 1, windows[j].UsageCycle); err != nil {
-						return err
-					}
-					if err := tx.Save(&windows[j]).Error; err != nil {
-						return err
-					}
-					windowCycles = append(windowCycles, SubscriptionWindowCycleRef{
-						WindowKey:  windows[j].WindowKey,
-						UsageCycle: windows[j].UsageCycle,
-					})
-				}
-				if len(windows) > 0 {
-					SyncSubscriptionLegacyMirror(&sub, windows)
-					sub.LifetimeUsed = max(sub.AmountUsed, sub.LifetimeUsed+take)
-				} else {
-					if err := sub.adjustUsage(take, sub.UsageCycle); err != nil {
-						return err
-					}
-				}
-				if err := tx.Save(&sub).Error; err != nil {
-					return err
-				}
-				rec := &SubscriptionPreConsumeRecord{
-					RequestId:          cascadeRecordRequestID(requestId, seq),
-					GroupRequestId:     requestId,
-					Seq:                seq,
-					UserId:             userId,
-					UserSubscriptionId: sub.Id,
-					PreConsumed:        take,
-					Status:             "reserved",
-					UsageCycle:         sub.UsageCycle,
-					WindowCyclesJSON:   MarshalWindowCycleRefs(windowCycles),
-				}
-				if err := tx.Create(rec).Error; err != nil {
-					return err
-				}
-				reserved += take
-				need -= take
-				seq++
-			}
+		added := &SubscriptionCascadePreConsumeResult{RemainingForWallet: need}
+		if err := drainMatchingSubscriptionsTx(tx, userId, usingGroup, modelName, modelType, now, usedSubIds, added); err != nil {
+			return err
 		}
-		return nil
+		reserved += added.TotalPreConsumed
+		return recordCascadeTx(tx, requestId, userId, maxSeq+1, "reserved", added, admit)
 	})
 	return reserved, err
 }
@@ -924,17 +909,7 @@ func RefundSubscriptionCascade(requestId string) error {
 			if rec.Status != "reserved" && rec.Status != "consumed" {
 				continue
 			}
-			var sub UserSubscription
-			if err := lockForUpdate(tx).First(&sub, rec.UserSubscriptionId).Error; err != nil {
-				return err
-			}
-			if rec.PreConsumed > 0 {
-				if err := applySubscriptionRecordDeltaTx(tx, &sub, rec, -rec.PreConsumed, -1); err != nil {
-					return err
-				}
-			}
-			rec.Status = "refunded"
-			if err := tx.Save(rec).Error; err != nil {
+			if err := refundCascadeRecordTx(tx, rec); err != nil {
 				return err
 			}
 		}
@@ -977,6 +952,9 @@ func RollbackSubscriptionCascadeReserve(requestId string, rollbackAmount int64) 
 				return err
 			}
 			rec.PreConsumed -= giveBack
+			if rec.PreConsumed == 0 {
+				rec.Status = "refunded"
+			}
 			if err := tx.Save(rec).Error; err != nil {
 				return err
 			}
@@ -1018,10 +996,7 @@ func ActivateDueScheduledSubscriptions(limit int) (int, error) {
 		}
 		if activated {
 			count++
-			InvalidateUserSubscriptionGroupCache(row.UserId)
-			if group, err := getUserGroupByIdTx(nil, row.UserId); err == nil && group != "" {
-				_ = UpdateUserGroupCache(row.UserId, group)
-			}
+			refreshActivatedGroup(row.UserId)
 		}
 	}
 	return count, nil
@@ -1034,7 +1009,9 @@ func ResetDueSubscriptionWindows(limit int) (int, error) {
 	}
 	now := GetDBTimestamp()
 	var dueWindows []UserSubscriptionWindow
-	if err := DB.Where("window_end > 0 AND window_end <= ?", now).
+	active := DB.Model(&UserSubscription{}).Select("id").Where("status = ? AND end_time > ?", SubscriptionStatusActive, now)
+	if err := DB.Where("window_end > 0 AND window_end <= ? AND mode <> ?", now, SubscriptionWindowModeLifetime).
+		Where("user_subscription_id IN (?)", active).
 		Order("window_end asc, id asc").
 		Limit(limit).
 		Find(&dueWindows).Error; err != nil {
@@ -1055,7 +1032,10 @@ func ResetDueSubscriptionWindows(limit int) (int, error) {
 			if err := lockForUpdate(tx).
 				Where("id = ? AND status = ? AND end_time > ?", w.UserSubscriptionId, SubscriptionStatusActive, now).
 				First(&sub).Error; err != nil {
-				return nil
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
 			}
 			var windows []UserSubscriptionWindow
 			if err := lockForUpdate(tx).
@@ -1087,81 +1067,6 @@ func ResetDueSubscriptionWindows(limit int) (int, error) {
 		}
 	}
 	return resetCount, nil
-}
-
-// RefundSubscriptionTaskSplits atomically reverses wallet overage plus multi-subscription splits for a task.
-func RefundSubscriptionTaskSplits(userID int, splits []TaskSubscriptionSplit, walletRefund int) error {
-	if userID <= 0 || walletRefund < 0 || walletRefund > common.MaxQuota {
-		return errors.New("invalid task split reversal")
-	}
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		if walletRefund > 0 {
-			result := tx.Model(&User{}).Where("id = ? AND quota <= ?", userID, common.MaxQuota-walletRefund).
-				UpdateColumn("quota", gorm.Expr("quota + ?", walletRefund))
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected != 1 {
-				return errors.New("wallet reversal exceeds available capacity")
-			}
-		}
-		for _, sp := range splits {
-			if sp.UserSubscriptionId <= 0 || sp.PaidQuota <= 0 {
-				continue
-			}
-			var sub UserSubscription
-			if err := lockForUpdate(tx).Where("user_id = ?", userID).First(&sub, sp.UserSubscriptionId).Error; err != nil {
-				return err
-			}
-			if sub.refundLocked() {
-				return errors.New("订阅正在退款或已退款")
-			}
-			if max(sub.LifetimeUsed, sub.AmountUsed) < sp.PaidQuota {
-				return errors.New("task reversal exceeds subscription usage")
-			}
-			prevLifetime := max(sub.LifetimeUsed, sub.AmountUsed)
-			if len(sp.WindowCycles) > 0 {
-				cycleMap := make(map[string]int64, len(sp.WindowCycles))
-				for _, ref := range sp.WindowCycles {
-					cycleMap[ref.WindowKey] = ref.UsageCycle
-				}
-				var windows []UserSubscriptionWindow
-				if err := lockForUpdate(tx).Where("user_subscription_id = ?", sub.Id).Order("sort_order asc, id asc").Find(&windows).Error; err != nil {
-					return err
-				}
-				windowMutated := false
-				for i := range windows {
-					expectedCycle, ok := cycleMap[windows[i].WindowKey]
-					if !ok || expectedCycle != windows[i].UsageCycle {
-						continue
-					}
-					if err := AdjustWindowUsage(&windows[i], -sp.PaidQuota, -1, expectedCycle); err != nil {
-						return err
-					}
-					if err := tx.Save(&windows[i]).Error; err != nil {
-						return err
-					}
-					windowMutated = true
-				}
-				if windowMutated && len(windows) > 0 {
-					SyncSubscriptionLegacyMirror(&sub, windows)
-				}
-				sub.LifetimeUsed = max(sub.AmountUsed, max(int64(0), prevLifetime-sp.PaidQuota))
-			} else {
-				if err := sub.adjustUsage(-sp.PaidQuota, sp.UsageCycle); err != nil {
-					return err
-				}
-			}
-			if err := tx.Save(&sub).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil && walletRefund > 0 {
-		_ = invalidateUserCache(userID)
-	}
-	return err
 }
 
 // GetSubscriptionPlanStatsMap computes per-plan operational stats (active/scheduled counts, revenue, consumed quota).

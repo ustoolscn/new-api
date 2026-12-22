@@ -1,11 +1,12 @@
 package model
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 // Subscription window modes
@@ -204,7 +205,7 @@ func marshalJSONString(v any) string {
 	if v == nil {
 		return ""
 	}
-	b, err := json.Marshal(v)
+	b, err := common.Marshal(v)
 	if err != nil || string(b) == "null" || string(b) == "[]" {
 		return ""
 	}
@@ -217,7 +218,7 @@ func unmarshalJSONString[T any](raw string) []T {
 		return nil
 	}
 	var out []T
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+	if err := common.UnmarshalJsonStr(raw, &out); err != nil {
 		return nil
 	}
 	return out
@@ -544,10 +545,6 @@ func (p *SubscriptionPlan) ResolveBillingOption(optionKey string) (*Subscription
 				return &opt, nil
 			}
 		}
-		if len(options) > 0 {
-			opt := options[0]
-			return &opt, nil
-		}
 		return nil, errors.New("套餐未配置可用的计费周期")
 	}
 	for i := range options {
@@ -658,9 +655,7 @@ func (p *SubscriptionPlan) SyncJSONFields() error {
 		p.DurationUnit = primary.DurationUnit
 		p.DurationValue = primary.DurationValue
 		p.CustomSeconds = primary.CustomSeconds
-		if primary.StripePriceId != "" || p.StripePriceId == "" {
-			p.StripePriceId = primary.StripePriceId
-		}
+		p.StripePriceId = primary.StripePriceId
 	}
 
 	windows, err := NormalizeQuotaWindowRules(p.QuotaWindows)

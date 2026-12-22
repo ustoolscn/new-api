@@ -124,9 +124,9 @@ func AdvanceWindowIfDue(w *UserSubscriptionWindow, subStart, subEnd, now int64, 
 			w.WindowStart = start
 			w.WindowEnd = end
 			changed = true
-		} else if now >= w.WindowEnd {
-			start, end := calcFixedIntervalBounds(subStart, dur, now, subEnd)
-			// If fixed interval already reached subEnd, keep expired bounds if now >= subEnd.
+		} else if now >= w.WindowEnd && (subEnd <= 0 || now < subEnd) {
+			// A manual reset may have moved the anchor away from subStart.
+			start, end := calcFixedIntervalBounds(w.WindowEnd, dur, now, subEnd)
 			if start >= w.WindowEnd {
 				w.QuotaUsed = 0
 				w.RequestUsed = 0
@@ -353,9 +353,7 @@ func SyncSubscriptionLegacyMirror(sub *UserSubscription, windows []UserSubscript
 	}
 	sub.AmountTotal = primary.QuotaLimit
 	sub.AmountUsed = primary.QuotaUsed
-	if earliestReset > 0 {
-		sub.NextResetTime = earliestReset
-	}
+	sub.NextResetTime = earliestReset
 }
 
 // AdjustWindowUsage safely applies a quota and request delta to a window when cycles match.

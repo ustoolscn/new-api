@@ -1857,7 +1857,7 @@ func (s *responsesWSSession) getBridgeableChannelByID(c *gin.Context, modelName 
 func isChannelAllowedForGroupModel(c *gin.Context, usingGroup, modelName string, channelID int) bool {
 	if usingGroup == "auto" {
 		userGroup := common.GetContextKeyString(c, appconstant.ContextKeyUserGroup)
-		for _, g := range service.GetUserAutoGroup(userGroup) {
+		for _, g := range service.GetUserAutoGroupForUser(c.GetInt("id"), userGroup) {
 			if model.IsChannelEnabledForGroupModel(g, modelName, channelID) {
 				common.SetContextKey(c, appconstant.ContextKeyAutoGroup, g)
 				return true
@@ -1947,7 +1947,7 @@ func (s *responsesWSSession) restoreLockedChannelContext(c *gin.Context, modelNa
 	usingGroup := common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup)
 	if usingGroup == "auto" {
 		userGroup := common.GetContextKeyString(c, appconstant.ContextKeyUserGroup)
-		if !slices.Contains(service.GetUserAutoGroup(userGroup), s.lockedGroup) {
+		if !slices.Contains(service.GetUserAutoGroupForUser(c.GetInt("id"), userGroup), s.lockedGroup) {
 			return types.NewErrorWithStatusCode(errors.New("the connection group is no longer allowed"), types.ErrorCodeAccessDenied, http.StatusForbidden, types.ErrOptionWithSkipRetry())
 		}
 		common.SetContextKey(c, appconstant.ContextKeyAutoGroup, s.lockedGroup)

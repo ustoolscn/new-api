@@ -157,12 +157,16 @@ export function SubscriptionsMutateDrawer({
         setAdvancedOpen(false)
       }
       setModelInput('')
-      Promise.allSettled([
-        getGroups(),
-        getRoutingGroups(),
-        getAvailableModels(),
-      ]).then(([userGroupsRes, routingRes, modelsRes]) => {
-        if (userGroupsRes.status === 'fulfilled' && userGroupsRes.value.success) {
+      let cancelled = false
+      const loadOptions = async () => {
+        const [userGroupsRes, routingRes, modelsRes] = await Promise.allSettled(
+          [getGroups(), getRoutingGroups(), getAvailableModels()]
+        )
+        if (cancelled) return
+        if (
+          userGroupsRes.status === 'fulfilled' &&
+          userGroupsRes.value.success
+        ) {
           setUserGroupOptions(userGroupsRes.value.data || [])
         }
         if (routingRes.status === 'fulfilled' && routingRes.value.success) {
@@ -171,13 +175,17 @@ export function SubscriptionsMutateDrawer({
         if (modelsRes.status === 'fulfilled' && modelsRes.value.success) {
           setAvailableModels(modelsRes.value.data || [])
         }
-      })
+      }
+      void loadOptions()
+      return () => {
+        cancelled = true
+      }
     }
   }, [open, currentRow, form])
 
   const allowedGroups = form.watch('allowed_groups') || []
   const modelScopeMode = form.watch('model_scope_mode') || 'all'
-  const modelRules = form.watch('model_rules') || []
+  const modelRules = form.watch('model_rules')
   const allowedModelTypes = form.watch('allowed_model_types') || []
 
   const filteredModelSuggestions = useMemo(() => {
@@ -497,7 +505,9 @@ export function SubscriptionsMutateDrawer({
                           }
                         />
                       </FormControl>
-                      <FormDescription>{t('0 means unlimited')}</FormDescription>
+                      <FormDescription>
+                        {t('0 means unlimited')}
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -521,7 +531,9 @@ export function SubscriptionsMutateDrawer({
                           }
                         />
                       </FormControl>
-                      <FormDescription>{t('0 means unlimited')}</FormDescription>
+                      <FormDescription>
+                        {t('0 means unlimited')}
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -958,9 +970,7 @@ export function SubscriptionsMutateDrawer({
                         ? windowPeriodOpts.filter((p) =>
                             ['day', 'week', 'month'].includes(p.value)
                           )
-                        : windowPeriodOpts.filter(
-                            (p) => p.value !== 'lifetime'
-                          )
+                        : windowPeriodOpts.filter((p) => p.value !== 'lifetime')
 
                     return (
                       <div
@@ -1462,7 +1472,7 @@ export function SubscriptionsMutateDrawer({
             {/* 5. Optional Anti-Abuse Limits */}
             <SideDrawerSection>
               <h3 className='flex items-center gap-2 text-sm font-medium'>
-                <IconBadge tone='danger' size='xs'>
+                <IconBadge tone='destructive' size='xs'>
                   <Gauge />
                 </IconBadge>
                 {t('Rate & Concurrency Limits')} ({t('Optional')})

@@ -333,8 +333,7 @@ export function SubscriptionPlansCard({
                     subscription?.status === 'active' && !isExpired
                   const allowedGroups = subscription?.allowed_groups || []
                   const modelRules = subscription?.model_rules || []
-                  const modelScopeMode =
-                    subscription?.model_scope_mode || 'all'
+                  const modelScopeMode = subscription?.model_scope_mode || 'all'
                   const modelTypes = subscription?.allowed_model_types || []
 
                   let statusBadge = (
@@ -444,7 +443,10 @@ export function SubscriptionPlansCard({
                         </span>
                         {isScheduled && subscription?.end_time > 0 && (
                           <span>
-                            → {new Date(subscription.end_time * 1000).toLocaleString()}
+                            →{' '}
+                            {new Date(
+                              subscription.end_time * 1000
+                            ).toLocaleString()}
                           </span>
                         )}
                       </div>
@@ -495,7 +497,10 @@ export function SubscriptionPlansCard({
                               limit > 0 ? Math.max(0, limit - used) : 0
                             const pct =
                               limit > 0
-                                ? Math.min(100, Math.round((used / limit) * 100))
+                                ? Math.min(
+                                    100,
+                                    Math.round((used / limit) * 100)
+                                  )
                                 : 0
                             const isIdleRolling =
                               w.mode === 'rolling_on_use' &&
@@ -532,14 +537,16 @@ export function SubscriptionPlansCard({
                                         {t('reqs')})
                                       </span>
                                     )}
+                                    {isActive && isIdleRolling && (
+                                      <span className='text-muted-foreground inline-flex items-center gap-0.5'>
+                                        <Clock className='h-3 w-3' />
+                                        {t('Starts on first request')}
+                                      </span>
+                                    )}
                                     {isActive &&
-                                      (isIdleRolling ? (
-                                        <span className='text-muted-foreground inline-flex items-center gap-0.5'>
-                                          <Clock className='h-3 w-3' />
-                                          {t('Starts on first request')}
-                                        </span>
-                                      ) : w.window_end > 0 &&
-                                        w.mode !== 'lifetime' ? (
+                                      !isIdleRolling &&
+                                      w.window_end > 0 &&
+                                      w.mode !== 'lifetime' && (
                                         <span className='text-muted-foreground inline-flex items-center gap-0.5'>
                                           <Clock className='h-3 w-3' />
                                           {t('Resets in {{time}}', {
@@ -549,7 +556,7 @@ export function SubscriptionPlansCard({
                                             ),
                                           })}
                                         </span>
-                                      ) : null)}
+                                      )}
                                   </div>
                                 </div>
                                 {limit > 0 && isActive && (
@@ -599,6 +606,7 @@ export function SubscriptionPlansCard({
               const plan = p?.plan
               if (!plan) return null
               const options = getEffectiveBillingOptions(plan)
+              if (!options.length) return null
               const selectedKey = selectedOptions[plan.id] || options[0]?.key
               const activeOpt =
                 options.find((o) => o.key === selectedKey) || options[0]
@@ -617,6 +625,12 @@ export function SubscriptionPlansCard({
               const allowedGroups = plan.allowed_groups || []
               const modelRules = plan.model_rules || []
               const modelTypes = plan.allowed_model_types || []
+              let modelScopeLabel = ''
+              if (plan.model_scope_mode === 'allowlist') {
+                modelScopeLabel = t('Applicable Models')
+              } else if (plan.model_scope_mode === 'denylist') {
+                modelScopeLabel = t('Excluded Models')
+              }
 
               const benefits: string[] = [
                 `${t('Validity Period')}: ${formatDurationParts(
@@ -632,12 +646,9 @@ export function SubscriptionPlansCard({
                         ? `${t('Total Quota')}: ${formatQuota(Number(plan.total_amount))}`
                         : `${t('Total Quota')}: ${t('Unlimited')}`,
                     ]),
-                plan.model_scope_mode === 'allowlist' && modelRules.length > 0
-                  ? `${t('Applicable Models')}: ${modelRules.slice(0, 3).join(', ')}${modelRules.length > 3 ? ` +${modelRules.length - 3}` : ''}`
-                  : plan.model_scope_mode === 'denylist' &&
-                      modelRules.length > 0
-                    ? `${t('Excluded Models')}: ${modelRules.slice(0, 3).join(', ')}${modelRules.length > 3 ? ` +${modelRules.length - 3}` : ''}`
-                    : '',
+                modelScopeLabel && modelRules.length > 0
+                  ? `${modelScopeLabel}: ${modelRules.slice(0, 3).join(', ')}${modelRules.length > 3 ? ` +${modelRules.length - 3}` : ''}`
+                  : '',
                 modelTypes.length > 0
                   ? `${t('Model Types')}: ${modelTypes.map((mt) => mt.toUpperCase()).join(' / ')}`
                   : '',

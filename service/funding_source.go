@@ -82,6 +82,7 @@ type HybridFunding struct {
 	subFinalUsed   int64
 	walletConsumed int
 	fallbackReason string
+	limits         subscriptionLimits
 }
 
 func (h *HybridFunding) Source() string {
@@ -99,7 +100,7 @@ func (h *HybridFunding) PreConsume(amount int) error {
 	if amount <= 0 {
 		return nil
 	}
-	res, err := model.PreConsumeUserSubscriptionsCascade(h.requestId, h.userId, h.usingGroup, h.modelName, h.modelType, int64(amount))
+	res, err := model.PreConsumeSubscriptionsWithAdmission(h.requestId, h.userId, h.usingGroup, h.modelName, h.modelType, int64(amount), h.limits.admit)
 	if err != nil {
 		return err
 	}
@@ -152,52 +153,33 @@ func (h *HybridFunding) resetSubscriptionState() {
 	h.subFinalUsed = 0
 }
 
-// RebindGroupBeforeSettle handles the rare auto-group cross-group retry case where
-// the final executed group no longer matches the subscriptions reserved during pre-consume.
-// Returns an adjustment to preConsumed delta if subscriptions were refunded.
-func (h *HybridFunding) RebindGroupBeforeSettle(newUsingGroup string) (int64, error) {
-	if newUsingGroup == "" || newUsingGroup == h.usingGroup {
-		return 0, nil
+func (h *HybridFunding) groupChanged(group string) bool {
+	return group != "" && group != h.usingGroup
+}
+
+func (h *HybridFunding) rebind(group string, amount int, final bool) error {
+	var admit model.SubscriptionAdmission
+	if !final {
+		admit = h.limits.admit
 	}
-	if h.subPreConsumed <= 0 {
-		h.usingGroup = newUsingGroup
-		return 0, nil
+	res, err := model.RebindSubscriptionCascade(h.requestId, h.userId, group, h.modelName, h.modelType, amount, h.walletConsumed, admit)
+	if err != nil {
+		return err
 	}
-	// Verify whether all currently reserved subscriptions still match newUsingGroup.
-	allStillMatch := true
-	for _, alloc := range h.allocations {
-		var sub model.UserSubscription
-		if err := model.DB.First(&sub, alloc.UserSubscriptionId).Error; err != nil {
-			allStillMatch = false
-			break
-		}
-		if !sub.MatchesScope(newUsingGroup, h.modelName, h.modelType) {
-			allStillMatch = false
-			break
-		}
-	}
-	if allStillMatch {
-		h.usingGroup = newUsingGroup
-		return 0, nil
-	}
-	// Group left the subscription scope: refund the previous subscription reservations
-	// and re-settle under the new group.
-	refunded := h.subPreConsumed
-	if err := refundWithRetry(func() error {
-		return model.RefundSubscriptionCascade(h.requestId)
-	}); err != nil {
-		return 0, err
-	}
-	h.resetSubscriptionState()
-	h.usingGroup = newUsingGroup
-	return refunded, nil
+	h.usingGroup = group
+	h.allocations = res.Allocations
+	h.subPreConsumed = res.TotalPreConsumed
+	h.subFinalUsed = res.TotalPreConsumed
+	h.walletConsumed = int(res.RemainingForWallet)
+	h.fallbackReason = res.FallbackReason
+	return nil
 }
 
 func (h *HybridFunding) ReserveExtra(extra int) (int64, int, error) {
 	if extra <= 0 {
 		return 0, 0, nil
 	}
-	subAdded, err := model.ReserveAdditionalSubscriptionCascade(h.requestId, h.userId, h.usingGroup, h.modelName, h.modelType, int64(extra))
+	subAdded, err := model.ReserveAdditionalSubscriptionsWithAdmission(h.requestId, h.userId, h.usingGroup, h.modelName, h.modelType, int64(extra), h.limits.admit)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -321,13 +303,13 @@ func (h *HybridFunding) Refund() error {
 // ---------------------------------------------------------------------------
 
 type SubscriptionFunding struct {
-	requestId      string
-	userId         int
-	modelName      string
-	amount         int64
-	usageCycle     int64
-	subscriptionId int
-	preConsumed    int64
+	requestId       string
+	userId          int
+	modelName       string
+	amount          int64
+	usageCycle      int64
+	subscriptionId  int
+	preConsumed     int64
 	AmountTotal     int64
 	AmountUsedAfter int64
 	PlanId          int

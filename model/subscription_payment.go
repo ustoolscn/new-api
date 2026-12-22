@@ -2,12 +2,78 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
+
+// External checkout holds a purchase slot while the user is paying. A late
+// payment still goes through the normal locked fulfillment check.
+const subscriptionCheckoutHold = 30 * time.Minute
+const SubscriptionOrderPaymentReview = "payment_review"
+
+var (
+	errPurchaseLimit             = errors.New("已达到该套餐历史购买上限")
+	errActiveLimit               = errors.New("已达到该套餐同时生效数量上限")
+	ErrSubscriptionPaymentReview = errors.New("订阅付款待核对")
+)
+
+func (o *SubscriptionOrder) ReserveCheckout(plan *SubscriptionPlan) error {
+	if plan == nil || o.PlanId != plan.Id || o.UserId <= 0 || o.Status != common.TopUpStatusPending {
+		return ErrSubscriptionOrderStatusInvalid
+	}
+	if o.PaymentProvider == PaymentProviderStripe && (!positiveFinite(o.Money) ||
+		!decimal.NewFromFloat(o.Money).Shift(2).IsInteger()) {
+		return errors.New("Stripe 订阅金额必须为正数且最多保留两位小数")
+	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Select("id").First(&User{}, o.UserId).Error; err != nil {
+			return err
+		}
+		o.CreateTime = GetDBTimestampTx(tx)
+		if err := checkPurchaseLimitsTx(tx, o.UserId, plan, o.CreateTime, true); err != nil {
+			return err
+		}
+		return tx.Create(o).Error
+	})
+	if err != nil && !errors.Is(err, errPurchaseLimit) && !errors.Is(err, errActiveLimit) {
+		common.SysError(fmt.Sprintf("subscription checkout %s: %v", o.TradeNo, err))
+		return errors.New("创建订单失败")
+	}
+	return err
+}
+
+// A verified payment that cannot be fulfilled must remain identifiable and
+// must not generate an entitlement, wallet deposit or referral commission.
+func (o *SubscriptionOrder) flagPaymentReview(tx *gorm.DB, payload string, reason error) error {
+	o.Status = SubscriptionOrderPaymentReview
+	o.CompleteTime = common.GetTimestamp()
+	o.ProviderPayload = payload
+	o.ReviewReason = reason.Error()
+	return tx.Save(o).Error
+}
+
+func CompleteStripeSubscriptionOrder(tradeNo, payload, total, currency string) error {
+	return completeSubscriptionOrder(tradeNo, payload, PaymentProviderStripe, "", &subscriptionPayment{
+		money: total, currency: currency,
+	})
+}
+
+// CheckStripeAmount compares the provider's integer cents with the USD
+// checkout snapshot. The Stripe SDK may format large totals in scientific notation.
+func (order *SubscriptionOrder) CheckStripeAmount(amount, currency string) error {
+	total, err := decimal.NewFromString(amount)
+	if err != nil || !total.IsPositive() || !total.IsInteger() || !strings.EqualFold(currency, "USD") ||
+		!positiveFinite(order.Money) || !decimal.NewFromFloat(order.Money).Shift(2).Equal(total) {
+		return fmt.Errorf("Stripe 实付金额或币种与订阅订单不符，订单金额 USD %.2f", order.Money)
+	}
+	return nil
+}
 
 // Capture the price and quota scale used to create the purchase. An edit to
 // the plan or the exchange rate after checkout must not change a refund.
@@ -34,11 +100,11 @@ func subscriptionPaidQuota(paid decimal.Decimal, price, scale float64) (int, err
 	return topUpQuotaFromDecimal(paid.Mul(decimal.NewFromFloat(scale)).Div(decimal.NewFromFloat(price)).Ceil())
 }
 
-type subscriptionPayment struct{ money, merchant, tradeNo string }
+type subscriptionPayment struct{ money, merchant, tradeNo, currency string }
 
 // Call only after signature, PID and TRADE_SUCCESS checks in the controller.
 func CompleteEpaySubscriptionOrder(tradeNo, payload, method, paid, merchant, platformTradeNo string) error {
-	return completeSubscriptionOrder(tradeNo, payload, PaymentProviderEpay, method, &subscriptionPayment{paid, merchant, platformTradeNo})
+	return completeSubscriptionOrder(tradeNo, payload, PaymentProviderEpay, method, &subscriptionPayment{money: paid, merchant: merchant, tradeNo: platformTradeNo})
 }
 
 // Older orders stored the unrounded conversion. Reproduce the two-decimal

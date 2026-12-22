@@ -20,9 +20,20 @@ const (
 )
 
 var (
-	subLimitMu     sync.Mutex
-	subLocalConc   = map[int]map[string]time.Time{}
-	subLocalRpm    = map[int][]time.Time{}
+	subLimitMu    sync.Mutex
+	subLocalConc  = map[int]map[string]time.Time{}
+	subLocalRpm   = map[int]map[string]time.Time{}
+	subRpmAcquire = redis.NewScript(`
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
+	return 0
+end
+redis.call('ZADD', KEYS[1], now, ARGV[4])
+redis.call('PEXPIRE', KEYS[1], window + 5000)
+return 1
+`)
 	subConcAcquire = redis.NewScript(`
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
@@ -48,86 +59,82 @@ func subRpmRedisKey(subID int) string {
 	return fmt.Sprintf("SUB:rpm:v1:%d", subID)
 }
 
-// AcquireSubscriptionRateLimits checks optional plan-level concurrency and RPM limits
-// on matched subscriptions that actually configure limits (> 0).
-// Returns a release callback (always non-nil) or a 429 NewAPIError when blocked.
-func AcquireSubscriptionRateLimits(requestID string, subs []model.UserSubscription) (func(), *types.NewAPIError) {
-	if len(subs) == 0 {
-		return func() {}, nil
-	}
-	var releases []func()
-	releaseAll := func() {
-		for _, fn := range releases {
-			fn()
-		}
-	}
-
-	for _, sub := range subs {
-		if sub.MaxConcurrency <= 0 && sub.RpmLimit <= 0 {
-			continue
-		}
-		if sub.RpmLimit > 0 {
-			if !allowSubscriptionRPM(sub.Id, sub.RpmLimit) {
-				releaseAll()
-				return func() {}, types.NewErrorWithStatusCode(
-					fmt.Errorf("订阅套餐请求频率已达上限（每分钟最多 %d 次），请稍后重试", sub.RpmLimit),
-					types.ErrorCodeRateLimitExceeded,
-					http.StatusTooManyRequests,
-					types.ErrOptionWithSkipRetry(),
-					types.ErrOptionWithNoRecordErrorLog(),
-				)
-			}
-		}
-		if sub.MaxConcurrency > 0 {
-			rel, ok := acquireSubscriptionConcurrency(sub.Id, requestID, sub.MaxConcurrency)
-			if !ok {
-				releaseAll()
-				return func() {}, types.NewErrorWithStatusCode(
-					fmt.Errorf("订阅套餐并发数已达上限（最多 %d 路并发），请等待当前请求完成后重试", sub.MaxConcurrency),
-					types.ErrorCodeRateLimitExceeded,
-					http.StatusTooManyRequests,
-					types.ErrOptionWithSkipRetry(),
-					types.ErrOptionWithNoRecordErrorLog(),
-				)
-			}
-			releases = append(releases, rel)
-		}
-		// Only enforce limits on the highest-priority matched subscription that would be drained first.
-		break
-	}
-
-	if len(releases) == 0 {
-		return func() {}, nil
-	}
-	var once sync.Once
-	return func() {
-		once.Do(releaseAll)
-	}, nil
+// Each contributor is admitted once per request, including plans first used
+// by an additional reservation. The caller serializes access via BillingSession.
+type subscriptionLimits struct {
+	requestID string
+	held      map[int]bool
+	releases  []func()
+	undoRPM   []func()
 }
 
-func allowSubscriptionRPM(subID int, limit int) bool {
-	if limit <= 0 {
-		return true
+func (l *subscriptionLimits) release() {
+	for _, release := range l.releases {
+		release()
 	}
+	l.releases = nil
+	l.held = nil
+	l.undoRPM = nil
+}
+
+func (l *subscriptionLimits) rollback() {
+	for _, undo := range l.undoRPM {
+		undo()
+	}
+	l.release()
+}
+
+func (l *subscriptionLimits) admit(subs []model.UserSubscription) error {
+	var next subscriptionLimits
+	var acquired []int
+	for _, sub := range subs {
+		if l.held[sub.Id] || (sub.MaxConcurrency <= 0 && sub.RpmLimit <= 0) {
+			continue
+		}
+		if sub.MaxConcurrency > 0 {
+			release, ok := acquireSubscriptionConcurrency(sub.Id, l.requestID, sub.MaxConcurrency)
+			if !ok {
+				next.rollback()
+				return types.NewErrorWithStatusCode(
+					fmt.Errorf("订阅套餐并发数已达上限（最多 %d 路并发），请等待当前请求完成后重试", sub.MaxConcurrency),
+					types.ErrorCodeRateLimitExceeded, http.StatusTooManyRequests,
+					types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+			}
+			next.releases = append(next.releases, release)
+		}
+		if sub.RpmLimit > 0 {
+			undo, ok := acquireSubscriptionRPM(sub.Id, sub.RpmLimit)
+			if !ok {
+				next.rollback()
+				return types.NewErrorWithStatusCode(
+					fmt.Errorf("订阅套餐请求频率已达上限（每分钟最多 %d 次），请稍后重试", sub.RpmLimit),
+					types.ErrorCodeRateLimitExceeded, http.StatusTooManyRequests,
+					types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+			}
+			next.undoRPM = append(next.undoRPM, undo)
+		}
+		acquired = append(acquired, sub.Id)
+	}
+	for _, id := range acquired {
+		if l.held == nil {
+			l.held = make(map[int]bool)
+		}
+		l.held[id] = true
+	}
+	l.releases = append(l.releases, next.releases...)
+	l.undoRPM = append(l.undoRPM, next.undoRPM...)
+	return nil
+}
+
+func acquireSubscriptionRPM(subID, limit int) (func(), bool) {
+	member := common.GetRandomString(20)
 	if common.RedisEnabled && common.RDB != nil {
 		ctx := context.Background()
 		key := subRpmRedisKey(subID)
-		nowMs := time.Now().UnixMilli()
-		cutoff := nowMs - subRpmWindow.Milliseconds()
-		pipe := common.RDB.Pipeline()
-		pipe.ZRemRangeByScore(ctx, key, "-inf", fmt.Sprintf("%d", cutoff))
-		countCmd := pipe.ZCard(ctx, key)
-		_, err := pipe.Exec(ctx)
+		client := common.RDB
+		ok, err := subRpmAcquire.Run(ctx, client, []string{key}, time.Now().UnixMilli(), subRpmWindow.Milliseconds(), limit, member).Int()
 		if err == nil {
-			if int(countCmd.Val()) >= limit {
-				return false
-			}
-			member := fmt.Sprintf("%d-%s", nowMs, common.GetRandomString(6))
-			pipe2 := common.RDB.Pipeline()
-			pipe2.ZAdd(ctx, key, &redis.Z{Score: float64(nowMs), Member: member})
-			pipe2.PExpire(ctx, key, subRpmWindow+5*time.Second)
-			_, _ = pipe2.Exec(ctx)
-			return true
+			return func() { _ = client.ZRem(ctx, key, member).Err() }, ok != 0
 		}
 	}
 
@@ -136,19 +143,24 @@ func allowSubscriptionRPM(subID int, limit int) bool {
 	now := time.Now()
 	cutoff := now.Add(-subRpmWindow)
 	stamps := subLocalRpm[subID]
-	kept := stamps[:0]
-	for _, ts := range stamps {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
+	if stamps == nil {
+		stamps = make(map[string]time.Time)
+		subLocalRpm[subID] = stamps
+	}
+	for key, ts := range stamps {
+		if !ts.After(cutoff) {
+			delete(stamps, key)
 		}
 	}
-	if len(kept) >= limit {
-		subLocalRpm[subID] = kept
-		return false
+	if len(stamps) >= limit {
+		return nil, false
 	}
-	kept = append(kept, now)
-	subLocalRpm[subID] = kept
-	return true
+	stamps[member] = now
+	return func() {
+		subLimitMu.Lock()
+		defer subLimitMu.Unlock()
+		delete(stamps, member)
+	}, true
 }
 
 func acquireSubscriptionConcurrency(subID int, requestID string, limit int) (func(), bool) {
@@ -162,8 +174,9 @@ func acquireSubscriptionConcurrency(subID int, requestID string, limit int) (fun
 	if common.RedisEnabled && common.RDB != nil {
 		ctx := context.Background()
 		key := subConcRedisKey(subID)
+		client := common.RDB
 		nowMs := time.Now().UnixMilli()
-		res, err := subConcAcquire.Run(ctx, common.RDB, []string{key}, nowMs, subConcTTL.Milliseconds(), limit, member).Int()
+		res, err := subConcAcquire.Run(ctx, client, []string{key}, nowMs, subConcTTL.Milliseconds(), limit, member).Int()
 		if err == nil {
 			if res == 0 {
 				return nil, false
@@ -178,8 +191,9 @@ func acquireSubscriptionConcurrency(subID int, requestID string, limit int) (fun
 						return
 					case <-ticker.C:
 						exp := time.Now().Add(subConcTTL).UnixMilli()
-						_ = common.RDB.ZAdd(context.Background(), key, &redis.Z{Score: float64(exp), Member: member}).Err()
-						_ = common.RDB.PExpire(context.Background(), key, subConcTTL+10*time.Second).Err()
+						// A tick racing the release must not recreate a finished request.
+						_ = client.ZAddXX(ctx, key, &redis.Z{Score: float64(exp), Member: member}).Err()
+						_ = client.PExpire(ctx, key, subConcTTL+10*time.Second).Err()
 					}
 				}
 			}()
@@ -187,7 +201,7 @@ func acquireSubscriptionConcurrency(subID int, requestID string, limit int) (fun
 			return func() {
 				once.Do(func() {
 					close(stopCh)
-					_ = common.RDB.ZRem(context.Background(), key, member).Err()
+					_ = client.ZRem(ctx, key, member).Err()
 				})
 			}, true
 		}

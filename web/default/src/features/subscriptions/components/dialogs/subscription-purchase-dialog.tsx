@@ -114,17 +114,15 @@ export function SubscriptionPurchaseDialog(props: Props) {
     }
   }, [props.open, props.epayMethods, props.initialOptionKey, billingOptions])
 
-  if (!plan) return null
+  if (!plan || billingOptions.length === 0) return null
 
   const activeOption =
     billingOptions.find((o) => o.key === selectedOptionKey) || billingOptions[0]
   const optionPriceUSD = Number(
     activeOption?.price_amount ?? plan.price_amount ?? 0
   )
-  const optionStripePriceId =
-    activeOption?.stripe_price_id || plan.stripe_price_id || ''
-
-  const hasStripe = props.enableStripe && !!optionStripePriceId
+  const hasStripe =
+    props.enableStripe && !!activeOption?.stripe_price_id?.trim()
   const hasEpay =
     props.enableOnlineTopUp && (props.epayMethods || []).length > 0
   const hasAnyPayment = hasStripe || hasEpay
@@ -471,12 +469,10 @@ export function SubscriptionPurchaseDialog(props: Props) {
             {hasEpay && (
               <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
                 <Select
-                  items={[
-                    ...(props.epayMethods || []).map((m) => ({
-                      value: m.type,
-                      label: m.name || m.type,
-                    })),
-                  ]}
+                  items={(props.epayMethods || []).map((m) => ({
+                    value: m.type,
+                    label: m.name || m.type,
+                  }))}
                   value={selectedEpayMethod}
                   onValueChange={(v) => v !== null && setSelectedEpayMethod(v)}
                   disabled={limitReached}

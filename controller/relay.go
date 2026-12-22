@@ -496,10 +496,18 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	if newAPIError != nil {
 		return nil, newAPIError
 	}
+	if session, ok := info.Billing.(*service.BillingSession); ok {
+		if err := session.RebindGroup(); err != nil {
+			return nil, err
+		}
+	}
 	return channel, nil
 }
 
 func keepLastRelayErrorOnChannelExhausted(lastErr, channelErr *types.NewAPIError) *types.NewAPIError {
+	if channelErr != nil && (channelErr.GetErrorCode() == types.ErrorCodeRateLimitExceeded || channelErr.GetErrorCode() == types.ErrorCodeInsufficientUserQuota) {
+		return channelErr
+	}
 	if lastErr != nil {
 		return lastErr
 	}
