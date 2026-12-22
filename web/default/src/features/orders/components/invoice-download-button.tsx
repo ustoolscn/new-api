@@ -67,7 +67,11 @@ export function InvoiceDownloadButton({
       title={label}
       aria-label={label}
     >
-      {loading ? <Spinner /> : <Download data-icon='inline-start' />}
+      {loading ? (
+        <Spinner />
+      ) : (
+        <Download data-icon={admin ? undefined : 'inline-start'} />
+      )}
       {!admin && label}
     </Button>
   )

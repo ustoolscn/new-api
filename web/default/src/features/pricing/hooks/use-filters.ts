@@ -31,7 +31,7 @@ import {
   type ViewMode,
 } from '../constants'
 import { filterAndSortModels, extractAllTags } from '../lib/filters'
-import type { PricingModel, TokenUnit } from '../types'
+import type { PriceCurrency, PricingModel, TokenUnit } from '../types'
 
 type FilterState = {
   search?: string
@@ -43,9 +43,8 @@ type FilterState = {
   quotaType?: string
   endpointType?: string
   tag?: string
-  tokenUnit?: TokenUnit
   view?: ViewMode
-  rechargePrice?: boolean
+  currency?: PriceCurrency
 }
 
 function normalizeViewMode(value: unknown): ViewMode {
@@ -55,22 +54,30 @@ function normalizeViewMode(value: unknown): ViewMode {
   return VIEW_MODES.CARD
 }
 
-export function useFilters(models: PricingModel[]) {
+export function useFilters(
+  models: PricingModel[],
+  defaultCurrency: PriceCurrency = 'USD'
+) {
   const search = useSearch({ from: '/pricing/' })
-  const [filterState, setFilterState] = useState<FilterState>(() => ({
-    search: search.search,
-    sort: search.sort,
-    vendor: search.vendor,
-    group: search.group,
-    modelType: search.modelType,
-    outputModality: search.outputModality,
-    quotaType: search.quotaType,
-    endpointType: search.endpointType,
-    tag: search.tag,
-    tokenUnit: search.tokenUnit,
-    view: search.view,
-    rechargePrice: search.rechargePrice,
-  }))
+  const [filterState, setFilterState] = useState<FilterState>(() => {
+    let initialCurrency: PriceCurrency | undefined = search.currency
+    if (!initialCurrency && search.rechargePrice === true) {
+      initialCurrency = 'CNY'
+    }
+    return {
+      search: search.search,
+      sort: search.sort,
+      vendor: search.vendor,
+      group: search.group,
+      modelType: search.modelType,
+      outputModality: search.outputModality,
+      quotaType: search.quotaType,
+      endpointType: search.endpointType,
+      tag: search.tag,
+      view: search.view,
+      currency: initialCurrency,
+    }
+  })
 
   const searchInput = filterState.search || ''
   const sortBy = filterState.sort || SORT_OPTIONS.NAME
@@ -82,10 +89,10 @@ export function useFilters(models: PricingModel[]) {
   const quotaTypeFilter = filterState.quotaType || QUOTA_TYPES.ALL
   const endpointTypeFilter = filterState.endpointType || ENDPOINT_TYPES.ALL
   const tagFilter = filterState.tag || FILTER_ALL
-  const tokenUnit: TokenUnit =
-    filterState.tokenUnit === 'K' ? 'K' : DEFAULT_TOKEN_UNIT
+  const tokenUnit: TokenUnit = DEFAULT_TOKEN_UNIT
   const viewMode = normalizeViewMode(filterState.view)
-  const showRechargePrice = filterState.rechargePrice === true
+  const priceCurrency: PriceCurrency = filterState.currency ?? defaultCurrency
+  const showRechargePrice = priceCurrency === 'CNY'
 
   const updateFilters = useCallback((updates: Record<string, unknown>) => {
     setFilterState((prev) => {
@@ -146,18 +153,17 @@ export function useFilters(models: PricingModel[]) {
     (v: string) => updateFilters({ tag: v === FILTER_ALL ? undefined : v }),
     [updateFilters]
   )
-  const setTokenUnit = useCallback(
-    (v: TokenUnit) =>
-      updateFilters({ tokenUnit: v === DEFAULT_TOKEN_UNIT ? undefined : v }),
-    [updateFilters]
-  )
   const setViewMode = useCallback(
     (v: ViewMode) =>
       updateFilters({ view: v === VIEW_MODES.CARD ? undefined : v }),
     [updateFilters]
   )
-  const setShowRechargePrice = useCallback(
-    (v: boolean) => updateFilters({ rechargePrice: v || undefined }),
+  const setPriceCurrency = useCallback(
+    (v: PriceCurrency) => updateFilters({ currency: v }),
+    [updateFilters]
+  )
+  const resetPriceCurrency = useCallback(
+    () => updateFilters({ currency: undefined }),
     [updateFilters]
   )
 
@@ -261,6 +267,7 @@ export function useFilters(models: PricingModel[]) {
     tagFilter,
     tokenUnit,
     viewMode,
+    priceCurrency,
     showRechargePrice,
     setSearchInput,
     setSortBy,
@@ -271,9 +278,9 @@ export function useFilters(models: PricingModel[]) {
     setQuotaTypeFilter,
     setEndpointTypeFilter,
     setTagFilter,
-    setTokenUnit,
     setViewMode,
-    setShowRechargePrice,
+    setPriceCurrency,
+    resetPriceCurrency,
     filteredModels,
     hasActiveFilters,
     activeFilterCount,

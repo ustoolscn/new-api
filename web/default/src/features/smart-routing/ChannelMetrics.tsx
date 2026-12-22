@@ -238,9 +238,9 @@ export function ChannelMetrics(props: Props) {
       <button
         type='button'
         {...reveal('health')}
-        className='text-muted-foreground hover:bg-muted/45 focus-visible:ring-ring flex min-w-0 cursor-pointer flex-col justify-center text-left focus-visible:ring-2 @min-[665px]/channel:border-l @min-[665px]/channel:pl-3 @min-[760px]/channel:pl-4 @min-[1120px]/channel:pl-6'
+        className='text-muted-foreground hover:bg-muted/45 focus-visible:ring-ring flex min-w-0 cursor-pointer flex-col justify-between gap-1 rounded-md text-left focus-visible:ring-2 @min-[665px]/channel:rounded-none @min-[665px]/channel:border-l @min-[665px]/channel:pl-3 @min-[760px]/channel:pl-4 @min-[1120px]/channel:pl-6'
       >
-        <span className='border-border/70 flex flex-col gap-1 border-b pb-1.5'>
+        <span className='border-border/70 flex flex-col gap-1.5 border-b pb-2'>
           <MetricLabel
             icon={Timer}
             label={timingLabel}
@@ -253,7 +253,7 @@ export function ChannelMetrics(props: Props) {
             compact
           />
         </span>
-        <span className='flex flex-wrap items-center justify-between gap-x-1 py-1'>
+        <span className='flex flex-wrap items-center justify-between gap-x-1 pt-0.5'>
           <MetricLabel
             icon={Layers}
             label={isP10 ? `${t('Cache')} P10` : t('Cache hit rate')}

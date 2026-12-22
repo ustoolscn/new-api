@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Undo2 } from 'lucide-react'
+import { AlertCircle, Info, Undo2, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -31,6 +31,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { IconBadge } from '@/components/ui/icon-badge'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import type { TopupRecord } from '@/features/wallet/types'
 import { hasPermission } from '@/lib/admin-permissions'
@@ -63,9 +65,15 @@ export function AdminRefundAction(props: RefundProps) {
   ) {
     return (
       <div className='flex items-center justify-end gap-2 text-xs'>
-        {order.refund_status === 'processing'
-          ? t('Processing...')
-          : t('Awaiting refund verification')}
+        <span className='text-warning inline-flex items-center gap-1.5 font-medium'>
+          <span
+            className='bg-warning size-1.5 animate-pulse rounded-full'
+            aria-hidden
+          />
+          {order.refund_status === 'processing'
+            ? t('Processing...')
+            : t('Awaiting refund verification')}
+        </span>
         <Button
           type='button'
           size='xs'
@@ -156,6 +164,7 @@ export function RefundDialog(props: {
       void queryClient.invalidateQueries({ queryKey: ['orders'] })
     },
   })
+
   return (
     <Dialog
       open
@@ -171,28 +180,37 @@ export function RefundDialog(props: {
           <DialogTitle>
             {subId ? t('Refund subscription') : t('Refund Details')}
           </DialogTitle>
-          <DialogDescription className='break-all'>
-            {t('User ID')} #{order.user_id}
+          <DialogDescription className='flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-xs'>
+            <span className='bg-muted text-foreground rounded px-1.5 py-0.5 font-mono'>
+              {t('User ID')} #{order.user_id}
+            </span>
             {subId && (
-              <>
-                {' '}
-                · {t('Subscription')} #{subId}
-              </>
+              <span className='bg-muted text-foreground rounded px-1.5 py-0.5 font-mono'>
+                {t('Subscription')} #{subId}
+              </span>
             )}
             {tradeNo && (
-              <span className='block'>
-                {t('Order number')} {tradeNo}
+              <span className='text-muted-foreground w-full font-mono break-all'>
+                {t('Order number')}: {tradeNo}
               </span>
             )}
           </DialogDescription>
         </DialogHeader>
-        {quoteQuery.isPending && <Spinner className='mx-auto' />}
+
+        {quoteQuery.isPending && <RefundBreakdownSkeleton />}
+
         {!quoteQuery.isPending && !quote && (
-          <p role='alert' className='text-muted-foreground text-sm'>
-            {quoteQuery.data?.message || t('Request failed')}
-          </p>
+          <div
+            role='alert'
+            className='border-destructive/25 bg-destructive/10 text-destructive flex items-start gap-2.5 rounded-xl border p-3.5 text-sm'
+          >
+            <AlertCircle className='mt-0.5 size-4 shrink-0' aria-hidden />
+            <span>{quoteQuery.data?.message || t('Request failed')}</span>
+          </div>
         )}
+
         {quote && <RefundBreakdown quote={quote} />}
+
         <DialogFooter>
           <Button
             type='button'
@@ -218,59 +236,109 @@ export function RefundDialog(props: {
   )
 }
 
+function RefundBreakdownSkeleton() {
+  return (
+    <div className='space-y-3'>
+      <div className='bg-muted/30 border-border/70 space-y-3 rounded-xl border p-4'>
+        <div className='flex justify-between gap-4'>
+          <Skeleton className='h-4 w-28' />
+          <Skeleton className='h-4 w-16' />
+        </div>
+        <div className='flex justify-between gap-4'>
+          <Skeleton className='h-4 w-36' />
+          <Skeleton className='h-4 w-16' />
+        </div>
+        <div className='flex justify-between gap-4'>
+          <Skeleton className='h-4 w-24' />
+          <Skeleton className='h-4 w-16' />
+        </div>
+        <div className='flex justify-between gap-4 border-t pt-3'>
+          <Skeleton className='h-5 w-32' />
+          <Skeleton className='h-6 w-20' />
+        </div>
+      </div>
+      <Skeleton className='h-12 w-full rounded-lg' />
+    </div>
+  )
+}
+
 function RefundBreakdown({ quote }: { quote: RefundQuote }) {
   const { t } = useTranslation()
   const money = (cents: number, usd?: string) =>
     quote.balance_refund ? formatWalletUSD(usd) : yuan(cents)
+
   return (
-    <>
-      <dl className='bg-muted/40 space-y-3 rounded-lg border p-4 text-sm tabular-nums'>
-        <div className='flex justify-between gap-3'>
-          <dt>{t('Payment amount')}</dt>
-          <dd>{money(quote.paid_cents, quote.paid_usd)}</dd>
-        </div>
-        <div className='flex justify-between gap-3'>
-          <dt>
-            {quote.subscription_id
-              ? t('Cumulative subscription usage')
-              : t('Usage at original price')}
-            {!quote.balance_refund && (
-              <span className='text-muted-foreground mt-1 block text-xs'>
-                ${quote.used_usd} × ¥{quote.unit_price}/USD
-              </span>
-            )}
-          </dt>
-          <dd>−{money(quote.used_cents, quote.used_usd)}</dd>
-        </div>
-        <div className='flex justify-between gap-3'>
-          <dt>{t('Refund before fee')}</dt>
-          <dd>{money(quote.gross_refund_cents, quote.remaining_usd)}</dd>
-        </div>
-        <div className='flex justify-between gap-3'>
-          <dt>{t('Refund fee (1%)')}</dt>
-          <dd>−{money(quote.fee_cents, quote.fee_usd)}</dd>
-        </div>
-        <div className='flex items-baseline justify-between gap-3 border-t pt-3 font-semibold'>
-          <dt>
-            {quote.balance_refund
-              ? t('Refund to wallet')
-              : t('Refund to original payment method')}
-          </dt>
-          <dd className='text-xl'>
+    <div className='space-y-3'>
+      <div className='bg-muted/30 border-border/70 overflow-hidden rounded-xl border'>
+        <dl className='space-y-2.5 p-4 text-sm tabular-nums'>
+          <div className='flex items-baseline justify-between gap-3'>
+            <dt className='text-muted-foreground'>{t('Payment amount')}</dt>
+            <dd className='text-foreground font-mono font-medium'>
+              {money(quote.paid_cents, quote.paid_usd)}
+            </dd>
+          </div>
+          <div className='flex items-baseline justify-between gap-3'>
+            <dt className='text-muted-foreground'>
+              {quote.subscription_id
+                ? t('Cumulative subscription usage')
+                : t('Usage at original price')}
+              {!quote.balance_refund && (
+                <span className='text-muted-foreground/80 mt-0.5 block font-mono text-xs'>
+                  ${quote.used_usd} × ¥{quote.unit_price}/USD
+                </span>
+              )}
+            </dt>
+            <dd className='text-muted-foreground font-mono'>
+              −{money(quote.used_cents, quote.used_usd)}
+            </dd>
+          </div>
+          <div className='flex items-baseline justify-between gap-3'>
+            <dt className='text-muted-foreground'>{t('Refund before fee')}</dt>
+            <dd className='text-foreground font-mono font-medium'>
+              {money(quote.gross_refund_cents, quote.remaining_usd)}
+            </dd>
+          </div>
+          <div className='flex items-baseline justify-between gap-3'>
+            <dt className='text-muted-foreground'>{t('Refund fee (1%)')}</dt>
+            <dd className='text-muted-foreground font-mono'>
+              −{money(quote.fee_cents, quote.fee_usd)}
+            </dd>
+          </div>
+        </dl>
+
+        <div className='bg-background/80 flex items-center justify-between gap-3 border-t px-4 py-3.5 tabular-nums'>
+          <div className='flex min-w-0 items-center gap-2'>
+            <IconBadge
+              tone={quote.balance_refund ? 'info' : 'primary'}
+              size='sm'
+            >
+              {quote.balance_refund ? <Wallet /> : <Undo2 />}
+            </IconBadge>
+            <span className='text-foreground text-sm font-semibold'>
+              {quote.balance_refund
+                ? t('Refund to wallet')
+                : t('Refund to original payment method')}
+            </span>
+          </div>
+          <strong className='text-foreground shrink-0 font-mono text-xl font-semibold tracking-tight'>
             {money(quote.refund_cents, quote.refund_usd)}
-          </dd>
+          </strong>
         </div>
-      </dl>
-      <p className='text-muted-foreground text-sm'>
-        {quote.subscription_id
-          ? t(
-              'Refunding ends this subscription. Usage from all billing cycles is deducted from the amount paid. Bonus quota has no cash value.'
-            )
-          : t(
-              'The remaining {{amount}} USD from this order will be removed. The oldest credits are used first. Refunded orders cannot be invoiced.',
-              { amount: quote.remaining_usd }
-            )}
-      </p>
-    </>
+      </div>
+
+      <div className='bg-muted/40 border-border/60 text-muted-foreground flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs leading-relaxed'>
+        <Info className='mt-0.5 size-3.5 shrink-0' aria-hidden />
+        <p>
+          {quote.subscription_id
+            ? t(
+                'Refunding ends this subscription. Usage from all billing cycles is deducted from the amount paid. Bonus quota has no cash value.'
+              )
+            : t(
+                'The remaining {{amount}} USD from this order will be removed. The oldest credits are used first. Refunded orders cannot be invoiced.',
+                { amount: quote.remaining_usd }
+              )}
+        </p>
+      </div>
+    </div>
   )
 }

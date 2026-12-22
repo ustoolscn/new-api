@@ -112,18 +112,28 @@ export type ModelCapability =
   | 'caching'
   | 'embeddings'
 
+export type PricingUsableGroupEntry =
+  | string
+  | {
+      desc?: string
+      ratio?: number
+    }
+
+export type PricingUsableGroupMap = Record<string, PricingUsableGroupEntry>
+
 export type PricingData = {
   success: boolean
   message?: string
   data: PricingModel[]
   vendors: PricingVendor[]
   group_ratio: Record<string, number>
-  usable_group: Record<string, { desc: string; ratio: number }>
+  usable_group: PricingUsableGroupMap
   supported_endpoint: Record<string, PricingEndpointInfo>
   auto_groups: string[]
 }
 
 export type TokenUnit = 'M' | 'K'
+export type PriceCurrency = 'USD' | 'CNY'
 export type PriceType =
   | 'input'
   | 'output'

@@ -26,6 +26,7 @@ import {
   OUTPUT_MODALITY_FILTERS,
 } from '../constants'
 import type { PricingModel } from '../types'
+import { resolveModelCategory } from './capabilities'
 
 // ----------------------------------------------------------------------------
 // Filter Utilities
@@ -102,9 +103,7 @@ export function filterByModelType(
 ): PricingModel[] {
   if (!modelType || modelType === MODEL_TYPE_FILTERS.ALL) return models
   const target = modelType.toLowerCase()
-  return models.filter(
-    (m) => (m.model_type || '').trim().toLowerCase() === target
-  )
+  return models.filter((m) => resolveModelCategory(m) === target)
 }
 
 /**

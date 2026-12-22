@@ -34,8 +34,8 @@ const pricingSearchSchema = z.object({
   quotaType: z.string().optional(),
   endpointType: z.string().optional(),
   tag: z.string().optional(),
-  tokenUnit: z.enum(['M', 'K']).optional(),
   view: z.enum(['card', 'table']).optional().catch(undefined),
+  currency: z.enum(['USD', 'CNY']).optional().catch(undefined),
   rechargePrice: z.boolean().optional(),
 })
 

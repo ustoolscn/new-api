@@ -16,12 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { getWalletCurrencyConfig } from '@/features/wallet/lib'
-import {
-  formatBillingCurrencyFromUSD,
-  type CurrencyFormatOptions,
-} from '@/lib/currency'
-import { useSystemConfigStore } from '@/stores/system-config-store'
+import type { CurrencyFormatOptions } from '@/lib/currency'
 
 import { QUOTA_TYPE_VALUES, TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit, PriceType } from '../types'
@@ -125,26 +120,13 @@ const VIDEO_PRICE_FORMAT_OPTIONS: CurrencyFormatOptions = {
   abbreviate: false,
 }
 
-function formatPaymentCurrency(
+function formatCurrencyAmount(
   amount: number,
-  options: CurrencyFormatOptions,
-  priceRate = 1
+  symbol: '$' | '¥',
+  options: CurrencyFormatOptions
 ): string {
-  if (Number.isNaN(amount)) return '-'
+  if (!Number.isFinite(amount)) return '-'
 
-  const currency = useSystemConfigStore.getState().config.currency
-  const walletCurrency = getWalletCurrencyConfig(
-    currency.quotaDisplayType,
-    currency.usdExchangeRate,
-    currency.customCurrencySymbol,
-    currency.customCurrencyExchangeRate
-  )
-  const symbol =
-    currency.quotaDisplayType === 'USD' &&
-    walletCurrency.paymentSymbol === '$' &&
-    Math.abs(priceRate - 1) > 1e-6
-      ? '¥'
-      : walletCurrency.paymentSymbol
   const formatted = new Intl.NumberFormat(undefined, {
     minimumFractionDigits: 0,
     maximumFractionDigits:
@@ -156,14 +138,14 @@ function formatPaymentCurrency(
 
 function formatPricingCurrency(
   amountUSD: number,
-  showWithRecharge: boolean,
-  priceRate: number,
+  showInCNY: boolean,
+  cnyRate: number,
   options: CurrencyFormatOptions
 ): string {
-  if (showWithRecharge) {
-    return formatPaymentCurrency(amountUSD * priceRate, options, priceRate)
+  if (showInCNY) {
+    return formatCurrencyAmount(amountUSD * cnyRate, '¥', options)
   }
-  return formatBillingCurrencyFromUSD(amountUSD, options)
+  return formatCurrencyAmount(amountUSD, '$', options)
 }
 
 /**
@@ -212,7 +194,11 @@ export function formatGroupPrice(
     return '-'
   }
 
-  const ratio = groupRatio[group] || 1
+  const configuredRatio = groupRatio[group]
+  const ratio =
+    typeof configuredRatio === 'number' && Number.isFinite(configuredRatio)
+      ? configuredRatio
+      : 1
   const priceInUSD =
     calculateTokenPrice(model, type, ratio) / TOKEN_UNIT_DIVISORS[tokenUnit]
 
@@ -239,7 +225,11 @@ export function formatFixedPrice(
     return '-'
   }
 
-  const ratio = groupRatio[group] || 1
+  const configuredRatio = groupRatio[group]
+  const ratio =
+    typeof configuredRatio === 'number' && Number.isFinite(configuredRatio)
+      ? configuredRatio
+      : 1
   const priceInUSD = (model.model_price || 0) * ratio
 
   return formatPricingCurrency(

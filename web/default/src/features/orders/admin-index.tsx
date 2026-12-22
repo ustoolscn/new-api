@@ -22,7 +22,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { FileCheck2, Link2, SearchCheck } from 'lucide-react'
+import { FileCheck2, FileUp, SearchCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -307,7 +307,7 @@ export function InvoiceManagement() {
                                       variant='outline'
                                       onClick={() => setReviewRequest(invoice)}
                                     >
-                                      <Link2 data-icon='inline-start' />
+                                      <FileUp data-icon='inline-start' />
                                       {invoice.status === 'issued'
                                         ? t('Replace invoice')
                                         : t('Issue invoice')}

@@ -16,10 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { getWalletCurrencyConfig } from '@/features/wallet/lib'
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { useSystemConfigStore } from '@/stores/system-config-store'
-
 import { TOKEN_UNIT_DIVISORS } from '../constants'
 import type { PricingModel, TokenUnit } from '../types'
 import {
@@ -75,22 +71,9 @@ export function getDynamicDisplayGroupRatio(
   return getDisplayGroupRatio(model, selectedGroup)
 }
 
-function formatDynamicPaymentCurrency(amount: number, priceRate = 1): string {
-  if (Number.isNaN(amount)) return '-'
+function formatPricingMoney(amount: number, symbol: '$' | '¥'): string {
+  if (!Number.isFinite(amount)) return '-'
 
-  const currency = useSystemConfigStore.getState().config.currency
-  const walletCurrency = getWalletCurrencyConfig(
-    currency.quotaDisplayType,
-    currency.usdExchangeRate,
-    currency.customCurrencySymbol,
-    currency.customCurrencyExchangeRate
-  )
-  const symbol =
-    currency.quotaDisplayType === 'USD' &&
-    walletCurrency.paymentSymbol === '$' &&
-    Math.abs(priceRate - 1) > 1e-6
-      ? '¥'
-      : walletCurrency.paymentSymbol
   const formatted = new Intl.NumberFormat(undefined, {
     minimumFractionDigits: 0,
     maximumFractionDigits: Math.abs(amount) >= 1 ? 4 : 6,
@@ -104,20 +87,16 @@ export function formatDynamicUnitPrice(
   options: DynamicPriceOptions
 ): string {
   const groupRatio = options.groupRatioMultiplier ?? 1
-  const priceRate = options.priceRate ?? 1
+  const cnyRate = options.priceRate ?? 7
   const priceUSD =
     (valuePerMillionTokens * groupRatio) /
     TOKEN_UNIT_DIVISORS[options.tokenUnit]
 
   if (options.showRechargePrice) {
-    return formatDynamicPaymentCurrency(priceUSD * priceRate, priceRate)
+    return formatPricingMoney(priceUSD * cnyRate, '¥')
   }
 
-  return formatBillingCurrencyFromUSD(priceUSD, {
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
-  })
+  return formatPricingMoney(priceUSD, '$')
 }
 
 export function getDynamicPricingTiers(model: PricingModel): ParsedTier[] {
@@ -301,18 +280,14 @@ export function formatUnifiedFormulaUnitAmount(
   >
 ): string {
   const groupRatio = options.groupRatioMultiplier ?? 1
-  const priceRate = options.priceRate ?? 1
+  const cnyRate = options.priceRate ?? 7
   const effectiveUSD = usd * groupRatio
 
   if (options.showRechargePrice) {
-    return formatDynamicPaymentCurrency(effectiveUSD * priceRate, priceRate)
+    return formatPricingMoney(effectiveUSD * cnyRate, '¥')
   }
 
-  return formatBillingCurrencyFromUSD(effectiveUSD, {
-    digitsLarge: 4,
-    digitsSmall: 6,
-    abbreviate: false,
-  })
+  return formatPricingMoney(effectiveUSD, '$')
 }
 
 export function getDynamicPricingSummary(

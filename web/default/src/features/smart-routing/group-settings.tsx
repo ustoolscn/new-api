@@ -195,7 +195,11 @@ function Metrics({
           )}
         </span>
       )}
-      {!hideLatency && <LatencySummary health={h} minutes={minutes} />}
+      {!hideLatency && (
+        <div className='mt-1.5 w-full'>
+          <LatencySummary health={h} minutes={minutes} />
+        </div>
+      )}
       {h.recovery_pending ? (
         <strong className='text-amber-600'>
           {t('Awaiting recovery')} {h.recovery_count}/{h.recovery_required}

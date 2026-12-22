@@ -21,8 +21,11 @@ import {
   ChevronDown,
   Cpu,
   HardDrive,
+  Info,
   MemoryStick,
   Network,
+  Server,
+  SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -36,6 +39,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
+import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Progress } from '@/components/ui/progress'
 import { cn } from '@/lib/utils'
 
@@ -52,10 +56,22 @@ import { Trend } from './trend'
 
 type Summary = ReturnType<typeof summarizeNodes>
 
-const bars = {
-  cpu: '[&_[data-slot=progress-indicator]]:bg-cyan-600',
-  memory: '[&_[data-slot=progress-indicator]]:bg-violet-500',
-  disk: '[&_[data-slot=progress-indicator]]:bg-amber-500',
+const resourceStyle: Record<
+  ResourceKind,
+  { tone: IconBadgeTone; bar: string }
+> = {
+  cpu: {
+    tone: 'chart-1',
+    bar: '[&_[data-slot=progress-indicator]]:bg-chart-1',
+  },
+  memory: {
+    tone: 'chart-3',
+    bar: '[&_[data-slot=progress-indicator]]:bg-chart-3',
+  },
+  disk: {
+    tone: 'warning',
+    bar: '[&_[data-slot=progress-indicator]]:bg-warning',
+  },
 }
 
 function LoadMeter({
@@ -78,39 +94,60 @@ function LoadMeter({
       ? data && `${data.logical_cpus} ${t('Logical CPUs')}`
       : storage?.total_bytes &&
         `${resourceBytes(storage.used_bytes)} / ${resourceBytes(storage.total_bytes)}`
-  const over = data?.guard.exceeded?.includes(kind)
+  const over = Boolean(data?.guard.exceeded?.includes(kind))
+  const high = !over && value != null && value >= 85
+  const elevated = !over && !high && value != null && value >= 70
+  const style = resourceStyle[kind]
+  let valueToneClass = 'text-foreground'
+  if (over || high) {
+    valueToneClass = 'text-destructive'
+  } else if (elevated) {
+    valueToneClass = 'text-warning'
+  }
+
   return (
-    <div className='grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-xs tabular-nums sm:grid-cols-[7rem_minmax(0,1fr)]'>
-      <span className='inline-flex items-center gap-2 font-medium'>
-        <Icon className='text-muted-foreground size-4 shrink-0' aria-hidden />
-        {label}
-      </span>
-      <div className='flex flex-wrap items-baseline justify-between gap-x-2'>
-        <strong className={cn('text-base', over && 'text-destructive')}>
-          {resourcePercent(value)}
-        </strong>
-        {detail ? (
-          <span className='text-muted-foreground'>{detail}</span>
-        ) : null}
+    <div className='space-y-2 text-xs tabular-nums'>
+      <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
+        <div className='flex min-w-0 items-center gap-2'>
+          <IconBadge tone={over ? 'destructive' : style.tone} size='xs'>
+            <Icon />
+          </IconBadge>
+          <span className='text-foreground font-medium'>{label}</span>
+          {owner && summary.online > 1 && (
+            <span className='bg-muted text-muted-foreground max-w-32 truncate rounded px-1.5 py-0.5 text-[11px]'>
+              <NodeName node={owner} />
+            </span>
+          )}
+        </div>
+        <div className='flex flex-wrap items-baseline justify-end gap-x-2'>
+          {detail ? (
+            <span className='text-muted-foreground font-mono text-[11px]'>
+              {detail}
+            </span>
+          ) : null}
+          <strong
+            className={cn(
+              'font-mono text-sm font-semibold tracking-tight',
+              valueToneClass
+            )}
+          >
+            {resourcePercent(value)}
+          </strong>
+        </div>
       </div>
-      {owner && summary.online > 1 ? (
-        <span className='text-muted-foreground'>
-          <NodeName node={owner} />
-        </span>
-      ) : null}
       {value != null ? (
         <Progress
           aria-label={label}
-          value={value}
+          value={Math.min(100, Math.max(0, value))}
           className={cn(
-            'col-start-2',
-            over
+            '[&_[data-slot=progress-track]]:h-2',
+            over || high
               ? '[&_[data-slot=progress-indicator]]:bg-destructive'
-              : bars[kind]
+              : style.bar
           )}
         />
       ) : (
-        <div className='bg-muted col-start-2 h-1 rounded-full' />
+        <div className='bg-muted h-2 rounded-full' />
       )}
     </div>
   )
@@ -130,12 +167,21 @@ export function ResourcePanel({
   const summary = summarizeNodes(nodes)
   const busy = summary.network.owner
   const stale = nodes.length - summary.online
+  const hasAlert = stale > 0 || summary.exceeded.length > 0
+
   return (
-    <Collapsible className='mb-5'>
-      <Card className='gap-4 py-4'>
-        <CardHeader className='flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <CardTitle className='flex items-center gap-1'>
+    <Collapsible className='mb-6'>
+      <Card
+        data-card-hover='false'
+        data-cinematic-card='panel'
+        className='gap-0 overflow-hidden py-0'
+      >
+        <CardHeader className='flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-5'>
+          <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            <IconBadge tone={hasAlert ? 'destructive' : 'info'} size='sm'>
+              <Server />
+            </IconBadge>
+            <CardTitle className='flex items-center gap-1.5 text-sm font-semibold sm:text-base'>
               {t('System status')}
               <FieldHelpTooltip ariaLabel={t('System status')}>
                 {t(
@@ -143,106 +189,129 @@ export function ResourcePanel({
                 )}
               </FieldHelpTooltip>
             </CardTitle>
-            <Badge variant='outline'>
-              {t('Online')} · {summary.online}/{nodes.length}
-            </Badge>
+            <span className='bg-success/10 border-success/25 text-success inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums'>
+              <span className='bg-success size-1.5 rounded-full' aria-hidden />
+              {t('Online')} {summary.online}/{nodes.length}
+            </span>
             {!!stale && (
-              <Badge variant='destructive'>
+              <Badge variant='destructive' className='h-5 text-[11px]'>
                 {t('stale')} · {stale}
               </Badge>
             )}
             {!!summary.missing && (
-              <Badge variant='secondary'>
+              <Badge variant='secondary' className='h-5 text-[11px]'>
                 {t('No recent samples')} · {summary.missing}
               </Badge>
             )}
             {!!summary.exceeded.length && (
-              <Badge variant='destructive'>
+              <Badge variant='destructive' className='h-5 text-[11px]'>
                 {t('Limit exceeded')} · {summary.exceeded.length}
               </Badge>
             )}
           </div>
-          <div className='flex flex-wrap items-center gap-1'>
+          <div className='flex flex-wrap items-center gap-1.5'>
             {root && (
               <>
                 <Link
                   to='/system-info'
-                  className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+                  className={cn(
+                    buttonVariants({ variant: 'ghost', size: 'sm' }),
+                    'text-muted-foreground hover:text-foreground h-8 gap-1.5 px-2.5 text-xs'
+                  )}
                 >
+                  <Info className='size-3.5' aria-hidden />
                   {t('System Info')}
                 </Link>
                 <Link
                   to='/system-settings/operations/$section'
                   params={{ section: 'performance' }}
-                  className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+                  className={cn(
+                    buttonVariants({ variant: 'ghost', size: 'sm' }),
+                    'text-muted-foreground hover:text-foreground h-8 gap-1.5 px-2.5 text-xs'
+                  )}
                 >
+                  <SlidersHorizontal className='size-3.5' aria-hidden />
                   {t('Performance Settings')}
                 </Link>
               </>
             )}
             <CollapsibleTrigger
               render={<Button size='sm' variant='outline' />}
-              className='group'
+              className='group h-8 gap-1.5 px-2.5 text-xs'
             >
-              {t('Node details')}
+              <span>{t('Node details')}</span>
+              <span className='bg-muted text-muted-foreground rounded px-1.5 py-px font-mono text-[10px] tabular-nums'>
+                {nodes.length}
+              </span>
               <ChevronDown
                 aria-hidden
-                className='size-4 transition-transform group-aria-expanded:rotate-180'
+                className='size-3.5 transition-transform group-aria-expanded:rotate-180'
               />
             </CollapsibleTrigger>
           </div>
         </CardHeader>
-        <CardContent className='grid min-w-0 items-center gap-x-7 gap-y-4 px-4 sm:px-5 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]'>
-          <div className='min-w-0 space-y-3'>
+
+        <CardContent className='grid min-w-0 items-center gap-x-7 gap-y-5 p-4 sm:p-5 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]'>
+          <div className='min-w-0 space-y-4'>
             {summary.online > 1 && (
               <p className='text-muted-foreground text-xs'>
                 {t('Busiest online node for each metric')}
               </p>
             )}
-            <LoadMeter
-              icon={Cpu}
-              label={t('CPU')}
-              kind='cpu'
-              summary={summary}
-            />
-            <LoadMeter
-              icon={MemoryStick}
-              label={t('Memory')}
-              kind='memory'
-              summary={summary}
-            />
-            <LoadMeter
-              icon={HardDrive}
-              label={t('Disk')}
-              kind='disk'
-              summary={summary}
-            />
-            <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t pt-3 text-xs'>
-              <span className='inline-flex items-center gap-2 font-medium'>
-                <Network
-                  aria-hidden
-                  className='text-muted-foreground size-4 shrink-0'
-                />
-                {t('Network interfaces')}
-              </span>
-              {busy && summary.online > 1 && (
-                <span className='text-muted-foreground'>
-                  <NodeName node={busy} />
+            <div className='space-y-3.5'>
+              <LoadMeter
+                icon={Cpu}
+                label={t('CPU')}
+                kind='cpu'
+                summary={summary}
+              />
+              <LoadMeter
+                icon={MemoryStick}
+                label={t('Memory')}
+                kind='memory'
+                summary={summary}
+              />
+              <LoadMeter
+                icon={HardDrive}
+                label={t('Disk')}
+                kind='disk'
+                summary={summary}
+              />
+            </div>
+
+            <div className='bg-muted/35 border-border/60 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2.5 text-xs'>
+              <div className='flex min-w-0 items-center gap-2'>
+                <IconBadge tone='chart-2' size='xs'>
+                  <Network />
+                </IconBadge>
+                <span className='text-foreground font-medium'>
+                  {t('Network interfaces')}
                 </span>
-              )}
+                {busy && summary.online > 1 && (
+                  <span className='bg-background/80 text-muted-foreground max-w-32 truncate rounded border px-1.5 py-0.5 text-[11px]'>
+                    <NodeName node={busy} />
+                  </span>
+                )}
+              </div>
               <NetworkRates network={busy?.resources?.network} />
             </div>
           </div>
-          <div className='min-w-0 space-y-2 border-t pt-4 lg:border-s lg:border-t-0 lg:ps-6 lg:pt-0'>
-            <h3 className='text-sm font-medium'>{t('Peak resource usage')}</h3>
+
+          <div className='min-w-0 space-y-2.5 border-t pt-4 lg:border-s lg:border-t-0 lg:ps-6 lg:pt-0'>
+            <div className='flex items-center justify-between gap-2'>
+              <h3 className='text-foreground text-sm font-semibold'>
+                {t('Peak resource usage')}
+              </h3>
+            </div>
             <Trend
               data={trendData(trend, 'all', 'duration')}
               series='resources'
             />
           </div>
         </CardContent>
+
         <CollapsibleContent>
-          <div className='mx-4 divide-y border-t pt-4 sm:mx-5'>
+          <div className='bg-muted/15 space-y-3 border-t p-4 sm:p-5'>
             {nodes.map((node) => (
               <NodeDetails key={node.id} node={node} asOf={as_of} />
             ))}

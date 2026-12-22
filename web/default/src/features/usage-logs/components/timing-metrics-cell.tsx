@@ -192,7 +192,14 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <span className='inline-flex items-center rounded border border-violet-500/25 bg-violet-500/12 px-1 py-px font-mono text-[10px] leading-tight font-semibold text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300' />
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded border px-1 py-px font-mono text-[10px] leading-tight font-semibold',
+                      transport.badge === 'WS'
+                        ? 'border-violet-500/25 bg-violet-500/12 text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300'
+                        : 'border-sky-500/25 bg-sky-500/12 text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300'
+                    )}
+                  />
                 }
               >
                 {transport.badge}

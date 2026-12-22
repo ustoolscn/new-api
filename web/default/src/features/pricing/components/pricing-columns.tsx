@@ -30,10 +30,13 @@ import { getLobeIcon } from '@/lib/lobe-icon'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import {
+  extractCapabilityBadges,
+  resolveModelCategory,
+} from '../lib/capabilities'
+import {
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
 } from '../lib/dynamic-price'
-import { parseTags } from '../lib/filters'
 import { isTokenBasedModel } from '../lib/model-helpers'
 import {
   formatPrice,
@@ -43,7 +46,7 @@ import {
   stripTrailingZeros,
 } from '../lib/price'
 import type { PricingModel, TokenUnit } from '../types'
-import { ModelBillingModeBadge } from './model-billing-mode-badge'
+import { ModelCategoryBadge } from './model-category-badge'
 
 // ----------------------------------------------------------------------------
 // Pricing Table Columns
@@ -96,14 +99,41 @@ export function usePricingColumns(
       minSize: 200,
     },
 
-    // Type column
+    // Category column
     {
-      accessorKey: 'quota_type',
-      header: t('Type'),
+      id: 'model_type',
+      header: t('Category'),
       cell: ({ row }) => (
-        <ModelBillingModeBadge model={row.original} className='-ml-1.5' />
+        <ModelCategoryBadge category={resolveModelCategory(row.original)} />
       ),
-      size: 110,
+      size: 130,
+      enableSorting: false,
+    },
+
+    // Capabilities column
+    {
+      id: 'capabilities',
+      header: t('Capabilities'),
+      cell: ({ row }) => {
+        const items = extractCapabilityBadges(row.original, t, { maxItems: 4 })
+        if (items.length === 0) {
+          return <span className='text-muted-foreground text-xs'>—</span>
+        }
+        return (
+          <div className='flex flex-wrap gap-1'>
+            {items.map((item) => (
+              <span
+                key={item.key}
+                title={item.title}
+                className='border-border/60 bg-muted/40 text-foreground/85 rounded border px-1.5 py-px text-[11px] whitespace-nowrap'
+              >
+                {item.label}
+              </span>
+            ))}
+          </div>
+        )
+      },
+      size: 220,
       enableSorting: false,
     },
 
@@ -134,7 +164,7 @@ export function usePricingColumns(
                 <div className='text-muted-foreground text-[11px]'>
                   {t('Unable to parse structured pricing')}
                 </div>
-                <code className='text-muted-foreground/70 mt-1 line-clamp-2 block font-mono text-[10px] leading-relaxed break-all'>
+                <code className='text-muted-foreground mt-1 line-clamp-2 block font-mono text-[10px] leading-relaxed break-all'>
                   {dynamicSummary.rawExpression}
                 </code>
               </div>
@@ -162,7 +192,7 @@ export function usePricingColumns(
                   </span>
                 ))}
               </span>
-              <div className='text-muted-foreground/50 text-[10px]'>
+              <div className='text-muted-foreground text-[11px]'>
                 / {tokenUnitLabel} tokens
                 {dynamicSummary.tierCount > 1 &&
                   ` · ${t('{{count}} tiers', {
@@ -187,7 +217,7 @@ export function usePricingColumns(
           return (
             <div className='max-w-full min-w-0'>
               <span className='font-mono text-sm tabular-nums'>{price}</span>
-              <div className='text-muted-foreground/50 text-[10px]'>
+              <div className='text-muted-foreground text-[11px]'>
                 / {t('second')}
                 {firstResolution ? ` · ${firstResolution}` : ''}
               </div>
@@ -216,7 +246,8 @@ export function usePricingColumns(
               tokenUnit,
               showRechargePrice,
               priceRate,
-              usdExchangeRate
+              usdExchangeRate,
+              selectedGroup
             )
           )
 
@@ -224,10 +255,10 @@ export function usePricingColumns(
             <div className='max-w-full min-w-0'>
               <span className='font-mono text-sm tabular-nums'>
                 {inputPrice}
-                <span className='text-muted-foreground/40 mx-1'>/</span>
+                <span className='text-muted-foreground mx-1'>/</span>
                 {outputPrice}
               </span>
-              <div className='text-muted-foreground/50 text-[10px]'>
+              <div className='text-muted-foreground text-[11px]'>
                 / {tokenUnitLabel} tokens
               </div>
             </div>
@@ -247,7 +278,7 @@ export function usePricingColumns(
         return (
           <div className='max-w-full min-w-0'>
             <span className='font-mono text-sm tabular-nums'>{price}</span>
-            <div className='text-muted-foreground/50 text-[10px]'>
+            <div className='text-muted-foreground text-[11px]'>
               / {t('request')}
             </div>
           </div>
@@ -275,7 +306,7 @@ export function usePricingColumns(
         if (dynamicSummary) {
           if (dynamicSummary.isSpecialExpression) {
             return (
-              <span className='text-muted-foreground/50 text-xs'>
+              <span className='text-muted-foreground text-xs'>
                 {t('Special billing expression')}
               </span>
             )
@@ -285,7 +316,7 @@ export function usePricingColumns(
             (entry) => entry.field === 'cacheReadPrice'
           )
           if (!cacheEntry) {
-            return <span className='text-muted-foreground/30 text-xs'>—</span>
+            return <span className='text-muted-foreground text-xs'>—</span>
           }
 
           return (
@@ -293,7 +324,7 @@ export function usePricingColumns(
               <span className='font-mono text-sm tabular-nums'>
                 {stripTrailingZeros(cacheEntry.formatted)}
               </span>
-              <div className='text-muted-foreground/50 text-[10px]'>
+              <div className='text-muted-foreground text-[11px]'>
                 / {tokenUnitLabel}
               </div>
             </div>
@@ -303,7 +334,7 @@ export function usePricingColumns(
         const isTokenBased = isTokenBasedModel(model)
 
         if (!isTokenBased || model.cache_ratio == null) {
-          return <span className='text-muted-foreground/30 text-xs'>—</span>
+          return <span className='text-muted-foreground text-xs'>—</span>
         }
 
         const cachedPrice = stripTrailingZeros(
@@ -323,7 +354,7 @@ export function usePricingColumns(
             <span className='font-mono text-sm tabular-nums'>
               {cachedPrice}
             </span>
-            <div className='text-muted-foreground/50 text-[10px]'>
+            <div className='text-muted-foreground text-[11px]'>
               / {tokenUnitLabel}
             </div>
           </div>
@@ -340,7 +371,7 @@ export function usePricingColumns(
       cell: ({ row }) => {
         const model = row.original
         if (!model.vendor_name) {
-          return <span className='text-muted-foreground/50 text-xs'>—</span>
+          return <span className='text-muted-foreground text-xs'>—</span>
         }
         const vendorIcon = model.vendor_icon
           ? getLobeIcon(model.vendor_icon, 12)
@@ -355,54 +386,6 @@ export function usePricingColumns(
               copyable={false}
             />
           </BadgeCell>
-        )
-      },
-      size: 130,
-      enableSorting: false,
-    },
-
-    // Tags column
-    {
-      accessorKey: 'tags',
-      header: t('Tags'),
-      cell: ({ row }) => {
-        const tags = parseTags(row.original.tags)
-        return (
-          <BadgeListCell
-            items={tags.map((tag) => (
-              <StatusBadge
-                key={tag}
-                label={tag}
-                autoColor={tag}
-                size='sm'
-                copyable={false}
-              />
-            ))}
-          />
-        )
-      },
-      size: 140,
-      enableSorting: false,
-    },
-
-    // Endpoints column
-    {
-      accessorKey: 'supported_endpoint_types',
-      header: t('Endpoints'),
-      cell: ({ row }) => {
-        const endpoints = row.original.supported_endpoint_types || []
-        return (
-          <BadgeListCell
-            items={endpoints.map((ep) => (
-              <StatusBadge
-                key={ep}
-                label={ep}
-                autoColor={ep}
-                size='sm'
-                copyable={false}
-              />
-            ))}
-          />
         )
       },
       size: 130,

@@ -28,12 +28,11 @@ import {
   EmptyState,
   SearchBar,
   PricingTable,
-  PricingSidebar,
   PricingToolbar,
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
-import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
+import { EXCLUDED_GROUPS, MODEL_TYPE_FILTERS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
 
@@ -52,11 +51,11 @@ export function Pricing() {
     vendors,
     groupRatio,
     usableGroup,
-    endpointMap,
     autoGroups,
     isLoading,
-    priceRate,
+    cnyExchangeRate,
     usdExchangeRate,
+    defaultCurrency,
   } = usePricingData()
 
   const {
@@ -71,6 +70,7 @@ export function Pricing() {
     tagFilter,
     tokenUnit,
     viewMode,
+    priceCurrency,
     showRechargePrice,
     setSearchInput,
     setSortBy,
@@ -81,16 +81,14 @@ export function Pricing() {
     setQuotaTypeFilter,
     setEndpointTypeFilter,
     setTagFilter,
-    setTokenUnit,
     setViewMode,
-    setShowRechargePrice,
+    setPriceCurrency,
     filteredModels,
     hasActiveFilters,
-    activeFilterCount,
     availableTags,
     clearFilters,
     clearSearch,
-  } = useFilters(models || [])
+  } = useFilters(models || [], defaultCurrency)
 
   const handleModelClick = useCallback((modelName: string) => {
     setSelectedModelName(modelName)
@@ -135,11 +133,13 @@ export function Pricing() {
         <ModelCardGrid
           models={filteredModels}
           onModelClick={handleModelClick}
-          priceRate={priceRate}
+          priceRate={cnyExchangeRate}
           usdExchangeRate={usdExchangeRate}
           tokenUnit={tokenUnit}
           showRechargePrice={showRechargePrice}
           selectedGroup={groupFilter}
+          groupByCategory={modelTypeFilter === MODEL_TYPE_FILTERS.ALL}
+          onSelectCategory={setModelTypeFilter}
         />
       )
     }
@@ -147,7 +147,7 @@ export function Pricing() {
     return (
       <PricingTable
         models={filteredModels}
-        priceRate={priceRate}
+        priceRate={cnyExchangeRate}
         usdExchangeRate={usdExchangeRate}
         tokenUnit={tokenUnit}
         showRechargePrice={showRechargePrice}
@@ -160,7 +160,7 @@ export function Pricing() {
   if (isLoading) {
     return (
       <PublicLayout showMainContainer={false}>
-        <div className='mx-auto w-full max-w-[1800px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
+        <div className='mx-auto w-full max-w-[1360px] px-4 pt-20 pb-10 sm:px-6 lg:px-8'>
           <LoadingSkeleton viewMode={viewMode} />
         </div>
       </PublicLayout>
@@ -173,7 +173,7 @@ export function Pricing() {
         {!isCinematic && (
           <div
             aria-hidden
-            className='pointer-events-none absolute inset-x-0 top-0 h-[600px] opacity-20 dark:opacity-[0.10]'
+            className='pointer-events-none absolute inset-x-0 top-0 h-[520px] opacity-20 dark:opacity-[0.10]'
             style={{
               background: [
                 'radial-gradient(ellipse 60% 50% at 20% 20%, oklch(0.72 0.18 250 / 80%) 0%, transparent 70%)',
@@ -187,26 +187,37 @@ export function Pricing() {
             }}
           />
         )}
-        <PageTransition className='relative mx-auto w-full max-w-[1440px] px-4 pt-[4.25rem] pb-8 sm:px-6 lg:px-8'>
-          <header className='mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
-            <div className='flex flex-wrap items-baseline gap-x-3 gap-y-1'>
-              <h1 className='text-foreground text-lg font-semibold tracking-tight sm:text-xl'>
-                {t('Model Square')}
-              </h1>
-              <div className='text-muted-foreground flex items-center gap-2 text-xs tabular-nums'>
-                <span>
-                  <strong className='text-foreground font-mono font-semibold'>
-                    {models?.length || 0}
-                  </strong>{' '}
-                  {t('Models')}
-                </span>
-                <span aria-hidden>·</span>
-                <span>
-                  <strong className='text-foreground font-mono font-semibold'>
-                    {vendors?.length || 0}
-                  </strong>{' '}
-                  {t('Vendors')}
-                </span>
+
+        <PageTransition className='relative mx-auto w-full max-w-[1360px] space-y-5 px-4 pt-[4.5rem] pb-12 sm:px-6 lg:px-8'>
+          <header className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
+            <div className='space-y-1'>
+              <div className='flex flex-wrap items-baseline gap-x-3 gap-y-1'>
+                <h1 className='text-foreground text-xl font-semibold tracking-tight sm:text-2xl'>
+                  {t('Model Square')}
+                </h1>
+                <div className='text-muted-foreground flex items-center gap-2 text-xs tabular-nums'>
+                  <span>
+                    <strong className='text-foreground font-mono font-semibold'>
+                      {hasActiveFilters || searchInput
+                        ? filteredModels.length
+                        : models?.length || 0}
+                    </strong>
+                    {(hasActiveFilters || searchInput) &&
+                      (models?.length ?? 0) > 0 && (
+                        <span className='text-muted-foreground font-mono'>
+                          /{models?.length}
+                        </span>
+                      )}{' '}
+                    {t('Models')}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span>
+                    <strong className='text-foreground font-mono font-semibold'>
+                      {vendors?.length || 0}
+                    </strong>{' '}
+                    {t('Vendors')}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -214,78 +225,44 @@ export function Pricing() {
               value={searchInput}
               onChange={setSearchInput}
               onClear={clearSearch}
-              placeholder={t(
-                'Search model name, provider, endpoint, or tag...'
-              )}
-              className='w-full sm:w-[340px] lg:w-[420px]'
+              placeholder={t('Search models...')}
+              className='w-full sm:w-[320px] lg:w-[380px]'
             />
           </header>
 
-          <div className='grid items-start gap-4 xl:grid-cols-[310px_minmax(0,1fr)]'>
-            <PricingSidebar
-              quotaTypeFilter={quotaTypeFilter}
-              endpointTypeFilter={endpointTypeFilter}
-              vendorFilter={vendorFilter}
-              groupFilter={groupFilter}
-              modelTypeFilter={modelTypeFilter}
-              outputModalityFilter={outputModalityFilter}
-              tagFilter={tagFilter}
-              onQuotaTypeChange={setQuotaTypeFilter}
-              onEndpointTypeChange={setEndpointTypeFilter}
-              onVendorChange={setVendorFilter}
-              onGroupChange={setGroupFilter}
-              onModelTypeChange={setModelTypeFilter}
-              onOutputModalityChange={setOutputModalityFilter}
-              onTagChange={setTagFilter}
-              vendors={vendors || []}
-              groups={availableGroups}
-              groupRatios={groupRatio}
-              tags={availableTags}
-              models={models || []}
-              hasActiveFilters={hasActiveFilters}
-              onClearFilters={clearFilters}
-              className='hidden self-start xl:block'
-            />
+          <PricingToolbar
+            filteredCount={filteredModels.length}
+            totalCount={models?.length}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            priceCurrency={priceCurrency}
+            onPriceCurrencyChange={setPriceCurrency}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            quotaTypeFilter={quotaTypeFilter}
+            endpointTypeFilter={endpointTypeFilter}
+            vendorFilter={vendorFilter}
+            groupFilter={groupFilter}
+            modelTypeFilter={modelTypeFilter}
+            outputModalityFilter={outputModalityFilter}
+            tagFilter={tagFilter}
+            onQuotaTypeChange={setQuotaTypeFilter}
+            onEndpointTypeChange={setEndpointTypeFilter}
+            onVendorChange={setVendorFilter}
+            onGroupChange={setGroupFilter}
+            onModelTypeChange={setModelTypeFilter}
+            onOutputModalityChange={setOutputModalityFilter}
+            onTagChange={setTagFilter}
+            vendors={vendors || []}
+            groups={availableGroups}
+            groupRatios={groupRatio}
+            tags={availableTags}
+            models={models || []}
+            hasActiveFilters={hasActiveFilters}
+            onClearFilters={clearFilters}
+          />
 
-            <main className='min-w-0 space-y-4'>
-              <PricingToolbar
-                filteredCount={filteredModels.length}
-                totalCount={models?.length}
-                sortBy={sortBy}
-                onSortChange={setSortBy}
-                tokenUnit={tokenUnit}
-                onTokenUnitChange={setTokenUnit}
-                showRechargePrice={showRechargePrice}
-                onRechargePriceChange={setShowRechargePrice}
-                viewMode={viewMode}
-                onViewModeChange={setViewMode}
-                quotaTypeFilter={quotaTypeFilter}
-                endpointTypeFilter={endpointTypeFilter}
-                vendorFilter={vendorFilter}
-                groupFilter={groupFilter}
-                modelTypeFilter={modelTypeFilter}
-                outputModalityFilter={outputModalityFilter}
-                tagFilter={tagFilter}
-                onQuotaTypeChange={setQuotaTypeFilter}
-                onEndpointTypeChange={setEndpointTypeFilter}
-                onVendorChange={setVendorFilter}
-                onGroupChange={setGroupFilter}
-                onModelTypeChange={setModelTypeFilter}
-                onOutputModalityChange={setOutputModalityFilter}
-                onTagChange={setTagFilter}
-                vendors={vendors || []}
-                groups={availableGroups}
-                groupRatios={groupRatio}
-                tags={availableTags}
-                models={models || []}
-                hasActiveFilters={hasActiveFilters}
-                activeFilterCount={activeFilterCount}
-                onClearFilters={clearFilters}
-              />
-
-              {renderPricingContent()}
-            </main>
-          </div>
+          <main className='min-w-0'>{renderPricingContent()}</main>
 
           {selectedModel && (
             <ModelDetailsDrawer
@@ -296,12 +273,12 @@ export function Pricing() {
               model={selectedModel}
               groupRatio={groupRatio || {}}
               usableGroup={usableGroup || {}}
-              endpointMap={endpointMap || {}}
               autoGroups={autoGroups || []}
-              priceRate={priceRate ?? 1}
+              priceRate={cnyExchangeRate}
               usdExchangeRate={usdExchangeRate ?? 1}
-              tokenUnit={tokenUnit}
-              showRechargePrice={showRechargePrice}
+              priceCurrency={priceCurrency}
+              selectedGroup={groupFilter}
+              onPriceCurrencyChange={setPriceCurrency}
             />
           )}
         </PageTransition>

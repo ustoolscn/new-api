@@ -23,6 +23,9 @@ import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
 import { getPricing } from '../api'
+import type { PriceCurrency } from '../types'
+
+const DEFAULT_CNY_EXCHANGE_RATE = 7
 
 export function usePricingData() {
   const { status } = useStatus()
@@ -53,6 +56,26 @@ export function usePricingData() {
     currency?.customCurrencyExchangeRate,
     priceRate,
   ])
+
+  // Effective USD -> CNY rate for explicit USD / CNY display switching.
+  const cnyExchangeRate = useMemo(() => {
+    const rawPrice = Number(status?.price)
+    if (Number.isFinite(rawPrice) && rawPrice > 0 && Math.abs(rawPrice - 1) > 1e-6) {
+      return rawPrice
+    }
+    const rawUsdRate = Number(currency?.usdExchangeRate)
+    if (
+      Number.isFinite(rawUsdRate) &&
+      rawUsdRate > 0 &&
+      Math.abs(rawUsdRate - 1) > 1e-6
+    ) {
+      return rawUsdRate
+    }
+    return DEFAULT_CNY_EXCHANGE_RATE
+  }, [status?.price, currency?.usdExchangeRate])
+
+  const defaultCurrency: PriceCurrency =
+    currency?.quotaDisplayType === 'CNY' ? 'CNY' : 'USD'
 
   const models = useMemo(() => {
     if (!data?.data || !data?.vendors) return []
@@ -86,5 +109,7 @@ export function usePricingData() {
     refetch,
     priceRate,
     usdExchangeRate,
+    cnyExchangeRate,
+    defaultCurrency,
   }
 }

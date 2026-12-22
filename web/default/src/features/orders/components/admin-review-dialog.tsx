@@ -40,6 +40,7 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
@@ -58,6 +59,13 @@ type AdminReviewDialogProps = {
   submitting: boolean
   onOpenChange: (open: boolean) => void
   onSubmit: (input: InvoiceDecision) => void
+}
+
+function formatPdfSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  }
+  return `${Math.max(1, Math.ceil(bytes / 1024))} KB`
 }
 
 export function AdminReviewDialog({
@@ -119,6 +127,7 @@ export function AdminReviewDialog({
     title =
       request.status === 'issued' ? t('Replace invoice') : t('Issue invoice')
   }
+
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-lg'>
@@ -130,20 +139,32 @@ export function AdminReviewDialog({
         </DialogHeader>
         <Form {...form}>
           <form className='space-y-4' onSubmit={deliver} noValidate>
-            <div className='bg-muted/40 grid grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-lg border p-3 text-sm'>
-              <div>
-                <p className='text-muted-foreground'>{t('Invoice title')}</p>
-                <p className='mt-1 font-medium [overflow-wrap:anywhere]'>
+            <div className='bg-muted/35 border-border/70 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 rounded-xl border p-3.5 text-sm'>
+              <div className='min-w-0 space-y-1'>
+                <div className='text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs'>
+                  <span className='font-mono'>#{request.id}</span>
+                  <span>·</span>
+                  <span>{t('Invoice title')}</span>
+                </div>
+                <p className='text-foreground font-medium [overflow-wrap:anywhere]'>
                   {request.invoice_title}
                 </p>
+                {request.order_count > 0 && (
+                  <p className='text-muted-foreground text-xs tabular-nums'>
+                    {t('Included orders')}: {request.order_count}
+                  </p>
+                )}
               </div>
-              <div>
-                <p className='text-muted-foreground'>{t('Invoice amount')}</p>
-                <p className='mt-1 font-semibold tabular-nums'>
+              <div className='text-right'>
+                <p className='text-muted-foreground text-xs'>
+                  {t('Invoice amount')}
+                </p>
+                <p className='text-foreground mt-1 font-mono text-lg leading-tight font-semibold tabular-nums'>
                   {formatNumber(request.amount)}
                 </p>
               </div>
             </div>
+
             <input
               ref={picker}
               hidden
@@ -154,79 +175,119 @@ export function AdminReviewDialog({
                 event.target.value = ''
               }}
             />
-            <div
-              onDragOver={(event) => {
-                event.preventDefault()
-                setDragging(true)
-              }}
-              onDragLeave={(event) => {
-                if (
-                  !(event.relatedTarget instanceof Node) ||
-                  !event.currentTarget.contains(event.relatedTarget)
-                ) {
-                  setDragging(false)
-                }
-              }}
-              onDrop={(event) => {
-                event.preventDefault()
-                setDragging(false)
-                selectFile(event.dataTransfer.files)
-              }}
-              data-dragging={dragging}
-              className='data-[dragging=true]:border-primary data-[dragging=true]:bg-primary/5 hover:bg-muted/30 flex min-w-0 items-center gap-2 rounded-lg border border-dashed px-3 py-2 transition-colors'
-            >
-              <button
-                type='button'
-                className='flex min-w-0 flex-1 flex-col items-center gap-1.5 rounded-md py-3 text-sm'
-                onClick={() => picker.current?.click()}
-                disabled={submitting}
-              >
-                {file ? (
-                  <FileText className='text-primary size-5' />
-                ) : (
-                  <Upload className='text-muted-foreground size-5' />
-                )}
-                <span className='font-medium [overflow-wrap:anywhere]'>
-                  {file?.name ?? t('Drop a PDF here or click to select')}
-                </span>
-                <span className='text-muted-foreground text-xs'>
-                  {file ? `${Math.ceil(file.size / 1024)} KB` : 'PDF · ≤ 10 MB'}
-                </span>
-              </button>
-              {file && (
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='icon-sm'
-                  aria-label={t('Remove file')}
-                  disabled={submitting}
-                  onClick={() => setFile(null)}
+
+            {file ? (
+              <div className='border-primary/35 bg-primary/5 flex items-center gap-3 rounded-xl border p-3'>
+                <IconBadge tone='primary' size='md'>
+                  <FileText />
+                </IconBadge>
+                <div className='min-w-0 flex-1'>
+                  <p className='text-foreground truncate text-sm font-medium'>
+                    {file.name}
+                  </p>
+                  <p className='text-muted-foreground font-mono text-xs tabular-nums'>
+                    PDF · {formatPdfSize(file.size)}
+                  </p>
+                </div>
+                <div className='flex shrink-0 items-center gap-1'>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='xs'
+                    disabled={submitting}
+                    onClick={() => picker.current?.click()}
+                  >
+                    {t('Replace')}
+                  </Button>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon-sm'
+                    aria-label={t('Remove file')}
+                    title={t('Remove file')}
+                    disabled={submitting}
+                    onClick={() => setFile(null)}
+                  >
+                    <X className='size-4' />
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div
+                  onDragOver={(event) => {
+                    event.preventDefault()
+                    setDragging(true)
+                  }}
+                  onDragLeave={(event) => {
+                    if (
+                      !(event.relatedTarget instanceof Node) ||
+                      !event.currentTarget.contains(event.relatedTarget)
+                    ) {
+                      setDragging(false)
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    setDragging(false)
+                    selectFile(event.dataTransfer.files)
+                  }}
+                  data-dragging={dragging}
+                  className='border-border/80 bg-muted/20 hover:border-primary/45 hover:bg-muted/35 data-[dragging=true]:border-primary data-[dragging=true]:bg-primary/5 rounded-xl border border-dashed transition-colors'
                 >
-                  <X />
-                </Button>
-              )}
-            </div>
-            {!file && (
-              <FormField
-                control={form.control}
-                name='invoiceURL'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('PDF download URL')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='url'
-                        inputMode='url'
-                        placeholder='https://example.com/invoice.pdf'
-                        disabled={submitting}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                  <button
+                    type='button'
+                    className='flex w-full flex-col items-center gap-2 px-4 py-5 text-center text-sm'
+                    onClick={() => picker.current?.click()}
+                    disabled={submitting}
+                  >
+                    <IconBadge
+                      tone={dragging ? 'primary' : 'neutral'}
+                      size='md'
+                    >
+                      <Upload />
+                    </IconBadge>
+                    <div className='space-y-0.5'>
+                      <span className='text-foreground block font-medium [overflow-wrap:anywhere]'>
+                        {t('Drop a PDF here or click to select')}
+                      </span>
+                      <span className='text-muted-foreground block font-mono text-xs'>
+                        PDF · ≤ 10 MB
+                      </span>
+                    </div>
+                  </button>
+                </div>
+
+                <div className='relative flex items-center py-0.5'>
+                  <div className='border-border/70 flex-1 border-t' />
+                  <span className='text-muted-foreground px-3 text-xs uppercase'>
+                    {t('or')}
+                  </span>
+                  <div className='border-border/70 flex-1 border-t' />
+                </div>
+
+                <FormField
+                  control={form.control}
+                  name='invoiceURL'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('PDF download URL')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          type='url'
+                          inputMode='url'
+                          placeholder='https://example.com/invoice.pdf'
+                          disabled={submitting}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </>
             )}
+
             {pending && (
               <FormField
                 control={form.control}
@@ -252,11 +313,13 @@ export function AdminReviewDialog({
                 )}
               />
             )}
-            <DialogFooter>
+
+            <DialogFooter className='gap-2 sm:gap-2'>
               {pending ? (
                 <Button
                   type='button'
                   variant='destructive'
+                  className='sm:me-auto'
                   disabled={submitting}
                   onClick={form.handleSubmit(({ remark }) =>
                     onSubmit({ action: 'reject', remark })

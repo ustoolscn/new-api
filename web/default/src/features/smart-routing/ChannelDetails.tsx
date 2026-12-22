@@ -192,13 +192,8 @@ function HealthDetails(props: Pick<DetailsProps, 'row' | 'windows'>) {
         <div className='col-span-full'>
           <dt className='sr-only'>{t('Latency')}</dt>
           <dd>
-            <LatencySummary health={h} minutes={r.window} />
+            <LatencySummary health={h} minutes={r.window} showLimitAlert />
           </dd>
-          {h.latency_bad && (
-            <dd className='text-destructive mt-1 text-xs'>
-              P50 &gt; {h.latency_limit} ms
-            </dd>
-          )}
         </div>
         <div>
           <dt className='sr-only'>{t('Cache hit rate')}</dt>
