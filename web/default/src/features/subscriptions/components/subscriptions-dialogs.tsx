@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { FormDescriptionModeProvider } from '@/components/ui/form'
+
 import { ResetSubscriptionsDialog } from './dialogs/reset-subscriptions-dialog'
 import { ToggleStatusDialog } from './dialogs/toggle-status-dialog'
 import { SubscriptionsMutateDrawer } from './subscriptions-mutate-drawer'
@@ -26,7 +28,7 @@ export function SubscriptionsDialogs() {
   const isUpdate = open === 'update'
 
   return (
-    <>
+    <FormDescriptionModeProvider mode='tooltip'>
       <SubscriptionsMutateDrawer
         open={open === 'create' || isUpdate}
         onOpenChange={(isOpen) => !isOpen && setOpen(null)}
@@ -34,6 +36,6 @@ export function SubscriptionsDialogs() {
       />
       <ToggleStatusDialog />
       <ResetSubscriptionsDialog />
-    </>
+    </FormDescriptionModeProvider>
   )
 }

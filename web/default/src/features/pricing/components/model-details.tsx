@@ -48,7 +48,9 @@ import { GroupBadge } from '@/components/group-badge'
 import { PublicLayout } from '@/components/layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import { IconBadge } from '@/components/ui/icon-badge'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Sheet,
   SheetContent,
@@ -689,7 +691,8 @@ function ModelHeader(props: { model: PricingModel; inDrawer?: boolean }) {
         {category !== 'embedding' && category !== 'rerank' && (
           <Button
             size='sm'
-            className='h-8 shrink-0 gap-1.5 px-3 text-xs'
+            title={t('Try in Playground')}
+            className='shrink-0 gap-1.5 max-sm:px-2'
             render={
               <Link
                 to='/playground'
@@ -698,16 +701,10 @@ function ModelHeader(props: { model: PricingModel; inDrawer?: boolean }) {
             }
           >
             <FlaskConical className='size-3.5' />
-            <span>{t('Try in Playground')}</span>
+            <span className='max-sm:sr-only'>{t('Try in Playground')}</span>
           </Button>
         )}
       </div>
-
-      {model.description && (
-        <p className='text-muted-foreground text-xs leading-relaxed sm:text-[13px]'>
-          {model.description}
-        </p>
-      )}
 
       {(capabilityBadges.length > 0 || maxOutLabel) && (
         <div className='flex flex-wrap items-center gap-1.5'>
@@ -757,8 +754,8 @@ function PricingHeroStrip(props: {
     primaryCols.length > 0 ? primaryCols : activeTier.columns.slice(0, 2)
   const hasDiscountAdvantage = Boolean(
     bestGroup &&
-      (bestGroup.discount.kind === 'discount' ||
-        bestGroup.discount.kind === 'free')
+    (bestGroup.discount.kind === 'discount' ||
+      bestGroup.discount.kind === 'free')
   )
 
   const renderMetricValues = (mode: 'official' | 'best') => {
@@ -860,8 +857,11 @@ function PricingHeroStrip(props: {
       >
         <div>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <span className='text-foreground text-xs font-semibold'>
+            <span className='text-foreground inline-flex items-center gap-1.5 text-xs font-semibold'>
               {t('Official Price')}
+              <FieldHelpTooltip>
+                {t('Official standard benchmark rate')}
+              </FieldHelpTooltip>
             </span>
             <div className='flex items-center gap-1.5'>
               {hasMultipleTiers && (
@@ -876,9 +876,6 @@ function PricingHeroStrip(props: {
           </div>
           {renderMetricValues('official')}
         </div>
-        <p className='text-muted-foreground mt-3 text-[11px]'>
-          {t('Official standard benchmark rate')}
-        </p>
       </div>
 
       {/* Best Group Price card */}
@@ -897,9 +894,7 @@ function PricingHeroStrip(props: {
             <div className='flex flex-wrap items-center justify-between gap-2'>
               <div className='flex min-w-0 items-center gap-1.5'>
                 <span className='text-foreground text-xs font-semibold'>
-                  {groups.length > 1
-                    ? t('Best Group Price')
-                    : t('Group Price')}
+                  {groups.length > 1 ? t('Best Group Price') : t('Group Price')}
                 </span>
                 <GroupBadge group={bestGroup.group} size='sm' />
               </div>
@@ -993,9 +988,9 @@ function PricingTierSwitcher(props: {
               data-active={isActive ? 'true' : undefined}
               onClick={() => props.onSelectTier(idx)}
               className={cn(
-                'inline-flex items-center gap-2 rounded-lg border px-3 py-1 text-left text-xs transition-all',
+                'inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-1 text-left text-xs font-medium wrap-anywhere transition-colors',
                 isActive
-                  ? 'border-primary/45 bg-primary/12 text-primary font-semibold shadow-2xs'
+                  ? 'border-primary/45 bg-primary/12 text-primary shadow-2xs'
                   : 'border-border/80 bg-card text-foreground hover:border-border hover:bg-muted/60'
               )}
             >
@@ -1163,7 +1158,7 @@ function GroupComparisonCard(props: {
       {view.kind === 'special' && (
         <div className='divide-border/70 divide-y'>
           {groups.length > 0 && (
-            <div className='overflow-x-auto'>
+            <ScrollArea orientation='horizontal'>
               <table className='w-full text-sm'>
                 <thead data-slot='table-header'>
                   <tr className='border-border/70 text-muted-foreground border-b text-[11px] font-medium'>
@@ -1213,16 +1208,14 @@ function GroupComparisonCard(props: {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           )}
 
-          <div className='bg-amber-500/10 p-4'>
-            <div className='text-xs font-semibold text-amber-800 dark:text-amber-300'>
-              {t('Special billing expression')}
-            </div>
-            <p className='text-muted-foreground mt-0.5 text-xs'>
+          <div className='flex items-center gap-1.5 bg-amber-500/10 p-4 text-xs font-semibold text-amber-800 dark:text-amber-300'>
+            {t('Special billing expression')}
+            <FieldHelpTooltip>
               {t('Unable to parse structured pricing')}
-            </p>
+            </FieldHelpTooltip>
           </div>
         </div>
       )}
@@ -1230,7 +1223,7 @@ function GroupComparisonCard(props: {
       {view.kind !== 'special' && activeTier && (
         <>
           {/* Desktop unified comparison table (Official row pinned first) */}
-          <div className='hidden overflow-x-auto sm:block'>
+          <ScrollArea orientation='horizontal' className='hidden sm:block'>
             <table className='w-full text-sm'>
               <thead data-slot='table-header'>
                 <tr className='border-border/80 text-muted-foreground border-b text-[11px]'>
@@ -1362,7 +1355,7 @@ function GroupComparisonCard(props: {
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollArea>
 
           {/* Mobile comparison list */}
           <div className='divide-border/70 divide-y sm:hidden'>
@@ -1615,6 +1608,11 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
   return (
     <div className='@container/details space-y-4'>
       {!props.hideHeader && <ModelHeader model={props.model} />}
+      {props.model.description && (
+        <p className='text-muted-foreground text-xs leading-relaxed wrap-anywhere sm:text-[13px]'>
+          {props.model.description}
+        </p>
+      )}
 
       {pricingView.tiers.length > 1 && (
         <PricingTierSwitcher

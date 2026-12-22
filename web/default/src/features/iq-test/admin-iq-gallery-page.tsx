@@ -506,14 +506,16 @@ export function AdminIQGalleryPage({
                 </div>
               </div>
 
-              {settingsQuery.isPending ? (
+              {settingsQuery.isPending && (
                 <div className='text-muted-foreground flex items-center gap-2 py-10 text-sm'>
                   <Loader2 className='size-4 animate-spin' />
                   <span>{t('Loading...')}</span>
                 </div>
-              ) : settingsQuery.isError ? (
+              )}
+              {settingsQuery.isError && (
                 <p className='text-destructive text-sm'>{t('Request failed')}</p>
-              ) : filteredTasks.length === 0 ? (
+              )}
+              {settingsQuery.isSuccess && filteredTasks.length === 0 && (
                 <div className='bg-card/60 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed py-12 text-center'>
                   <Sparkles className='text-muted-foreground/60 size-7' />
                   <p className='text-muted-foreground text-sm'>
@@ -533,7 +535,8 @@ export function AdminIQGalleryPage({
                     </Button>
                   )}
                 </div>
-              ) : (
+              )}
+              {settingsQuery.isSuccess && filteredTasks.length > 0 && (
                 <div className='grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3'>
                   {filteredTasks.map(({ task, idx }) => {
                     const s = task.schedule
@@ -724,21 +727,24 @@ export function AdminIQGalleryPage({
                 </div>
               </div>
 
-              {resultsQuery.isPending ? (
+              {resultsQuery.isPending && (
                 <div className='text-muted-foreground flex items-center gap-2 py-10 text-sm'>
                   <Loader2 className='size-4 animate-spin' />
                   <span>{t('Loading...')}</span>
                 </div>
-              ) : resultsQuery.isError ? (
+              )}
+              {resultsQuery.isError && (
                 <p className='text-destructive text-sm'>{t('Request failed')}</p>
-              ) : filteredResults.length === 0 ? (
+              )}
+              {resultsQuery.isSuccess && filteredResults.length === 0 && (
                 <div className='bg-card/60 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed py-12 text-center'>
                   <Sparkles className='text-muted-foreground/60 size-7' />
                   <p className='text-muted-foreground text-sm'>
                     {t('No test results yet')}
                   </p>
                 </div>
-              ) : (
+              )}
+              {resultsQuery.isSuccess && filteredResults.length > 0 && (
                 <div className='grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3'>
                   {filteredResults.map((item) => (
                     <article
@@ -941,7 +947,7 @@ export function AdminIQGalleryPage({
           if (!open) setPreviewResult(null)
         }}
       >
-        <DialogContent className='sm:max-w-4xl'>
+        <DialogContent className='max-h-[94dvh] auto-rows-max grid-cols-1 overflow-y-auto sm:max-w-4xl'>
           {previewResult && (
             <>
               <DialogHeader className='pr-8'>

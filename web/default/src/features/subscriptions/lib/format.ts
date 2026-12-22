@@ -155,6 +155,32 @@ export function formatWindowTitle(
   return `${sec}s`
 }
 
+export function getBillingUnitDetails(
+  unit: SubscriptionBillingUnit | undefined,
+  t: TFunction
+) {
+  if (unit === 'tokens') {
+    return {
+      label: t('By tokens'),
+      description: t(
+        'All input and output tokens count equally. Cached input counts once.'
+      ),
+    }
+  }
+  if (unit === 'requests') {
+    return {
+      label: t('Per Request'),
+      description: t(
+        'Each matching request counts once on success, even when streamed.'
+      ),
+    }
+  }
+  return {
+    label: t('By amount'),
+    description: t('Deduct monetary quota across eligible models'),
+  }
+}
+
 export function formatAllowance(
   value: number,
   unit: SubscriptionBillingUnit | undefined,

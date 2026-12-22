@@ -188,18 +188,16 @@ export function SettingsCategoryCard(props: {
         props.className
       )}
     >
-      <div className='bg-muted/25 flex flex-col gap-1.5 px-5 py-4'>
+      <div className='bg-muted/25 px-5 py-4'>
         <div className='flex items-center gap-2'>
           <h3 className='text-foreground text-sm font-semibold tracking-tight'>
             {props.title}
           </h3>
+          {props.description && (
+            <FieldHelpTooltip>{props.description}</FieldHelpTooltip>
+          )}
           {props.badge}
         </div>
-        {props.description ? (
-          <p className='text-muted-foreground text-xs leading-relaxed'>
-            {props.description}
-          </p>
-        ) : null}
       </div>
       <div className={cn('min-w-0 p-5', props.contentClassName)}>
         {props.children}

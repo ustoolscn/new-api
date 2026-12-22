@@ -23,21 +23,34 @@ import { cn } from '@/lib/utils'
 function ScrollArea({
   className,
   children,
+  orientation = 'vertical',
   ...props
-}: ScrollAreaPrimitive.Root.Props) {
+}: ScrollAreaPrimitive.Root.Props & {
+  orientation?: 'horizontal' | 'vertical'
+}) {
   return (
     <ScrollAreaPrimitive.Root
       data-slot='scroll-area'
-      className={cn('relative', className)}
+      className={cn(
+        'relative',
+        // Horizontal gutters aren't covered by scrollbar-gutter. Reserve
+        // the height of our absolute track even while it is unmounted.
+        orientation === 'horizontal' && 'min-w-0 pb-2.5',
+        className
+      )}
       {...props}
     >
       <ScrollAreaPrimitive.Viewport
         data-slot='scroll-area-viewport'
         className='focus-visible:ring-ring/50 size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:outline-1'
       >
-        {children}
+        {orientation === 'horizontal' ? (
+          <ScrollAreaPrimitive.Content>{children}</ScrollAreaPrimitive.Content>
+        ) : (
+          children
+        )}
       </ScrollAreaPrimitive.Viewport>
-      <ScrollBar />
+      <ScrollBar orientation={orientation} />
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>
   )

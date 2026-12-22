@@ -60,6 +60,20 @@ For commercial licensing, please contact support@quantumnous.com
     @apply bg-background overflow-x-hidden font-sans;
     scrollbar-gutter: stable;
   }
+  /* A modal can scroll on the popup itself or on a separate body. The
+     viewport gutter does not reserve space inside either scrollport. */
+  :where(
+    [data-slot='dialog-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='sheet-content'],
+    [data-slot='drawer-content'],
+    [data-slot='popover-content']
+  ) {
+    &:is(.overflow-y-auto, .overflow-auto),
+    :is(.overflow-y-auto, .overflow-auto) {
+      scrollbar-gutter: stable;
+    }
+  }
   body {
     @apply bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar min-h-svh w-full;
     /* Font is driven by the theme's font axis via `--font-body`

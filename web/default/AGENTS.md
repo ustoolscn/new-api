@@ -126,12 +126,14 @@
 - 响应式采用移动优先与 Tailwind 断点（`sm:`、`md:`、`lg:` 等）；主题与暗色用 CSS 变量与 `dark:`，自定义样式集中在 `src/styles/`，组件内尽量少写自定义 CSS。
 - **严禁同域/同页 Tab 切换抖动（强约束）**：
   - 全局 `html` 必须保留 `scrollbar-gutter: stable`（见 `src/styles/index.css`），始终预留垂直滚动条槽位，严禁在短页（无滚动条）与长页（有滚动条）切换或打开弹窗锁滚动时出现页面整体左右横跳。
+  - **弹窗、抽屉和浮层内部也必须预留滚动条位置**。在实际纵向滚动容器使用 `overflow-y-auto` 或 `overflow-auto`，复用 `src/styles/index.css` 的浮层规则。抽屉正文优先用 `sideDrawerFormClassName`。横向滚动的标签栏和宽表格使用 `<ScrollArea orientation='horizontal'>` 单独预留轨道高度。双向滚动时纵向留给正文，横向留给宽内容。开启非覆盖式滚动条，实测长短标签页、不同计费档位和窄屏切换，确认内容宽度及标题和标签栏位置变化为 0px。
   - 多子 Tab 页面（含 `SettingsPageFrame`、`SectionPageLayout`）顶部 `<h1>` 必须固定为所属域标题，且页头行锁定最小高度（`min-h-8`）与固定行高（`leading-7`），描述使用 `min-w-0 flex-1 truncate` 防止把右侧按钮挤下换行；切换任意同域子 Tab 时，页头高度与子 Tab 栏 `y` 坐标位移必须为 `0px`。
   - 页头操作栏（`SettingsPageActionsPortal`、`SectionPageLayout.Actions`）及同页各卡片头按钮**统一使用标准 `<Button size='sm'>`（28px）和 `<Button size='icon-sm'>`（28px）**，严禁私自覆写 `h-8`、`size-8`、`h-9` 或改动字号导致同页/跨 Tab 按钮大小不一致；同级卡片标题统一使用 `text-sm font-semibold tracking-tight`。
   - 禁止给 `button` / `[role='button']` 设置全局 `:active { transform: scale(...) }`，避免点击卡片或折叠行内子按钮时父容器整行缩小。
   - 禁止将 `line-clamp-*` 与 `py-*` / `pb-*` 写在同一元素上（Chromium 下溢出文本会渗入 `padding-bottom` 被裁半），须外层容器写 `padding`、内层 `<p className='line-clamp-*'>` 截断。
   - 弹窗标题栏若有右对齐时间戳/元信息，必须在 `DialogHeader` 预留 `pr-8` 避免与右上角关闭 `×` 重叠。
-  - 管理端冗长说明文案一律收入标签旁的 `<FieldHelpTooltip>` 感叹号气泡；表格/卡片行外已直接摆放的按钮严禁在 `...` 更多菜单中重复出现。
+  - **管理端说明文案一律使用标题、标签或选项旁的 `<FieldHelpTooltip>` 气泡**。表单外层使用 `<FormDescriptionModeProvider mode='tooltip'>`，将 `FormLabel` 和 `FormDescription` 放在同一个 `FormItem` 中。禁止在容器内插入解释段落、条件提示和选项小字。帮助按钮须可悬停、键盘聚焦和触屏点按，且不得触发相邻控件。实际数据、校验错误和必要的风险确认保持可见。
+  - 表格或卡片行外已直接摆放的按钮严禁在 `...` 更多菜单中重复出现。
 
 ### 3.11 文件组织
 

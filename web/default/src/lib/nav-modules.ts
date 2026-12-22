@@ -22,7 +22,20 @@ export type ModuleAccess = { enabled: boolean; requireAuth: boolean }
 
 export type HeaderNavModule = 'rankings' | 'pricing'
 
+export const HEADER_NAV_KEYS = [
+  'home',
+  'console',
+  'pricing',
+  'serviceStatus',
+  'rankings',
+  'docs',
+  'about',
+] as const
+
+export type HeaderNavKey = (typeof HEADER_NAV_KEYS)[number]
+
 export type HeaderNavModules = {
+  order: HeaderNavKey[]
   home: boolean
   console: boolean
   pricing: ModuleAccess
@@ -30,10 +43,11 @@ export type HeaderNavModules = {
   docs: boolean
   serviceStatus: boolean
   about: boolean
-  [key: string]: boolean | ModuleAccess
+  [key: string]: boolean | ModuleAccess | HeaderNavKey[]
 }
 
-const DEFAULT_HEADER_NAV_MODULES: HeaderNavModules = {
+export const HEADER_NAV_DEFAULT: HeaderNavModules = {
+  order: [...HEADER_NAV_KEYS],
   home: true,
   console: true,
   pricing: { enabled: true, requireAuth: false },
@@ -44,15 +58,16 @@ const DEFAULT_HEADER_NAV_MODULES: HeaderNavModules = {
 }
 
 const DEFAULTS: Record<HeaderNavModule, ModuleAccess> = {
-  pricing: DEFAULT_HEADER_NAV_MODULES.pricing,
-  rankings: DEFAULT_HEADER_NAV_MODULES.rankings,
+  pricing: HEADER_NAV_DEFAULT.pricing,
+  rankings: HEADER_NAV_DEFAULT.rankings,
 }
 
 function cloneHeaderNavDefaults(): HeaderNavModules {
   return {
-    ...DEFAULT_HEADER_NAV_MODULES,
-    pricing: { ...DEFAULT_HEADER_NAV_MODULES.pricing },
-    rankings: { ...DEFAULT_HEADER_NAV_MODULES.rankings },
+    ...HEADER_NAV_DEFAULT,
+    order: [...HEADER_NAV_KEYS],
+    pricing: { ...HEADER_NAV_DEFAULT.pricing },
+    rankings: { ...HEADER_NAV_DEFAULT.rankings },
   }
 }
 
@@ -106,12 +121,26 @@ function parseHeaderNavRecord(raw: unknown): Record<string, unknown> | null {
   }
 }
 
+// Retain each known entry once, including hidden entries. Older settings
+// have no order, and newly introduced links follow the saved ones.
+function normalizeHeaderNavOrder(raw: unknown): HeaderNavKey[] {
+  if (!Array.isArray(raw)) return [...HEADER_NAV_KEYS]
+  const keys = raw.filter((key): key is HeaderNavKey =>
+    HEADER_NAV_KEYS.some((entry) => entry === key)
+  )
+  return [...new Set([...keys, ...HEADER_NAV_KEYS])]
+}
+
 export function parseHeaderNavModules(raw: unknown): HeaderNavModules {
   const result = cloneHeaderNavDefaults()
   const parsed = parseHeaderNavRecord(raw)
   if (!parsed) return result
 
   Object.entries(parsed).forEach(([key, value]) => {
+    if (key === 'order') {
+      result.order = normalizeHeaderNavOrder(value)
+      return
+    }
     if (key === 'pricing') {
       result.pricing = parseAccess(value, result.pricing)
       return
@@ -142,6 +171,15 @@ export function parseHeaderNavModulesFromStatus(
   status: Record<string, unknown> | null
 ): HeaderNavModules {
   return parseHeaderNavModules(status?.HeaderNavModules)
+}
+
+export function visibleHeaderNavKeys(
+  modules: HeaderNavModules
+): HeaderNavKey[] {
+  return modules.order.filter((key) => {
+    const entry = modules[key]
+    return typeof entry === 'boolean' ? entry : entry.enabled
+  })
 }
 
 function getCachedStatus(): Record<string, unknown> | null {

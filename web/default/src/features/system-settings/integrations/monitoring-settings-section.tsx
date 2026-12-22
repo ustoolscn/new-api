@@ -230,9 +230,31 @@ export function MonitoringSettingsSection({
   }, [defaultValues])
 
   const perfMetricsEnabled = form.watch('perf_metrics_setting.enabled')
-  const showTtft = form.watch('perf_metrics_setting.show_ttft')
-  const showCacheHitRate = form.watch('perf_metrics_setting.show_cache_hit_rate')
-
+  const displayMetrics = [
+    {
+      visible: 'perf_metrics_setting.show_ttft',
+      percentile: 'perf_metrics_setting.ttft_percentile',
+      title: t('Show first-token response on Service Status'),
+      label: t('First-token response percentile'),
+      description: t(
+        'Display first-token latency at the selected percentile on the public Service Status page.'
+      ),
+    },
+    {
+      visible: 'perf_metrics_setting.show_cache_hit_rate',
+      percentile: 'perf_metrics_setting.cache_hit_rate_percentile',
+      title: t('Show cache hit rates on Service Status'),
+      label: t('Cache hit rate percentile'),
+      description: [
+        t(
+          'Requests below 50% cache hit rate are excluded from cache percentile and sample count.'
+        ),
+        t(
+          'Hiding rates keeps collecting statistics and preserves historical data.'
+        ),
+      ].join(' '),
+    },
+  ] as const
   const onSubmit = async (values: MonitoringFormValues) => {
     const normalized = normalizeFormValues(values)
     const updates = (
@@ -304,137 +326,54 @@ export function MonitoringSettingsSection({
             )}
           >
             <div className='space-y-4'>
-              <div className='divide-border/50 divide-y'>
-                <FormField
-                  control={form.control}
-                  name='perf_metrics_setting.enabled'
-                  render={({ field }) => (
-                    <SettingsSwitchItem className='pt-0'>
-                      <SettingsSwitchContent>
-                        <FormLabel>
-                          {t('Enable model performance metrics')}
-                        </FormLabel>
-                        <FormDescription>
-                          {t(
-                            'Collect relay latency and success-rate metrics for the model square.'
-                          )}
-                        </FormDescription>
-                      </SettingsSwitchContent>
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                    </SettingsSwitchItem>
-                  )}
-                />
+              <FormField
+                control={form.control}
+                name='perf_metrics_setting.enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem className='py-0'>
+                    <SettingsSwitchContent>
+                      <FormLabel>
+                        {t('Enable model performance metrics')}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Collect relay latency and success-rate metrics for the model square.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
 
-                <FormField
-                  control={form.control}
-                  name='perf_metrics_setting.show_request_count'
-                  render={({ field }) => (
-                    <SettingsSwitchItem>
-                      <SettingsSwitchContent>
-                        <FormLabel>
-                          {t('Show request count on Service Status')}
-                        </FormLabel>
-                        <FormDescription>
-                          {t(
-                            'Display total and per-group request counts on the public Service Status page.'
-                          )}
-                        </FormDescription>
-                      </SettingsSwitchContent>
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                    </SettingsSwitchItem>
-                  )}
-                />
-
-                <div className='space-y-3 py-3'>
-                  <FormField
-                    control={form.control}
-                    name='perf_metrics_setting.show_ttft'
-                    render={({ field }) => (
-                      <SettingsSwitchItem className='py-0'>
-                        <SettingsSwitchContent>
-                          <FormLabel>
-                            {t('Show first-token response on Service Status')}
-                          </FormLabel>
-                          <FormDescription>
-                            {t(
-                              'Display first-token latency at the selected percentile on the public Service Status page.'
-                            )}
-                          </FormDescription>
-                        </SettingsSwitchContent>
-                        <FormControl>
-                          <Switch
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        </FormControl>
-                      </SettingsSwitchItem>
-                    )}
-                  />
-                  {showTtft ? (
-                    <FormField
-                      control={form.control}
-                      name='perf_metrics_setting.ttft_percentile'
-                      render={({ field }) => (
-                        <FormItem className='max-w-xs'>
-                          <FormLabel>
-                            {t('First-token response percentile')}
-                          </FormLabel>
-                          <Select
-                            items={PERCENTILE_OPTIONS}
-                            value={field.value}
-                            onValueChange={field.onChange}
-                          >
-                            <FormControl>
-                              <SelectTrigger>
-                                <SelectValue />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent alignItemWithTrigger={false}>
-                              <SelectGroup>
-                                {PERCENTILE_OPTIONS.map((option) => (
-                                  <SelectItem
-                                    key={option.value}
-                                    value={option.value}
-                                  >
-                                    {option.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  ) : null}
+              {/* Grouped Service Status public display toggles with inline percentile selectors */}
+              <div
+                id='service-status-display'
+                className='bg-muted/25 divide-border/60 scroll-mt-20 rounded-xl border'
+              >
+                <div className='border-border/60 border-b px-3.5 py-2'>
+                  <span className='text-muted-foreground text-xs font-medium'>
+                    {t('Service Status display')}
+                  </span>
                 </div>
-
-                <div className='space-y-3 pt-3 pb-0'>
+                <div className='divide-border/50 divide-y px-3.5'>
                   <FormField
                     control={form.control}
-                    name='perf_metrics_setting.show_cache_hit_rate'
+                    name='perf_metrics_setting.show_request_count'
                     render={({ field }) => (
-                      <SettingsSwitchItem className='py-0'>
+                      <SettingsSwitchItem>
                         <SettingsSwitchContent>
                           <FormLabel>
-                            {t('Show cache hit rates on Service Status')}
+                            {t('Show request count on Service Status')}
                           </FormLabel>
                           <FormDescription>
                             {t(
-                              'Requests below 50% cache hit rate are excluded from cache percentile and sample count.'
-                            )}{' '}
-                            {t(
-                              'Hiding rates keeps collecting statistics and preserves historical data.'
+                              'Display total and per-group request counts on the public Service Status page.'
                             )}
                           </FormDescription>
                         </SettingsSwitchContent>
@@ -447,43 +386,67 @@ export function MonitoringSettingsSection({
                       </SettingsSwitchItem>
                     )}
                   />
-                  {showCacheHitRate ? (
+
+                  {displayMetrics.map((metric) => (
                     <FormField
+                      key={metric.visible}
                       control={form.control}
-                      name='perf_metrics_setting.cache_hit_rate_percentile'
+                      name={metric.visible}
                       render={({ field }) => (
-                        <FormItem className='max-w-xs'>
-                          <FormLabel>
-                            {t('Cache hit rate percentile')}
-                          </FormLabel>
-                          <Select
-                            items={PERCENTILE_OPTIONS}
-                            value={field.value}
-                            onValueChange={field.onChange}
-                          >
-                            <FormControl>
-                              <SelectTrigger>
-                                <SelectValue />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent alignItemWithTrigger={false}>
-                              <SelectGroup>
-                                {PERCENTILE_OPTIONS.map((option) => (
-                                  <SelectItem
-                                    key={option.value}
-                                    value={option.value}
+                        <SettingsSwitchItem className='min-h-14'>
+                          <SettingsSwitchContent>
+                            <FormLabel>{metric.title}</FormLabel>
+                            <FormDescription>
+                              {metric.description}
+                            </FormDescription>
+                          </SettingsSwitchContent>
+                          <div className='flex shrink-0 items-center gap-2.5'>
+                            <FormField
+                              control={form.control}
+                              name={metric.percentile}
+                              render={({ field: percentile }) => (
+                                <FormItem>
+                                  <Select
+                                    items={PERCENTILE_OPTIONS}
+                                    value={percentile.value}
+                                    onValueChange={percentile.onChange}
+                                    disabled={!field.value}
                                   >
-                                    {option.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
+                                    <FormControl>
+                                      <SelectTrigger
+                                        className='bg-background h-8 w-20 font-mono text-xs sm:w-24'
+                                        aria-label={metric.label}
+                                      >
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                    </FormControl>
+                                    <SelectContent alignItemWithTrigger={false}>
+                                      <SelectGroup>
+                                        {PERCENTILE_OPTIONS.map((option) => (
+                                          <SelectItem
+                                            key={option.value}
+                                            value={option.value}
+                                          >
+                                            {option.label}
+                                          </SelectItem>
+                                        ))}
+                                      </SelectGroup>
+                                    </SelectContent>
+                                  </Select>
+                                </FormItem>
+                              )}
+                            />
+                            <FormControl>
+                              <Switch
+                                checked={field.value}
+                                onCheckedChange={field.onChange}
+                              />
+                            </FormControl>
+                          </div>
+                        </SettingsSwitchItem>
                       )}
                     />
-                  ) : null}
+                  ))}
                 </div>
               </div>
 

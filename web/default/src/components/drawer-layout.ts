@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createElement, type ReactNode } from 'react'
 
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { cn } from '@/lib/utils'
 
@@ -77,7 +78,7 @@ export function SideDrawerSectionHeader(props: {
 }) {
   return createElement(
     'div',
-    { className: cn('flex items-start gap-3', props.className) },
+    { className: cn('flex items-center gap-3', props.className) },
     props.icon
       ? createElement(
           IconBadge,
@@ -87,18 +88,14 @@ export function SideDrawerSectionHeader(props: {
       : null,
     createElement(
       'div',
-      { className: 'min-w-0 flex-1' },
+      { className: 'flex min-w-0 flex-1 items-center gap-1.5' },
       createElement(
         'h3',
         { className: 'text-sm leading-none font-semibold tracking-tight' },
         props.title
       ),
       props.description
-        ? createElement(
-            'p',
-            { className: 'text-muted-foreground mt-1 text-xs leading-5' },
-            props.description
-          )
+        ? createElement(FieldHelpTooltip, null, props.description)
         : null
     )
   )

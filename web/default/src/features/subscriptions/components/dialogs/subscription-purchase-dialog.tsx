@@ -26,6 +26,7 @@ import { GroupBadge } from '@/components/group-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import {
   Select,
   SelectContent,
@@ -59,6 +60,7 @@ import {
   formatDurationParts,
   formatAllowance,
   formatWindowRuleSummary,
+  getBillingUnitDetails,
   getEffectiveBillingOptions,
 } from '../../lib'
 import type { PlanRecord } from '../../types'
@@ -162,6 +164,8 @@ export function SubscriptionPurchaseDialog(props: Props) {
     (props.activeLimit || 0) > 0 &&
     (props.activeCount || 0) >= (props.activeLimit || 0)
   const limitReached = lifetimeLimitReached || activeLimitReached
+
+  const billingUnit = getBillingUnitDetails(plan.billing_unit, t)
 
   const handlePayStripe = async () => {
     setPaying(true)
@@ -325,21 +329,20 @@ export function SubscriptionPurchaseDialog(props: Props) {
           </div>
         )}
 
-        <div className='bg-muted/50 space-y-2.5 rounded-lg border p-3 sm:space-y-3 sm:p-4'>
-          <div className='flex justify-between'>
-            <span className='text-muted-foreground text-sm'>
-              {t('Plan Name')}
-            </span>
-            <span className='max-w-[200px] truncate text-sm font-medium'>
-              {plan.title}
-            </span>
-          </div>
-          <div className='flex items-center justify-between'>
-            <span className='text-muted-foreground text-sm'>
-              {t('Validity Period')}
-            </span>
-            <span className='flex items-center gap-1 text-sm'>
-              <CalendarClock className='h-3.5 w-3.5' />
+        {/* Plan summary */}
+        <div className='bg-muted/35 space-y-2.5 rounded-xl border p-3.5 text-sm'>
+          <div className='flex items-center justify-between gap-2'>
+            <div className='flex min-w-0 items-center gap-2'>
+              <span className='truncate font-semibold'>{plan.title}</span>
+              <Badge variant='secondary' className='h-5 px-1.5 text-[10px]'>
+                {billingUnit.label}
+              </Badge>
+              <FieldHelpTooltip ariaLabel={billingUnit.label}>
+                {billingUnit.description}
+              </FieldHelpTooltip>
+            </div>
+            <span className='text-muted-foreground inline-flex shrink-0 items-center gap-1 text-xs'>
+              <CalendarClock className='size-3.5' />
               {formatDurationParts(
                 activeOption?.duration_unit,
                 activeOption?.duration_value,
@@ -348,20 +351,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
               )}
             </span>
           </div>
-          {plan.billing_unit === 'requests' && (
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Each matching request counts once on success, even when streamed.'
-              )}
-            </p>
-          )}
-          {plan.billing_unit === 'tokens' && (
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'All input and output tokens count equally. Cached input counts once.'
-              )}
-            </p>
-          )}
+
           {quotaWindows.length > 0 ? (
             <div className='space-y-1'>
               <span className='text-muted-foreground text-sm'>

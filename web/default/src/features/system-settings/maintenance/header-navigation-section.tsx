@@ -17,12 +17,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Sparkles } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { Link } from '@tanstack/react-router'
+import {
+  ChevronDown,
+  ChevronUp,
+  GripVertical,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import { Button } from '@/components/ui/button'
+import { FieldHelpTooltip } from '@/components/ui/field-help-tooltip'
 import {
   Form,
   FormControl,
@@ -36,6 +45,8 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { AdminIQGalleryPage } from '@/features/iq-test/admin-iq-gallery-page'
+import { HEADER_NAV_KEYS, type HeaderNavKey } from '@/lib/nav-modules'
+import { cn } from '@/lib/utils'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import {
@@ -44,6 +55,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import {
   HEADER_NAV_DEFAULT,
@@ -52,6 +64,7 @@ import {
 } from './config'
 
 const headerNavSchema = z.object({
+  order: z.array(z.enum(HEADER_NAV_KEYS)),
   home: z.boolean(),
   console: z.boolean(),
   pricingEnabled: z.boolean(),
@@ -70,6 +83,7 @@ const headerNavSchema = z.object({
 type HeaderNavFormValues = z.infer<typeof headerNavSchema>
 type HeaderNavBooleanKey = Exclude<
   keyof HeaderNavFormValues,
+  | 'order'
   | 'rankingsDisplayMultiplier'
   | 'rankingsDisplayJitterRatio'
   | 'docsLink'
@@ -104,41 +118,19 @@ const toFormValues = (
   docsLink: string,
   aboutContent: string
 ): HeaderNavFormValues => ({
-  home:
-    config.home === undefined ? HEADER_NAV_DEFAULT.home : Boolean(config.home),
-  console:
-    config.console === undefined
-      ? HEADER_NAV_DEFAULT.console
-      : Boolean(config.console),
-  pricingEnabled:
-    config.pricing?.enabled === undefined
-      ? HEADER_NAV_DEFAULT.pricing.enabled
-      : Boolean(config.pricing.enabled),
-  pricingRequireAuth:
-    config.pricing?.requireAuth === undefined
-      ? HEADER_NAV_DEFAULT.pricing.requireAuth
-      : Boolean(config.pricing.requireAuth),
-  rankingsEnabled:
-    config.rankings?.enabled === undefined
-      ? HEADER_NAV_DEFAULT.rankings.enabled
-      : Boolean(config.rankings.enabled),
-  rankingsRequireAuth:
-    config.rankings?.requireAuth === undefined
-      ? HEADER_NAV_DEFAULT.rankings.requireAuth
-      : Boolean(config.rankings.requireAuth),
+  order: config.order,
+  home: config.home,
+  console: config.console,
+  pricingEnabled: config.pricing.enabled,
+  pricingRequireAuth: config.pricing.requireAuth,
+  rankingsEnabled: config.rankings.enabled,
+  rankingsRequireAuth: config.rankings.requireAuth,
   rankingsDisplayMultiplier: parseDisplayNumber(multiplier, 1),
   rankingsDisplayJitterRatio: parseDisplayNumber(jitterRatio, 0),
-  docs:
-    config.docs === undefined ? HEADER_NAV_DEFAULT.docs : Boolean(config.docs),
+  docs: config.docs,
   docsLink: docsLink ?? '',
-  serviceStatus:
-    config.serviceStatus === undefined
-      ? HEADER_NAV_DEFAULT.serviceStatus
-      : Boolean(config.serviceStatus),
-  about:
-    config.about === undefined
-      ? HEADER_NAV_DEFAULT.about
-      : Boolean(config.about),
+  serviceStatus: config.serviceStatus,
+  about: config.about,
   aboutContent: aboutContent ?? '',
 })
 
@@ -175,13 +167,30 @@ export function HeaderNavigationSection({
     defaultValues: formDefaults,
   })
 
-  useEffect(() => {
-    form.reset(formDefaults)
-  }, [formDefaults, form])
+  useResetForm(form, formDefaults)
+
+  const order = form.watch('order')
+  const [dragging, setDragging] = useState<HeaderNavKey>()
+  const [target, setTarget] = useState<HeaderNavKey>()
+
+  function moveEntry(key: HeaderNavKey, to: number) {
+    const from = order.indexOf(key)
+    if (from === to || from < 0 || to < 0 || to >= order.length) return
+    const next = [...order]
+    next.splice(from, 1)
+    next.splice(to, 0, key)
+    form.setValue('order', next, { shouldDirty: true })
+  }
+
+  function endDrag() {
+    setDragging(undefined)
+    setTarget(undefined)
+  }
 
   const onSubmit = async (values: HeaderNavFormValues) => {
     const payload: HeaderNavModulesConfig = {
       ...config,
+      order: values.order,
       home: values.home,
       console: values.console,
       docs: values.docs,
@@ -257,75 +266,79 @@ export function HeaderNavigationSection({
         '0',
         form.getValues('docsLink'),
         form.getValues('aboutContent')
-      )
+      ),
+      { keepDefaultValues: true }
     )
   }
 
   const currentDocsLink = form.watch('docsLink')?.trim()
   const hasAboutContent = Boolean(form.watch('aboutContent')?.trim())
 
-  const navRows: Array<{
-    enabledKey: HeaderNavBooleanKey
-    requireAuthKey?: HeaderNavBooleanKey
-    title: string
-    path: string
-    description: string
-    fixedAuthLabel?: string
-  }> = [
+  const navRows: Record<
+    HeaderNavKey,
     {
+      enabledKey: HeaderNavBooleanKey
+      requireAuthKey?: HeaderNavBooleanKey
+      title: string
+      path: string
+      description: string
+      fixedAuthLabel?: string
+    }
+  > = {
+    home: {
       enabledKey: 'home',
       title: t('Home'),
       path: '/',
       description: t('Landing page with system overview.'),
       fixedAuthLabel: t('Public'),
     },
-    {
+    console: {
       enabledKey: 'console',
       title: t('Console'),
       path: '/dashboard',
       description: t('User dashboard and quota controls.'),
       fixedAuthLabel: t('Login required'),
     },
-    {
+    pricing: {
       enabledKey: 'pricingEnabled',
       requireAuthKey: 'pricingRequireAuth',
       title: t('Model Square'),
       path: '/pricing',
       description: t('Public model catalog and pricing page.'),
     },
-    {
+    rankings: {
       enabledKey: 'rankingsEnabled',
       requireAuthKey: 'rankingsRequireAuth',
       title: t('Rankings'),
       path: '/rankings',
       description: t('Public rankings page based on live usage data.'),
     },
-    {
+    serviceStatus: {
       enabledKey: 'serviceStatus',
       title: t('Service Status'),
       path: '/service-status',
       description: t('Public service health, performance, and IQ gallery.'),
       fixedAuthLabel: t('Public'),
     },
-    {
+    docs: {
       enabledKey: 'docs',
       title: t('Docs'),
       path: currentDocsLink || t('External link'),
       description: t('Documentation or external knowledge base.'),
       fixedAuthLabel: t('Public'),
     },
-    {
+    about: {
       enabledKey: 'about',
       title: t('About'),
       path: '/about',
       description: t('Static page or embedded URL describing the platform.'),
       fixedAuthLabel: t('Public'),
     },
-  ]
+  }
 
-  const scrollToSection = (elementId: string) => {
+  const scrollToGallery = () => {
     document
-      .getElementById(elementId)
+      .querySelector('#iq-gallery-card')
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
@@ -351,36 +364,79 @@ export function HeaderNavigationSection({
             contentClassName='p-0'
           >
             <div className='divide-border/60 divide-y'>
-              <div className='bg-muted/30 text-muted-foreground hidden grid-cols-[minmax(0,1fr)_88px_150px] items-center gap-3 px-4 py-2 text-[11px] font-medium tracking-wider uppercase sm:grid'>
+              <div className='bg-muted/30 text-muted-foreground hidden grid-cols-[minmax(0,1fr)_64px_120px_64px] items-center gap-3 px-4 py-2 text-[11px] font-medium tracking-wider uppercase sm:grid'>
                 <span>{t('Navigation Entry')}</span>
                 <span className='text-center'>{t('Visible')}</span>
                 <span className='text-right'>{t('Access Rule')}</span>
+                <span className='text-center'>{t('Sort Order')}</span>
               </div>
 
-              {navRows.map((row) => {
+              {order.map((key, index) => {
+                const row = navRows[key]
                 const enabled = Boolean(form.watch(row.enabledKey))
                 return (
                   <div
-                    key={row.enabledKey}
-                    className='flex flex-col gap-2 px-4 py-2.5 sm:grid sm:grid-cols-[minmax(0,1fr)_88px_150px] sm:items-center sm:gap-3'
+                    key={key}
+                    onDragOver={(event) => {
+                      if (!dragging) return
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'move'
+                      setTarget(key)
+                    }}
+                    onDrop={(event) => {
+                      if (!dragging) return
+                      event.preventDefault()
+                      moveEntry(dragging, index)
+                      endDrag()
+                    }}
+                    className={cn(
+                      'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-4 py-2.5 sm:grid-cols-[minmax(0,1fr)_64px_120px_64px] sm:gap-3',
+                      target === key && 'bg-primary/5',
+                      dragging === key && 'opacity-50'
+                    )}
                   >
-                    <div className='min-w-0'>
-                      <div className='flex flex-wrap items-center gap-2'>
+                    <div className='flex min-w-0 items-center gap-2'>
+                      <span
+                        draggable
+                        aria-hidden
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = 'move'
+                          event.dataTransfer.setData('text/plain', key)
+                          setDragging(key)
+                        }}
+                        onDragEnd={endDrag}
+                        className='text-muted-foreground hidden shrink-0 cursor-grab py-1 active:cursor-grabbing sm:block'
+                      >
+                        <GripVertical className='size-4' />
+                      </span>
+                      <div className='flex min-w-0 flex-wrap items-center gap-2'>
                         <span className='text-foreground text-sm font-medium'>
                           {row.title}
                         </span>
-                        <span className='text-muted-foreground max-w-[260px] truncate font-mono text-[11px]'>
+                        <FieldHelpTooltip>{row.description}</FieldHelpTooltip>
+                        <span className='text-muted-foreground max-w-full truncate font-mono text-[11px]'>
                           {row.path}
                         </span>
-                        {row.enabledKey === 'serviceStatus' && (
-                          <button
-                            type='button'
-                            onClick={() => scrollToSection('iq-gallery-card')}
-                            className='border-primary/25 bg-primary/5 text-primary hover:bg-primary/10 inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors'
-                          >
-                            <Sparkles className='size-3' />
-                            {t('IQ Gallery')}
-                          </button>
+                        {key === 'serviceStatus' && (
+                          <>
+                            <Link
+                              to='/system-settings/operations/$section'
+                              params={{ section: 'alerts' }}
+                              hash='service-status-display'
+                              className='text-primary inline-flex items-center gap-1 text-xs hover:underline'
+                            >
+                              <SlidersHorizontal className='size-3' />
+                              {t('Service Status display')}
+                            </Link>
+                            <button
+                              type='button'
+                              onClick={scrollToGallery}
+                              className='text-primary inline-flex items-center gap-1 text-xs hover:underline'
+                            >
+                              <Sparkles className='size-3' />
+                              {t('IQ Gallery')}
+                            </button>
+                          </>
                         )}
                         {row.enabledKey === 'about' && hasAboutContent && (
                           <span className='bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[10px] font-medium'>
@@ -388,12 +444,9 @@ export function HeaderNavigationSection({
                           </span>
                         )}
                       </div>
-                      <p className='text-muted-foreground truncate text-xs'>
-                        {row.description}
-                      </p>
                     </div>
 
-                    <div className='flex items-center justify-between sm:justify-center'>
+                    <div className='flex items-center gap-2 sm:justify-center'>
                       <span className='text-muted-foreground text-xs sm:hidden'>
                         {t('Visible')}
                       </span>
@@ -401,18 +454,20 @@ export function HeaderNavigationSection({
                         control={form.control}
                         name={row.enabledKey}
                         render={({ field }) => (
-                          <FormControl>
-                            <Switch
-                              checked={field.value}
-                              onCheckedChange={field.onChange}
-                              aria-label={row.title}
-                            />
-                          </FormControl>
+                          <FormItem>
+                            <FormControl>
+                              <Switch
+                                checked={field.value}
+                                onCheckedChange={field.onChange}
+                                aria-label={row.title}
+                              />
+                            </FormControl>
+                          </FormItem>
                         )}
                       />
                     </div>
 
-                    <div className='flex items-center justify-between sm:justify-end'>
+                    <div className='flex items-center justify-end gap-2'>
                       <span className='text-muted-foreground text-xs sm:hidden'>
                         {t('Access Rule')}
                       </span>
@@ -421,16 +476,19 @@ export function HeaderNavigationSection({
                           control={form.control}
                           name={row.requireAuthKey}
                           render={({ field }) => (
-                            <label className='text-muted-foreground inline-flex cursor-pointer items-center gap-2 text-xs'>
-                              <span>{t('Login required')}</span>
+                            <FormItem className='inline-flex items-center gap-2'>
+                              <FormLabel className='text-muted-foreground cursor-pointer text-xs font-normal'>
+                                {t('Login required')}
+                              </FormLabel>
                               <FormControl>
                                 <Switch
                                   checked={field.value}
                                   onCheckedChange={field.onChange}
+                                  aria-label={`${row.title} · ${t('Login required')}`}
                                   disabled={!enabled}
                                 />
                               </FormControl>
-                            </label>
+                            </FormItem>
                           )}
                         />
                       ) : (
@@ -438,6 +496,28 @@ export function HeaderNavigationSection({
                           {row.fixedAuthLabel}
                         </span>
                       )}
+                    </div>
+                    <div className='col-start-2 row-start-1 flex justify-center gap-1 sm:col-start-4'>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon-sm'
+                        aria-label={`${t('Move up')} ${row.title}`}
+                        disabled={index === 0}
+                        onClick={() => moveEntry(key, index - 1)}
+                      >
+                        <ChevronUp />
+                      </Button>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon-sm'
+                        aria-label={`${t('Move down')} ${row.title}`}
+                        disabled={index === order.length - 1}
+                        onClick={() => moveEntry(key, index + 1)}
+                      >
+                        <ChevronDown />
+                      </Button>
                     </div>
                   </div>
                 )

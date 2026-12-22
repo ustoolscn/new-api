@@ -20,7 +20,11 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
-import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
+import {
+  parseHeaderNavModulesFromStatus,
+  visibleHeaderNavKeys,
+  type HeaderNavKey,
+} from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
 export type TopNavLink = {
@@ -31,23 +35,10 @@ export type TopNavLink = {
   external?: boolean
 }
 
-/**
- * Generate top navigation links based on HeaderNavModules configuration from backend /api/status
- * Backend format example (stringified JSON):
- * {
- *   home: true,
- *   console: true,
- *   pricing: { enabled: true, requireAuth: false },
- *   rankings: { enabled: true, requireAuth: false },
- *   docs: true,
- *   serviceStatus: true,
- *   about: true
- * }
- */
 export function useTopNavLinks(): TopNavLink[] {
   const { t } = useTranslation()
   const { status } = useStatus()
-  const { auth } = useAuthStore()
+  const isAuthed = useAuthStore((state) => !!state.auth.user)
 
   // Parse HeaderNavModules
   const modules = useMemo(() => {
@@ -59,51 +50,25 @@ export function useTopNavLinks(): TopNavLink[] {
   // Documentation link (may be external)
   const docsLink: string | undefined = status?.docs_link as string | undefined
 
-  const isAuthed = !!auth?.user
-
-  const links: TopNavLink[] = []
-
-  // Home
-  if (modules?.home !== false) {
-    links.push({ title: t('Home'), href: '/' })
+  const links: Record<HeaderNavKey, TopNavLink> = {
+    home: { title: t('Home'), href: '/' },
+    console: { title: t('Console'), href: '/dashboard' },
+    pricing: {
+      title: t('Model Square'),
+      href: '/pricing',
+      requiresAuth: modules.pricing.requireAuth && !isAuthed,
+    },
+    rankings: {
+      title: t('Rankings'),
+      href: '/rankings',
+      requiresAuth: modules.rankings.requireAuth && !isAuthed,
+    },
+    serviceStatus: { title: t('Service Status'), href: '/service-status' },
+    docs: docsLink
+      ? { title: t('Docs'), href: docsLink, external: true }
+      : { title: t('Docs'), href: '/docs' },
+    about: { title: t('About'), href: '/about' },
   }
 
-  // Console -> /dashboard (new console path)
-  if (modules?.console !== false) {
-    links.push({ title: t('Console'), href: '/dashboard' })
-  }
-
-  // Pricing
-  const pricing = modules?.pricing
-  if (pricing && typeof pricing === 'object' && pricing.enabled) {
-    const requiresAuth = pricing.requireAuth && !isAuthed
-    links.push({ title: t('Model Square'), href: '/pricing', requiresAuth })
-  }
-
-  // Rankings
-  const rankings = modules?.rankings
-  if (rankings && typeof rankings === 'object' && rankings.enabled) {
-    const requiresAuth = rankings.requireAuth && !isAuthed
-    links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
-  }
-
-  // Docs (supports external links)
-  if (modules?.docs !== false) {
-    if (docsLink) {
-      links.push({ title: t('Docs'), href: docsLink, external: true })
-    } else {
-      links.push({ title: t('Docs'), href: '/docs' })
-    }
-  }
-
-  if (modules?.serviceStatus !== false) {
-    links.push({ title: t('Service Status'), href: '/service-status' })
-  }
-
-  // About
-  if (modules?.about !== false) {
-    links.push({ title: t('About'), href: '/about' })
-  }
-
-  return links
+  return visibleHeaderNavKeys(modules).map((key) => links[key])
 }

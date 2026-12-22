@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { CircleAlert } from 'lucide-react'
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
 
 import {
   Tooltip,
@@ -36,26 +37,40 @@ interface FieldHelpTooltipProps {
 
 /**
  * Compact exclamation-circle help trigger that keeps setting descriptions out
- * of the vertical form grid until hovered or focused.
+ * of the vertical form grid until hovered, focused or tapped.
  */
 export function FieldHelpTooltip({
   children,
   className,
   contentClassName,
-  ariaLabel = 'Help',
+  ariaLabel,
 }: FieldHelpTooltipProps) {
+  const { t } = useTranslation()
+  const [open, setOpen] = React.useState<'pointer' | 'tap' | null>(null)
+  const triggerId = React.useId()
+
   if (children === null || children === undefined || children === '') {
     return null
   }
 
   return (
     <TooltipProvider delay={120}>
-      <Tooltip>
+      <Tooltip
+        open={open !== null}
+        triggerId={triggerId}
+        onOpenChange={(next, details) => {
+          // A touch tap can end with a synthetic mouseleave.
+          if (open === 'tap' && details.reason === 'trigger-hover') return
+          setOpen(next ? 'pointer' : null)
+        }}
+      >
         <TooltipTrigger
+          id={triggerId}
+          closeOnClick={false}
           render={
             <button
               type='button'
-              aria-label={ariaLabel}
+              aria-label={ariaLabel ?? t('Details')}
               onMouseDown={(event) => {
                 // Keep label clicks from toggling a sibling Switch or stealing focus
                 event.preventDefault()
@@ -64,6 +79,13 @@ export function FieldHelpTooltip({
               onClick={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
+                // Touch has no hover. A mouse press should keep the help
+                // that already opened on hover visible.
+                const tap =
+                  (event.nativeEvent as PointerEvent).pointerType === 'touch'
+                if (tap)
+                  setOpen((visible) => (visible === 'tap' ? null : 'tap'))
+                else setOpen('pointer')
               }}
               className={cn(
                 'text-muted-foreground/65 hover:text-primary focus-visible:text-primary focus-visible:ring-ring inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full transition-colors focus-visible:ring-1 focus-visible:outline-none',
@@ -78,7 +100,7 @@ export function FieldHelpTooltip({
           side='top'
           align='start'
           className={cn(
-            'block max-w-xs px-3 py-2 text-left text-xs leading-relaxed font-normal whitespace-pre-line sm:max-w-sm',
+            'block max-w-[min(20rem,calc(100vw-1rem))] px-3 py-2 text-left text-xs leading-relaxed font-normal whitespace-pre-line sm:max-w-sm',
             contentClassName
           )}
         >

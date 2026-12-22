@@ -16,8 +16,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useMediaQuery } from '@/hooks/use-media-query'
+
+// Sample the two equal-length leg segments around the crank once. SVG
+// interpolates the poses, so the rider needs no per-frame React updates.
+function pedalPoses(hipX: number, hipY: number, direction: 1 | -1) {
+  return Array.from({ length: 25 }, (_, step) => {
+    const angle = (step * Math.PI) / 12
+    const dx = 379 + direction * 18 * Math.cos(angle) - hipX
+    const dy = 161 + direction * 18 * Math.sin(angle) - hipY
+    const bend = Math.sqrt(48 ** 2 / (dx * dx + dy * dy) - 0.25)
+    const kneeX = hipX + dx / 2 + dy * bend
+    const kneeY = hipY + dy / 2 - dx * bend
+    return `M${hipX} ${hipY}L${kneeX.toFixed(2)} ${kneeY.toFixed(2)}L${(hipX + dx).toFixed(2)} ${(hipY + dy).toFixed(2)}h13`
+  }).join(';')
+}
+
+const rearLeg = pedalPoses(350, 92, -1)
+const frontLeg = pedalPoses(359, 95, 1)
+const cadence = '1.2s'
+
 // Original header artwork, independent of the submitted model results.
 export function Coast() {
+  const moving = useMediaQuery('(prefers-reduced-motion: no-preference)')
   return (
     <svg
       aria-hidden='true'
@@ -59,21 +80,50 @@ export function Coast() {
       />
       <path d='M38 194q140-43 274-23t338-12v61H38' fill='#ffedc4' />
       <path d='M0 200q171-23 341-14t309-12v46H0' fill='#f7d698' />
+      <path
+        d='M120 210H640'
+        stroke='#dfa967'
+        strokeWidth='3'
+        strokeDasharray='28 96 8 96'
+      >
+        {moving && (
+          <animate
+            attributeName='stroke-dashoffset'
+            from='0'
+            to='228'
+            dur='0.8s'
+            repeatCount='indefinite'
+          />
+        )}
+      </path>
       <ellipse cx='379' cy='199' rx='128' ry='5' fill='#c78956' opacity='.32' />
       <g strokeLinecap='round' strokeLinejoin='round'>
         {[324, 444].map((x) => (
           <g key={x} transform={`translate(${x} 161)`}>
             <circle r='36' stroke='#173947' strokeWidth='5' />
             <circle r='33' stroke='#fff9e9' strokeWidth='2' />
-            {[0, 30, 60, 90, 120, 150].map((a) => (
-              <path
-                key={a}
-                d='M0-32V32'
-                stroke='#32616a'
-                opacity='.5'
-                transform={`rotate(${a})`}
-              />
-            ))}
+            <g>
+              {moving && (
+                <animateTransform
+                  attributeName='transform'
+                  type='rotate'
+                  from='0'
+                  to='360'
+                  dur='0.8s'
+                  repeatCount='indefinite'
+                />
+              )}
+              {[0, 30, 60, 90, 120, 150].map((a) => (
+                <path
+                  key={a}
+                  d='M0-32V32'
+                  stroke='#32616a'
+                  opacity='.5'
+                  transform={`rotate(${a})`}
+                />
+              ))}
+              <path d='M0 -28v8' stroke='#ffad3f' strokeWidth='4' />
+            </g>
             <circle r='4' fill='#16394a' />
           </g>
         ))}
@@ -96,28 +146,68 @@ export function Coast() {
           stroke='#183d47'
           strokeWidth='3'
         />
-        <path d='m361 146 36 30m-9 0h18' stroke='#183d47' strokeWidth='4' />
+        <path d='M361 161h36' stroke='#183d47' strokeWidth='4'>
+          {moving && (
+            <animateTransform
+              attributeName='transform'
+              type='rotate'
+              from='0 379 161'
+              to='360 379 161'
+              dur={cadence}
+              repeatCount='indefinite'
+            />
+          )}
+        </path>
         <g stroke='#193a45' strokeWidth='2.7'>
-          <path d='M350 92l31 25-23 29h13' strokeWidth='8' stroke='#df7938' />
-          <path d='M359 95l42 32-9 44 15 2' strokeWidth='9' stroke='#f4a139' />
-          <path
-            d='M293 67q44-11 68 3c18-4 1-37 25-50q27-10 35 19l-11 17q-18 0-15 16c9 50-69 54-102-5Z'
-            fill='#fffdf5'
-          />
-          <path d='M399 41q43 0 91 18-55 29-91-8z' fill='#ff9f35' />
-          <path d='m400 43 90 16q-43 0-92-8' fill='#ffcf58' />
-          <circle cx='399' cy='33' r='3.7' fill='#183946' />
-          <path d='M373 30q1-22 24-22t26 17l-30 1z' fill='#087c78' />
-          <path d='M388 12q-7 6-6 13m16-14q-7 8-5 14' stroke='#a2ddbf' />
-          <path
-            d='M372 61q-23-29-64-13l14 4-12 10q27-11 62 6m-3-10 28 9-3 8-29-7z'
-            fill='#f46740'
-          />
-          <path
-            d='M325 76q30-18 59 1l45 17q-11 13-54-1-22 12-50-17Z'
-            fill='#e1eee7'
-          />
-          <path d='m333 79 13 4m-3-8 10 3' stroke='#598486' />
+          <path d='M350 92L388 121L361 161h13' strokeWidth='8' stroke='#df7938'>
+            {moving && (
+              <animate
+                attributeName='d'
+                values={rearLeg}
+                dur={cadence}
+                repeatCount='indefinite'
+              />
+            )}
+          </path>
+          <path d='M359 95L403 116L397 161h13' strokeWidth='9' stroke='#f4a139'>
+            {moving && (
+              <animate
+                attributeName='d'
+                values={frontLeg}
+                dur={cadence}
+                repeatCount='indefinite'
+              />
+            )}
+          </path>
+          <g>
+            {moving && (
+              <animateTransform
+                attributeName='transform'
+                type='rotate'
+                values='0 350 96;-2 350 96;0 350 96'
+                dur={cadence}
+                repeatCount='indefinite'
+              />
+            )}
+            <path
+              d='M293 67q44-11 68 3c18-4 1-37 25-50q27-10 35 19l-11 17q-18 0-15 16c9 50-69 54-102-5Z'
+              fill='#fffdf5'
+            />
+            <path d='M399 41q43 0 91 18-55 29-91-8z' fill='#ff9f35' />
+            <path d='m400 43 90 16q-43 0-92-8' fill='#ffcf58' />
+            <circle cx='399' cy='33' r='3.7' fill='#183946' />
+            <path d='M373 30q1-22 24-22t26 17l-30 1z' fill='#087c78' />
+            <path d='M388 12q-7 6-6 13m16-14q-7 8-5 14' stroke='#a2ddbf' />
+            <path
+              d='M372 61q-23-29-64-13l14 4-12 10q27-11 62 6m-3-10 28 9-3 8-29-7z'
+              fill='#f46740'
+            />
+            <path
+              d='M325 76q30-18 59 1l45 17q-11 13-54-1-22 12-50-17Z'
+              fill='#e1eee7'
+            />
+            <path d='m333 79 13 4m-3-8 10 3' stroke='#598486' />
+          </g>
         </g>
       </g>
       <path

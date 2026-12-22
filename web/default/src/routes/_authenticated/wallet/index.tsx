@@ -42,6 +42,8 @@ export const Route = createFileRoute('/_authenticated/wallet/')({
 function RouteComponent() {
   const { show_history, tab } = Route.useSearch()
   const navigate = useNavigate()
+  const defaultTab = show_history ? 'orders' : 'recharge'
+  const activeTab = tab && tab !== 'referrals' ? tab : defaultTab
 
   const handleTabChange = (nextTab: WalletTab) => {
     void navigate({
@@ -51,11 +53,5 @@ function RouteComponent() {
     })
   }
 
-  return (
-    <Wallet
-      initialShowHistory={show_history}
-      initialTab={tab === 'referrals' ? undefined : tab}
-      onTabChange={handleTabChange}
-    />
-  )
+  return <Wallet activeTab={activeTab} onTabChange={handleTabChange} />
 }

@@ -27,6 +27,7 @@ export {
   formatTimestamp,
   formatWindowRuleSummary,
   formatWindowTitle,
+  getBillingUnitDetails,
   getEffectiveBillingOptions,
 } from './format'
 export {

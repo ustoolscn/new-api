@@ -113,6 +113,19 @@ func TestHeaderNavModuleAuthRequiresLoginForRankings(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
+func TestHeaderNavModuleAuthPreservesAccessWithSavedOrder(t *testing.T) {
+	withHeaderNavModules(t, `{
+		"order":["home","pricing","serviceStatus","rankings","console","docs","about"],
+		"pricing":{"enabled":false,"requireAuth":false},
+		"rankings":{"enabled":true,"requireAuth":true}
+	}`)
+
+	pricing := performHeaderNavRequest(t, HeaderNavModuleAuth("pricing"), false)
+	require.Equal(t, http.StatusForbidden, pricing.Code)
+	rankings := performHeaderNavRequest(t, HeaderNavModuleAuth("rankings"), false)
+	require.Equal(t, http.StatusUnauthorized, rankings.Code)
+}
+
 func TestHeaderNavModuleAuthRejectsLegacyDisabledModule(t *testing.T) {
 	raw := `{"rankings":false}`
 	withHeaderNavModules(t, raw)

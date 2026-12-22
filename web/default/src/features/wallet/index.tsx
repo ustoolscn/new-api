@@ -48,17 +48,13 @@ import type { PaymentMethod, PresetAmount, UserWalletData } from './types'
 export type WalletTab = 'recharge' | 'subscriptions' | 'orders'
 
 interface WalletProps {
-  initialShowHistory?: boolean
-  initialTab?: WalletTab
-  onTabChange?: (tab: WalletTab) => void
+  activeTab: WalletTab
+  onTabChange: (tab: WalletTab) => void
 }
 
 export function Wallet(props: WalletProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const [activeTab, setActiveTab] = useState<WalletTab>(
-    props.initialTab ?? (props.initialShowHistory ? 'orders' : 'recharge')
-  )
   const [user, setUser] = useState<UserWalletData | null>(null)
   const [userLoading, setUserLoading] = useState(true)
   const [topupAmount, setTopupAmount] = useState(0)
@@ -73,21 +69,6 @@ export function Wallet(props: WalletProps) {
   const { status } = useStatus()
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
-
-  useEffect(() => {
-    if (props.initialTab && props.initialTab !== activeTab) {
-      setActiveTab(props.initialTab)
-    }
-  }, [props.initialTab, activeTab])
-
-  const handleTabChange = useCallback(
-    (next: string) => {
-      const nextTab = next as WalletTab
-      setActiveTab(nextTab)
-      props.onTabChange?.(nextTab)
-    },
-    [props]
-  )
 
   const walletCurrency = useMemo(() => {
     return getWalletCurrencyConfig(
@@ -156,12 +137,6 @@ export function Wallet(props: WalletProps) {
   useEffect(() => {
     fetchUser()
   }, [fetchUser])
-
-  useEffect(() => {
-    if (props.initialShowHistory && !props.initialTab) {
-      setActiveTab('orders')
-    }
-  }, [props.initialShowHistory, props.initialTab])
 
   // Initialize default payment method and initial topup amount
   useEffect(() => {
@@ -286,8 +261,16 @@ export function Wallet(props: WalletProps) {
             />
 
             <Tabs
-              value={activeTab}
-              onValueChange={handleTabChange}
+              value={props.activeTab}
+              onValueChange={(value) => {
+                if (
+                  value === 'recharge' ||
+                  value === 'subscriptions' ||
+                  value === 'orders'
+                ) {
+                  props.onTabChange(value)
+                }
+              }}
               className='w-full gap-4'
             >
               <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -338,7 +321,7 @@ export function Wallet(props: WalletProps) {
                     topupCurrencySymbol={walletCurrency.symbol}
                     paymentCurrencySymbol={walletCurrency.paymentSymbol}
                     usdExchangeRate={effectiveUsdExchangeRate}
-                    onOpenOrdersTab={() => handleTabChange('orders')}
+                    onOpenOrdersTab={() => props.onTabChange('orders')}
                   />
                 </div>
               </TabsContent>
@@ -369,7 +352,7 @@ export function Wallet(props: WalletProps) {
                     <Button
                       variant='outline'
                       size='sm'
-                      onClick={() => handleTabChange('recharge')}
+                      onClick={() => props.onTabChange('recharge')}
                     >
                       {t('Go to Add Funds')}
                     </Button>

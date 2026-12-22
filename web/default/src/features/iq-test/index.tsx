@@ -98,7 +98,15 @@ function artworkViewport(html: string) {
 
 // Some works calculate their SVG viewBox just once at startup. Wait for
 // the blank frame to have a viewport before running any generated scripts.
-function ArtworkFrame({ html, title }: { html: string; title: string }) {
+function ArtworkFrame({
+  html,
+  title,
+  interactive,
+}: {
+  html: string
+  title: string
+  interactive: boolean
+}) {
   const frame = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
     const element = frame.current
@@ -115,9 +123,12 @@ function ArtworkFrame({ html, title }: { html: string; title: string }) {
   return (
     <iframe
       ref={frame}
-      className='pointer-events-none block size-full border-0'
+      className={cn(
+        'block size-full border-0',
+        !interactive && 'pointer-events-none'
+      )}
       title={title}
-      tabIndex={-1}
+      tabIndex={interactive ? 0 : -1}
       sandbox='allow-scripts'
       referrerPolicy='no-referrer'
     />
@@ -170,7 +181,7 @@ export const Illustration = memo(function Illustration({
     <>
       <div
         ref={container}
-        className='bg-muted relative grid w-full place-items-center overflow-clip'
+        className='bg-muted @container relative grid w-full place-items-center overflow-clip'
         style={
           controls
             ? { aspectRatio: width / height, maxHeight: '65dvh' }
@@ -187,6 +198,7 @@ export const Illustration = memo(function Illustration({
             }}
           >
             <ArtworkFrame
+              interactive={controls}
               html={result.html}
               title={`${result.model} · ${t('IQ Test')}`}
             />
@@ -197,12 +209,12 @@ export const Illustration = memo(function Illustration({
             <Play size={compact ? 14 : 24} aria-label={t('Play animation')} />
           </div>
         )}
+        {!animated && (
+          <span className='pointer-events-none absolute bottom-1 left-1 hidden rounded bg-slate-950/70 px-1 text-[10px] text-white @min-[8rem]:block'>
+            {t('Static image')}
+          </span>
+        )}
       </div>
-      {!controls && !compact && !animated && (
-        <span className='absolute top-1 left-1 rounded bg-slate-950/70 px-1 text-[10px] text-white'>
-          {t('Static image')}
-        </span>
-      )}
       {controls && animated && (
         <Button
           type='button'
@@ -345,9 +357,7 @@ export const GroupIQPreview = memo(function GroupIQPreview({
           aria-label={`${name} · ${t('IQ Test')} · ${t('Test results')}`}
           className={cn(
             'group/iq focus-visible:ring-ring flex cursor-pointer items-center focus-visible:ring-2 focus-visible:outline-none',
-            isCard
-              ? 'block w-full rounded-lg'
-              : 'min-h-10 gap-1 rounded-md'
+            isCard ? 'block w-full rounded-lg' : 'min-h-10 gap-1 rounded-md'
           )}
         >
           <div
@@ -515,7 +525,7 @@ export const GroupIQPreview = memo(function GroupIQPreview({
         }}
       >
         <DialogContent
-          className='max-h-[94dvh] grid-cols-1 gap-3 overflow-auto sm:max-w-5xl'
+          className='max-h-[94dvh] auto-rows-max grid-cols-1 gap-3 overflow-y-auto sm:max-w-5xl'
           onKeyDown={(event) => {
             if (event.key === 'ArrowRight') step(1)
             if (event.key === 'ArrowLeft') step(-1)
