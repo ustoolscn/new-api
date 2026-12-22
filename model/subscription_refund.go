@@ -44,7 +44,7 @@ func lockSubscriptionForRefund(tx *gorm.DB, order *SubscriptionOrder, source str
 	if err := lockForUpdate(tx).Where("id = ? AND user_id = ? AND plan_id = ? AND source = ?", order.UserSubscriptionId, order.UserId, order.PlanId, source).Take(&sub).Error; err != nil {
 		return nil, errSubscriptionPayment
 	}
-	if sub.Status != "active" && sub.Status != "expired" {
+	if sub.Status != "active" && sub.Status != "expired" && sub.Status != SubscriptionStatusScheduled {
 		return nil, errors.New("该订阅已取消、退款或正在退款")
 	}
 	if !sub.UsageTracked || sub.LifetimeUsed < sub.AmountUsed || sub.AmountUsed < 0 {
@@ -112,10 +112,11 @@ func subscriptionEpayRefundQuote(tx *gorm.DB, topUp *TopUp) (*RefundQuote, *User
 }
 
 func finishSubscriptionRefund(tx *gorm.DB, sub *UserSubscription, now int64) error {
-	wasExpired := sub.Status == "expired"
+	wasExpired := sub.Status == "expired" || sub.Status == SubscriptionStatusScheduled
 	if err := tx.Model(sub).Updates(map[string]any{"status": subscriptionRefunded, "end_time": min(now, sub.EndTime), "updated_at": now}).Error; err != nil {
 		return err
 	}
+	InvalidateUserSubscriptionGroupCache(sub.UserId)
 	if wasExpired {
 		return nil
 	}
@@ -164,7 +165,7 @@ func restoreGroupAfterRefund(tx *gorm.DB, sub *UserSubscription, now int64) erro
 }
 
 func resolveSubscriptionRefund(tx *gorm.DB, refund *TopUpRefund, status string) error {
-	if refund.SubscriptionID <= 0 || (refund.PreviousStatus != "active" && refund.PreviousStatus != "expired") {
+	if refund.SubscriptionID <= 0 || (refund.PreviousStatus != "active" && refund.PreviousStatus != "expired" && refund.PreviousStatus != SubscriptionStatusScheduled) {
 		return errSubscriptionPayment
 	}
 	var user User

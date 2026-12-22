@@ -814,7 +814,10 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const isConsume = props.log.type === 2
   const isTopup = props.log.type === 1
   const isManage = props.log.type === 3
-  const isSubscription = other?.billing_source === 'subscription'
+  const isSubscription =
+    other?.billing_source === 'subscription' ||
+    other?.billing_source === 'hybrid'
+  const isHybrid = other?.billing_source === 'hybrid'
   const isTieredBilling =
     isConsume &&
     !isViolation &&
@@ -1187,7 +1190,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
               label={t('Transport')}
               value={
                 <span className='inline-flex flex-wrap items-center gap-1.5'>
-                  <span className='inline-flex items-center rounded border border-violet-500/25 bg-violet-500/12 px-1.5 py-px font-mono text-[11px] leading-tight font-semibold text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300'>
+                  <span
+                    className={cn(
+                      'inline-flex items-center rounded border px-1.5 py-px font-mono text-[11px] leading-tight font-semibold',
+                      transport.badge === 'WS'
+                        ? 'border-violet-500/25 bg-violet-500/12 text-violet-700 dark:border-violet-400/30 dark:bg-violet-400/15 dark:text-violet-300'
+                        : 'border-sky-500/25 bg-sky-500/12 text-sky-700 dark:border-sky-400/30 dark:bg-sky-400/15 dark:text-sky-300'
+                    )}
+                  >
                     {transport.badge}
                   </span>
                   <span>{transport.label}</span>
@@ -1292,19 +1302,44 @@ export function DetailsDialog(props: DetailsDialogProps) {
 
         {failure && (
           <DetailSection label={t('Failure source')}>
-            <DetailRow label={t('Source')} value={failure.label} />
+            <DetailRow
+              label={t('Source')}
+              value={
+                <span
+                  className={cn(
+                    'inline-flex items-center rounded border px-1.5 py-px text-[11px] leading-tight font-medium',
+                    failure.source === 'client' &&
+                      'border-slate-500/20 bg-slate-500/10 text-slate-700 dark:border-slate-400/25 dark:text-slate-300',
+                    failure.source === 'gateway' &&
+                      'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/25 dark:text-amber-300',
+                    failure.source === 'upstream' &&
+                      'border-red-500/25 bg-red-500/10 text-red-700 dark:border-red-400/25 dark:text-red-300',
+                    failure.source === 'unknown' &&
+                      'border-border bg-muted text-muted-foreground'
+                  )}
+                >
+                  {failure.label}
+                </span>
+              }
+            />
             {failure.status != null && (
               <DetailRow
                 label={t('Status code')}
-                value={String(failure.status)}
-                mono
+                value={
+                  <span className='bg-muted rounded px-1.5 py-px font-mono text-[11px] font-semibold'>
+                    {failure.status}
+                  </span>
+                }
               />
             )}
             {failure.upstreamStatus != null && (
               <DetailRow
                 label={t('Upstream HTTP status')}
-                value={String(failure.upstreamStatus)}
-                mono
+                value={
+                  <span className='bg-muted rounded px-1.5 py-px font-mono text-[11px] font-semibold'>
+                    {failure.upstreamStatus}
+                  </span>
+                }
               />
             )}
             <DetailRow label={t('Observed event')} value={failure.reason} />
@@ -1729,7 +1764,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
 
         {/* Subscription billing details */}
         {isSubscription && other && (
-          <DetailSection label={t('Subscription Billing')}>
+          <DetailSection
+            label={
+              isHybrid
+                ? t('Subscription + Wallet Billing')
+                : t('Subscription Billing')
+            }
+          >
             {other.subscription_plan_id && (
               <DetailRow
                 label={t('Plan')}
@@ -1760,11 +1801,28 @@ export function DetailsDialog(props: DetailsDialogProps) {
               )}
             {other.subscription_consumed != null && (
               <DetailRow
-                label={t('Final Consumed')}
+                label={t('Subscription Consumed')}
                 value={formatLogQuota(other.subscription_consumed)}
                 mono
               />
             )}
+            {isHybrid && other.wallet_quota_deducted != null && (
+              <DetailRow
+                label={t('Wallet Remainder')}
+                value={formatLogQuota(other.wallet_quota_deducted)}
+                mono
+              />
+            )}
+            {Array.isArray(other.subscription_allocations) &&
+              other.subscription_allocations.length > 1 &&
+              other.subscription_allocations.map((alloc) => (
+                <DetailRow
+                  key={`${alloc.user_subscription_id}-${alloc.plan_id}`}
+                  label={`${alloc.plan_title || `#${alloc.plan_id}`} (#${alloc.user_subscription_id})`}
+                  value={formatLogQuota(alloc.consumed)}
+                  mono
+                />
+              ))}
             {other.subscription_remain != null && (
               <DetailRow
                 label={t('Remaining')}
@@ -1772,6 +1830,25 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 mono
               />
             )}
+          </DetailSection>
+        )}
+
+        {!isSubscription && other?.wallet_fallback_reason && (
+          <DetailSection label={t('Wallet Billing Note')}>
+            <DetailRow
+              label={t('Reason')}
+              value={
+                other.wallet_fallback_reason === 'scope_mismatch'
+                  ? t(
+                      'Request group or model is outside subscription scope; billed to wallet.'
+                    )
+                  : other.wallet_fallback_reason === 'window_exhausted'
+                    ? t(
+                        'Subscription window quota exhausted; billed to wallet.'
+                      )
+                    : other.wallet_fallback_reason
+              }
+            />
           </DetailSection>
         )}
 

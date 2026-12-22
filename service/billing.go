@@ -13,6 +13,7 @@ import (
 const (
 	BillingSourceWallet       = "wallet"
 	BillingSourceSubscription = "subscription"
+	BillingSourceHybrid       = "hybrid"
 )
 
 // PreConsumeBilling 根据用户计费偏好创建 BillingSession 并执行预扣费。
@@ -75,11 +76,12 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 			return err
 		}
 
-		// 发送额度通知（订阅计费使用订阅剩余额度）
+		// 发送额度通知（订阅/混合计费同时关注订阅与钱包剩余额度）
 		if actualQuota != 0 {
-			if relayInfo.BillingSource == BillingSourceSubscription {
+			if relayInfo.BillingSource == BillingSourceSubscription || relayInfo.BillingSource == BillingSourceHybrid {
 				checkAndSendSubscriptionQuotaNotify(relayInfo)
-			} else {
+			}
+			if relayInfo.BillingSource == BillingSourceWallet || relayInfo.BillingSource == BillingSourceHybrid {
 				checkAndSendQuotaNotify(relayInfo, actualQuota-preConsumed, preConsumed)
 			}
 		}

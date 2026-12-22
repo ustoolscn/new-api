@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
@@ -74,6 +75,49 @@ func ResolveDefaultUsingGroup(userGroup string) string {
 func GroupInUserUsableGroups(userGroup, groupName string) bool {
 	_, ok := GetUserUsableGroups(userGroup)[groupName]
 	return ok
+}
+
+// GetUserUsableGroupsForUser merges base user-group usable groups with any groups
+// granted by the user's currently active subscriptions (GrantGroupAccess=true).
+func GetUserUsableGroupsForUser(userId int, userGroup string) map[string]string {
+	groups := GetUserUsableGroups(userGroup)
+	if userId <= 0 {
+		return groups
+	}
+	granted, err := model.GetUserSubscriptionGrantedGroups(userId)
+	if err != nil || len(granted) == 0 {
+		return groups
+	}
+	for _, g := range granted {
+		if g == "" || !ratio_setting.ContainsGroupRatio(g) {
+			continue
+		}
+		if _, exists := groups[g]; exists {
+			continue
+		}
+		desc := setting.GetUsableGroupDescription(g)
+		if desc == "" {
+			desc = "订阅专享分组"
+		}
+		groups[g] = desc
+	}
+	return groups
+}
+
+func GroupInUserUsableGroupsForUser(userId int, userGroup, groupName string) bool {
+	_, ok := GetUserUsableGroupsForUser(userId, userGroup)[groupName]
+	return ok
+}
+
+func GetUserAutoGroupForUser(userId int, userGroup string) []string {
+	groups := GetUserUsableGroupsForUser(userId, userGroup)
+	autoGroups := make([]string, 0)
+	for _, group := range setting.GetAutoGroups() {
+		if _, ok := groups[group]; ok {
+			autoGroups = append(autoGroups, group)
+		}
+	}
+	return autoGroups
 }
 
 // GetUserAutoGroup 根据用户分组获取自动分组设置

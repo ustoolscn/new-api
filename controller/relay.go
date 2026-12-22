@@ -714,7 +714,7 @@ func RelayTask(c *gin.Context) {
 	// A balance-funded plan can be refunded even when ePay is disabled.
 	// Cover the gap between closing the reservation and inserting the
 	// unfinished task, which then blocks refunds until final settlement.
-	if relayInfo.UserId > 0 && common.NormalizeBillingPreference(relayInfo.UserSetting.BillingPreference) != "wallet_only" {
+	if relayInfo.UserId > 0 {
 		if err := model.BeginWalletRequest(relayInfo.UserId); err != nil {
 			respondTaskError(c, service.TaskErrorWrapperLocal(err, "wallet_unavailable", http.StatusServiceUnavailable))
 			return

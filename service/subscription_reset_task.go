@@ -51,8 +51,24 @@ func runSubscriptionQuotaResetOnce() {
 	defer subscriptionResetRunning.Store(false)
 
 	ctx := context.Background()
+	totalActivated := 0
 	totalReset := 0
+	totalWindowReset := 0
 	totalExpired := 0
+	for {
+		n, err := model.ActivateDueScheduledSubscriptions(subscriptionResetBatchSize)
+		if err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("subscription activate scheduled task failed: %v", err))
+			return
+		}
+		if n == 0 {
+			break
+		}
+		totalActivated += n
+		if n < subscriptionResetBatchSize {
+			break
+		}
+	}
 	for {
 		n, err := model.ExpireDueSubscriptions(subscriptionResetBatchSize)
 		if err != nil {
@@ -63,6 +79,20 @@ func runSubscriptionQuotaResetOnce() {
 			break
 		}
 		totalExpired += n
+		if n < subscriptionResetBatchSize {
+			break
+		}
+	}
+	for {
+		n, err := model.ResetDueSubscriptionWindows(subscriptionResetBatchSize)
+		if err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("subscription window reset task failed: %v", err))
+			return
+		}
+		if n == 0 {
+			break
+		}
+		totalWindowReset += n
 		if n < subscriptionResetBatchSize {
 			break
 		}
@@ -87,7 +117,7 @@ func runSubscriptionQuotaResetOnce() {
 			subscriptionCleanupLast.Store(time.Now().Unix())
 		}
 	}
-	if common.DebugEnabled && (totalReset > 0 || totalExpired > 0) {
-		logger.LogDebug(ctx, "subscription maintenance: reset_count=%d, expired_count=%d", totalReset, totalExpired)
+	if common.DebugEnabled && (totalActivated > 0 || totalReset > 0 || totalWindowReset > 0 || totalExpired > 0) {
+		logger.LogDebug(ctx, "subscription maintenance: activated=%d, window_reset=%d, reset_count=%d, expired_count=%d", totalActivated, totalWindowReset, totalReset, totalExpired)
 	}
 }

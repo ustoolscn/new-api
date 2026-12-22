@@ -16,14 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Crown, CalendarClock, Package } from 'lucide-react'
-import { useState, useEffect } from 'react'
+import { CalendarClock, Crown, Package } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { GroupBadge } from '@/components/group-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -45,14 +46,20 @@ import {
   formatQuotaWithCurrency,
 } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
 import {
-  paySubscriptionStripe,
-  paySubscriptionEpay,
   paySubscriptionBalance,
+  paySubscriptionEpay,
+  paySubscriptionStripe,
 } from '../../api'
-import { formatDuration, formatResetPeriod } from '../../lib'
+import {
+  formatBillingOptionLabel,
+  formatDurationParts,
+  formatWindowRuleSummary,
+  getEffectiveBillingOptions,
+} from '../../lib'
 import type { PlanRecord } from '../../types'
 
 interface PaymentMethod {
@@ -64,11 +71,14 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   plan: PlanRecord | null
+  initialOptionKey?: string
   enableStripe?: boolean
   enableOnlineTopUp?: boolean
   epayMethods?: PaymentMethod[]
   purchaseLimit?: number
   purchaseCount?: number
+  activeLimit?: number
+  activeCount?: number
   userQuota?: number
   onPurchaseSuccess?: () => void | Promise<void>
 }
@@ -79,19 +89,42 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const { currency } = useSystemConfig()
   const [paying, setPaying] = useState(false)
   const [selectedEpayMethod, setSelectedEpayMethod] = useState('')
-
-  useEffect(() => {
-    if (props.open && props.epayMethods && props.epayMethods.length > 0) {
-      setSelectedEpayMethod(props.epayMethods[0].type)
-    } else if (!props.open) {
-      setSelectedEpayMethod('')
-    }
-  }, [props.open, props.epayMethods])
+  const [selectedOptionKey, setSelectedOptionKey] = useState('')
 
   const plan = props.plan?.plan
+  const billingOptions = useMemo(
+    () => (plan ? getEffectiveBillingOptions(plan) : []),
+    [plan]
+  )
+
+  useEffect(() => {
+    if (props.open) {
+      if (props.epayMethods && props.epayMethods.length > 0) {
+        setSelectedEpayMethod(props.epayMethods[0].type)
+      }
+      if (billingOptions.length > 0) {
+        const matched = billingOptions.find(
+          (o) => o.key === props.initialOptionKey
+        )
+        setSelectedOptionKey(matched ? matched.key : billingOptions[0].key)
+      }
+    } else {
+      setSelectedEpayMethod('')
+      setSelectedOptionKey('')
+    }
+  }, [props.open, props.epayMethods, props.initialOptionKey, billingOptions])
+
   if (!plan) return null
 
-  const hasStripe = props.enableStripe && !!plan.stripe_price_id
+  const activeOption =
+    billingOptions.find((o) => o.key === selectedOptionKey) || billingOptions[0]
+  const optionPriceUSD = Number(
+    activeOption?.price_amount ?? plan.price_amount ?? 0
+  )
+  const optionStripePriceId =
+    activeOption?.stripe_price_id || plan.stripe_price_id || ''
+
+  const hasStripe = props.enableStripe && !!optionStripePriceId
   const hasEpay =
     props.enableOnlineTopUp && (props.epayMethods || []).length > 0
   const hasAnyPayment = hasStripe || hasEpay
@@ -100,8 +133,11 @@ export function SubscriptionPurchaseDialog(props: Props) {
       ?.name ||
     selectedEpayMethod ||
     t('Select payment method')
+
   const totalAmount = Number(plan.total_amount || 0)
-  const price = formatBillingCurrencyFromUSD(plan.price_amount)
+  const quotaWindows = plan.quota_windows || []
+  const allowedGroups = plan.allowed_groups || []
+  const price = formatBillingCurrencyFromUSD(optionPriceUSD)
   const walletCurrency = getWalletCurrencyConfig(
     currency?.quotaDisplayType,
     currency?.usdExchangeRate,
@@ -109,28 +145,32 @@ export function SubscriptionPurchaseDialog(props: Props) {
     currency?.customCurrencyExchangeRate
   )
   const localPaymentAmount = formatWalletCurrencyAmount(
-    plan.price_amount * ((status?.price as number) || 1),
+    optionPriceUSD * ((status?.price as number) || 1),
     walletCurrency.paymentSymbol
   )
   const quotaPerUnit =
     currency?.quotaPerUnit && currency.quotaPerUnit > 0
       ? currency.quotaPerUnit
       : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
-  const balanceCost = Math.max(
-    0,
-    Math.ceil(Number(plan.price_amount || 0) * quotaPerUnit)
-  )
+  const balanceCost = Math.max(0, Math.ceil(optionPriceUSD * quotaPerUnit))
   const userQuota = Math.max(0, Number(props.userQuota || 0))
   const allowBalancePay = plan.allow_balance_pay !== false
   const insufficientBalance = userQuota < balanceCost
-  const limitReached =
+  const lifetimeLimitReached =
     (props.purchaseLimit || 0) > 0 &&
     (props.purchaseCount || 0) >= (props.purchaseLimit || 0)
+  const activeLimitReached =
+    (props.activeLimit || 0) > 0 &&
+    (props.activeCount || 0) >= (props.activeLimit || 0)
+  const limitReached = lifetimeLimitReached || activeLimitReached
 
   const handlePayStripe = async () => {
     setPaying(true)
     try {
-      const res = await paySubscriptionStripe({ plan_id: plan.id })
+      const res = await paySubscriptionStripe({
+        plan_id: plan.id,
+        billing_option_key: activeOption?.key,
+      })
       if (res.message === 'success' && res.data?.pay_link) {
         window.open(res.data.pay_link, '_blank')
         toast.success(t('Payment page opened'))
@@ -162,6 +202,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
     try {
       const res = await paySubscriptionEpay({
         plan_id: plan.id,
+        billing_option_key: activeOption?.key,
         payment_method: selectedEpayMethod,
       })
       if (res.message === 'success' && res.url) {
@@ -204,7 +245,10 @@ export function SubscriptionPurchaseDialog(props: Props) {
     }
     setPaying(true)
     try {
-      const res = await paySubscriptionBalance({ plan_id: plan.id })
+      const res = await paySubscriptionBalance({
+        plan_id: plan.id,
+        billing_option_key: activeOption?.key,
+      })
       if (res.success) {
         toast.success(t('Subscription purchased successfully'))
         void props.onPurchaseSuccess?.()
@@ -239,6 +283,49 @@ export function SubscriptionPurchaseDialog(props: Props) {
       bodyClassName='space-y-4'
     >
       <div className='space-y-3 sm:space-y-4'>
+        {billingOptions.length > 1 && (
+          <div className='space-y-1.5'>
+            <p className='text-muted-foreground text-xs'>
+              {t('Select billing duration')}
+            </p>
+            <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
+              {billingOptions.map((opt) => {
+                const isSelected = opt.key === activeOption?.key
+                return (
+                  <button
+                    key={opt.key}
+                    type='button'
+                    onClick={() => setSelectedOptionKey(opt.key)}
+                    className={cn(
+                      'flex flex-col items-start rounded-lg border p-2.5 text-left transition-colors',
+                      isSelected
+                        ? 'border-primary bg-primary/5 ring-primary/20 ring-1'
+                        : 'border-border hover:bg-muted/50'
+                    )}
+                  >
+                    <div className='flex w-full items-center justify-between gap-1'>
+                      <span className='truncate text-xs font-medium'>
+                        {formatBillingOptionLabel(opt, t)}
+                      </span>
+                      {opt.discount_badge && (
+                        <Badge
+                          variant='secondary'
+                          className='h-4 px-1 text-[10px]'
+                        >
+                          {opt.discount_badge}
+                        </Badge>
+                      )}
+                    </div>
+                    <span className='text-primary mt-1 text-sm font-bold tabular-nums'>
+                      {formatBillingCurrencyFromUSD(opt.price_amount)}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
         <div className='bg-muted/50 space-y-2.5 rounded-lg border p-3 sm:space-y-3 sm:p-4'>
           <div className='flex justify-between'>
             <span className='text-muted-foreground text-sm'>
@@ -254,34 +341,56 @@ export function SubscriptionPurchaseDialog(props: Props) {
             </span>
             <span className='flex items-center gap-1 text-sm'>
               <CalendarClock className='h-3.5 w-3.5' />
-              {formatDuration(plan, t)}
+              {formatDurationParts(
+                activeOption?.duration_unit,
+                activeOption?.duration_value,
+                activeOption?.custom_seconds,
+                t
+              )}
             </span>
           </div>
-          {formatResetPeriod(plan, t) !== t('No Reset') && (
-            <div className='flex justify-between'>
+          {quotaWindows.length > 0 ? (
+            <div className='space-y-1'>
               <span className='text-muted-foreground text-sm'>
-                {t('Reset Period')}
+                {t('Quota Windows')}
               </span>
-              <span className='text-sm'>{formatResetPeriod(plan, t)}</span>
+              <div className='space-y-1'>
+                {quotaWindows.map((w) => (
+                  <div
+                    key={w.key}
+                    className='flex items-center justify-between text-xs tabular-nums'
+                  >
+                    <span className='text-muted-foreground flex items-center gap-1'>
+                      <Package className='h-3 w-3' />
+                      {formatWindowRuleSummary(w, t)}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-          )}
-          <div className='flex items-center justify-between'>
-            <span className='text-muted-foreground text-sm'>
-              {t('Plan Quota')}
-            </span>
-            <span className='flex items-center gap-1 text-sm'>
-              <Package className='h-3.5 w-3.5' />
-              {totalAmount > 0
-                ? formatQuotaWithCurrency(totalAmount)
-                : t('Unlimited')}
-            </span>
-          </div>
-          {plan.upgrade_group && (
+          ) : (
             <div className='flex items-center justify-between'>
               <span className='text-muted-foreground text-sm'>
-                {t('Upgrade Group')}
+                {t('Plan Quota')}
               </span>
-              <GroupBadge group={plan.upgrade_group} />
+              <span className='flex items-center gap-1 text-sm'>
+                <Package className='h-3.5 w-3.5' />
+                {totalAmount > 0
+                  ? formatQuotaWithCurrency(totalAmount)
+                  : t('Unlimited')}
+              </span>
+            </div>
+          )}
+          {allowedGroups.length > 0 && (
+            <div className='flex items-start justify-between gap-2'>
+              <span className='text-muted-foreground shrink-0 text-sm'>
+                {t('Applicable Groups')}
+              </span>
+              <div className='flex flex-wrap justify-end gap-1'>
+                {allowedGroups.map((g) => (
+                  <GroupBadge key={g} group={g} />
+                ))}
+              </div>
             </div>
           )}
           <Separator />
@@ -299,8 +408,12 @@ export function SubscriptionPurchaseDialog(props: Props) {
         {limitReached && (
           <Alert variant='destructive'>
             <AlertDescription>
-              {t('Purchase limit reached')} ({props.purchaseCount}/
-              {props.purchaseLimit})
+              {activeLimitReached
+                ? t('Active subscription limit reached ({{count}}/{{limit}})', {
+                    count: props.activeCount || 0,
+                    limit: props.activeLimit || 0,
+                  })
+                : `${t('Purchase limit reached')} (${props.purchaseCount}/${props.purchaseLimit})`}
             </AlertDescription>
           </Alert>
         )}

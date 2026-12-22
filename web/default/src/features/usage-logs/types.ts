@@ -288,14 +288,22 @@ export interface LogOtherData {
   task_id?: string
   reason?: string
   // Subscription billing fields
-  subscription_plan_id?: string
+  subscription_plan_id?: string | number
   subscription_plan_title?: string
-  subscription_id?: string
+  subscription_id?: string | number
   subscription_pre_consumed?: number
   subscription_post_delta?: number
   subscription_consumed?: number
   subscription_remain?: number
   subscription_total?: number
+  wallet_quota_deducted?: number
+  wallet_fallback_reason?: string
+  subscription_allocations?: Array<{
+    user_subscription_id: number
+    plan_id: number
+    plan_title?: string
+    consumed: number
+  }>
 }
 
 export interface ModerationResult {

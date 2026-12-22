@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Ban, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Ban, Plus, RotateCcw, ShieldCheck, Trash2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -69,7 +69,12 @@ import {
   deleteUserSubscription,
   resetUserSubscriptionsByPlan,
 } from '../../api'
-import { formatTimestamp } from '../../lib'
+import {
+  formatBillingOptionLabel,
+  formatTimestamp,
+  formatWindowTitle,
+  getEffectiveBillingOptions,
+} from '../../lib'
 import type { PlanRecord, UserSubscriptionRecord } from '../../types'
 import { PaymentReviewDialog } from './payment-review-dialog'
 
@@ -87,6 +92,15 @@ function SubscriptionStatusBadge(props: {
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now() / 1000
   const isExpired = (props.sub.end_time || 0) > 0 && props.sub.end_time < now
+  if (props.sub.status === 'scheduled' && !isExpired) {
+    return (
+      <StatusBadge
+        label={props.t('Scheduled')}
+        variant='info'
+        copyable={false}
+      />
+    )
+  }
   const isActive = props.sub.status === 'active' && !isExpired
   if (isActive) {
     return (
@@ -108,7 +122,7 @@ function SubscriptionStatusBadge(props: {
             ? props.t('Refunded')
             : props.t('Refund pending')
         }
-        variant='info'
+        variant={props.sub.status === 'refunded' ? 'info' : 'warning'}
         copyable={false}
       />
     )
@@ -150,6 +164,7 @@ export function UserSubscriptionsDialog(props: Props) {
   const [plans, setPlans] = useState<PlanRecord[]>([])
   const [subs, setSubs] = useState<UserSubscriptionRecord[]>([])
   const [selectedPlanId, setSelectedPlanId] = useState<string>('')
+  const [selectedOptionKey, setSelectedOptionKey] = useState<string>('')
   const [resetting, setResetting] = useState(false)
   const [advanceResetTime, setAdvanceResetTime] = useState(true)
   const [resetAction, setResetAction] = useState<{
@@ -168,6 +183,24 @@ export function UserSubscriptionsDialog(props: Props) {
     })
     return map
   }, [plans])
+
+  const selectedPlanObj = useMemo(
+    () => plans.find((p) => String(p.plan.id) === selectedPlanId)?.plan,
+    [plans, selectedPlanId]
+  )
+
+  const selectedPlanOptions = useMemo(
+    () => (selectedPlanObj ? getEffectiveBillingOptions(selectedPlanObj) : []),
+    [selectedPlanObj]
+  )
+
+  useEffect(() => {
+    if (selectedPlanOptions.length > 0) {
+      setSelectedOptionKey(selectedPlanOptions[0].key)
+    } else {
+      setSelectedOptionKey('')
+    }
+  }, [selectedPlanOptions])
 
   const loadData = useCallback(async () => {
     if (!props.user?.id) return
@@ -189,6 +222,7 @@ export function UserSubscriptionsDialog(props: Props) {
   useEffect(() => {
     if (props.open && props.user?.id) {
       setSelectedPlanId('')
+      setSelectedOptionKey('')
       loadData()
     }
   }, [props.open, props.user?.id, loadData])
@@ -202,10 +236,12 @@ export function UserSubscriptionsDialog(props: Props) {
     try {
       const res = await createUserSubscription(props.user.id, {
         plan_id: Number(selectedPlanId),
+        billing_option_key: selectedOptionKey || undefined,
       })
       if (res.success) {
         toast.success(res.data?.message || t('Added successfully'))
         setSelectedPlanId('')
+        setSelectedOptionKey('')
         await loadData()
         props.onSuccess?.()
       }
@@ -269,7 +305,7 @@ export function UserSubscriptionsDialog(props: Props) {
   return (
     <>
       <Sheet open={props.open} onOpenChange={props.onOpenChange}>
-        <SheetContent className={sideDrawerContentClassName('sm:max-w-2xl')}>
+        <SheetContent className={sideDrawerContentClassName('sm:max-w-3xl')}>
           <SheetHeader className={sideDrawerHeaderClassName()}>
             <SheetTitle>{t('User Subscription Management')}</SheetTitle>
             <SheetDescription>
@@ -278,21 +314,16 @@ export function UserSubscriptionsDialog(props: Props) {
           </SheetHeader>
 
           <div className={sideDrawerFormClassName()}>
-            <div className='flex gap-2'>
+            <div className='flex flex-wrap gap-2'>
               <Select
                 items={plans.map((p) => ({
                   value: String(p.plan.id),
-                  label: (
-                    <>
-                      {p.plan.title}($
-                      {Number(p.plan.price_amount || 0).toFixed(2)})
-                    </>
-                  ),
+                  label: `${p.plan.title} ($${Number(p.plan.price_amount || 0).toFixed(2)})`,
                 }))}
                 value={selectedPlanId}
                 onValueChange={(v) => v !== null && setSelectedPlanId(v)}
               >
-                <SelectTrigger className='flex-1'>
+                <SelectTrigger className='min-w-[200px] flex-1'>
                   <SelectValue placeholder={t('Select subscription plan')} />
                 </SelectTrigger>
                 <SelectContent alignItemWithTrigger={false}>
@@ -306,6 +337,32 @@ export function UserSubscriptionsDialog(props: Props) {
                   </SelectGroup>
                 </SelectContent>
               </Select>
+
+              {selectedPlanOptions.length > 1 && (
+                <Select
+                  items={selectedPlanOptions.map((o) => ({
+                    value: o.key,
+                    label: `${formatBillingOptionLabel(o, t)} ($${Number(o.price_amount || 0).toFixed(2)})`,
+                  }))}
+                  value={selectedOptionKey}
+                  onValueChange={(v) => v !== null && setSelectedOptionKey(v)}
+                >
+                  <SelectTrigger className='w-[180px]'>
+                    <SelectValue placeholder={t('Billing cycle')} />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {selectedPlanOptions.map((o) => (
+                        <SelectItem key={o.key} value={o.key}>
+                          {formatBillingOptionLabel(o, t)} ($
+                          {Number(o.price_amount || 0).toFixed(2)})
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              )}
+
               <Button
                 onClick={handleCreate}
                 disabled={creating || !selectedPlanId}
@@ -333,14 +390,18 @@ export function UserSubscriptionsDialog(props: Props) {
                   header: t('Plan'),
                   cell: (record) => {
                     const sub = record.subscription
-
+                    const title =
+                      record.plan_title ||
+                      planTitleMap.get(sub.plan_id) ||
+                      `#${sub.plan_id}`
                     return (
                       <div>
-                        <div className='font-medium'>
-                          {planTitleMap.get(sub.plan_id) || `#${sub.plan_id}`}
-                        </div>
-                        <div className='text-muted-foreground text-sm'>
+                        <div className='font-medium'>{title}</div>
+                        <div className='text-muted-foreground text-xs'>
                           {t('Source')}: {sub.source || '-'}
+                          {sub.billing_option_label
+                            ? ` · ${sub.billing_option_label}`
+                            : ''}
                         </div>
                       </div>
                     )
@@ -358,9 +419,8 @@ export function UserSubscriptionsDialog(props: Props) {
                   header: t('Validity'),
                   cell: (record) => {
                     const sub = record.subscription
-
                     return (
-                      <div className='text-sm'>
+                      <div className='text-xs'>
                         <div>
                           {t('Start')}: {formatTimestamp(sub.start_time)}
                         </div>
@@ -373,19 +433,37 @@ export function UserSubscriptionsDialog(props: Props) {
                 },
                 {
                   id: 'quota',
-                  header: t('Total Quota'),
+                  header: t('Quota Windows'),
                   cell: (record) => {
                     const sub = record.subscription
+                    const windows = sub.windows || []
                     const total = Number(sub.amount_total || 0)
                     const used = Number(sub.amount_used || 0)
                     return (
-                      <div>
-                        {total > 0
-                          ? `${formatQuota(used)}/${formatQuota(total)}`
-                          : t('Unlimited')}
+                      <div className='space-y-0.5 text-xs tabular-nums'>
+                        {windows.length > 0 ? (
+                          windows.map((w) => (
+                            <div key={w.window_key}>
+                              <span className='text-muted-foreground'>
+                                {formatWindowTitle(w, t)}:{' '}
+                              </span>
+                              <span className='font-medium'>
+                                {w.quota_limit > 0
+                                  ? `${formatQuota(w.quota_used)} / ${formatQuota(w.quota_limit)}`
+                                  : t('Unlimited')}
+                              </span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className='font-medium'>
+                            {total > 0
+                              ? `${formatQuota(used)} / ${formatQuota(total)}`
+                              : t('Unlimited')}
+                          </div>
+                        )}
                         {sub.usage_tracked && (
-                          <div className='text-muted-foreground text-xs'>
-                            {t('Cumulative subscription usage')}{' '}
+                          <div className='text-muted-foreground'>
+                            {t('Cumulative subscription usage')}:{' '}
                             {formatQuota(sub.lifetime_used ?? 0)}
                           </div>
                         )}
@@ -404,6 +482,7 @@ export function UserSubscriptionsDialog(props: Props) {
                     const isExpired =
                       (sub.end_time || 0) > 0 && sub.end_time < now
                     const isActive = sub.status === 'active' && !isExpired
+                    const isScheduled = sub.status === 'scheduled' && !isExpired
 
                     if (
                       sub.status === 'refunded' ||
@@ -417,6 +496,7 @@ export function UserSubscriptionsDialog(props: Props) {
                           (sub.source === 'balance' ||
                             sub.source === 'order') &&
                           (sub.status === 'active' ||
+                            sub.status === 'scheduled' ||
                             sub.status === 'expired') && (
                             <DropdownMenuItem
                               disabled={
@@ -431,6 +511,13 @@ export function UserSubscriptionsDialog(props: Props) {
                               {sub.usage_tracked === false
                                 ? t('Verify historical payment')
                                 : t('Refund subscription')}
+                              <DropdownMenuShortcut>
+                                {sub.usage_tracked === false ? (
+                                  <ShieldCheck size={16} />
+                                ) : (
+                                  <Undo2 size={16} />
+                                )}
+                              </DropdownMenuShortcut>
                             </DropdownMenuItem>
                           )}
                         <DropdownMenuItem
@@ -440,6 +527,7 @@ export function UserSubscriptionsDialog(props: Props) {
                             setResetAction({
                               planId: sub.plan_id,
                               planTitle:
+                                record.plan_title ||
                                 planTitleMap.get(sub.plan_id) ||
                                 `#${sub.plan_id}`,
                             })
@@ -451,7 +539,7 @@ export function UserSubscriptionsDialog(props: Props) {
                           </DropdownMenuShortcut>
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          disabled={!isActive}
+                          disabled={!isActive && !isScheduled}
                           onClick={() =>
                             setConfirmAction({
                               type: 'invalidate',

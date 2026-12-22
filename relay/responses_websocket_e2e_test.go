@@ -1436,7 +1436,7 @@ func openInMemoryTestDBForWS(t *testing.T) (*gorm.DB, error) {
 	if sqlDB, err := db.DB(); err == nil {
 		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
-	err = db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.Token{}, &model.Log{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.QuotaData{})
+	err = db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.Token{}, &model.Log{}, &model.UserSubscription{}, &model.UserSubscriptionWindow{}, &model.SubscriptionPlan{}, &model.QuotaData{})
 	if err != nil {
 		return nil, err
 	}

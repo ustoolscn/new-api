@@ -77,13 +77,17 @@ func GetUserGroups(c *gin.Context) {
 	userGroup := ""
 	userId := c.GetInt("id")
 	userGroup, _ = model.GetUserGroup(userId, false)
-	resp := buildUserGroupsResponse(userGroup)
+	resp := buildUserGroupsResponseForUser(userId, userGroup)
 	c.JSON(http.StatusOK, service.TranslateAPIResponse(c, "user_groups", resp, userGroupsTranslationPaths))
 }
 
 func buildUserGroupsResponse(userGroup string) gin.H {
+	return buildUserGroupsResponseForUser(0, userGroup)
+}
+
+func buildUserGroupsResponseForUser(userId int, userGroup string) gin.H {
 	usableGroups := make(map[string]map[string]interface{})
-	userUsableGroups := service.GetUserUsableGroups(userGroup)
+	userUsableGroups := service.GetUserUsableGroupsForUser(userId, userGroup)
 	for groupName := range ratio_setting.GetGroupRatioCopy() {
 		// UserUsableGroups contains the groups that the user can use.
 		if desc, ok := userUsableGroups[groupName]; ok {

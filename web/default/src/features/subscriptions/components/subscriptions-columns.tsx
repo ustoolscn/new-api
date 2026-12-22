@@ -28,8 +28,9 @@ import { formatQuota } from '@/lib/format'
 
 import {
   formatDuration,
-  formatResetPeriod,
   formatSubscriptionPrice,
+  formatWindowRuleSummary,
+  getEffectiveBillingOptions,
 } from '../lib'
 import type { PlanRecord } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
@@ -65,42 +66,159 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
             </div>
           )
         },
-        size: 200,
+        size: 190,
       },
       {
         accessorFn: (row) => row.plan.price_amount,
         id: 'price',
-        header: t('Price'),
-        cell: ({ row }) => (
-          <span className='font-semibold text-emerald-600'>
-            {formatSubscriptionPrice(
-              row.original.plan.price_amount,
-              row.original.plan.currency
-            )}
-          </span>
-        ),
-        size: 100,
+        header: t('Price & Duration'),
+        cell: ({ row }) => {
+          const plan = row.original.plan
+          const options = getEffectiveBillingOptions(plan)
+          const minPrice = options.reduce(
+            (min, o) => (o.price_amount < min ? o.price_amount : min),
+            options[0]?.price_amount ?? plan.price_amount
+          )
+          return (
+            <div className='min-w-0 tabular-nums'>
+              <div className='font-semibold text-emerald-600'>
+                {formatSubscriptionPrice(minPrice, plan.currency)}
+                {options.length > 1 && (
+                  <span className='text-muted-foreground ml-1 text-xs font-normal'>
+                    {t('from')}
+                  </span>
+                )}
+              </div>
+              <div className='text-muted-foreground text-xs'>
+                {options.length > 1
+                  ? t('{{count}} billing cycles', { count: options.length })
+                  : formatDuration(plan, t)}
+              </div>
+            </div>
+          )
+        },
+        size: 130,
       },
       {
-        id: 'duration',
-        header: t('Validity'),
-        cell: ({ row }) => (
-          <span className='text-muted-foreground'>
-            {formatDuration(row.original.plan, t)}
-          </span>
-        ),
-        size: 100,
-      },
-      {
-        id: 'reset',
-        header: t('Quota Reset'),
+        id: 'quota_windows',
+        header: t('Quota Windows'),
         meta: { mobileHidden: true },
-        cell: ({ row }) => (
-          <span className='text-muted-foreground'>
-            {formatResetPeriod(row.original.plan, t)}
-          </span>
-        ),
-        size: 100,
+        cell: ({ row }) => {
+          const plan = row.original.plan
+          const windows = plan.quota_windows || []
+          if (windows.length === 0) {
+            const total = Number(plan.total_amount || 0)
+            return (
+              <span className='text-muted-foreground text-xs'>
+                {total > 0 ? formatQuota(total) : t('Unlimited')}
+              </span>
+            )
+          }
+          return (
+            <div className='flex flex-col gap-0.5 text-xs tabular-nums'>
+              {windows.slice(0, 3).map((w) => (
+                <span key={w.key} className='truncate'>
+                  {formatWindowRuleSummary(w, t)}
+                </span>
+              ))}
+              {windows.length > 3 && (
+                <span className='text-muted-foreground'>
+                  +{windows.length - 3} {t('more')}
+                </span>
+              )}
+            </div>
+          )
+        },
+        size: 190,
+      },
+      {
+        id: 'scope',
+        header: t('Applicable Scope'),
+        meta: { mobileHidden: true },
+        cell: ({ row }) => {
+          const plan = row.original.plan
+          const groups = plan.allowed_groups || []
+          const modelRules = plan.model_rules || []
+          const modelTypes = plan.allowed_model_types || []
+          const hasGroupLimit = groups.length > 0
+          const hasModelLimit =
+            (plan.model_scope_mode !== 'all' && modelRules.length > 0) ||
+            modelTypes.length > 0
+
+          if (!hasGroupLimit && !hasModelLimit) {
+            return (
+              <span className='text-muted-foreground text-xs'>
+                {t('All groups & models')}
+              </span>
+            )
+          }
+
+          return (
+            <div className='flex flex-col gap-1'>
+              {hasGroupLimit && (
+                <BadgeCell>
+                  {groups.slice(0, 2).map((g) => (
+                    <GroupBadge key={g} group={g} />
+                  ))}
+                  {groups.length > 2 && (
+                    <StatusBadge
+                      label={`+${groups.length - 2}`}
+                      variant='neutral'
+                      copyable={false}
+                    />
+                  )}
+                </BadgeCell>
+              )}
+              {hasModelLimit && (
+                <span className='text-muted-foreground truncate text-xs'>
+                  {plan.model_scope_mode === 'allowlist' &&
+                  modelRules.length > 0
+                    ? t('Models: {{count}} allowed', {
+                        count: modelRules.length,
+                      })
+                    : plan.model_scope_mode === 'denylist' &&
+                        modelRules.length > 0
+                      ? t('Models: {{count}} excluded', {
+                          count: modelRules.length,
+                        })
+                      : null}
+                  {modelTypes.length > 0
+                    ? `${plan.model_scope_mode !== 'all' && modelRules.length > 0 ? ' · ' : ''}${modelTypes.map((mt) => mt.toUpperCase()).join('/')}`
+                    : null}
+                </span>
+              )}
+            </div>
+          )
+        },
+        size: 180,
+      },
+      {
+        id: 'stats',
+        header: t('Subscribers & Usage'),
+        meta: { mobileHidden: true },
+        cell: ({ row }) => {
+          const stats = row.original.stats
+          if (!stats) {
+            return <span className='text-muted-foreground text-xs'>-</span>
+          }
+          return (
+            <div className='text-xs tabular-nums'>
+              <div className='font-medium'>
+                {t('{{count}} active', { count: stats.active_count })}
+                {stats.scheduled_count > 0 && (
+                  <span className='text-muted-foreground ml-1 font-normal'>
+                    (+{stats.scheduled_count} {t('queued')})
+                  </span>
+                )}
+              </div>
+              <div className='text-muted-foreground'>
+                {formatSubscriptionPrice(stats.total_revenue_usd, 'USD')} /{' '}
+                {formatQuota(stats.total_consumed_quota)}
+              </div>
+            </div>
+          )
+        },
+        size: 160,
       },
       {
         accessorFn: (row) => row.plan.sort_order,
@@ -112,7 +230,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
             {row.original.plan.sort_order}
           </span>
         ),
-        size: 100,
+        size: 80,
       },
       {
         accessorFn: (row) => row.plan.enabled,
@@ -136,59 +254,6 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
             />
           ),
         size: 80,
-      },
-      {
-        id: 'payment',
-        header: t('Payment Channel'),
-        meta: { mobileHidden: true },
-        cell: ({ row }) => {
-          const plan = row.original.plan
-          return (
-            <BadgeCell>
-              {plan.stripe_price_id && (
-                <StatusBadge
-                  label='Stripe'
-                  variant='neutral'
-                  copyable={false}
-                />
-              )}
-            </BadgeCell>
-          )
-        },
-        size: 140,
-      },
-      {
-        id: 'total_amount',
-        header: t('Plan Quota'),
-        meta: { mobileHidden: true },
-        cell: ({ row }) => {
-          const total = Number(row.original.plan.total_amount || 0)
-          return (
-            <span className='text-muted-foreground'>
-              {total > 0 ? formatQuota(total) : t('Unlimited')}
-            </span>
-          )
-        },
-        size: 150,
-      },
-      {
-        id: 'upgrade_group',
-        header: t('Upgrade Group'),
-        meta: { mobileHidden: true },
-        cell: ({ row }) => {
-          const group = row.original.plan.upgrade_group
-          if (!group) {
-            return (
-              <span className='text-muted-foreground'>{t('No Upgrade')}</span>
-            )
-          }
-          return (
-            <BadgeCell>
-              <GroupBadge group={group} />
-            </BadgeCell>
-          )
-        },
-        size: 120,
       },
       {
         id: 'actions',

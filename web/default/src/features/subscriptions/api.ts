@@ -181,17 +181,18 @@ export async function getPublicPlans(): Promise<ApiResponse<PlanRecord[]>> {
   return res.data
 }
 
-export async function updateBillingPreference(
-  preference: string
-): Promise<ApiResponse<{ billing_preference?: string }>> {
-  const res = await api.put('/api/subscription/self/preference', {
-    billing_preference: preference,
-  })
+export async function getGroups(): Promise<ApiResponse<string[]>> {
+  const res = await api.get('/api/group', { params: { scope: 'user' } })
   return res.data
 }
 
-export async function getGroups(): Promise<ApiResponse<string[]>> {
-  const res = await api.get('/api/group', { params: { scope: 'user' } })
+export async function getRoutingGroups(): Promise<ApiResponse<string[]>> {
+  const res = await api.get('/api/group')
+  return res.data
+}
+
+export async function getAvailableModels(): Promise<ApiResponse<string[]>> {
+  const res = await api.get('/api/channel/models_enabled')
   return res.data
 }
 

@@ -19,8 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 
 import dayjs from '@/lib/dayjs'
+import { formatQuota } from '@/lib/format'
 
-import type { SubscriptionPlan } from '../types'
+import type {
+  SubscriptionBillingOption,
+  SubscriptionPlan,
+  SubscriptionQuotaWindowRule,
+  UserSubscriptionWindow,
+} from '../types'
 
 export function formatSubscriptionPrice(
   amount: number | string | null | undefined,
@@ -42,12 +48,14 @@ export function formatSubscriptionPrice(
   return `${code} ${formatted}`
 }
 
-export function formatDuration(
-  plan: Partial<SubscriptionPlan>,
+export function formatDurationParts(
+  unit: string | undefined,
+  value: number | undefined,
+  customSeconds: number | undefined,
   t: TFunction
 ): string {
-  const unit = plan?.duration_unit || 'month'
-  const value = plan?.duration_value || 1
+  const u = unit || 'month'
+  const v = value || 1
   const unitLabels: Record<string, string> = {
     year: t('years'),
     month: t('months'),
@@ -55,13 +63,38 @@ export function formatDuration(
     hour: t('hours'),
     custom: t('Custom (seconds)'),
   }
-  if (unit === 'custom') {
-    const seconds = plan?.custom_seconds || 0
+  if (u === 'custom') {
+    const seconds = customSeconds || 0
     if (seconds >= 86400) return `${Math.floor(seconds / 86400)} ${t('days')}`
     if (seconds >= 3600) return `${Math.floor(seconds / 3600)} ${t('hours')}`
     return `${seconds} ${t('seconds')}`
   }
-  return `${value} ${unitLabels[unit] || unit}`
+  return `${v} ${unitLabels[u] || u}`
+}
+
+export function formatDuration(
+  plan: Partial<SubscriptionPlan>,
+  t: TFunction
+): string {
+  return formatDurationParts(
+    plan?.duration_unit,
+    plan?.duration_value,
+    plan?.custom_seconds,
+    t
+  )
+}
+
+export function formatBillingOptionLabel(
+  option: Partial<SubscriptionBillingOption>,
+  t: TFunction
+): string {
+  if (option.label?.trim()) return option.label.trim()
+  return formatDurationParts(
+    option.duration_unit,
+    option.duration_value,
+    option.custom_seconds,
+    t
+  )
 }
 
 export function formatResetPeriod(
@@ -80,6 +113,93 @@ export function formatResetPeriod(
     return `${seconds} ${t('seconds')}`
   }
   return t('No Reset')
+}
+
+export function formatWindowTitle(
+  win: Pick<
+    SubscriptionQuotaWindowRule | UserSubscriptionWindow,
+    'label' | 'mode' | 'period' | 'period_value' | 'duration_seconds'
+  >,
+  t: TFunction
+): string {
+  if (win.label?.trim()) return win.label.trim()
+  if (win.mode === 'lifetime' || win.period === 'lifetime') {
+    return t('Total Quota')
+  }
+  const val = win.period_value || 1
+  if (win.mode === 'calendar') {
+    if (win.period === 'day') return t('Daily')
+    if (win.period === 'week') return t('Weekly')
+    if (win.period === 'month') return t('Monthly')
+  }
+  if (win.period === 'hour') {
+    return t('Every {{count}}h', { count: val })
+  }
+  if (win.period === 'day') {
+    return val === 1 ? t('Daily') : t('Every {{count}}d', { count: val })
+  }
+  if (win.period === 'week') {
+    return val === 1 ? t('Weekly') : t('Every {{count}}w', { count: val })
+  }
+  if (win.period === 'month') {
+    return val === 1 ? t('Monthly') : t('Every {{count}}mo', { count: val })
+  }
+  const sec = Number(win.duration_seconds || 0)
+  if (sec >= 86400 && sec % 86400 === 0) {
+    return t('Every {{count}}d', { count: sec / 86400 })
+  }
+  if (sec >= 3600 && sec % 3600 === 0) {
+    return t('Every {{count}}h', { count: sec / 3600 })
+  }
+  return `${sec}s`
+}
+
+export function formatWindowRuleSummary(
+  rule: SubscriptionQuotaWindowRule,
+  t: TFunction
+): string {
+  const title = formatWindowTitle(rule, t)
+  const parts: string[] = []
+  if (rule.quota_limit > 0) {
+    parts.push(formatQuota(rule.quota_limit))
+  }
+  if ((rule.request_limit || 0) > 0) {
+    parts.push(t('{{count}} reqs', { count: rule.request_limit }))
+  }
+  return parts.length > 0 ? `${title}: ${parts.join(' / ')}` : title
+}
+
+export function formatRelativeReset(windowEnd: number, t: TFunction): string {
+  if (!windowEnd) return ''
+  const diffSec = Math.max(0, Math.floor(windowEnd - Date.now() / 1000))
+  if (diffSec <= 0) return t('Resetting soon')
+  const days = Math.floor(diffSec / 86400)
+  const hours = Math.floor((diffSec % 86400) / 3600)
+  const mins = Math.floor((diffSec % 3600) / 60)
+  if (days > 0) return `${days}d ${hours}h`
+  if (hours > 0) return `${hours}h ${mins}m`
+  return `${Math.max(1, mins)}m`
+}
+
+export function getEffectiveBillingOptions(
+  plan: Partial<SubscriptionPlan>
+): SubscriptionBillingOption[] {
+  const opts = (plan.billing_options || []).filter((o) => o.enabled !== false)
+  if (opts.length > 0) return opts
+  return [
+    {
+      key: 'default',
+      label: '',
+      price_amount: Number(plan.price_amount || 0),
+      duration_unit: plan.duration_unit || 'month',
+      duration_value: Number(plan.duration_value || 1),
+      custom_seconds: Number(plan.custom_seconds || 0),
+      stripe_price_id: plan.stripe_price_id || '',
+      discount_badge: '',
+      enabled: true,
+      sort_order: 0,
+    },
+  ]
 }
 
 export function formatTimestamp(ts: number): string {

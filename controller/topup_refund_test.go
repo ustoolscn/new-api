@@ -199,7 +199,7 @@ func TestEpaySubscriptionVerifyAndQuoteAtCheckoutRate(t *testing.T) {
 	operation_setting.PayMethods = []map[string]string{{"type": "alipay"}}
 	operation_setting.Price, common.QuotaPerUnit = 7, 1000
 	testDB := openTokenControllerTestDB(t)
-	require.NoError(t, testDB.AutoMigrate(&model.Log{}, &model.User{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}, &model.Task{}, &model.TopUp{}, &model.ReferralCommission{}))
+	require.NoError(t, testDB.AutoMigrate(&model.Log{}, &model.User{}, &model.SubscriptionOrder{}, &model.UserSubscription{}, &model.UserSubscriptionWindow{}, &model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}, &model.Task{}, &model.TopUp{}, &model.ReferralCommission{}))
 	require.NoError(t, testDB.Create(&model.User{Id: 102, Username: "subscriber", Group: "default", Quota: 500}).Error)
 	plan := &model.SubscriptionPlan{Id: 983, Title: "Example", PriceAmount: 100, TotalAmount: 150000, Enabled: true, DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1}
 	require.NoError(t, testDB.Create(plan).Error)

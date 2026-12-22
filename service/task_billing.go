@@ -111,8 +111,7 @@ func resolveTokenKey(ctx context.Context, tokenId int, taskID string) string {
 	return token.Key
 }
 
-// BindTaskFunding captures both sides of an overflow settlement. In that
-// case BillingSource is wallet, but part of the task consumed plan quota.
+// BindTaskFunding captures both sides of a subscription or hybrid (subscription + wallet) payment.
 func BindTaskFunding(task *model.Task, info *relaycommon.RelayInfo) {
 	p := &task.PrivateData
 	p.BillingSource = info.BillingSource
@@ -121,20 +120,81 @@ func BindTaskFunding(task *model.Task, info *relaycommon.RelayInfo) {
 	if info.SubscriptionId > 0 {
 		p.SubscriptionPaidQuota = info.SubscriptionPreConsumed + info.SubscriptionPostDelta
 	}
+	if len(info.SubscriptionAllocations) > 0 {
+		splits := make([]model.TaskSubscriptionSplit, 0, len(info.SubscriptionAllocations))
+		for _, a := range info.SubscriptionAllocations {
+			if a.UserSubscriptionId <= 0 || a.Consumed <= 0 {
+				continue
+			}
+			cycles := make([]model.SubscriptionWindowCycleRef, 0, len(a.WindowCycles))
+			for _, wc := range a.WindowCycles {
+				cycles = append(cycles, model.SubscriptionWindowCycleRef{
+					WindowKey:  wc.WindowKey,
+					UsageCycle: wc.UsageCycle,
+				})
+			}
+			splits = append(splits, model.TaskSubscriptionSplit{
+				UserSubscriptionId: a.UserSubscriptionId,
+				UsageCycle:         a.UsageCycle,
+				PaidQuota:          a.Consumed,
+				WindowCycles:       cycles,
+			})
+		}
+		p.SubscriptionSplits = splits
+	}
 }
 
-// taskIsSubscription 判断任务是否通过订阅计费。
+// taskIsSubscription 判断任务是否纯订阅计费。
 func taskIsSubscription(task *model.Task) bool {
 	return task.PrivateData.BillingSource == BillingSourceSubscription && task.PrivateData.SubscriptionId > 0
 }
 
-// taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
+// taskAdjustFunding 调整任务的资金来源（钱包、订阅或混合），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
+	p := &task.PrivateData
+	// Multi-subscription or hybrid refund/reduction: reduce wallet overage first, then reverse subscription splits LIFO.
+	if delta < 0 && len(p.SubscriptionSplits) > 0 {
+		if task.Quota <= 0 || delta < -task.Quota {
+			return fmt.Errorf("missing or invalid task payment split for user %d", task.UserId)
+		}
+		var totalPlanPaid int64
+		for _, sp := range p.SubscriptionSplits {
+			if sp.PaidQuota > 0 {
+				totalPlanPaid += sp.PaidQuota
+			}
+		}
+		plan := min(totalPlanPaid, int64(task.Quota))
+		walletPaid := task.Quota - int(plan)
+		walletRefund := min(-delta, walletPaid)
+		planRefund := int64(-delta - walletRefund)
+		if planRefund > 0 {
+			refundSplits := make([]model.TaskSubscriptionSplit, 0, len(p.SubscriptionSplits))
+			rem := planRefund
+			for i := len(p.SubscriptionSplits) - 1; i >= 0 && rem > 0; i-- {
+				sp := p.SubscriptionSplits[i]
+				if sp.PaidQuota <= 0 {
+					continue
+				}
+				give := min(rem, sp.PaidQuota)
+				refundSplits = append(refundSplits, model.TaskSubscriptionSplit{
+					UserSubscriptionId: sp.UserSubscriptionId,
+					UsageCycle:         sp.UsageCycle,
+					PaidQuota:          give,
+					WindowCycles:       sp.WindowCycles,
+				})
+				rem -= give
+			}
+			return model.RefundSubscriptionTaskSplits(task.UserId, refundSplits, walletRefund)
+		}
+		if walletRefund > 0 {
+			return model.IncreaseUserQuota(task.UserId, walletRefund, false)
+		}
+		return nil
+	}
 	if taskIsSubscription(task) {
 		return model.PostSubscriptionTaskDelta(task.PrivateData.SubscriptionId, int64(delta), task.PrivateData.SubscriptionUsageCycle)
 	}
-	p := &task.PrivateData
-	if delta < 0 && p.BillingSource == BillingSourceWallet && p.SubscriptionId > 0 {
+	if delta < 0 && (p.BillingSource == BillingSourceWallet || p.BillingSource == BillingSourceHybrid) && p.SubscriptionId > 0 {
 		// Reduce the wallet overage first. Never turn spent plan allowance
 		// (including any bonus) into a refund to the wallet.
 		if p.SubscriptionPaidQuota <= 0 || task.Quota <= 0 || delta < -task.Quota {

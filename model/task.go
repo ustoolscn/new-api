@@ -103,11 +103,12 @@ type TaskPrivateData struct {
 	ResultURL               string                             `json:"result_url,omitempty"`                 // 任务成功后的结果 URL（视频地址等）
 	AdvancedCustomVideoTask *dto.AdvancedCustomVideoTaskConfig `json:"advanced_custom_video_task,omitempty"` // 提交时的自定义视频规则快照
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
-	BillingSource          string              `json:"billing_source,omitempty"` // "wallet" 或 "subscription"
-	SubscriptionUsageCycle int64               `json:"subscription_usage_cycle,omitempty"`
-	SubscriptionPaidQuota  int64               `json:"subscription_paid_quota,omitempty"` // Original plan contribution before a wallet top-up
-	SubscriptionId         int                 `json:"subscription_id,omitempty"`         // 订阅 ID，用于订阅退款
-	TokenId                int                 `json:"token_id,omitempty"`                // 令牌 ID，用于令牌额度退款
+	BillingSource          string                  `json:"billing_source,omitempty"` // "wallet" / "subscription" / "hybrid"
+	SubscriptionUsageCycle int64                   `json:"subscription_usage_cycle,omitempty"`
+	SubscriptionPaidQuota  int64                   `json:"subscription_paid_quota,omitempty"` // Original plan contribution before a wallet top-up
+	SubscriptionId         int                     `json:"subscription_id,omitempty"`         // 订阅 ID，用于订阅退款
+	SubscriptionSplits     []TaskSubscriptionSplit `json:"subscription_splits,omitempty"`     // 多套餐级联扣费明细（含多窗口周期快照）
+	TokenId                int                     `json:"token_id,omitempty"`                // 令牌 ID，用于令牌额度退款
 	NodeName               string              `json:"node_name,omitempty"`               // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
 	BillingContext         *TaskBillingContext `json:"billing_context,omitempty"`         // 计费参数快照（用于轮询阶段重新计算）
 }
@@ -154,8 +155,23 @@ func (p *TaskPrivateData) Scan(val interface{}) error {
 	return common.Unmarshal(bytesValue, p)
 }
 
+func (p TaskPrivateData) isZero() bool {
+	return p.Key == "" &&
+		p.UpstreamTaskID == "" &&
+		p.ResultURL == "" &&
+		p.AdvancedCustomVideoTask == nil &&
+		p.BillingSource == "" &&
+		p.SubscriptionUsageCycle == 0 &&
+		p.SubscriptionPaidQuota == 0 &&
+		p.SubscriptionId == 0 &&
+		len(p.SubscriptionSplits) == 0 &&
+		p.TokenId == 0 &&
+		p.NodeName == "" &&
+		p.BillingContext == nil
+}
+
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if (p == TaskPrivateData{}) {
+	if p.isZero() {
 		return nil, nil
 	}
 	return common.Marshal(p)

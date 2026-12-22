@@ -75,7 +75,7 @@ func setupThreads(t *testing.T) *threadFixture {
 	})
 	model.DB, model.LOG_DB = db, db
 	common.RedisEnabled, common.MemoryCacheEnabled, common.RetryTimes, constant.CountToken = false, false, 0, false
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Ability{}, &model.Log{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.QuotaData{}, &model.RouteActivity{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Ability{}, &model.Log{}, &model.UserSubscription{}, &model.UserSubscriptionWindow{}, &model.SubscriptionPlan{}, &model.QuotaData{}, &model.RouteActivity{}))
 	require.NoError(t, db.Create(&model.User{Id: 1, Username: "thread-user", Status: common.UserStatusEnabled, Group: "default", Quota: 100_000_000}).Error)
 	require.NoError(t, db.Create(&model.Token{Id: 1, UserId: 1, Name: "client", Key: "local-token", Group: "default", Status: common.TokenStatusEnabled, UnlimitedQuota: true, RemainQuota: 100_000_000}).Error)
 	return &threadFixture{t: t, db: db}

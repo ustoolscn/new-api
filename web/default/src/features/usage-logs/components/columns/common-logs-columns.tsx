@@ -799,16 +799,21 @@ export function useCommonLogsColumns(
         const quota = row.getValue('quota') as number
         const other = parseLogOther(log.other)
         const isSubscription = other?.billing_source === 'subscription'
+        const isHybrid = other?.billing_source === 'hybrid'
 
-        if (isSubscription) {
+        if (isSubscription || isHybrid) {
           return (
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <StatusBadge
-                      label={t('Subscription')}
-                      variant='success'
+                      label={
+                        isHybrid
+                          ? t('Subscription + Wallet')
+                          : t('Subscription')
+                      }
+                      variant={isHybrid ? 'info' : 'success'}
                       size='sm'
                       copyable={false}
                       className='cursor-help'
@@ -816,9 +821,22 @@ export function useCommonLogsColumns(
                   }
                 />
                 <TooltipContent>
-                  <span>
-                    {t('Deducted by subscription')}: {formatLogQuota(quota)}
-                  </span>
+                  {isHybrid ? (
+                    <div className='space-y-0.5 text-xs'>
+                      <div>
+                        {t('Deducted by subscription')}:{' '}
+                        {formatLogQuota(other?.subscription_consumed ?? 0)}
+                      </div>
+                      <div>
+                        {t('Wallet remainder')}:{' '}
+                        {formatLogQuota(other?.wallet_quota_deducted ?? 0)}
+                      </div>
+                    </div>
+                  ) : (
+                    <span>
+                      {t('Deducted by subscription')}: {formatLogQuota(quota)}
+                    </span>
+                  )}
                 </TooltipContent>
               </Tooltip>
             </TooltipProvider>
@@ -1020,18 +1038,23 @@ export function useCommonLogsColumns(
                 <span
                   title={failure.reason}
                   className={cn(
-                    'shrink-0 rounded px-1.5 py-0.5 font-medium tabular-nums',
+                    'inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-px text-[11px] leading-tight font-medium tabular-nums',
                     failure.source === 'client' &&
-                      'bg-slate-500/10 text-slate-700 dark:text-slate-300',
+                      'border-slate-500/20 bg-slate-500/10 text-slate-700 dark:border-slate-400/25 dark:text-slate-300',
                     failure.source === 'gateway' &&
-                      'bg-amber-500/10 text-amber-700 dark:text-amber-300',
+                      'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/25 dark:text-amber-300',
                     failure.source === 'upstream' &&
-                      'bg-red-500/10 text-red-700 dark:text-red-300',
+                      'border-red-500/25 bg-red-500/10 text-red-700 dark:border-red-400/25 dark:text-red-300',
                     failure.source === 'unknown' &&
-                      'bg-muted text-muted-foreground'
+                      'border-border bg-muted text-muted-foreground'
                   )}
                 >
-                  {failure.status} {failure.label}
+                  {failure.status != null && (
+                    <span className='font-mono font-semibold'>
+                      {failure.status}
+                    </span>
+                  )}
+                  <span>{failure.label}</span>
                 </span>
               )}
               <span className='min-w-0 truncate'>{detailPreview}</span>

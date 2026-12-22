@@ -90,6 +90,7 @@ const (
 	// quota error
 	ErrorCodeInsufficientUserQuota      ErrorCode = "insufficient_user_quota"
 	ErrorCodePreConsumeTokenQuotaFailed ErrorCode = "pre_consume_token_quota_failed"
+	ErrorCodeRateLimitExceeded          ErrorCode = "rate_limit_exceeded"
 )
 
 // FailureEvidence describes the observed side of the connection. Keep it

@@ -88,6 +88,23 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+type SubscriptionWindowCycleLog struct {
+	WindowKey  string `json:"window_key"`
+	UsageCycle int64  `json:"usage_cycle"`
+}
+
+type SubscriptionAllocationLog struct {
+	UserSubscriptionId int                          `json:"user_subscription_id"`
+	PlanId             int                          `json:"plan_id"`
+	PlanTitle          string                       `json:"plan_title,omitempty"`
+	UsageCycle         int64                        `json:"usage_cycle,omitempty"`
+	PreConsumed        int64                        `json:"pre_consumed,omitempty"`
+	Consumed           int64                        `json:"consumed"`
+	AmountTotal        int64                        `json:"amount_total,omitempty"`
+	AmountUsedAfter    int64                        `json:"amount_used_after,omitempty"`
+	WindowCycles       []SubscriptionWindowCycleLog `json:"-"`
+}
+
 type RelayInfo struct {
 	UsageAdjustment   *dto.UsageAdjustmentAudit
 	TokenId           int
@@ -136,19 +153,25 @@ type RelayInfo struct {
 	// Billing 是计费会话，封装了预扣费/结算/退款的统一生命周期。
 	// 免费模型时为 nil。
 	Billing BillingSettler
-	// BillingSource indicates whether this request is billed from wallet quota or subscription.
-	// "" or "wallet" => wallet; "subscription" => subscription
+	// BillingSource indicates whether this request is billed from wallet quota, subscription, or hybrid (subscription drained + wallet remainder).
+	// "" or "wallet" => wallet; "subscription" => subscription; "hybrid" => subscription + wallet
 	BillingSource string
-	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
+	// SubscriptionId is the primary user_subscriptions.id used when BillingSource is "subscription" or "hybrid"
 	SubscriptionId         int
 	SubscriptionUsageCycle int64
-	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
+	// SubscriptionPreConsumed is the amount pre-consumed on subscriptions
 	SubscriptionPreConsumed int64
-	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
+	// SubscriptionPostDelta is the post-consume delta applied to subscriptions (can be negative).
 	SubscriptionPostDelta int64
-	// SubscriptionPlanId / SubscriptionPlanTitle are used for logging/UI display.
+	// SubscriptionPlanId / SubscriptionPlanTitle are used for logging/UI display (primary subscription).
 	SubscriptionPlanId    int
 	SubscriptionPlanTitle string
+	// SubscriptionAllocations captures per-subscription details when one or more subscriptions participate.
+	SubscriptionAllocations []SubscriptionAllocationLog
+	// WalletQuotaDeducted tracks the wallet portion in hybrid/wallet billing for clear logs.
+	WalletQuotaDeducted int64
+	// WalletFallbackReason explains why a request fell back to wallet ("scope_mismatch" / "window_exhausted" / "").
+	WalletFallbackReason string
 	// RequestId is used for idempotent pre-consume/refund
 	RequestId string
 	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs.

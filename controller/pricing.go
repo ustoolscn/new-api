@@ -35,18 +35,26 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 
 func GetPricing(c *gin.Context) {
 	userId, exists := c.Get("id")
+	uid := 0
 	var group string
 	if exists {
-		user, err := model.GetUserCache(userId.(int))
+		if parsed, ok := userId.(int); ok {
+			uid = parsed
+		}
+		user, err := model.GetUserCache(uid)
 		if err == nil {
 			group = user.Group
 		}
 	}
-	resp := buildPricingResponse(group)
+	resp := buildPricingResponseForUser(uid, group)
 	c.JSON(200, service.TranslateAPIResponse(c, "pricing", resp, pricingTranslationPaths))
 }
 
 func buildPricingResponse(group string) gin.H {
+	return buildPricingResponseForUser(0, group)
+}
+
+func buildPricingResponseForUser(userId int, group string) gin.H {
 	pricing := model.GetPricing()
 	usableGroup := map[string]string{}
 	groupRatio := map[string]float64{}
@@ -59,7 +67,7 @@ func buildPricingResponse(group string) gin.H {
 			groupRatio[g] = ratio
 		}
 	}
-	usableGroup = service.GetUserUsableGroups(group)
+	usableGroup = service.GetUserUsableGroupsForUser(userId, group)
 	pricing = filterPricingByUsableGroups(pricing, usableGroup)
 	// check groupRatio contains usableGroup
 	for group := range ratio_setting.GetGroupRatioCopy() {
@@ -75,7 +83,7 @@ func buildPricingResponse(group string) gin.H {
 		"group_ratio":        groupRatio,
 		"usable_group":       usableGroup,
 		"supported_endpoint": model.GetSupportedEndpointMap(),
-		"auto_groups":        service.GetUserAutoGroup(group),
+		"auto_groups":        service.GetUserAutoGroupForUser(userId, group),
 		"pricing_version":    "df7258db3656ef692adc1c1874e80a38",
 	}
 }

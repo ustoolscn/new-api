@@ -17,8 +17,9 @@ import (
 )
 
 type SubscriptionEpayPayRequest struct {
-	PlanId        int    `json:"plan_id"`
-	PaymentMethod string `json:"payment_method"`
+	PlanId           int    `json:"plan_id"`
+	BillingOptionKey string `json:"billing_option_key"`
+	PaymentMethod    string `json:"payment_method"`
 }
 
 func SubscriptionRequestEpay(c *gin.Context) {
@@ -37,7 +38,12 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorMsg(c, "套餐未启用")
 		return
 	}
-	if plan.PriceAmount < 0.01 {
+	option, err := plan.ResolveBillingOption(req.BillingOptionKey)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	if option.PriceAmount < 0.01 {
 		common.ApiErrorMsg(c, "套餐金额过低")
 		return
 	}
@@ -47,16 +53,9 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorMsg(c, "已达到该套餐购买上限")
-			return
-		}
+	if err := model.CheckUserPlanPurchaseLimitsTx(model.DB, userId, plan, model.GetDBTimestamp()); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
 	}
 
 	callBackAddress := service.GetCallbackAddress()
@@ -81,23 +80,28 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	unitPrice := operation_setting.Price
-	paymentMoney, err := model.SubscriptionEpayPurchaseAmount(plan.PriceAmount, unitPrice, common.QuotaPerUnit)
+	paymentMoney, err := model.SubscriptionEpayPurchaseAmount(option.PriceAmount, unitPrice, common.QuotaPerUnit)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	order := &model.SubscriptionOrder{
-		UserId:          userId,
-		PlanId:          plan.Id,
-		Money:           paymentMoney,
-		EpayMerchant:    model.EpayMerchantID(client.BaseUrl.String(), client.Config.PartnerID),
-		EpayUnitPrice:   unitPrice,
-		QuotaPerUnit:    common.QuotaPerUnit,
-		TradeNo:         tradeNo,
-		PaymentMethod:   req.PaymentMethod,
-		PaymentProvider: model.PaymentProviderEpay,
-		CreateTime:      time.Now().Unix(),
-		Status:          common.TopUpStatusPending,
+		UserId:             userId,
+		PlanId:             plan.Id,
+		Money:              paymentMoney,
+		BillingOptionKey:   option.Key,
+		BillingOptionLabel: option.Label,
+		DurationUnit:       option.DurationUnit,
+		DurationValue:      option.DurationValue,
+		CustomSeconds:      option.CustomSeconds,
+		EpayMerchant:       model.EpayMerchantID(client.BaseUrl.String(), client.Config.PartnerID),
+		EpayUnitPrice:      unitPrice,
+		QuotaPerUnit:       common.QuotaPerUnit,
+		TradeNo:            tradeNo,
+		PaymentMethod:      req.PaymentMethod,
+		PaymentProvider:    model.PaymentProviderEpay,
+		CreateTime:         time.Now().Unix(),
+		Status:             common.TopUpStatusPending,
 	}
 	if err := order.Insert(); err != nil {
 		common.ApiErrorMsg(c, "创建订单失败")

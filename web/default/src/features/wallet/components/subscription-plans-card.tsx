@@ -16,27 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Crown, RefreshCw, Sparkles, Check } from 'lucide-react'
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { Check, Clock, Crown, RefreshCw, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
+import { GroupBadge } from '@/components/group-badge'
 import {
   StatusBadge,
   dotColorMap,
   textColorMap,
 } from '@/components/status-badge'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
@@ -48,10 +41,16 @@ import {
 import {
   getPublicPlans,
   getSelfSubscriptionFull,
-  updateBillingPreference,
 } from '@/features/subscriptions/api'
 import { SubscriptionPurchaseDialog } from '@/features/subscriptions/components/dialogs/subscription-purchase-dialog'
-import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
+import {
+  formatBillingOptionLabel,
+  formatDurationParts,
+  formatRelativeReset,
+  formatWindowRuleSummary,
+  formatWindowTitle,
+  getEffectiveBillingOptions,
+} from '@/features/subscriptions/lib'
 import type {
   PlanRecord,
   UserSubscriptionRecord,
@@ -80,24 +79,6 @@ function getEpayMethods(payMethods: PaymentMethod[] = []): PaymentMethod[] {
   )
 }
 
-function getBillingPreferenceLabel(
-  preference: string,
-  t: (key: string) => string
-): string {
-  switch (preference) {
-    case 'subscription_first':
-      return t('Subscription First')
-    case 'wallet_first':
-      return t('Wallet First')
-    case 'subscription_only':
-      return t('Subscription Only')
-    case 'wallet_only':
-      return t('Wallet Only')
-    default:
-      return preference
-  }
-}
-
 export function SubscriptionPlansCard({
   topupInfo,
   onAvailabilityChange,
@@ -113,13 +94,17 @@ export function SubscriptionPlansCard({
   const [allSubscriptions, setAllSubscriptions] = useState<
     UserSubscriptionRecord[]
   >([])
-  const [billingPreference, setBillingPreference] =
-    useState('subscription_first')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
+  // Selected billing option key per plan card
+  const [selectedOptions, setSelectedOptions] = useState<
+    Record<number, string>
+  >({})
+
   const [purchaseOpen, setPurchaseOpen] = useState(false)
   const [selectedPlan, setSelectedPlan] = useState<PlanRecord | null>(null)
+  const [selectedPurchaseOptionKey, setSelectedPurchaseOptionKey] = useState('')
 
   const enableStripe = !!topupInfo?.enable_stripe_topup
   const enableOnlineTopUp = !!topupInfo?.enable_online_topup
@@ -143,9 +128,6 @@ export function SubscriptionPlansCard({
     try {
       const res = await getSelfSubscriptionFull()
       if (res.success && res.data) {
-        setBillingPreference(
-          res.data.billing_preference || 'subscription_first'
-        )
         setActiveSubscriptions(res.data.subscriptions || [])
         setAllSubscriptions(res.data.all_subscriptions || [])
       }
@@ -172,34 +154,20 @@ export function SubscriptionPlansCard({
     }
   }
 
-  const handlePreferenceChange = async (pref: string) => {
-    const previous = billingPreference
-    setBillingPreference(pref)
-    try {
-      const res = await updateBillingPreference(pref)
-      if (res.success) {
-        toast.success(t('Updated successfully'))
-        const normalized = res.data?.billing_preference || pref
-        setBillingPreference(normalized)
-      } else {
-        toast.error(res.message || t('Update failed'))
-        setBillingPreference(previous)
-      }
-    } catch {
-      toast.error(t('Request failed'))
-      setBillingPreference(previous)
-    }
-  }
+  const nowSec = Date.now() / 1000
+  const scheduledSubscriptions = useMemo(
+    () =>
+      allSubscriptions.filter(
+        (s) =>
+          s.subscription?.status === 'scheduled' &&
+          (s.subscription?.end_time || 0) > nowSec
+      ),
+    [allSubscriptions, nowSec]
+  )
 
   const hasActive = activeSubscriptions.length > 0
   const hasAny = allSubscriptions.length > 0
   const isAvailable = loading || plans.length > 0 || hasAny
-  const disablePref = !hasActive
-  const isSubPref =
-    billingPreference === 'subscription_first' ||
-    billingPreference === 'subscription_only'
-  const displayPref =
-    disablePref && isSubPref ? 'wallet_first' : billingPreference
 
   const planPurchaseCountMap = useMemo(() => {
     const map = new Map<number, number>()
@@ -210,6 +178,21 @@ export function SubscriptionPlansCard({
     }
     return map
   }, [allSubscriptions])
+
+  const planActiveCountMap = useMemo(() => {
+    const map = new Map<number, number>()
+    for (const sub of allSubscriptions) {
+      const s = sub?.subscription
+      if (!s?.plan_id) continue
+      if (
+        (s.status === 'active' || s.status === 'scheduled') &&
+        (s.end_time || 0) > nowSec
+      ) {
+        map.set(s.plan_id, (map.get(s.plan_id) || 0) + 1)
+      }
+    }
+    return map
+  }, [allSubscriptions, nowSec])
 
   useEffect(() => {
     onAvailabilityChange?.(isAvailable)
@@ -228,15 +211,7 @@ export function SubscriptionPlansCard({
   const getRemainingDays = (sub: UserSubscriptionRecord) => {
     const endTime = sub?.subscription?.end_time || 0
     if (!endTime) return 0
-    const now = Date.now() / 1000
-    return Math.max(0, Math.ceil((endTime - now) / 86400))
-  }
-
-  const getUsagePercent = (sub: UserSubscriptionRecord) => {
-    const total = Number(sub?.subscription?.amount_total || 0)
-    const used = Number(sub?.subscription?.amount_used || 0)
-    if (total <= 0) return 0
-    return Math.round((used / total) * 100)
+    return Math.max(0, Math.ceil((endTime - Date.now() / 1000) / 86400))
   }
 
   if (loading) {
@@ -265,13 +240,15 @@ export function SubscriptionPlansCard({
     <>
       <TitledCard
         title={t('Subscription Plans')}
-        description={t('Subscribe to a plan for model access')}
+        description={t(
+          'Matching requests automatically deduct from your subscription first; any remainder falls back to wallet balance.'
+        )}
         icon={<Crown className='h-4 w-4' />}
         iconTone='warning'
         disableHoverEffect
         contentClassName='space-y-4 sm:space-y-5'
       >
-        {/* My subscriptions & billing preference */}
+        {/* My subscriptions */}
         <div className='rounded-xl border p-3 sm:p-4'>
           <div className='flex flex-wrap items-center justify-between gap-2.5 sm:gap-3'>
             <div className='flex min-w-0 flex-wrap items-center gap-2'>
@@ -295,128 +272,71 @@ export function SubscriptionPlansCard({
                     {t('No Active')}
                   </span>
                 )}
-                {allSubscriptions.length > activeSubscriptions.length && (
+                {scheduledSubscriptions.length > 0 && (
+                  <>
+                    <span className='text-muted-foreground/30'>·</span>
+                    <span className='text-sky-600 dark:text-sky-400'>
+                      {scheduledSubscriptions.length} {t('queued')}
+                    </span>
+                  </>
+                )}
+                {allSubscriptions.length >
+                  activeSubscriptions.length +
+                    scheduledSubscriptions.length && (
                   <>
                     <span className='text-muted-foreground/30'>·</span>
                     <span className='text-muted-foreground'>
-                      {allSubscriptions.length - activeSubscriptions.length}{' '}
+                      {allSubscriptions.length -
+                        activeSubscriptions.length -
+                        scheduledSubscriptions.length}{' '}
                       {t('expired')}
                     </span>
                   </>
                 )}
               </span>
             </div>
-            <div className='flex w-full items-center gap-2 sm:w-auto'>
-              <Select
-                items={[
-                  {
-                    value: 'subscription_first',
-                    label: (
-                      <>
-                        {getBillingPreferenceLabel('subscription_first', t)}
-                        {disablePref ? ` (${t('No Active')})` : ''}
-                      </>
-                    ),
-                  },
-                  {
-                    value: 'wallet_first',
-                    label: getBillingPreferenceLabel('wallet_first', t),
-                  },
-                  {
-                    value: 'subscription_only',
-                    label: (
-                      <>
-                        {getBillingPreferenceLabel('subscription_only', t)}
-                        {disablePref ? ` (${t('No Active')})` : ''}
-                      </>
-                    ),
-                  },
-                  {
-                    value: 'wallet_only',
-                    label: getBillingPreferenceLabel('wallet_only', t),
-                  },
-                ]}
-                value={displayPref}
-                onValueChange={(v) => v !== null && handlePreferenceChange(v)}
-              >
-                <SelectTrigger className='h-8 flex-1 text-xs sm:w-[140px] sm:flex-none'>
-                  <SelectValue>
-                    {getBillingPreferenceLabel(displayPref, t)}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    <SelectItem
-                      value='subscription_first'
-                      disabled={disablePref}
-                    >
-                      {getBillingPreferenceLabel('subscription_first', t)}
-                      {disablePref ? ` (${t('No Active')})` : ''}
-                    </SelectItem>
-                    <SelectItem value='wallet_first'>
-                      {getBillingPreferenceLabel('wallet_first', t)}
-                    </SelectItem>
-                    <SelectItem
-                      value='subscription_only'
-                      disabled={disablePref}
-                    >
-                      {getBillingPreferenceLabel('subscription_only', t)}
-                      {disablePref ? ` (${t('No Active')})` : ''}
-                    </SelectItem>
-                    <SelectItem value='wallet_only'>
-                      {getBillingPreferenceLabel('wallet_only', t)}
-                    </SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <Button
-                variant='ghost'
-                size='icon'
-                className='h-8 w-8'
-                onClick={handleRefresh}
-                disabled={refreshing}
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
-                />
-              </Button>
-            </div>
+            <Button
+              variant='ghost'
+              size='icon'
+              className='h-8 w-8'
+              onClick={handleRefresh}
+              disabled={refreshing}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
+              />
+            </Button>
           </div>
-
-          {disablePref && isSubPref && (
-            <p className='text-muted-foreground mt-2 text-xs'>
-              {t(
-                'Preference saved as {{pref}}, but no active subscription. Wallet will be used automatically.',
-                {
-                  pref:
-                    billingPreference === 'subscription_only'
-                      ? t('Subscription Only')
-                      : t('Subscription First'),
-                }
-              )}
-            </p>
-          )}
 
           {hasAny && (
             <>
               <Separator className='my-3' />
-              <div className='max-h-64 space-y-3 overflow-y-auto pr-1'>
+              <div className='max-h-80 space-y-3 overflow-y-auto pr-1'>
                 {allSubscriptions.map((sub) => {
                   const subscription = sub.subscription
+                  const windows = subscription?.windows || []
                   const totalAmount = Number(subscription?.amount_total || 0)
                   const usedAmount = Number(subscription?.amount_used || 0)
                   const remainAmount =
                     totalAmount > 0 ? Math.max(0, totalAmount - usedAmount) : 0
                   const planTitle =
-                    planTitleMap.get(subscription?.plan_id) || ''
+                    sub.plan_title ||
+                    planTitleMap.get(subscription?.plan_id) ||
+                    ''
                   const remainDays = getRemainingDays(sub)
-                  const usagePercent = getUsagePercent(sub)
                   const now = Date.now() / 1000
                   const isExpired = (subscription?.end_time || 0) < now
                   const isCancelled = subscription?.status === 'cancelled'
+                  const isScheduled =
+                    subscription?.status === 'scheduled' && !isExpired
                   const isActive =
                     subscription?.status === 'active' && !isExpired
-                  const nextResetTime = subscription?.next_reset_time ?? 0
+                  const allowedGroups = subscription?.allowed_groups || []
+                  const modelRules = subscription?.model_rules || []
+                  const modelScopeMode =
+                    subscription?.model_scope_mode || 'all'
+                  const modelTypes = subscription?.allowed_model_types || []
+
                   let statusBadge = (
                     <StatusBadge
                       label={t('Expired')}
@@ -432,6 +352,14 @@ export function SubscriptionPlansCard({
                         copyable={false}
                       />
                     )
+                  } else if (isScheduled) {
+                    statusBadge = (
+                      <StatusBadge
+                        label={t('Scheduled')}
+                        variant='info'
+                        copyable={false}
+                      />
+                    )
                   } else if (
                     subscription?.status === 'refunded' ||
                     subscription?.status === 'refund_pending'
@@ -443,7 +371,11 @@ export function SubscriptionPlansCard({
                             ? t('Refunded')
                             : t('Refund pending')
                         }
-                        variant='info'
+                        variant={
+                          subscription.status === 'refunded'
+                            ? 'info'
+                            : 'warning'
+                        }
                         copyable={false}
                       />
                     )
@@ -460,6 +392,8 @@ export function SubscriptionPlansCard({
                   let endTimeLabel = t('Expired at')
                   if (isActive) {
                     endTimeLabel = t('Until')
+                  } else if (isScheduled) {
+                    endTimeLabel = t('Activates at')
                   } else if (subscription?.status === 'refunded') {
                     endTimeLabel = t('End')
                   } else if (subscription?.status === 'refund_pending') {
@@ -471,16 +405,24 @@ export function SubscriptionPlansCard({
                   return (
                     <div
                       key={subscription?.id}
-                      className='bg-background rounded-md border p-3 text-xs'
+                      className='bg-background space-y-2 rounded-md border p-3 text-xs'
                     >
-                      <div className='flex items-center justify-between'>
-                        <div className='flex items-center gap-2'>
+                      <div className='flex flex-wrap items-center justify-between gap-2'>
+                        <div className='flex flex-wrap items-center gap-2'>
                           <span className='font-medium'>
                             {planTitle
-                              ? `${planTitle} · ${t('Subscription')} #${subscription?.id}`
+                              ? `${planTitle} · #${subscription?.id}`
                               : `${t('Subscription')} #${subscription?.id}`}
                           </span>
                           {statusBadge}
+                          {subscription?.billing_option_label && (
+                            <Badge
+                              variant='outline'
+                              className='h-5 px-1.5 text-[10px]'
+                            >
+                              {subscription.billing_option_label}
+                            </Badge>
+                          )}
                         </div>
                         {isActive && (
                           <span className='text-muted-foreground'>
@@ -490,45 +432,151 @@ export function SubscriptionPlansCard({
                           </span>
                         )}
                       </div>
-                      <div className='text-muted-foreground mt-1.5'>
-                        {endTimeLabel}{' '}
-                        {new Date(
-                          (subscription?.end_time || 0) * 1000
-                        ).toLocaleString()}
-                      </div>
-                      {isActive && nextResetTime > 0 && (
-                        <div className='text-muted-foreground mt-1'>
-                          {t('Next reset')}:{' '}
-                          {new Date(nextResetTime * 1000).toLocaleString()}
-                        </div>
-                      )}
-                      <div className='text-muted-foreground mt-1'>
-                        {t('Total Quota')}:{' '}
-                        {totalAmount > 0 ? (
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={<span className='cursor-help' />}
-                            >
-                              {formatQuota(usedAmount)}/
-                              {formatQuota(totalAmount)} · {t('Remaining')}{' '}
-                              {formatQuota(remainAmount)}
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              {t('Raw Quota')}: {usedAmount}/{totalAmount} ·{' '}
-                              {t('Remaining')} {remainAmount}
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          t('Unlimited')
-                        )}
-                        {totalAmount > 0 && (
-                          <span className='ml-2'>
-                            {t('Used')} {usagePercent}%
+
+                      <div className='text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1'>
+                        <span>
+                          {endTimeLabel}{' '}
+                          {new Date(
+                            ((isScheduled
+                              ? subscription?.start_time
+                              : subscription?.end_time) || 0) * 1000
+                          ).toLocaleString()}
+                        </span>
+                        {isScheduled && subscription?.end_time > 0 && (
+                          <span>
+                            → {new Date(subscription.end_time * 1000).toLocaleString()}
                           </span>
                         )}
                       </div>
-                      {totalAmount > 0 && isActive && (
-                        <Progress value={usagePercent} className='mt-2 h-1.5' />
+
+                      {/* Scope badges */}
+                      {(allowedGroups.length > 0 ||
+                        (modelScopeMode !== 'all' && modelRules.length > 0) ||
+                        modelTypes.length > 0) && (
+                        <div className='flex flex-wrap items-center gap-1.5'>
+                          {allowedGroups.map((g) => (
+                            <GroupBadge key={g} group={g} />
+                          ))}
+                          {modelScopeMode !== 'all' &&
+                            modelRules.length > 0 && (
+                              <Badge
+                                variant='secondary'
+                                className='h-5 px-1.5 text-[10px]'
+                              >
+                                {modelScopeMode === 'allowlist'
+                                  ? t('Models: {{count}} allowed', {
+                                      count: modelRules.length,
+                                    })
+                                  : t('Models: {{count}} excluded', {
+                                      count: modelRules.length,
+                                    })}
+                              </Badge>
+                            )}
+                          {modelTypes.length > 0 && (
+                            <Badge
+                              variant='outline'
+                              className='h-5 px-1.5 text-[10px]'
+                            >
+                              {modelTypes
+                                .map((mt) => mt.toUpperCase())
+                                .join(' / ')}
+                            </Badge>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Multi-window live progress bars */}
+                      {windows.length > 0 ? (
+                        <div className='space-y-2 pt-1'>
+                          {windows.map((w) => {
+                            const limit = Number(w.quota_limit || 0)
+                            const used = Number(w.quota_used || 0)
+                            const remain =
+                              limit > 0 ? Math.max(0, limit - used) : 0
+                            const pct =
+                              limit > 0
+                                ? Math.min(100, Math.round((used / limit) * 100))
+                                : 0
+                            const isIdleRolling =
+                              w.mode === 'rolling_on_use' &&
+                              (!w.window_end || w.window_end <= 0)
+                            return (
+                              <div key={w.window_key} className='space-y-1'>
+                                <div className='flex flex-wrap items-center justify-between gap-2 tabular-nums'>
+                                  <span className='font-medium'>
+                                    {formatWindowTitle(w, t)}
+                                  </span>
+                                  <div className='text-muted-foreground flex items-center gap-2'>
+                                    {limit > 0 ? (
+                                      <Tooltip>
+                                        <TooltipTrigger
+                                          render={
+                                            <span className='cursor-help' />
+                                          }
+                                        >
+                                          {formatQuota(used)} /{' '}
+                                          {formatQuota(limit)} ·{' '}
+                                          {t('Remaining')} {formatQuota(remain)}
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          {t('Raw Quota')}: {used}/{limit} ·{' '}
+                                          {t('Remaining')} {remain}
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    ) : (
+                                      <span>{t('Unlimited')}</span>
+                                    )}
+                                    {(w.request_limit || 0) > 0 && (
+                                      <span>
+                                        ({w.request_used || 0}/{w.request_limit}{' '}
+                                        {t('reqs')})
+                                      </span>
+                                    )}
+                                    {isActive &&
+                                      (isIdleRolling ? (
+                                        <span className='text-muted-foreground inline-flex items-center gap-0.5'>
+                                          <Clock className='h-3 w-3' />
+                                          {t('Starts on first request')}
+                                        </span>
+                                      ) : w.window_end > 0 &&
+                                        w.mode !== 'lifetime' ? (
+                                        <span className='text-muted-foreground inline-flex items-center gap-0.5'>
+                                          <Clock className='h-3 w-3' />
+                                          {t('Resets in {{time}}', {
+                                            time: formatRelativeReset(
+                                              w.window_end,
+                                              t
+                                            ),
+                                          })}
+                                        </span>
+                                      ) : null)}
+                                  </div>
+                                </div>
+                                {limit > 0 && isActive && (
+                                  <Progress value={pct} className='h-1.5' />
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <div className='space-y-1'>
+                          <div className='text-muted-foreground'>
+                            {t('Total Quota')}:{' '}
+                            {totalAmount > 0
+                              ? `${formatQuota(usedAmount)} / ${formatQuota(totalAmount)} · ${t('Remaining')} ${formatQuota(remainAmount)}`
+                              : t('Unlimited')}
+                          </div>
+                          {totalAmount > 0 && isActive && (
+                            <Progress
+                              value={Math.min(
+                                100,
+                                Math.round((usedAmount / totalAmount) * 100)
+                              )}
+                              className='h-1.5'
+                            />
+                          )}
+                        </div>
                       )}
                     </div>
                   )
@@ -550,26 +598,61 @@ export function SubscriptionPlansCard({
             {plans.map((p, index) => {
               const plan = p?.plan
               if (!plan) return null
-              const totalAmount = Number(plan.total_amount || 0)
-              const price = formatBillingCurrencyFromUSD(plan.price_amount)
+              const options = getEffectiveBillingOptions(plan)
+              const selectedKey = selectedOptions[plan.id] || options[0]?.key
+              const activeOpt =
+                options.find((o) => o.key === selectedKey) || options[0]
+              const price = formatBillingCurrencyFromUSD(
+                activeOpt?.price_amount ?? plan.price_amount
+              )
               const isPopular = index === 0 && plans.length > 1
-              const limit = Number(plan.max_purchase_per_user || 0)
-              const count = planPurchaseCountMap.get(plan.id) || 0
-              const reached = limit > 0 && count >= limit
+              const lifetimeLimit = Number(plan.max_purchase_per_user || 0)
+              const activeLimit = Number(plan.max_active_per_user || 0)
+              const lifetimeCount = planPurchaseCountMap.get(plan.id) || 0
+              const activeCount = planActiveCountMap.get(plan.id) || 0
+              const reached =
+                (lifetimeLimit > 0 && lifetimeCount >= lifetimeLimit) ||
+                (activeLimit > 0 && activeCount >= activeLimit)
+              const quotaWindows = plan.quota_windows || []
+              const allowedGroups = plan.allowed_groups || []
+              const modelRules = plan.model_rules || []
+              const modelTypes = plan.allowed_model_types || []
 
-              const benefits = [
-                `${t('Validity Period')}: ${formatDuration(plan, t)}`,
-                formatResetPeriod(plan, t) !== t('No Reset')
-                  ? `${t('Quota Reset')}: ${formatResetPeriod(plan, t)}`
-                  : null,
-                totalAmount > 0
-                  ? `${t('Total Quota')}: ${formatQuota(totalAmount)}`
-                  : `${t('Total Quota')}: ${t('Unlimited')}`,
-                limit > 0 ? `${t('Purchase Limit')}: ${limit}` : null,
-                plan.upgrade_group
-                  ? `${t('Upgrade Group')}: ${plan.upgrade_group}`
-                  : null,
-              ].filter(Boolean) as string[]
+              const benefits: string[] = [
+                `${t('Validity Period')}: ${formatDurationParts(
+                  activeOpt?.duration_unit,
+                  activeOpt?.duration_value,
+                  activeOpt?.custom_seconds,
+                  t
+                )}`,
+                ...(quotaWindows.length > 0
+                  ? quotaWindows.map((w) => formatWindowRuleSummary(w, t))
+                  : [
+                      Number(plan.total_amount || 0) > 0
+                        ? `${t('Total Quota')}: ${formatQuota(Number(plan.total_amount))}`
+                        : `${t('Total Quota')}: ${t('Unlimited')}`,
+                    ]),
+                plan.model_scope_mode === 'allowlist' && modelRules.length > 0
+                  ? `${t('Applicable Models')}: ${modelRules.slice(0, 3).join(', ')}${modelRules.length > 3 ? ` +${modelRules.length - 3}` : ''}`
+                  : plan.model_scope_mode === 'denylist' &&
+                      modelRules.length > 0
+                    ? `${t('Excluded Models')}: ${modelRules.slice(0, 3).join(', ')}${modelRules.length > 3 ? ` +${modelRules.length - 3}` : ''}`
+                    : '',
+                modelTypes.length > 0
+                  ? `${t('Model Types')}: ${modelTypes.map((mt) => mt.toUpperCase()).join(' / ')}`
+                  : '',
+                (plan.max_concurrency || 0) > 0
+                  ? t('Concurrency limit: {{count}}', {
+                      count: plan.max_concurrency,
+                    })
+                  : '',
+                (plan.rpm_limit || 0) > 0
+                  ? t('Rate limit: {{count}} RPM', { count: plan.rpm_limit })
+                  : '',
+                plan.stack_mode === 'extend'
+                  ? t('Repurchasing extends validity seamlessly')
+                  : '',
+              ].filter(Boolean)
 
               return (
                 <Card
@@ -601,19 +684,72 @@ export function SubscriptionPlansCard({
                       )}
                     </div>
 
-                    <div className='py-2'>
-                      <span className='text-primary text-2xl font-bold'>
+                    {/* Multi-cycle SKU switcher */}
+                    {options.length > 1 && (
+                      <div className='mb-2 flex flex-wrap gap-1.5'>
+                        {options.map((opt) => {
+                          const isSelected = opt.key === activeOpt?.key
+                          return (
+                            <button
+                              key={opt.key}
+                              type='button'
+                              onClick={() =>
+                                setSelectedOptions((prev) => ({
+                                  ...prev,
+                                  [plan.id]: opt.key,
+                                }))
+                              }
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors',
+                                isSelected
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : 'border-border bg-muted/40 text-muted-foreground hover:bg-muted'
+                              )}
+                            >
+                              <span>{formatBillingOptionLabel(opt, t)}</span>
+                              {opt.discount_badge && (
+                                <span
+                                  className={cn(
+                                    'rounded px-1 text-[10px]',
+                                    isSelected
+                                      ? 'bg-primary-foreground/20 text-primary-foreground'
+                                      : 'bg-primary/10 text-primary'
+                                  )}
+                                >
+                                  {opt.discount_badge}
+                                </span>
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    <div className='py-1.5'>
+                      <span className='text-primary text-2xl font-bold tabular-nums'>
                         {price}
                       </span>
                     </div>
+
+                    {/* Applicable groups preview */}
+                    {allowedGroups.length > 0 && (
+                      <div className='mb-2 flex flex-wrap items-center gap-1'>
+                        <span className='text-muted-foreground mr-0.5 text-xs'>
+                          {t('Groups')}:
+                        </span>
+                        {allowedGroups.map((g) => (
+                          <GroupBadge key={g} group={g} />
+                        ))}
+                      </div>
+                    )}
 
                     <div className='flex-1 space-y-1.5 pb-3'>
                       {benefits.map((label) => (
                         <div
                           key={label}
-                          className='text-muted-foreground flex items-center gap-2 text-xs'
+                          className='text-muted-foreground flex items-start gap-2 text-xs'
                         >
-                          <Check className='text-primary h-3 w-3 shrink-0' />
+                          <Check className='text-primary mt-0.5 h-3 w-3 shrink-0' />
                           <span>{label}</span>
                         </div>
                       ))}
@@ -622,26 +758,22 @@ export function SubscriptionPlansCard({
                     <Separator className='mb-3' />
 
                     {reached ? (
-                      <Tooltip>
-                        <TooltipTrigger render={<div />}>
-                          <Button variant='outline' className='w-full' disabled>
-                            {t('Limit Reached')}
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          {t('Purchase limit reached')} ({count}/{limit})
-                        </TooltipContent>
-                      </Tooltip>
+                      <Button variant='outline' className='w-full' disabled>
+                        {t('Limit Reached')}
+                      </Button>
                     ) : (
                       <Button
                         variant='outline'
                         className='w-full'
                         onClick={() => {
                           setSelectedPlan(p)
+                          setSelectedPurchaseOptionKey(activeOpt?.key || '')
                           setPurchaseOpen(true)
                         }}
                       >
-                        {t('Subscribe Now')}
+                        {activeCount > 0 && plan.stack_mode === 'extend'
+                          ? t('Renew / Extend')
+                          : t('Subscribe Now')}
                       </Button>
                     )}
                   </CardContent>
@@ -665,6 +797,7 @@ export function SubscriptionPlansCard({
           }
         }}
         plan={selectedPlan}
+        initialOptionKey={selectedPurchaseOptionKey}
         enableStripe={enableStripe}
         enableOnlineTopUp={enableOnlineTopUp}
         epayMethods={epayMethods}
@@ -678,6 +811,16 @@ export function SubscriptionPlansCard({
         purchaseCount={
           selectedPlan?.plan?.id
             ? planPurchaseCountMap.get(selectedPlan.plan.id)
+            : undefined
+        }
+        activeLimit={
+          selectedPlan?.plan?.max_active_per_user
+            ? Number(selectedPlan.plan.max_active_per_user)
+            : undefined
+        }
+        activeCount={
+          selectedPlan?.plan?.id
+            ? planActiveCountMap.get(selectedPlan.plan.id)
             : undefined
         }
       />

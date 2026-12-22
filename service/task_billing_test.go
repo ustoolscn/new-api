@@ -50,6 +50,7 @@ func TestMain(m *testing.M) {
 		&model.TopUp{},
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
+		&model.UserSubscriptionWindow{},
 		&model.SubscriptionPreConsumeRecord{},
 		&model.SystemTask{},
 		&model.SystemTaskLock{},
@@ -75,6 +76,7 @@ func truncate(t *testing.T) {
 		model.DB.Exec("DELETE FROM top_ups")
 		model.DB.Exec("DELETE FROM subscription_pre_consume_records")
 		model.DB.Exec("DELETE FROM subscription_plans")
+		model.DB.Exec("DELETE FROM user_subscription_windows")
 		model.DB.Exec("DELETE FROM user_subscriptions")
 		model.DB.Exec("DELETE FROM system_task_locks")
 		model.DB.Exec("DELETE FROM system_tasks")
@@ -120,15 +122,14 @@ func seedSubscriptionWithOverflow(t *testing.T, id int, userId int, amountTotal 
 	}
 	require.NoError(t, model.DB.Create(plan).Error)
 	sub := &model.UserSubscription{
-		Id:                  id,
-		UserId:              userId,
-		PlanId:              id,
-		AmountTotal:         amountTotal,
-		AmountUsed:          amountUsed,
-		Status:              "active",
-		StartTime:           time.Now().Unix(),
-		EndTime:             time.Now().Add(30 * 24 * time.Hour).Unix(),
-		AllowWalletOverflow: allowWalletOverflow,
+		Id:          id,
+		UserId:      userId,
+		PlanId:      id,
+		AmountTotal: amountTotal,
+		AmountUsed:  amountUsed,
+		Status:      "active",
+		StartTime:   time.Now().Unix(),
+		EndTime:     time.Now().Add(30 * 24 * time.Hour).Unix(),
 	}
 	require.NoError(t, model.DB.Create(sub).Error)
 }
@@ -910,9 +911,12 @@ func TestBillingSession_SubscriptionFirstFallsBackToWalletWhenNoSingleSubscripti
 	require.Nil(t, apiErr)
 	require.NotNil(t, session)
 
-	assert.Equal(t, BillingSourceWallet, relayInfo.BillingSource)
-	assert.Equal(t, initialWalletQuota-preConsumed, getUserQuota(t, userID))
-	assert.Equal(t, int64(0), getSubscriptionPreConsumeRecordCount(t))
+	// New fixed rule: drain all matching subscriptions to 0, then cover remainder from wallet.
+	assert.Equal(t, BillingSourceHybrid, relayInfo.BillingSource)
+	assert.Equal(t, int64(100), getSubscriptionUsed(t, 41))
+	assert.Equal(t, int64(100), getSubscriptionUsed(t, 42))
+	assert.Equal(t, initialWalletQuota-70, getUserQuota(t, userID))
+	assert.Equal(t, int64(2), getSubscriptionPreConsumeRecordCount(t))
 }
 
 func TestBillingSession_SubscriptionFirstUsesSubscriptionWhenAnySingleSubscriptionCanCoverCharge(t *testing.T) {
@@ -940,11 +944,12 @@ func TestBillingSession_SubscriptionFirstUsesSubscriptionWhenAnySingleSubscripti
 	require.Nil(t, apiErr)
 	require.NotNil(t, session)
 
+	// Drains #43 remaining 10 first, then takes 90 from #44 -> 0 wallet deducted.
 	assert.Equal(t, BillingSourceSubscription, relayInfo.BillingSource)
 	assert.Equal(t, initialWalletQuota, getUserQuota(t, userID))
-	assert.Equal(t, int64(90), getSubscriptionUsed(t, 43))
-	assert.Equal(t, int64(150), getSubscriptionUsed(t, 44))
-	assert.Equal(t, int64(1), getSubscriptionPreConsumeRecordCount(t))
+	assert.Equal(t, int64(100), getSubscriptionUsed(t, 43))
+	assert.Equal(t, int64(140), getSubscriptionUsed(t, 44))
+	assert.Equal(t, int64(2), getSubscriptionPreConsumeRecordCount(t))
 }
 
 func TestBillingSession_SubscriptionReserveAndTaskAdjustmentAcrossResets(t *testing.T) {
