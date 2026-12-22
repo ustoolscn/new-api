@@ -40,6 +40,15 @@ func TestPelicanGalleryLoadsOnlyRequestedPublicWorks(t *testing.T) {
 			Status: model.SystemTaskStatusSucceeded, State: state, Result: result, UpdatedAt: 100,
 		}).Error)
 	}
+	// Earlier releases could publish a result ending in the middle of a path
+	// or in an animation script after the SVG had already closed.
+	for id, state := range map[int64]string{25: `"a"`, 26: `"a"`, 27: ""} {
+		require.NoError(t, db.Create(&model.SystemTask{
+			ID: id, Type: model.SystemTaskTypePelican, TaskID: fmt.Sprint(id),
+			Status: model.SystemTaskStatusSucceeded, State: state, UpdatedAt: 101,
+			Result: `{"group":"a","model":"chat","html":"<html><svg></svg><script>const frame ="}`,
+		}).Error)
+	}
 	request := func(path string, handler gin.HandlerFunc) gjson.Result {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -54,7 +63,12 @@ func TestPelicanGalleryLoadsOnlyRequestedPublicWorks(t *testing.T) {
 	assert.Equal(t, "b", index.Get("1.group").Str)
 	assert.NotContains(t, index.Raw, "html")
 	assert.NotContains(t, index.Raw, "svg")
+	all := request("/api/iq-test", GetPelicanResults).Get("data")
+	require.Len(t, all.Array(), 21)
+	assert.Equal(t, "24", all.Get("0.id").Str)
+	assert.NotContains(t, all.Raw, "const frame")
 	const page = "/api/iq-test/page?group=a&ids="
+	assert.Empty(t, request(page+"27,26,25", GetPelicanPage).Get("data").Array())
 	data := request(page+"24,22,21", GetPelicanPage).Get("data")
 	require.Len(t, data.Array(), 3)
 	assert.Equal(t, "<svg>24</svg>", data.Get("0.html").Str)
@@ -76,6 +90,7 @@ func TestPelicanGalleryLoadsOnlyRequestedPublicWorks(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, admin)
 	require.Equal(t, "a", admin[0].Group)
+	assert.Equal(t, "<html><svg></svg><script>const frame =", admin[0].HTML)
 }
 
 func TestPelicanScheduleAndPublication(t *testing.T) {
@@ -101,6 +116,7 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 		var request struct {
 			Model           string `json:"model"`
 			Stream          bool   `json:"stream"`
+			MaxTokens       uint   `json:"max_tokens"`
 			ReasoningEffort string `json:"reasoning_effort"`
 			Messages        []struct {
 				Content string `json:"content"`
@@ -109,6 +125,15 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 		assert.NoError(t, common.DecodeJson(r.Body, &request))
 		assert.Equal(t, "gpt-4o", request.Model)
 		assert.True(t, request.Stream)
+		assert.Equal(t, uint(16384), request.MaxTokens)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if request.ReasoningEffort == "medium" {
+			// Some upstreams end with an empty delta, finish reason and
+			// usage in the same event, after sending a complete SVG prefix.
+			_, _ = fmt.Fprint(w, "data: "+`{"choices":[{"delta":{"content":"<svg></svg>"}}]}`+"\n\n"+
+				"data: "+`{"choices":[{"delta":{},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":16384,"total_tokens":16394}}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
 		if assert.Len(t, request.Messages, 2) {
 			assert.Equal(t, service.IllustrationInstructions, request.Messages[0].Content)
 			if request.ReasoningEffort == "high" {
@@ -117,7 +142,6 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 				assert.Equal(t, service.PelicanPrompt, request.Messages[1].Content)
 			}
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"id\":\"test\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"<html><svg viewBox='0 0 60 60'>\"}}]}\n\n" +
 			"data: {\"id\":\"test\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"<circle cx='30' cy='30' r='20'/></svg></html>\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":50,\"total_tokens\":60}}\n\n" +
 			"data: [DONE]\n\n"))
@@ -125,6 +149,10 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	defer upstream.Close()
 	require.NoError(t, db.Create(&model.Channel{Id: 18, Name: "private", Key: "test-only", BaseURL: &upstream.URL, Type: constant.ChannelTypeOpenAI, Models: "gpt-4o", Group: "drawing", Status: common.ChannelStatusEnabled}).Error)
 	require.NoError(t, db.Create(&model.Ability{Group: "drawing", Model: "gpt-4o", Enabled: true, ChannelId: 18}).Error)
+	require.NoError(t, db.Create(&model.Model{ModelName: "gpt-4o", MaxOutputTokens: 16384, Status: 1}).Error)
+	model.InvalidatePricingCache()
+	model.GetPricing()
+	t.Cleanup(model.InvalidatePricingCache)
 	targets, err := model.PelicanTargets()
 	require.NoError(t, err)
 	require.Equal(t, []string{"gpt-4o"}, targets["drawing"])
@@ -169,6 +197,11 @@ func TestPelicanScheduleAndPublication(t *testing.T) {
 	assert.Contains(t, result[0].Get("html").Str, "<circle")
 	assert.NotContains(t, w.Body.String(), "private")
 	assert.NotContains(t, w.Body.String(), "test-only")
+	limited := schedules[0]
+	limited.ReasoningEffort = "medium"
+	incomplete, err := runPelicanTest(t.Context(), limited)
+	require.ErrorContains(t, err, "token limit")
+	assert.Nil(t, incomplete)
 	// A busy group should not crowd out other groups in the gallery.
 	for i := 0; i < 90; i++ {
 		row := model.SystemTask{Type: handler.Type(), TaskID: fmt.Sprintf("sample-%d", i), Status: model.SystemTaskStatusSucceeded, Result: `{"group":"other","html":"<svg/>"}`}

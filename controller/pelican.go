@@ -283,7 +283,12 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 	// Always stream long-form HTML/SVG generations so reverse proxies (e.g.
 	// Cloudflare's 100s origin read timeout -> HTTP 524) keep receiving SSE bytes.
 	stream := true
-	limit := uint(8192)
+	// Long illustrations often put the animation script after 10k+ tokens of
+	// geometry. Leave room for the script and reasoning within the model cap.
+	limit := uint(32768)
+	if maxOutput := model.GetModelCapabilities(config.Model).MaxOutputTokens; maxOutput > 0 {
+		limit = min(limit, uint(maxOutput))
+	}
 	prompt := config.Prompt
 	if prompt == "" {
 		prompt = service.PelicanPrompt
@@ -332,6 +337,9 @@ func runPelicanTest(ctx context.Context, config model.PelicanSchedule) (*model.P
 	}
 	if test.localErr != nil || test.newAPIError != nil || ctx.Err() != nil {
 		return nil, formatPelicanTestError(channel, test, ctx.Err())
+	}
+	if !test.streamOK {
+		return nil, errors.New("incomplete illustration stream")
 	}
 	html, err := service.PelicanHTML(test.responseBody)
 	if err != nil {

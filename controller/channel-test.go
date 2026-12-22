@@ -262,6 +262,11 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 
 	info.IsChannelTest = true
 	info.InitChannelMeta(c)
+	// A final usage chunk can also carry finish_reason with an empty delta.
+	// Preserve it for callers that requested usage, including the IQ gallery.
+	if chat, ok := request.(*dto.GeneralOpenAIRequest); ok && isStream && chat.StreamOptions != nil {
+		info.ShouldIncludeUsage = chat.StreamOptions.IncludeUsage
+	}
 
 	err = attachTestBillingRequestInput(info, request)
 	if err != nil {

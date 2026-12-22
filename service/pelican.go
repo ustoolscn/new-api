@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/tidwall/gjson"
 )
 
@@ -18,58 +19,109 @@ const IllustrationInstructions = "Return only one self-contained HTML document, 
 	"Start animations automatically and loop seamlessly without user interaction. Do not include buttons, playback controls, menus, instructions, titles, captions, watermarks or other UI overlays. " +
 	"Inline SVG, CSS, JavaScript and canvas are supported. Embed all assets directly. Network resources are unavailable."
 
-// Read only visible assistant output, never reasoning, tool arguments or upstream errors.
+// Keyword probes can grade partial text. The gallery also needs the outcome.
 func VisibleTestText(response []byte) string {
-	var text strings.Builder
+	text, _ := readTestOutput(response)
+	return text
+}
+
+// Read only visible assistant output, never reasoning, tool arguments or upstream errors.
+func readTestOutput(response []byte) (string, error) {
 	if gjson.ValidBytes(response) {
 		root := gjson.ParseBytes(response)
-		text.WriteString(root.Get("choices.0.message.content").Str)
-		if text.Len() == 0 {
-			root.Get("output").ForEach(func(_, item gjson.Result) bool {
-				if item.Get("type").Str == "message" {
-					item.Get("content").ForEach(func(_, part gjson.Result) bool {
-						if part.Get("type").Str == "output_text" {
-							text.WriteString(part.Get("text").Str)
-						}
-						return true
-					})
-				}
-				return true
-			})
+		return visibleMessageText(root), testOutputError(root)
+	}
+
+	var text strings.Builder
+	var outputErr error
+	for line := range bytes.Lines(response) {
+		data, ok := bytes.CutPrefix(line, []byte("data:"))
+		if !ok {
+			continue
 		}
-	} else {
-		for line := range bytes.Lines(response) {
-			data, ok := bytes.CutPrefix(line, []byte("data:"))
-			if !ok {
-				continue
+		event := gjson.ParseBytes(bytes.TrimSpace(data))
+		if outputErr == nil {
+			outputErr = testOutputError(event)
+		}
+		switch event.Get("type").Str {
+		case "response.output_text.delta":
+			text.WriteString(event.Get("delta").Str)
+		case "response.completed", "response.done":
+			// Some providers send the complete message only in the terminal
+			// event. Never append a second copy of the streamed document.
+			if final := visibleMessageText(event.Get("response")); final != "" {
+				return final, outputErr
 			}
-			event := gjson.ParseBytes(bytes.TrimSpace(data))
-			if event.Get("type").Str == "response.output_text.delta" {
-				text.WriteString(event.Get("delta").Str)
-			} else {
-				text.WriteString(event.Get("choices.0.delta.content").Str)
-			}
+		default:
+			text.WriteString(event.Get("choices.0.delta.content").Str)
 		}
 	}
+	return text.String(), outputErr
+}
+
+func visibleMessageText(root gjson.Result) string {
+	if content := root.Get("choices.0.message.content").Str; content != "" {
+		return content
+	}
+	var text strings.Builder
+	root.Get("output").ForEach(func(_, item gjson.Result) bool {
+		role := item.Get("role").Str
+		if item.Get("type").Str != "message" || (role != "" && role != "assistant") {
+			return true
+		}
+		item.Get("content").ForEach(func(_, part gjson.Result) bool {
+			if part.Get("type").Str == "output_text" {
+				text.WriteString(part.Get("text").Str)
+			}
+			return true
+		})
+		return true
+	})
 	return text.String()
 }
 
+func testOutputError(event gjson.Result) error {
+	kind := event.Get("type").Str
+	switch kind {
+	case "response.output_text.delta":
+		return nil
+	case "response.failed", "response.cancelled", "response.canceled", "response.error", "error":
+		return errors.New("incomplete illustration response")
+	case "response.completed", "response.done", "response.incomplete":
+		event = event.Get("response")
+	}
+	reason := event.Get("choices.0.finish_reason").Str
+	if reason == "length" || reason == "max_tokens" || event.Get("incomplete_details.reason").Str == "max_output_tokens" {
+		return errors.New("illustration reached the output token limit")
+	}
+	if kind == "response.incomplete" || reason == "content_filter" || reason == "error" {
+		return errors.New("incomplete illustration response")
+	}
+	switch event.Get("status").Str {
+	case "incomplete", "failed", "cancelled", "canceled":
+		return errors.New("incomplete illustration response")
+	}
+	return nil
+}
+
 func PelicanHTML(response []byte) (string, error) {
-	result := VisibleTestText(response)
+	result, err := readTestOutput(response)
+	if err != nil {
+		return "", err
+	}
 	if len(result) == 0 || len(result) > 256<<10 {
 		return "", errors.New("missing or oversized pelican output")
 	}
-	// Strip only an enclosing Markdown fence. Do not parse or rewrite the
-	// document: the browser renders it in a separate sandboxed frame.
-
+	// Strip only an enclosing Markdown fence. Keep the source bytes intact,
+	// including inline SVG and the scripts that follow it.
 	trimmed := strings.TrimSpace(result)
 	if strings.HasPrefix(trimmed, "```") && strings.HasSuffix(trimmed, "```") {
 		if _, body, ok := strings.Cut(trimmed, "\n"); ok {
 			result = strings.TrimSuffix(body, "```")
 		}
 	}
-	if !strings.Contains(result, "<") || !strings.Contains(result, ">") {
-		return "", errors.New("missing HTML illustration")
+	if !model.PelicanHTMLComplete(result) {
+		return "", errors.New("missing or incomplete HTML illustration")
 	}
 	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
 		// Leave room for metadata in the MySQL TEXT column.

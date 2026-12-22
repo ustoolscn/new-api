@@ -11,6 +11,8 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/samber/hot"
+	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
 )
 
@@ -157,8 +159,80 @@ const (
 	PelicanPageSize   = 3
 )
 
-// State already contains the public group. Only pre-upgrade rows need
-// their result decoded to find it when building the lightweight index.
+// Older successful tasks can contain truncated HTML. Results are immutable
+// per task ID. Cache only completeness, never visibility or the source HTML.
+var pelicanCompleteness = hot.NewHotCache[string, bool](hot.LRU, 4096).Build()
+
+func completePelicanRows(rows []SystemTask) ([]SystemTask, error) {
+	if len(rows) == 0 {
+		return rows, nil
+	}
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.TaskID
+	}
+	complete, _, err := pelicanCompleteness.GetManyWithLoaders(ids, func(missing []string) (map[string]bool, error) {
+		// The full gallery and legacy rows already have the payload. The
+		// lightweight index only needs to fetch previously unseen results.
+		payloads := rows
+		if rows[0].Result == "" {
+			payloads = nil
+			if err := pelicanResults().Select("task_id", "result").Where("task_id IN ?", missing).Find(&payloads).Error; err != nil {
+				return nil, err
+			}
+		}
+		sources := make(map[string]string, len(payloads))
+		for _, row := range payloads {
+			sources[row.TaskID] = row.Result
+		}
+		checked := make(map[string]bool, len(missing))
+		for _, id := range missing {
+			if result, ok := sources[id]; ok {
+				checked[id] = PelicanHTMLComplete(gjson.Get(result, "html").Str)
+			}
+		}
+		return checked, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(rows, func(row SystemTask) bool { return !complete[row.TaskID] }), nil
+}
+
+// Read past interrupted works so a failed run cannot replace the last
+// complete preview or consume one of the group's public history slots.
+func recentGroupPelicanRows(state string, withHTML bool) ([]SystemTask, error) {
+	fields := []string{"id", "task_id", "updated_at", "state"}
+	if withHTML {
+		fields = append(fields, "result")
+	}
+	var rows []SystemTask
+	var cursor SystemTask
+	for len(rows) < pelicanGroupLimit {
+		query := pelicanResults().Select(fields).Where("state = ?", state)
+		if cursor.ID != 0 {
+			query = query.Where("updated_at < ? OR (updated_at = ? AND id < ?)", cursor.UpdatedAt, cursor.UpdatedAt, cursor.ID)
+		}
+		var batch []SystemTask
+		if err := query.Order("updated_at DESC, id DESC").Limit(pelicanGroupLimit).Find(&batch).Error; err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		cursor = batch[len(batch)-1]
+		complete, err := completePelicanRows(batch)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, complete[:min(len(complete), pelicanGroupLimit-len(rows))]...)
+		if len(batch) < pelicanGroupLimit {
+			break
+		}
+	}
+	return rows, nil
+}
+
 func recentPelicanRows(group *string, withHTML bool, current map[string]float64) ([]SystemTask, error) {
 	var groups []string
 	if group != nil {
@@ -173,10 +247,6 @@ func recentPelicanRows(group *string, withHTML bool, current map[string]float64)
 	} else if err := pelicanResults().Where("state <> ? AND state <> ?", hiddenPelicanState, "").Distinct("state").Pluck("state", &groups).Error; err != nil {
 		return nil, err
 	}
-	fields := []string{"id", "updated_at", "state"}
-	if withHTML {
-		fields = append(fields, "result")
-	}
 	rows := []SystemTask{}
 	for _, state := range groups {
 		var name string
@@ -186,14 +256,18 @@ func recentPelicanRows(group *string, withHTML bool, current map[string]float64)
 		if _, ok := current[name]; !ok {
 			continue
 		}
-		var batch []SystemTask
-		if err := pelicanResults().Select(fields).Where("state = ?", state).Order("updated_at DESC, id DESC").Limit(pelicanGroupLimit).Find(&batch).Error; err != nil {
+		batch, err := recentGroupPelicanRows(state, withHTML)
+		if err != nil {
 			return nil, err
 		}
 		rows = append(rows, batch...)
 	}
 	var legacy []SystemTask
-	if err := pelicanResults().Select("id", "updated_at", "result").Where("state = ? OR state IS NULL", "").Order("updated_at DESC, id DESC").Find(&legacy).Error; err != nil {
+	if err := pelicanResults().Select("id", "task_id", "updated_at", "result").Where("state = ? OR state IS NULL", "").Order("updated_at DESC, id DESC").Find(&legacy).Error; err != nil {
+		return nil, err
+	}
+	legacy, err := completePelicanRows(legacy)
+	if err != nil {
 		return nil, err
 	}
 	rows = append(rows, legacy...)
