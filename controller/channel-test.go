@@ -85,7 +85,6 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tik := time.Now()
 	var unsupportedTestChannelTypes = []int{
 		constant.ChannelTypeMidjourney,
 		constant.ChannelTypeMidjourneyPlus,
@@ -492,6 +491,7 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 		}
 	}
 	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
+	info.ResponseEndTime = time.Now()
 	defer func() {
 		out.ttft, out.hasTTFT = info.StreamTTFT()
 		out.streamOK = info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors()
@@ -530,9 +530,7 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 	info.SetEstimatePromptTokens(usage.PromptTokens)
 
 	quota, tieredResult := settleTestQuota(info, priceData, usage)
-	tok := time.Now()
-	milliseconds := tok.Sub(tik).Milliseconds()
-	consumedTime := float64(milliseconds) / 1000.0
+	consumedTime := info.ResponseEndTime.Sub(info.StartTime) / time.Second
 	other := buildTestLogOther(c, info, priceData, usage, tieredResult)
 	model.RecordConsumeLog(c, testUserID, model.RecordConsumeLogParams{
 		ChannelTest:      true,

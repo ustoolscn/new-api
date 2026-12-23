@@ -265,7 +265,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				continue
 			}
 			if data != "[DONE]" {
-				info.SetFirstResponseTime()
+				info.ObserveStreamData(data)
 				info.ReceivedResponseCount++
 
 				select {

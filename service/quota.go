@@ -186,7 +186,8 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		tieredResult = tieredRes
 	}
 
-	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
+	relayInfo.ResponseEndTime = time.Now()
+	useTimeSeconds := relayInfo.ResponseEndTime.Sub(relayInfo.StartTime) / time.Second
 	textInputTokens := usage.InputTokenDetails.TextTokens
 	textOutTokens := usage.OutputTokenDetails.TextTokens
 
@@ -311,7 +312,8 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		tieredResult = tieredRes
 	}
 
-	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
+	relayInfo.ResponseEndTime = time.Now()
+	useTimeSeconds := relayInfo.ResponseEndTime.Sub(relayInfo.StartTime) / time.Second
 	textInputTokens := usage.PromptTokensDetails.TextTokens
 	textOutTokens := usage.CompletionTokenDetails.TextTokens
 

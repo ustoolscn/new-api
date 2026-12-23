@@ -42,6 +42,8 @@ import {
   formatNumber,
   formatQuota,
   formatTrafficSize,
+  formatUseTime,
+  logDurationMs,
 } from '@/lib/format'
 import { computeTimeRange, formatDateTimeObject } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
@@ -98,17 +100,21 @@ function formatTimeClock(ts: number): string {
 }
 
 function parseLogTelemetry(other?: string): {
+  durationMs?: number
   frt: number | null
   cacheTokens: number
 } {
   if (!other) return { frt: null, cacheTokens: 0 }
   try {
     const parsed = JSON.parse(other) as {
+      use_time_ms?: number
       frt?: number
       cache_tokens?: number
     }
     return {
-      frt: typeof parsed.frt === 'number' && parsed.frt > 0 ? parsed.frt : null,
+      durationMs: parsed.use_time_ms,
+      frt:
+        typeof parsed.frt === 'number' && parsed.frt >= 0 ? parsed.frt : null,
       cacheTokens: Number(parsed.cache_tokens) || 0,
     }
   } catch {
@@ -585,7 +591,9 @@ export function OverviewDashboard({
           <tbody className='divide-border/50 divide-y'>
             {recentLogs.map((log) => {
               const isError = log.type === 5
-              const { frt, cacheTokens } = parseLogTelemetry(log.other)
+              const { frt, cacheTokens, durationMs } = parseLogTelemetry(
+                log.other
+              )
               return (
                 <tr
                   key={log.id}
@@ -639,15 +647,14 @@ export function OverviewDashboard({
                   </td>
                   <td className='text-muted-foreground hidden px-3 py-2.5 text-right font-mono tabular-nums lg:table-cell'>
                     {(() => {
-                      const useSec = Number(log.use_time) || 0
-                      if (useSec > 0) {
-                        return frt && frt > 0
-                          ? `${useSec}s · ${frt}ms`
-                          : `${useSec}s`
+                      const ms = logDurationMs(log.use_time ?? 0, durationMs)
+                      if (ms > 0 || durationMs === 0) {
+                        const duration = formatUseTime(ms / 1000)
+                        return frt !== null
+                          ? `${duration} · ${frt}ms`
+                          : duration
                       }
-                      if (frt && frt > 0) {
-                        return `<1s · ${frt}ms`
-                      }
+                      if (frt !== null) return `<1s · ${frt}ms`
                       return log.type === 2 ? '<1s' : '—'
                     })()}
                   </td>

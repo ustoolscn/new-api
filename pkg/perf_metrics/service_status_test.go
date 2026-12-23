@@ -423,3 +423,45 @@ func TestRetryHasIndependentChannelClocksAndOnePublicOutcome(t *testing.T) {
 	require.EqualValues(t, 61000, *m.P50TtftMs)
 	require.EqualValues(t, 61000, *m.P75TtftMs)
 }
+
+func TestServiceStatusAndRouteMeasureFirstOutputNotStreamCreation(t *testing.T) {
+	for name, event := range map[string]string{
+		"tool":           `{"type":"response.function_call_arguments.delta","delta":"{"}`,
+		"reasoning only": `{"type":"response.reasoning_summary_text.delta","delta":"step"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			group := groupRoutingFixture(t)
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7}, UsingGroup: group, OriginModelName: "chat", IsStream: true, StartTime: time.Now()}
+			info.ObserveStreamData(`{"type":"response.created"}`)
+			_, timed := info.StreamTTFT()
+			require.False(t, timed)
+			info.ObserveStreamData(event)
+			first := info.FirstResponseTime
+			require.False(t, first.IsZero())
+			info.StartTime = first.Add(-7143 * time.Millisecond)
+			info.AttemptStart = first.Add(-4123 * time.Millisecond)
+			info.ResponseEndTime = first.Add(53 * time.Millisecond)
+			RecordRelaySample(info, Sample{Success: true})
+			require.NoError(t, model.FlushRoutes())
+			var row model.RouteDelta
+			require.NoError(t, model.DB.Where("channel_id = ?", 7).First(&row).Error)
+			var samples []model.RouteSample
+			require.NoError(t, common.UnmarshalJsonStr(row.SampleData, &samples))
+			require.Len(t, samples, 1)
+			require.NotNil(t, samples[0].TTFT)
+			require.NotNil(t, samples[0].Duration)
+			assert.EqualValues(t, 4123, *samples[0].TTFT)
+			assert.EqualValues(t, 4176, *samples[0].Duration)
+			acc := newServiceStatusAccumulator(1)
+			hotBuckets.Range(func(k, v any) bool {
+				if k.(bucketKey).group == group {
+					acc.add(0, v.(*atomicBucket).snapshot())
+				}
+				return true
+			})
+			m := serviceStatusMetric(group, acc, []ServiceStatusPeriod{{BucketStart: 123}}, common.PublicDisplaySettings{Multiplier: 1}, "group")
+			require.NotNil(t, m.P50TtftMs)
+			assert.EqualValues(t, 7143, *m.P50TtftMs)
+		})
+	}
+}

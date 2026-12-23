@@ -35,7 +35,7 @@ import {
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatTimestampToDate } from '@/lib/format'
+import { formatTimestampToDate, logDurationMs } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { LOG_TYPE_ENUM } from '../constants'
@@ -289,7 +289,7 @@ function MobileStreamTimingField({ log }: { log: UsageLog }) {
   if (!isTimingLogType(log.type)) return null
 
   const other = parseLogOther(log.other)
-  const useTime = log.use_time || 0
+  const useTime = logDurationMs(log.use_time, other?.use_time_ms) / 1000
   const tokensPerSecond =
     useTime > 0 && log.completion_tokens > 0
       ? log.completion_tokens / useTime

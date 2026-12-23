@@ -91,6 +91,8 @@ Keep this index current. Whenever directories, major modules, routing boundaries
 
 ### Operational Index
 
+- Stream timing in relay/common/stream_timing.go distinguishes the first event from useful output (including nonempty reasoning text, summaries and tool calls). Consumption logs use other.use_time_ms with legacy integer seconds retained. Service status and probes use request TTFT, while smart routing uses the same output marker relative to each attempt.
+
 - Top navigation uses the shared parser in `web/default/src/lib/nav-modules.ts`. The editor at `/system-settings/site/header-navigation` saves `HeaderNavModules.order` with every key, including hidden entries. Public and console headers filter that order by visibility and retain pricing and rankings access rules. Without a saved order, Service Status precedes Rankings. The Service Status row links to `/system-settings/operations/alerts#service-status-display` for public metrics and the IQ Gallery on the same settings page for artwork.
 - Wallet tabs derive from route search in `web/default/src/routes/_authenticated/wallet/index.tsx`. A missing tab shows Add Funds except for legacy `show_history=true` links. Keep one source of truth so a stale route cannot undo a tab click.
 - The Service Status header pelican in `features/iq-test/coast.tsx` is a local animation that respects reduced motion. Group artwork comes from the public IQ API. Keep original animation code inside the sandbox, support controls in detail views and identify static results. Verify motion with actual animated payloads.

@@ -48,7 +48,7 @@ func recordRelayOutcome(info *relaycommon.RelayInfo, sample Sample, route bool) 
 	if info == nil {
 		return
 	}
-	now := time.Now()
+	now := info.TimingEnd()
 	ttftMs, hasTtft := info.StreamTTFT()
 	latencyMs := now.Sub(info.StartTime).Milliseconds()
 	generationMs := latencyMs

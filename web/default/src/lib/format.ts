@@ -232,15 +232,7 @@ export function formatTokens(tokens: number): string {
   return `${(tokens / 1000000).toFixed(2)}M`
 }
 
-/**
- * Format use time in seconds with appropriate unit
- */
-export function formatUseTime(seconds: number): string {
-  if (seconds < 60) return `${seconds.toFixed(1)}s`
-  const minutes = Math.floor(seconds / 60)
-  const remainingSeconds = seconds % 60
-  return `${minutes}m ${remainingSeconds.toFixed(0)}s`
-}
+export { formatUseTime, logDurationMs } from './format-time'
 
 /**
  * Format timestamp to date input value (YYYY-MM-DDTHH:mm)

@@ -1239,7 +1239,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 					}
 				}
 
-				info.SetFirstResponseTime()
+				info.ObserveStreamData(string(incoming.body))
 
 				if strings.HasPrefix(event.Type, "response.") {
 					if !accepted {
@@ -1285,7 +1285,7 @@ func (s *responsesWSSession) streamPassthroughTurn(
 					return passthroughTurnResult{}
 				}
 			} else {
-				info.SetFirstResponseTime()
+				info.ObserveStreamData(string(incoming.body))
 			}
 
 			if err := s.writeClient(incoming.kind, incoming.body); err != nil {
@@ -1609,7 +1609,7 @@ func (s *responsesWSSession) executeHTTPBridgeAttempt(
 	var writeFailed bool
 
 	sseWriter := newResponsesSSEToWSWriter(func(eventJSON []byte) error {
-		info.SetFirstResponseTime()
+		// The HTTP stream scanner already measures the original upstream events.
 		collector.ObserveEvent(eventJSON)
 		eventType := strings.TrimSpace(gjson.GetBytes(eventJSON, "type").String())
 		switch eventType {
@@ -2724,7 +2724,9 @@ func recordResponsesWSPrecheckErrorLog(c *gin.Context, modelName string, err *ty
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	useTimeSeconds := int(time.Since(startTime).Seconds())
+	elapsed := time.Since(startTime)
+	other["use_time_ms"] = elapsed.Milliseconds()
+	useTimeSeconds := int(elapsed / time.Second)
 	model.RecordErrorLog(c, userId, 0, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, true, userGroup, other)
 }
 

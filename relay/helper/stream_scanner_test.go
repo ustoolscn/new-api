@@ -592,3 +592,16 @@ func TestStreamScannerHandler_StreamStatus_ReplacesPreInitialized(t *testing.T) 
 	assert.Equal(t, relaycommon.StreamEndReasonDone, info.StreamStatus.EndReason)
 	assert.Equal(t, 0, info.StreamStatus.TotalErrorCount())
 }
+
+func TestScannerMetadataIsForwardedWithoutStartingTTFT(t *testing.T) {
+	body := "data: {\"type\":\"response.created\"}\n\ndata: {\"type\":\"response.in_progress\"}\n\ndata: [DONE]\n\n"
+	c, resp, info := setupStreamTest(t, strings.NewReader(body))
+	info.StartTime = time.Now()
+	info.IsStream = true
+	var events []string
+	StreamScannerHandler(c, resp, info, func(data string, sr *StreamResult) { events = append(events, data) })
+	require.Len(t, events, 2)
+	assert.False(t, info.FirstEventTime.IsZero())
+	_, timed := info.StreamTTFT()
+	assert.False(t, timed)
+}

@@ -74,7 +74,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
   const indicator = props.indicator ?? 'bar'
   const showFirstToken = props.isStream
   const firstTokenSeconds =
-    props.frtMs != null && props.frtMs > 0 ? props.frtMs / 1000 : null
+    props.frtMs != null && props.frtMs >= 0 ? props.frtMs / 1000 : null
   const firstTokenVariant: StatusVariant =
     firstTokenSeconds == null
       ? 'neutral'

@@ -363,7 +363,9 @@ func recordRelayPrecheckErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInf
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	useTimeSeconds := int(time.Since(startTime).Seconds())
+	elapsed := time.Since(startTime)
+	other["use_time_ms"] = elapsed.Milliseconds()
+	useTimeSeconds := int(elapsed / time.Second)
 	model.RecordErrorLog(c, userId, 0, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 }
 
@@ -421,7 +423,9 @@ func recordRelayModerationErrorLog(c *gin.Context, relayInfo *relaycommon.RelayI
 	if startTime.IsZero() {
 		startTime = time.Now()
 	}
-	useTimeSeconds := int(time.Since(startTime).Seconds())
+	elapsed := time.Since(startTime)
+	other["use_time_ms"] = elapsed.Milliseconds()
+	useTimeSeconds := int(elapsed / time.Second)
 	model.RecordErrorLog(c, userId, 0, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 }
 
@@ -615,7 +619,9 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		if startTime.IsZero() {
 			startTime = time.Now()
 		}
-		useTimeSeconds := int(time.Since(startTime).Seconds())
+		elapsed := time.Since(startTime)
+		other["use_time_ms"] = elapsed.Milliseconds()
+		useTimeSeconds := int(elapsed / time.Second)
 		model.RecordErrorLog(c, userId, channelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
 

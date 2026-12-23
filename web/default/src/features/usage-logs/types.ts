@@ -243,6 +243,11 @@ export interface LogOtherData {
   audio_ratio?: number
   audio_completion_ratio?: number
   frt?: number
+  use_time_ms?: number
+  first_event_ms?: number
+  first_reasoning_ms?: number
+  first_text_ms?: number
+  first_tool_ms?: number
   // Tiered (expression-based) billing fields, set by backend when
   // billing_mode === 'tiered_expr'. expr_b64 is the base64-encoded billing
   // expression and matched_tier is the label of the tier that fired.

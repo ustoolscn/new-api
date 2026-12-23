@@ -47,7 +47,11 @@ import {
 import { formatAllowance } from '@/features/subscriptions/lib/format'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatTimestampToDate,
+  logDurationMs,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
@@ -724,8 +728,8 @@ export function useCommonLogsColumns(
         const log = row.original
         if (!isTimingLogType(log.type)) return null
 
-        const useTime = row.getValue('use_time') as number
         const other = parseLogOther(log.other)
+        const useTime = logDurationMs(log.use_time, other?.use_time_ms) / 1000
         const tokensPerSecond =
           useTime > 0 && log.completion_tokens > 0
             ? log.completion_tokens / useTime
@@ -872,8 +876,8 @@ export function useCommonLogsColumns(
         const log = row.original
         if (!isTimingLogType(log.type)) return null
 
-        const useTime = row.getValue('use_time') as number
         const other = parseLogOther(log.other)
+        const useTime = logDurationMs(log.use_time, other?.use_time_ms) / 1000
 
         return (
           <TimingMetricsCell

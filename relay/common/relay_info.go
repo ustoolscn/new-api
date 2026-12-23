@@ -108,18 +108,22 @@ type SubscriptionAllocationLog struct {
 }
 
 type RelayInfo struct {
-	UsageAdjustment   *dto.UsageAdjustmentAudit
-	TokenId           int
-	TokenKey          string
-	TokenGroup        string
-	UserId            int
-	UsingGroup        string // 使用的分组，当auto跨分组重试时，会变动
-	UserGroup         string // 用户所在分组
-	TokenUnlimited    bool
-	StartTime         time.Time
-	AttemptStart      time.Time `json:"-"`
-	FirstResponseTime time.Time
-	isFirstResponse   bool
+	UsageAdjustment    *dto.UsageAdjustmentAudit
+	TokenId            int
+	TokenKey           string
+	TokenGroup         string
+	UserId             int
+	UsingGroup         string // 使用的分组，当auto跨分组重试时，会变动
+	UserGroup          string // 用户所在分组
+	TokenUnlimited     bool
+	StartTime          time.Time
+	AttemptStart       time.Time `json:"-"`
+	FirstResponseTime  time.Time
+	FirstEventTime     time.Time
+	FirstReasoningTime time.Time
+	FirstTextTime      time.Time
+	FirstToolTime      time.Time
+	ResponseEndTime    time.Time
 	//SendLastReasoningResponse bool
 	IsStream               bool
 	IsGeminiBatchEmbedding bool
@@ -310,7 +314,7 @@ func (info *RelayInfo) ToString() string {
 	fmt.Fprintf(b, "Token{ Id: %d, Unlimited: %t, Key: ***masked*** }, ", info.TokenId, info.TokenUnlimited)
 
 	// Time info
-	latencyMs := info.FirstResponseTime.Sub(info.StartTime).Milliseconds()
+	latencyMs, _ := info.StreamTTFT()
 	fmt.Fprintf(b, "Timing{ Start: %s, FirstResponse: %s, LatencyMs: %d }, ",
 		info.StartTime.Format(time.RFC3339Nano), info.FirstResponseTime.Format(time.RFC3339Nano), latencyMs)
 
@@ -521,14 +525,12 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 		TokenUnlimited: common.GetContextKeyBool(c, constant.ContextKeyTokenUnlimited),
 		TokenGroup:     tokenGroup,
 
-		isFirstResponse: true,
-		RelayMode:       relayconstant.Path2RelayMode(c.Request.URL.Path),
-		RequestURLPath:  c.Request.URL.String(),
-		RequestHeaders:  cloneRequestHeaders(c),
-		IsStream:        isStream,
+		RelayMode:      relayconstant.Path2RelayMode(c.Request.URL.Path),
+		RequestURLPath: c.Request.URL.String(),
+		RequestHeaders: cloneRequestHeaders(c),
+		IsStream:       isStream,
 
-		StartTime:         startTime,
-		FirstResponseTime: startTime.Add(-time.Second),
+		StartTime: startTime,
 		ThinkingContentInfo: ThinkingContentInfo{
 			IsFirstThinkingContent:  true,
 			SendLastThinkingContent: false,
@@ -703,8 +705,12 @@ func (info *RelayInfo) GetEstimatePromptTokens() int {
 func (info *RelayInfo) BeginAttempt() {
 	info.AttemptStart = time.Now()
 	info.StreamStatus = nil
-	info.FirstResponseTime = info.StartTime.Add(-time.Second)
-	info.isFirstResponse = true
+	info.FirstResponseTime = time.Time{}
+	info.FirstEventTime = time.Time{}
+	info.FirstReasoningTime = time.Time{}
+	info.FirstTextTime = time.Time{}
+	info.FirstToolTime = time.Time{}
+	info.ResponseEndTime = time.Time{}
 	info.OutboundModelName = ""
 	info.ResponseModelName = ""
 	info.ReasoningEffort = ""
@@ -793,9 +799,8 @@ func (info *RelayInfo) ObserveJSONResponseModel(data []byte) {
 }
 
 func (info *RelayInfo) SetFirstResponseTime() {
-	if info.isFirstResponse {
+	if info.FirstResponseTime.IsZero() {
 		info.FirstResponseTime = time.Now()
-		info.isFirstResponse = false
 	}
 }
 

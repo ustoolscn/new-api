@@ -56,7 +56,12 @@ import { DynamicPricingBreakdown } from '@/features/pricing/components/dynamic-p
 import { formatAllowance } from '@/features/subscriptions/lib/format'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatTokens,
+  formatUseTime,
+  logDurationMs,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { getLogRequestSnapshot } from '../../api'
@@ -958,13 +963,12 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const channelChain =
     useChannel && useChannel.length > 0 ? useChannel.join(' → ') : undefined
 
-  const totalTimeMs =
-    typeof props.log.use_time === 'number' && props.log.use_time > 0
-      ? props.log.use_time * 1000
-      : 0
-  const ttftMs = typeof other?.frt === 'number' && other.frt > 0 ? other.frt : 0
+  const totalTimeMs = logDurationMs(props.log.use_time, other?.use_time_ms)
+  const totalSeconds = totalTimeMs / 1000
+  const ttftMs =
+    typeof other?.frt === 'number' && other.frt >= 0 ? other.frt : null
   const ttftPct =
-    totalTimeMs > 0 && ttftMs > 0
+    totalTimeMs > 0 && ttftMs !== null && ttftMs <= totalTimeMs
       ? Math.min(100, Math.max(4, Math.round((ttftMs / totalTimeMs) * 100)))
       : 0
   const cacheReadTokens = Number(other?.cache_tokens ?? 0)
@@ -1035,26 +1039,24 @@ export function DetailsDialog(props: DetailsDialogProps) {
                     {t('Duration')}
                   </div>
                   <div className='font-mono text-sm font-semibold tabular-nums'>
-                    {formatUseTime(props.log.use_time)}
+                    {formatUseTime(totalSeconds)}
                   </div>
                 </div>
               </div>
 
-              {totalTimeMs > 0 && ttftMs > 0 && (
+              {totalTimeMs > 0 && ttftMs !== null && ttftMs <= totalTimeMs && (
                 <div className='space-y-1'>
                   <div className='text-muted-foreground flex items-center justify-between text-[11px]'>
                     <span>
                       TTFT{' '}
                       <strong className='text-foreground font-mono'>
-                        {ttftMs >= 1000
-                          ? `${(ttftMs / 1000).toFixed(2)}s`
-                          : `${Math.round(ttftMs)}ms`}
+                        {formatUseTime(ttftMs / 1000)}
                       </strong>
                     </span>
                     <span>
                       {t('Generation')}{' '}
                       <strong className='text-foreground font-mono'>
-                        {Math.max(0, (totalTimeMs - ttftMs) / 1000).toFixed(2)}s
+                        {formatUseTime((totalTimeMs - ttftMs) / 1000)}
                       </strong>
                     </span>
                   </div>
@@ -1238,7 +1240,31 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-          {showTiming && props.log.use_time > 0 && (
+          {showTiming && other?.first_event_ms != null && (
+            <DetailRow
+              label={t('First stream event')}
+              value={formatUseTime(other.first_event_ms / 1000)}
+            />
+          )}
+          {showTiming && other?.first_reasoning_ms != null && (
+            <DetailRow
+              label={t('First reasoning output')}
+              value={formatUseTime(other.first_reasoning_ms / 1000)}
+            />
+          )}
+          {showTiming && other?.first_text_ms != null && (
+            <DetailRow
+              label={t('First text output')}
+              value={formatUseTime(other.first_text_ms / 1000)}
+            />
+          )}
+          {showTiming && other?.first_tool_ms != null && (
+            <DetailRow
+              label={t('First tool call')}
+              value={formatUseTime(other.first_tool_ms / 1000)}
+            />
+          )}
+          {showTiming && (totalTimeMs > 0 || other?.use_time_ms === 0) && (
             <DetailRow
               label={t('Response Time')}
               value={
@@ -1247,16 +1273,16 @@ export function DetailsDialog(props: DetailsDialogProps) {
                     'font-medium',
                     timingTextColorClass(
                       getResponseTimeColor(
-                        props.log.use_time,
+                        totalSeconds,
                         props.log.completion_tokens
                       )
                     )
                   )}
                 >
-                  {formatUseTime(props.log.use_time)}
+                  {formatUseTime(totalSeconds)}
                   {props.log.is_stream &&
                     other?.frt != null &&
-                    other.frt > 0 && (
+                    other.frt >= 0 && (
                       <span
                         className={cn(
                           'font-normal',
